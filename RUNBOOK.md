@@ -1775,7 +1775,7 @@ bash ~/pgdt/repo/orchestration/host/install_user_env.sh             # now also w
 cd ~/.config/pgdt && umask 077
 for n in PUB_DB_PASSWORD PUB_API_RO_PASSWORD PUB_API_INTERNAL_PASSWORD PUB_LOG_W_PASSWORD; do printf '%s=%s\n' "$n" "$(openssl rand -hex 24)"; done \
   | SOPS_CONFIG=~/.config/pgdt/.sops.yaml sops encrypt --input-type dotenv --output-type dotenv --filename-override staging.sops.env > staging.sops.env
-grep -c '=ENC\[AES256_GCM,' staging.sops.env                        # 4: every value is encrypted
+grep -c '=ENC\[AES256_GCM,' staging.sops.env                        # 5: the four names plus sops_mac, the file's own MAC
 ```
 
 `printf` is the shell's own, so no value reaches a process list. A password is set when a release's volume is restored, so a new
