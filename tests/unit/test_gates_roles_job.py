@@ -44,7 +44,7 @@ def test_the_database_job_runs_on_the_database_runners_and_checks_its_role():
     assert "docker" not in code.lower() and "-U postgres" not in code
     assert "cat " not in code and "PGPASSFILE" not in code                                                 # neither file's content is printed
     steps = [s.get("name") or s.get("uses", "") for s in job["steps"]]
-    assert steps.index("the database must be reachable, as the read-only role") < steps.index("contracts") < steps.index("golden reference — the numbers have not moved")
+    assert steps.index("the database must be reachable, as the read-only role") < steps.index("contracts and the golden reference, side by side")
     assert job["steps"][0]["with"]["fetch-depth"] == 0 and job["timeout-minutes"] == 120
     run = "\n".join(str(s.get("run", "")) for s in job["steps"])
     assert "uv sync --frozen --project dbt" in run and "governance/golden.py --check" in run

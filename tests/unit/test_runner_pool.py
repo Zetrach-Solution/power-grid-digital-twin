@@ -235,6 +235,41 @@ def test_the_queued_count_against_the_running_count_against_the_max(queued, runn
     assert sc.plan(queued, running, busy, most) == want
 
 
+@pytest.mark.parametrize("queued, running, busy, most, warm, want", [
+    (0, 0, 0, 16, 4, 4),      # an empty pool starts the warm ones
+    (0, 4, 0, 16, 4, 0),      # four idle: nothing more
+    (3, 4, 0, 16, 4, 3),      # three jobs take three of the four idle: three more to keep four idle
+    (2, 6, 2, 16, 4, 2),      # four idle, two jobs: two more
+    (10, 4, 0, 8, 4, 4),      # the maximum still holds
+])
+def test_warm_runners_stay_idle_ahead_of_the_queue_within_the_max(queued, running, busy, most, warm, want):
+    assert sc.plan(queued, running, busy, most, warm) == want
+
+
+def test_warm_runners_are_off_by_default_and_never_for_the_database_label(key, creds):
+    assert sc.WARM_RUNNERS == 0 and sc.parse([], {}).warm_runners == 0
+    with pytest.raises(SystemExit):
+        sc.parse(["--warm-runners", "-1"], {})
+    gh, docker = FakeGitHub([], {}), FakeDocker()
+    rc, out = scale(gh, docker, key, "--warm-runners", "3")
+    assert rc == 0 and len(docker.verbs("run")) == 3, out
+    assert re.search(r"\bpoll label=esi queued=0 running=0 busy=0 to_start=3 started=3\b", out), out
+    assert re.search(r"\bpoll label=esi-db queued=0 running=0 busy=0 to_start=0 started=0\b", out), out
+    assert all("pgdt-esi-db-" not in str(c) for c in docker.verbs("run"))
+
+
+def test_a_fork_s_queued_job_holds_the_warm_runners_too(key):
+    """While a refused run's job is queued the label is held: no warm runner is started, and the idle ones are stopped, as any idle container is."""
+    runs = [run_job(1, head=FORK, event="pull_request")]
+    jobs = {1: [job(11)]}
+    live = {"pgdt-esi-a": NOW - 60}
+    runners = [{"id": 5, "name": "pgdt-esi-a", "status": "online", "busy": False}]
+    gh, docker = FakeGitHub(runs, jobs, runners), FakeDocker(live)
+    rc, out = scale(gh, docker, key, "--warm-runners", "4")
+    assert rc == 0 and not docker.verbs("run") and not gh.made("POST", "generate-jitconfig"), out
+    assert docker.verbs("stop"), out
+
+
 def test_a_poll_starts_one_runner_for_each_queued_job_the_idle_containers_do_not_cover_up_to_the_max(key):
     runs = [run_job(1), run_job(2, status="in_progress")]
     jobs = {1: [job(11), job(12), job(13, labels=("self-hosted", "windows", "unit")), job(14, status="completed")],

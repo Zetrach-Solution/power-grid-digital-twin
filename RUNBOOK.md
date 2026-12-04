@@ -1404,10 +1404,15 @@ checked against that hash; a test holds both equal to the lock's). A pull reques
 there too, from the lock's `node_modules/playwright-core` entry, and the image is rebuilt (below) before it merges: until then the e2e
 jobs stop at their version check.
 
-**The end-to-end specs run in eight shards** (2026-12-03), only when the front end's inputs changed: `e2e.yml`'s `changes` asks the
-base's `governance/contract_scope.py` (`front_end_needed`: `web/`, the product copy and the Python modules its loader imports, found
-from `web/scripts/bundle_rows.py`'s imports, the API description, the files that define the jobs), the rule `gates.yml`'s `changes`
-applies to the `web` job. `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
+**The end-to-end specs run in eight shards** (2026-12-03), only when a change can alter what the browser renders: `e2e.yml`'s `changes`
+asks the base's `governance/contract_scope.py --needs-e2e` (`front_end_needed`, job `e2e`: `web/` with the Playwright config and the
+specs, the product copy and the Python modules its loader imports, found from `web/scripts/bundle_rows.py`'s imports, the API
+description, the setup action, the lock, the rule itself and `e2e.yml`), the rule `gates.yml`'s `changes` applies to the `web` job
+with `gates.yml` in place of `e2e.yml`. Both `changes` jobs check out the base's copy of exactly what the rule reads
+(`contract_scope.FRONT_END_SPARSE`; a test holds the two equal): until 2026-12-04 they checked out the rule's file alone, it could not
+read the loader, answered "in doubt", and every pull request ran the `web` job and all eight shards. A pull request of
+`governance/`, `conf/deploy/`, `orchestration/`, `tests/` or documents alone now runs neither. The full set on demand is a manual
+run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
 success, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
@@ -1436,7 +1441,7 @@ label older than 6 hours; it deletes a registered pool runner (name `pgdt-esi-..
 running container of either label; it reads the queued jobs of `Zetrach-Solution/power-grid-digital-twin` that a runner of each label can take
 (labels within `self-hosted`, `linux`, `x64` and the label, and the label among them: a job never matches both), and for each label,
 `esi-db` first, starts min(queued - idle, cap - running) runners, where idle is the label's running containers whose runner has no job
-yet and the cap is 2 for `esi-db`, all within 8 running containers of the two labels together. Each container gets 6 CPUs, 16 GB of
+yet and the cap is 2 for `esi-db`, all within 16 running containers of the two labels together (`--max-runners`). Each container gets 6 CPUs, 16 GB of
 memory and 4096 processes, the agent sandbox's capabilities (NET_ADMIN and NET_RAW, for the egress allowlist; IPv6 off), the labels
 `pgdt.runner-pool=<label>` and `pgdt.runner-pool.started=<Unix seconds>`, no Docker socket, no checkout, and no secret but its own JIT
 configuration, which reaches it in an environment variable, never on a command line. Every runner mounts the scaler's copy of
@@ -1445,6 +1450,18 @@ runner labelled `esi-db` gets besides is below. Each action is one line in the u
 no line carries the key, the JWT, a token, a JIT configuration or anything of the database's files. The flags (`--max-runners`,
 `--max-database-runners`, `--max-age`, `--cpus`, `--memory`, `--label` once per label, `--database-credentials`, `--state`, `--repositories`,
 `--runner-group-id`) change these for one run.
+
+**Warm runners** (`--warm-runners`, 2026-12-04; Actions Runner Controller calls it `minRunners`). Each job waits for a poll (every 15 s)
+and a container start: about 30 s queued at the median of the recent pull requests, paid once for each wave of jobs (the first wave,
+then `unit`, which gathers the unit tests' parts). With `--warm-runners N` the scaler keeps N idle `esi` containers started ahead
+of the queue, so up to N queued jobs start within seconds, and refills them each poll within `--max-runners`; never for `esi-db`.
+The default is 0, the pool as before. It is the host's choice, not the repository's, because it changes fork safety: an idle
+container takes whatever queued job its labels match, so a fork's approved run can reach a warm runner before a poll holds the
+label, and the hold then stops that container after it took the job instead of registering none. Proposed: `--warm-runners 8` (a
+pull request's first wave is about ten `esi` jobs; eight cover the required checks' jobs and the gathering wave), only while the
+repository does not run workflows for fork pull requests (Settings, Actions, General, "Fork pull request workflows"); each idle
+container holds the runner's listener, a few hundred MB, so watch `docker stats` as for `--max-runners`. To set it, add the flag to
+`ExecStart` in `conf/deploy/host_tasks.yaml` (`pgdt-runner-scaler.service`), install the unit as below and restart it.
 
 **GitHub's addresses come from the scaler.** Each container's egress allowlist needs GitHub's `/meta` (its address ranges and the
 names a runner reaches). Read without a token, `/meta` counts against GitHub's limit of 60 requests an hour for one address, which every
@@ -1528,14 +1545,25 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
-At most two run at once (`--max-database-runners`), within the pool's eight, and one is started only for the database job itself: a
+At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
-this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). The job's first step
+this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
+for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
+asks the base's `contract_scope.py --needs-db-job` about the merge commit's files (`git diff HEAD^1 HEAD`). When the answer is
+`false` every later step is skipped and the job succeeds within seconds of its start, so a front-end pull request holds a database
+runner for that long; one that needs the database no longer waits a runner wave for `changes` (27 s queued and 12 s run at the
+median) before its own runner can start. The job's first step
 refuses a set `DT_DB_CONTAINER` or `DT_DSN`, a missing DSN file and a missing psql client, and requires dt/db to report the route `dsn`,
 the role `pgdt_ci_ro` and the database's `current_user` `pgdt_ci_ro`; the next registers the password with the runner as a secret
 (`::add-mask::`, read from `PGPASSFILE`, never printed), so no later step's output can show it.
 
-**The golden reference's record** (2026-12-03). The job's golden step is skipped, with the reason in its log (`SKIP: the stored state
+**Golden beside the contracts** (2026-12-04). One step, `contracts and the golden reference, side by side`, starts
+`golden.py --check` in the background, builds dbt's environment and runs the contracts in the foreground, then prints golden's
+output whole; it fails when either failed and names which. Both only read the database, so the step takes the longer of the two
+(contracts 133-174 s, golden 154-155 s when it reads the tables) where the two steps took the sum. If the development database's disk
+turns out to slow both by more than that saves, the job's timings in its log show it: put golden back after the contracts.
+
+**The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no
 unlogged table) and the hash of every file the check reads are those of a pass recorded within the last day
 (`governance/state_cache.py`, the state contracts' mechanism, a record of kind `golden`). The container is new for each job, so the

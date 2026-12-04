@@ -35,9 +35,17 @@ Each poll, in order:
      A refused run of a configured repository still has its jobs read, as data: a JIT runner takes the next queued job its labels
      match, not the job it was started for, so while a refused run holds a queued job a runner of a label could take, that label is
      held (fork safety, below).
-  4. For each label not held, starts min(queued - idle, cap - running) runners, where idle is the label's running containers whose
+  4. For each label not held, starts min(queued + warm - idle, cap - running) runners, where idle is the label's running containers whose
      runner is not busy (a container whose runner has not taken a job yet will take one of the queued jobs, so it is not started
-     twice), and the cap is --max-database-runners for esi-db, all within --max-runners for the two labels together.
+     twice), warm is --warm-runners for esi and 0 for esi-db, and the cap is --max-database-runners for esi-db, all within
+     --max-runners for the two labels together.
+
+Warm runners (--warm-runners, ARC's minRunners). Each job waits for a poll and a container start, about 30 s at the median, and a
+pull request pays it once for each wave of jobs (the unit tests' gathering job is a second wave). With N warm runners the scaler keeps
+N idle esi containers started ahead of the queue, so up to N queued jobs start within seconds. The default is 0, the pool as it was:
+an idle container takes whatever queued job its labels match, so while warm runners wait, a fork's approved run could reach one
+before a poll can hold the label; the hold then stops that container after it took the job (fork safety, below), no longer before.
+Raise it only where fork pull request workflows cannot run (RUNBOOK, "Runner pool on ESI", warm runners). Never for esi-db.
 
 GitHub's published addresses. Every runner's egress allowlist (.devcontainer/egress-allowlist.sh) needs GitHub's `/meta`: its address
 ranges and the names a runner reaches. Read without a token, as the script does outside the pool, it counts against GitHub's 60 requests
@@ -111,6 +119,7 @@ INTERVAL_S = 15
 BACKOFF_MAX_S = 240                                                   # the longest wait after transient failures (15 s doubled four times)
 MAX_RUNNERS = 16                                                      # both labels together (the project lead, 2026-12-04; 8 queued the shards)
 MAX_DATABASE_RUNNERS = 2                                              # one database: as many as the Windows host had contracts runners
+WARM_RUNNERS = 0                                                      # idle esi containers kept ahead of the queue (module docstring); the host's unit sets more
 MAX_AGE_S = 6 * 3600
 IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
 CPUS = "6"
@@ -480,10 +489,11 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
     return out
 
 
-def plan(queued, running, busy, max_runners):
-    """How many runners to start: the queued jobs the idle containers do not cover, within what the maximum leaves."""
+def plan(queued, running, busy, max_runners, warm=0):
+    """How many runners to start: the queued jobs the idle containers do not cover, and `warm` more to stay idle after they are taken,
+    within what the maximum leaves."""
     idle = max(running - busy, 0)
-    return max(min(queued - idle, max_runners - running), 0)
+    return max(min(queued + warm - idle, max_runners - running), 0)
 
 
 def start_one(cfg, gh, docker, now, label, database=None, meta=None):
@@ -587,7 +597,8 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
         alive, held_jobs = alive_by[label], foreign[label]
         busy = sum(1 for r in runners if r.get("busy") and r["name"] in alive)
         cap = min(cfg.max_database_runners, cfg.max_runners) if label == DATABASE_LABEL else cfg.max_runners
-        want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)))
+        warm = cfg.warm_runners if label == POOL_LABEL else 0         # never a database runner ahead of its job: the folder's checks are per start
+        want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)), warm)
         database = None
         if want and label == DATABASE_LABEL:
             try:
@@ -620,6 +631,8 @@ def parse(argv, environ):
     ap.add_argument("--interval", type=float, default=INTERVAL_S, help="seconds between polls")
     ap.add_argument("--max-runners", type=int, default=MAX_RUNNERS, help="the most running containers, of the labels together")
     ap.add_argument("--max-database-runners", type=int, default=MAX_DATABASE_RUNNERS, help=f"the most of them labelled {DATABASE_LABEL}")
+    ap.add_argument("--warm-runners", type=int, default=WARM_RUNNERS,
+                    help=f"idle {POOL_LABEL} containers kept started ahead of the queue, within --max-runners (never {DATABASE_LABEL}; see the module docstring on forks)")
     ap.add_argument("--database-credentials", default=str(database_dir(environ)),
                     help=f"the folder mounted into the {DATABASE_LABEL} runners (default: {DATABASE_DIR_ENV}, else ~/{'/'.join(DATABASE_DIR_DEFAULT)})")
     ap.add_argument("--state", default=str(state_dir(environ)),
@@ -637,6 +650,8 @@ def parse(argv, environ):
     cfg = ap.parse_args(argv)
     cfg.repositories = [r.strip() for r in str(cfg.repositories).split(",") if r.strip()]
     cfg.labels = list(dict.fromkeys(cfg.labels or LABELS))
+    if cfg.warm_runners < 0:
+        ap.error("--warm-runners cannot be negative")
     return cfg
 
 

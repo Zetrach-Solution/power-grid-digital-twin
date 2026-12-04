@@ -110,24 +110,25 @@ def test_the_database_job_keeps_the_record_in_githubs_cache_around_the_check():
     steps = yaml.safe_load((ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))["jobs"]["gates"]["steps"]
     names = [s.get("name", "") for s in steps]
     restore = steps[names.index("the golden reference's last recorded pass")]
-    check = next(s for s in steps if str(s.get("name", "")).startswith("golden reference"))
+    check = next(s for s in steps if s.get("id") == "golden")
     save = steps[names.index("the golden reference's pass, kept for the next run")]
-    assert names.index("contracts") < steps.index(restore) < steps.index(check) < steps.index(save)
+    assert steps.index(restore) < steps.index(check) < steps.index(save) and check["name"] == "contracts and the golden reference, side by side"
     assert restore["uses"].startswith("actions/cache/restore@") and save["uses"].startswith("actions/cache/save@")
     assert restore["uses"].split("@")[1] == save["uses"].split("@")[1]
     for s in (restore, save):
         assert s["continue-on-error"] is True and s["timeout-minutes"] <= 2
         assert s["with"]["path"] == "${{ runner.temp }}/golden-pass"
     assert restore["with"]["restore-keys"] == "pgdt-golden-pass-" and save["with"]["key"].startswith("pgdt-golden-pass-${{ github.run_id }}")
-    assert check["env"] == {sc.GOLDEN_ENV_PATH: "${{ runner.temp }}/golden-pass/golden_pass.json"} and "if" not in check
+    assert check["env"][sc.GOLDEN_ENV_PATH] == "${{ runner.temp }}/golden-pass/golden_pass.json" and check["if"] == "${{ steps.scope.outputs.needed != 'false' }}"
     assert "governance/golden.py --check" in check["run"] and 'echo "recorded=true" >> "$GITHUB_OUTPUT"' in check["run"]
     assert save["if"] == "${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}" and check["id"] == "golden"
 
 
-@pytest.mark.parametrize("existing, writes, rc, recorded", [(None, "new", 0, True), ("old", "old", 0, False), ("old", "new", 0, True), (None, None, 0, False),
-                                                             ("old", None, 1, False)])
-def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded):
-    """The step, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python: a skipped check (the record unchanged) saves nothing again."""
+@pytest.mark.parametrize("existing, writes, rc, recorded, contracts", [(None, "new", 0, True, 0), ("old", "old", 0, False, 0), ("old", "new", 0, True, 0),
+                                                                        (None, None, 0, False, 0), ("old", None, 1, False, 0), (None, "new", 0, True, 1)])
+def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded, contracts):
+    """The step, run by bash -e as GitHub runs it, against stand-ins for .venv/bin/python and uv: a skipped check (the record unchanged) saves nothing again, and
+    the step fails when either the contracts or golden failed. Golden runs beside the contracts (2026-12-04): its pass is recorded whatever the contracts say."""
     import os
     import subprocess
 
@@ -144,10 +145,21 @@ def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp
         record.write_text(existing, encoding="utf-8")
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
-    body = (f'printf %s {writes} > "$PGDT_GOLDEN_CACHE"\n' if writes else "") + f"exit {rc}\n"
+    golden = (f'printf %s {writes} > "$PGDT_GOLDEN_CACHE"\n' if writes else "") + f"exit {rc}\n"
+    body = f'case "$1" in\n  governance/golden.py) sleep 1; {golden.strip().replace(chr(10), "; ")} ;;\n  governance/check_contracts.py) exit {contracts} ;;\nesac\nexit 9\n'
     fake.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
     fake.chmod(0o755)
-    env = {**os.environ, "PGDT_GOLDEN_CACHE": record.as_posix(), "GITHUB_OUTPUT": out.as_posix()}
-    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
-    assert (r.returncode == 0) == (rc == 0), r.stderr
+    shim = tmp_path / "shim"
+    shim.mkdir()
+    (shim / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
+    (shim / "uv").chmod(0o755)
+    temp = tmp_path / "runner_temp"
+    temp.mkdir()
+    env = {**os.environ, "PGDT_GOLDEN_CACHE": record.as_posix(), "GITHUB_OUTPUT": out.as_posix(), "RUNNER_TEMP": temp.as_posix(), "GITHUB_EVENT_NAME": "pull_request",
+           "PATH": str(shim) + os.pathsep + os.environ.get("PATH", "")}
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=60)                       # the step prints an em dash: the locale's codec (cp932) would lose the output
+    assert (r.returncode == 0) == (rc == 0 and contracts == 0), r.stderr
     assert ("recorded=true" in out.read_text(encoding="utf-8")) == recorded
+    assert "==== golden reference" in r.stdout and r.stdout.index("==== contracts") < r.stdout.index("==== golden reference")
+    assert ("::error::golden reference" in r.stdout) == (rc != 0) and ("::error::contracts" in r.stdout) == (contracts != 0)

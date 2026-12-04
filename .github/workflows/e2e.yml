@@ -4,10 +4,11 @@
 # no publication API, nothing off the machine: a spec that needs a basemap tile or a PMTiles file answers it itself. The dev server reads the product copy through the
 # locked Python environment (web/scripts/publishedCopy.ts), so the job links or builds it, without installing the repository.
 #
-# When: on a pull request whose changes the front end reads, by the rule that runs gates.yml's `web` job (2026-12-03): `changes` below asks the base's
-# governance/contract_scope.py (`front_end_needed`: web/, the product copy and the Python modules its loader imports, the API description, the files that define
-# the jobs), with the same steps as gates.yml's `changes`. One rule, read by both workflows; a `paths:` list here was a second one. Not on a push to main, as the
-# `web` job never was; a manual run runs everything. This stays its own workflow, not jobs of gates.yml: it is not a required check, and the reviewer starts on
+# When: on a pull request whose changes can alter what the browser renders, by the rule that runs gates.yml's `web` job (2026-12-03): `changes` below asks the base's
+# governance/contract_scope.py (`front_end_needed`, job "e2e": web/, this config and the specs under it, the product copy and the Python modules its loader imports,
+# the API description, the environment, the rule itself, and this file, not gates.yml), with the same steps as gates.yml's `changes`. One rule, read by both
+# workflows; a `paths:` list here was a second one. A pull request that touches only governance/, conf/deploy/, orchestration/, tests/ or documents runs no shard.
+# Not on a push to main, as the `web` job never was; a manual run (workflow_dispatch) runs every shard, whatever changed. This stays its own workflow, not jobs of gates.yml: it is not a required check, and the reviewer starts on
 # gates.yml's success (reviewer.yml), which a red end-to-end run must not hold.
 #
 # Where: the runner pool on ESI (RUNBOOK, "Runner pool on ESI"), one new container per job. The runner image carries Node.js and the headless shell of the Playwright
@@ -41,8 +42,9 @@ concurrency:
 jobs:
   changes:
     name: changes (does this need the end-to-end specs?)
-    # gates.yml's `changes`, for the front end alone: the base's contract_scope.py and nothing else is checked out, the pull request's files are listed through the
-    # API, and the runner image's own Python answers. Anything unreadable, an empty list or a failed step leaves the output empty, which is not 'false', so the specs run.
+    # gates.yml's `changes`, for the end-to-end specs: the base's copy of the rule and the files it reads (contract_scope.FRONT_END_SPARSE) are checked out, the pull
+    # request's files are listed through the API, and the runner image's own Python answers. Anything unreadable, an empty list or a failed step leaves the output
+    # empty, which is not 'false', so the specs run.
     if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 5
@@ -58,7 +60,11 @@ jobs:
           ref: ${{ github.base_ref }}
           fetch-depth: 1
           filter: blob:none
-          sparse-checkout: /governance/contract_scope.py
+          sparse-checkout: |
+            /governance/contract_scope.py
+            /web/scripts/bundle_rows.py
+            /db/pub/*.py
+            /dt/**/*.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
@@ -68,15 +74,15 @@ jobs:
           filters: |
             all:
               - '**'
-      - name: does the front end need to run? (the base's contract_scope decides)
+      - name: do the end-to-end specs need to run? (the base's contract_scope decides)
         id: n
         env:
           CHANGED_FILES_JSON: ${{ steps.l.outputs.all_files }}
         run: |
           if [ ! -f governance/contract_scope.py ]; then echo "the base's contract_scope.py was not checked out: the specs run"; exit 0; fi
-          answer="$(python3 -I -S governance/contract_scope.py --needs-front-end)" || answer=""
+          answer="$(python3 -I -S governance/contract_scope.py --needs-e2e)" || answer=""
           answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
-          echo "front end needed: ${answer:-no answer, so the specs run}"
+          echo "end-to-end specs needed: ${answer:-no answer, so the specs run}"
           if [ "$answer" = true ] || [ "$answer" = false ]; then echo "web=$answer" >> "$GITHUB_OUTPUT"; fi
 
   e2e:
