@@ -91,10 +91,13 @@ def test_a_model_is_declared_in_every_targets_schema_and_nowhere_else():
     """dbt/profiles.yml has two targets (dev writes dbt_dev, prod writes dbt_prod): a parse of the default target names dbt_dev only, and the prod build
     of the same model is declared too. A relation in dbt_prod that is no model is still undeclared."""
     assert dtb.TARGET_SCHEMAS == ("dbt_dev", "dbt_prod") == dtb.target_schemas()
+    assert "ci" in yaml.safe_load(dtb.PROFILES.read_text(encoding="utf-8"))["pgdt"]["outputs"]      # the ci target builds nothing: a relation in its schema is undeclared
     assert f"{LAB}.dbt_prod.substation_pv" in dtb.declared(MANIFEST) and f"{LAB}.dbt_dev.substation_pv" in dtb.declared(MANIFEST)
     prod = CATALOGUE + [row("dbt_prod", "substation_pv", listed="f")]
     assert verdict(rows=prod) == {}
     assert verdict(rows=prod + [row("dbt_prod", "planted", listed="f")]) == {"undeclared": [f"{LAB}.dbt_prod.planted"]}
+    ci = verdict(rows=prod + [row("dbt_ci", "substation_pv", listed="f")])
+    assert list(ci) == ["undeclared"] and len(ci["undeclared"]) == 1 and ci["undeclared"][0].endswith(".dbt_ci.substation_pv")
     assert f"{LAB}.dbt_prod.substation_pv" not in dtb.declared(MANIFEST, schemas=())            # without the profile's schemas, only the parsed one
     assert f"{LAB}.dbt_prod.t1" not in dtb.declared(MANIFEST)                                    # a test builds no relation in any target
 

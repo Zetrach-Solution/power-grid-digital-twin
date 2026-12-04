@@ -135,9 +135,11 @@ def test_the_database_job_keeps_the_record_in_githubs_cache_around_the_check():
     assert save["if"] == "${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}" and check["id"] == "golden"
 
 
-def _run_step(tmp_path, golden, contracts, env_extra=None):
-    """The database job's contracts-and-golden step, run by bash -e as GitHub runs it, in tmp_path, against stand-ins for .venv/bin/python and uv. `golden` and
-    `contracts` are the stand-ins' shell bodies; every script the step hands the python stand-in is listed in runner_temp/calls. None when no usable bash is there."""
+def _run_step(tmp_path, golden, contracts, env_extra=None, dbt="exit 0", firewall="exit 0", dsn='echo "pgdt-dev-db 5432 standin_db"', uv="exit 0"):
+    """The database job's contracts-and-golden step, run by bash -e as GitHub runs it, in tmp_path, against stand-ins for .venv/bin/python, dbt/.venv/bin/dbt and uv.
+    `golden`, `contracts`, `dbt`, `firewall` (dbt/firewall_check.py), `dsn` (the python -c that reads the read-only role's DSN) and `uv` are the stand-ins' shell
+    bodies. Every first argument the step hands the python stand-in is listed in runner_temp/calls; dbt's arguments and the connection settings it was given go to
+    runner_temp/dbt_calls. None when no usable bash is there."""
     import os
     import subprocess
 
@@ -147,19 +149,26 @@ def _run_step(tmp_path, golden, contracts, env_extra=None):
         return None
     steps = yaml.safe_load((ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))["jobs"]["gates"]["steps"]
     run = next(s for s in steps if s.get("id") == "golden")["run"]
-    fake = tmp_path / ".venv" / "bin" / "python"
-    fake.parent.mkdir(parents=True)
-    body = (f'echo "$1" >> "$RUNNER_TEMP/calls"\n'
-            f'case "$1" in\n  governance/golden.py) {golden} ;;\n  governance/check_contracts.py) {contracts} ;;\nesac\nexit 9\n')
-    fake.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
-    fake.chmod(0o755)
+
+    def stand_in(path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+
+    stand_in(tmp_path / ".venv" / "bin" / "python",
+             f'echo "$1" >> "$RUNNER_TEMP/calls"\n'
+             f'case "$1" in\n  governance/golden.py) {golden} ;;\n  governance/check_contracts.py) {contracts} ;;\n'
+             f'  dbt/firewall_check.py) {firewall} ;;\n  -c) {dsn}; exit $? ;;\nesac\nexit 9\n')
+    stand_in(tmp_path / "dbt" / ".venv" / "bin" / "dbt",
+             'echo "cwd=${PWD##*/} host=$DBT_HOST port=$DBT_PORT db=$DBT_DBNAME profiles=${DBT_PROFILES_DIR##*/} secret=${DBT_ENV_SECRET_PASSWORD-unset} $*" '
+             '>> "$RUNNER_TEMP/dbt_calls"\n'
+             'while [ $# -gt 0 ]; do if [ "$1" = --target-path ]; then mkdir -p "$2"; echo "{}" > "$2/run_results.json"; fi; shift; done\n'
+             f'{dbt}\n')
     shim = tmp_path / "shim"
-    shim.mkdir()
-    (shim / "uv").write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8", newline="\n")
-    (shim / "uv").chmod(0o755)
+    stand_in(shim / "uv", f"{uv}\n")
     temp = tmp_path / "runner_temp"
     temp.mkdir()
-    env = {**os.environ}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DBT_")}
     env.update({"GITHUB_OUTPUT": (tmp_path / "github_output").as_posix(), "RUNNER_TEMP": temp.as_posix(), "GITHUB_EVENT_NAME": "pull_request",
                 "PATH": str(shim) + os.pathsep + os.environ.get("PATH", ""), **(env_extra or {})})
     (tmp_path / "github_output").write_text("", encoding="utf-8")
@@ -167,23 +176,33 @@ def _run_step(tmp_path, golden, contracts, env_extra=None):
                           errors="replace", timeout=120)          # the step prints an em dash: the locale's codec (cp932) would lose the output
 
 
-@pytest.mark.parametrize("existing, writes, rc, recorded, contracts", [(None, "new", 0, True, 0), ("old", "old", 0, False, 0), ("old", "new", 0, True, 0),
-                                                                        (None, None, 0, False, 0), ("old", None, 1, False, 0), (None, "new", 0, True, 1)])
-def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded, contracts):
-    """A skipped check (the record unchanged) saves nothing again, and the step fails when either the contracts or golden failed. Golden runs beside the contracts:
-    its pass is recorded whatever the contracts say."""
-    record = tmp_path / "pass" / "golden_pass.json"
+def _lines(path):
+    return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+
+GOLDEN_CACHE = "pass/golden_pass.json"
+
+
+@pytest.mark.parametrize("existing, writes, rc, recorded, contracts, dbt", [(None, "new", 0, True, 0, 0), ("old", "old", 0, False, 0, 0), ("old", "new", 0, True, 0, 0),
+                                                                             (None, None, 0, False, 0, 0), ("old", None, 1, False, 0, 0), (None, "new", 0, True, 1, 0),
+                                                                             (None, "new", 0, True, 0, 1), ("old", None, 1, False, 1, 1)])
+def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded, contracts, dbt):
+    """A skipped check (the record unchanged) saves nothing again, and the step fails when the contracts, dbt's tests or golden failed, naming each that did. Golden
+    runs beside the other two: its pass is recorded whatever they say."""
+    record = tmp_path / GOLDEN_CACHE
     record.parent.mkdir()
     if existing:
         record.write_text(existing, encoding="utf-8")
     golden = ((f'printf %s {writes} > "$PGDT_GOLDEN_CACHE"; ' if writes else "") + f"exit {rc}")
-    r = _run_step(tmp_path, "sleep 1; " + golden, f"exit {contracts}", {"PGDT_GOLDEN_CACHE": record.as_posix()})
+    r = _run_step(tmp_path, "sleep 1; " + golden, f"exit {contracts}", {"PGDT_GOLDEN_CACHE": record.as_posix()}, dbt=f"exit {dbt}")
     if r is None:
         pytest.skip("no usable bash")
-    assert (r.returncode == 0) == (rc == 0 and contracts == 0), r.stderr
+    assert (r.returncode == 0) == (rc == 0 and contracts == 0 and dbt == 0), r.stderr
     assert ("recorded=true" in (tmp_path / "github_output").read_text(encoding="utf-8")) == recorded
-    assert "==== golden reference" in r.stdout and r.stdout.index("==== contracts") < r.stdout.index("==== golden reference")
-    assert ("::error::golden reference" in r.stdout) == (rc != 0) and ("::error::contracts" in r.stdout) == (contracts != 0)
+    out = r.stdout
+    assert out.index("==== contracts") < out.index(f"==== dbt's tests of the contracts (exit {dbt})") < out.index("==== golden reference")
+    assert ("::error::golden reference" in out) == (rc != 0) and ("::error::contracts" in out) == (contracts != 0)
+    assert ("::error::dbt's tests of the contracts" in out) == (dbt != 0)
 
 
 @pytest.mark.parametrize("event", ["pull_request", "push", "workflow_dispatch"])
@@ -192,10 +211,72 @@ def test_golden_reads_beside_the_contracts_on_every_run(tmp_path, event):
     golden after them, 829 s beside them, and golden then added its own 128 s). The step asks no other script which order to take."""
     golden = 'if [ -e "$RUNNER_TEMP/contracts.done" ]; then echo after > "$RUNNER_TEMP/order"; else echo beside > "$RUNNER_TEMP/order"; fi; exit 0'
     contracts = 'sleep 2; touch "$RUNNER_TEMP/contracts.done"; exit 0'
-    r = _run_step(tmp_path, golden, contracts, {"GITHUB_EVENT_NAME": event, "PGDT_GOLDEN_CACHE": (tmp_path / "pass" / "golden_pass.json").as_posix()})
+    r = _run_step(tmp_path, golden, contracts, {"GITHUB_EVENT_NAME": event, "PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()})
     if r is None:
         pytest.skip("no usable bash")
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "runner_temp" / "order").read_text(encoding="utf-8").strip() == "beside"
     calls = (tmp_path / "runner_temp" / "calls").read_text(encoding="utf-8").split()
-    assert sorted(calls) == ["governance/check_contracts.py", "governance/golden.py"]
+    assert sorted(calls) == ["-c", "dbt/firewall_check.py", "governance/check_contracts.py", "governance/golden.py"]
+
+
+def test_dbts_tests_run_beside_the_contracts_with_the_ci_target_and_the_read_only_roles_connection(tmp_path):
+    """dbt's tests start in the background once dbt's environment is built, so the contracts do not wait for them: on the database the contracts read, through the
+    ci target, with the host, port and database of the read-only role's DSN file and no password of their own (libpq reads PGPASSFILE)."""
+    dbt = 'if [ -e "$RUNNER_TEMP/contracts.done" ]; then echo after > "$RUNNER_TEMP/dbt_order"; else echo beside > "$RUNNER_TEMP/dbt_order"; fi; exit 0'
+    contracts = 'sleep 2; touch "$RUNNER_TEMP/contracts.done"; exit 0'
+    r = _run_step(tmp_path, "exit 0", contracts, {"PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()}, dbt=dbt)
+    if r is None:
+        pytest.skip("no usable bash")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (tmp_path / "runner_temp" / "dbt_order").read_text(encoding="utf-8").strip() == "beside"
+    temp = (tmp_path / "runner_temp").as_posix()
+    assert _lines(tmp_path / "runner_temp" / "dbt_calls") == [
+        "cwd=dbt host=pgdt-dev-db port=5432 db=standin_db profiles=dbt secret=unset "
+        f"test --target ci --select path:tests/contracts --no-partial-parse --target-path {temp}/dbt-tests --log-path {temp}/dbt-tests"]
+    calls = _lines(tmp_path / "runner_temp" / "calls")
+    assert calls.index("-c") < calls.index("dbt/firewall_check.py")                     # the connection is read, then the firewall is checked, then dbt runs
+    assert (tmp_path / "runner_temp" / "dbt-tests" / "run_results.json").is_file()       # where the artifact step picks it up
+
+
+@pytest.mark.parametrize("what, kw", [("the firewall check", {"firewall": "echo FIREWALL planted; exit 1"}),
+                                      ("the DSN reader", {"dsn": "echo '[FATAL] the DSN carries a password' >&2; exit 1"})])
+def test_a_failure_before_dbt_starts_fails_the_step_names_dbts_tests_and_runs_no_dbt(tmp_path, what, kw):
+    r = _run_step(tmp_path, "exit 0", "exit 0", {"PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()}, **kw)
+    if r is None:
+        pytest.skip("no usable bash")
+    assert r.returncode != 0, what
+    assert "::error::dbt's tests of the contracts (or dbt's environment): exit 1" in r.stdout and "::error::contracts" not in r.stdout, what
+    assert not _lines(tmp_path / "runner_temp" / "dbt_calls"), what
+    assert ("FIREWALL planted" in r.stdout) == (what == "the firewall check")            # dbt's log is printed whole after the contracts
+
+
+def test_dbts_environment_failing_fails_the_step_and_names_both_that_need_it(tmp_path):
+    r = _run_step(tmp_path, "exit 0", "exit 0", {"PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()}, uv="exit 3")
+    if r is None:
+        pytest.skip("no usable bash")
+    assert r.returncode != 0
+    assert "::error::contracts (or dbt's environment): exit 3" in r.stdout and "::error::dbt's tests of the contracts (or dbt's environment): exit 3" in r.stdout
+    assert _lines(tmp_path / "runner_temp" / "calls") == ["governance/golden.py"] and not _lines(tmp_path / "runner_temp" / "dbt_calls")
+
+
+def test_the_database_job_keeps_dbts_run_results_as_a_short_lived_artifact():
+    """run_results.json is dbt's own record of each test, its status and its failing rows: kept seven days, also when the step failed, and never failing the job."""
+    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))["jobs"]["gates"]["steps"]
+    check = next(s for s in steps if s.get("id") == "golden")
+    keep = next(s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert steps.index(check) < steps.index(keep)
+    assert keep["if"] == "${{ !cancelled() && steps.scope.outputs.needed != 'false' }}" and keep["continue-on-error"] is True
+    assert keep["with"]["path"] == "${{ runner.temp }}/dbt-tests/run_results.json" and keep["with"]["retention-days"] == 7
+    assert keep["with"]["if-no-files-found"] == "warn" and "${{ github.run_attempt }}" in keep["with"]["name"]
+    assert '--target-path "$RUNNER_TEMP/dbt-tests"' in check["run"]
+
+
+def test_the_step_runs_dbt_with_the_ci_target_for_the_test_command_alone():
+    """The ci target is the read-only role's (dbt/profiles.yml) and dbt/macros/guards.sql refuses any command but `dbt test` there: the step asks for nothing else."""
+    run = next(s for s in yaml.safe_load((ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))["jobs"]["gates"]["steps"]
+               if s.get("id") == "golden")["run"]
+    dbt_lines = [ln.strip() for ln in run.splitlines() if ".venv/bin/dbt" in ln]
+    assert len(dbt_lines) == 1 and dbt_lines[0].startswith(".venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse ")
+    assert "--store-failures" not in run and "DBT_ENV_SECRET_PASSWORD" not in run and "PGPASSFILE" not in run
+    assert "client.read_only_dsn()" in run                                                  # dt/db's one reader of the DSN file, which refuses a password in it

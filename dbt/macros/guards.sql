@@ -15,9 +15,14 @@
          for each of its tasks). It is a fence against a manual `--target prod` by mistake, not against someone who sets the variable:
          the role and the schema ownership are the database's line (dbt/README.md).
     The pins are in dbt_project.yml (not secrets). A deliberate change of server edits them in a pull
-    request. The role dbt connects as logs in only on pgdt-db (dbt/README.md), the first line. -#}
+    request. The role dbt connects as logs in only on pgdt-db (dbt/README.md), the first line.
+
+    The ci target (var ci_target) is the one exception, and it builds nothing: pgdt_assert_ci_target below. -#}
 
 {% macro pgdt_assert_safe_target() %}
+  {% if target.name == 'ci' %}
+    {{ pgdt_assert_ci_target() }}
+  {% else %}
   {% if target.host not in ('127.0.0.1', 'localhost', '::1') %}
     {{ exceptions.raise_compiler_error("refusing to run: host '" ~ target.host ~ "' is not local (127.0.0.1 only)") }}
   {% endif %}
@@ -43,18 +48,71 @@
       {{ exceptions.raise_compiler_error("refusing to run: the server's system_identifier " ~ got ~ " is not the warehouse of record's pinned value") }}
     {% endif %}
   {% endif %}
+  {% endif %}
+{% endmacro %}
+
+{#- The ci target: the gates workflow's database job runs dbt's tests of the contracts on the development copy (db/dev_database.py), pgdt-dev-db:5432,
+    as the read-only role pgdt_ci_ro. That server is neither local nor on the pinned port, and its identity changes with every restore, so the pins above
+    cannot hold. The ci target trades them for what the session itself says, and for the one command that writes nothing:
+      1. the command is `dbt test` (var ci_target.command), so run, build, seed, snapshot, run-operation, compile, show, docs and parse are refused;
+      2. no failure is stored: neither --store-failures nor a test's store_failures or store_failures_as (that one in generate_schema_name below,
+         which dbt calls for every node as it parses). A stored failure is a table, and this target writes nothing;
+      3. the profile's user and the session's current_user are the read-only role (var ci_target.role);
+      4. the transaction is read only (the role's own default_transaction_read_only, db/migrate_072_ci_ro_role.sql);
+      5. the database carries the copy's mark (var ci_target.copy_setting = copy_value), which db/dev_database.py's check.sql sets on every restored
+         copy and nowhere else: never the warehouse of record, never a frozen server. Unknown means refuse.
+    Checks 1 to 3 and the schema run when dbt parses as well as when the hook runs, so a refused command stops before it connects (measured with
+    dbt 1.12.5: every command above exits 2 with this message). A partial parse renders the hook again only when the project, the target or the vars
+    changed, not the command, so CI passes --no-partial-parse; the hook itself runs, with checks 1 to 5, before the first test. The role adds its own
+    line under all of it: USAGE and SELECT grants (db/migrate_072_ci_ro_role.sql) and a read-only session. It can read schemas that dbt_runner
+    cannot (validation among them), so the job runs firewall_check.py over the project first. -#}
+{% macro pgdt_assert_ci_target() %}
+  {% set ci = var('ci_target') %}
+  {% if flags.WHICH != ci.command %}
+    {{ exceptions.raise_compiler_error("refusing to run: the ci target runs `dbt " ~ ci.command ~ "` alone, not `dbt " ~ flags.WHICH ~ "`") }}
+  {% endif %}
+  {% if flags.STORE_FAILURES %}
+    {{ exceptions.raise_compiler_error("refusing to run: the ci target never stores failures (--store-failures); it writes nothing") }}
+  {% endif %}
+  {% if target.user != ci.role %}
+    {{ exceptions.raise_compiler_error("refusing to run: the ci target connects as " ~ ci.role ~ " alone, not " ~ target.user) }}
+  {% endif %}
+  {% if target.schema != ci.schema %}
+    {{ exceptions.raise_compiler_error("refusing to run: target schema is '" ~ target.schema ~ "', the target ci names only " ~ ci.schema) }}
+  {% endif %}
+  {% if execute %}
+    {% set got = run_query("select current_user::text, current_setting('transaction_read_only'), coalesce(current_setting('" ~ ci.copy_setting ~ "', true), '')") %}
+    {% set row = got.rows[0] if (got is not none and got.rows | length == 1) else none %}
+    {% if row is none %}
+      {{ exceptions.raise_compiler_error("refusing to run: the ci session did not say who it is; unknown means refuse") }}
+    {% elif row[0] != ci.role %}
+      {{ exceptions.raise_compiler_error("refusing to run: the ci session is " ~ row[0] ~ ", not " ~ ci.role) }}
+    {% elif row[1] != 'on' %}
+      {{ exceptions.raise_compiler_error("refusing to run: the ci session is not read only (transaction_read_only is " ~ row[1] ~ ")") }}
+    {% elif row[2] != ci.copy_value %}
+      {{ exceptions.raise_compiler_error("refusing to run: the database does not carry the development copy's mark (" ~ ci.copy_setting ~ " = " ~ ci.copy_value ~ "); the ci target reads the copy alone") }}
+    {% endif %}
+  {% endif %}
 {% endmacro %}
 
 {#- Schema naming by target, dbt's own hook for it: a model lands in its target's schema (var target_schemas: dev to dbt_dev, prod to
     dbt_prod) and nowhere else, so no custom schema can send a model to canonical. A test's default custom schema (dbt_test__audit,
-    used only if failures are stored) is folded into the target's schema too, so even stored failures never leave it. -#}
+    used only if failures are stored) is folded into the target's schema too, so even stored failures never leave it. The ci target
+    builds nothing (var ci_target): its schema is named and never created, and a test that would store its failures is refused. -#}
 {% macro generate_schema_name(custom_schema_name, node) -%}
   {%- set schemas = var('target_schemas') -%}
   {%- if custom_schema_name is not none and node.resource_type != 'test' -%}
     {{ exceptions.raise_compiler_error("custom schema '" ~ custom_schema_name ~ "' on " ~ node.name ~ ": a model writes only its target's schema") }}
   {%- endif -%}
-  {%- if target.name not in schemas -%}
-    {{ exceptions.raise_compiler_error("target '" ~ target.name ~ "' has no schema in var target_schemas") }}
+  {%- if target.name == 'ci' -%}
+    {%- if node.resource_type == 'test' and (node.config.store_failures or node.config.store_failures_as in ('table', 'view')) -%}
+      {{ exceptions.raise_compiler_error("store_failures on " ~ node.name ~ ": the ci target never stores failures; it writes nothing") }}
+    {%- endif -%}
+    {{ var('ci_target').schema }}
+  {%- else -%}
+    {%- if target.name not in schemas -%}
+      {{ exceptions.raise_compiler_error("target '" ~ target.name ~ "' has no schema in var target_schemas") }}
+    {%- endif -%}
+    {{ schemas[target.name] }}
   {%- endif -%}
-  {{ schemas[target.name] }}
 {%- endmacro %}

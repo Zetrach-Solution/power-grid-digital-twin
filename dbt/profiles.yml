@@ -5,6 +5,11 @@
 # dbt --target prod. Nothing in this project writes canonical: macros/guards.sql refuses a target whose
 # schema is not the one dbt_project.yml (var target_schemas) pins for it, and a prod run from
 # anywhere but that DAG.
+# A third target, ci, builds nothing: the gates workflow's database job runs `dbt test --target ci` on the
+# development copy as the read-only role pgdt_ci_ro (dbt_project.yml, var ci_target). The step takes the host,
+# port and database from the role's DSN file (PGDT_CI_RO_DSN_FILE, which carries no password); the password is
+# empty here, so libpq reads it from the file PGPASSFILE names, as every other client of that job does.
+# macros/guards.sql lets the ci target run `dbt test` alone, never storing failures.
 pgdt:
   target: dev
   outputs:
@@ -26,3 +31,12 @@ pgdt:
       dbname: "{{ env_var('DBT_DBNAME') }}"
       schema: dbt_prod
       threads: 2
+    ci:
+      type: postgres
+      host: "{{ env_var('DBT_HOST') }}"
+      port: "{{ env_var('DBT_PORT') | as_number }}"
+      user: pgdt_ci_ro
+      password: ""
+      dbname: "{{ env_var('DBT_DBNAME') }}"
+      schema: dbt_ci
+      threads: 1
