@@ -13,7 +13,8 @@
 #   project_lead_login  the project lead's account: the only one whose merge of a reserved
 #                       pull request, or approving review, counts as the project lead's
 #   live_since          the commit on main from which main_audit.py holds every commit to the
-#                       ruleset (Zetrach-Solution/power-grid-dt-history#97's merge, the first gate merge).
+#                       ruleset: this repository's root commit (the cut-over of 2026-12-04). The gate went live
+#                       earlier, at Zetrach-Solution/power-grid-dt-history#97's merge, in the archived history.
 
 bot_login: "pgdt-agents[bot]"
 reviewer_login: "pgdt-reviewer"
@@ -23,7 +24,7 @@ project_lead_login: "Zhihua-Zhong"
 #                   set every check is refused. Both labels were created by the agents App on 2026-11-10 ("Added only by the project lead's own
 #                   login; agents never add it"); a label grants nothing. Residual: any agents-App session can withdraw a GO by posting a
 #                   `GO-USE` marker on the issue. That fails safe but can stall an action; the remedy is a fresh `kind/go` issue.
-go_label_id: "LA_kwDOTvVrDc8AAAADCCKT8Q"
+go_label_id: "LA_kwDOWFVdBc8AAAADGvM9Zw"
 # approval_0024     "live": decision 0024's approval by class and owner (decision 0047: the reviewer approves every class).
 approval_0024: "live"
-live_since: "3a72946123a2534b14b26a252a96302e8eda9d5e"   # Zetrach-Solution/power-grid-dt-history#97's own merge commit, the gate's first live moment
+live_since: "d160c63e48fce7a1253f6b2ac27a53a5f26d056a"   # the root commit of this repository (cut-over 2026-12-04)
