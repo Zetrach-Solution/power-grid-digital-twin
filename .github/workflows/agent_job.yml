@@ -1,0 +1,190 @@
+# The agent job (to-do row E20; RUNBOOK.md, "Agent jobs on ESI"): Claude Code, headless, in one ephemeral container of the runner pool on
+# ESI, for one issue, ending in a pull request through the normal gates. The Lead's and the project lead's sessions stay interactive on
+# Windows; this is the first writing worker that runs as a job. The decisions are orchestration/agent_job/worker.py's; the model's brief is
+# .github/onloop/agent_job.prompt.md (a reserved path, as the reviewer's role files are).
+#
+# Started by a label. agent_job_trigger.yml dispatches this workflow, on main, when an issue gets the label `agent:work`: an `issues` event
+# may not start a job on a self-hosted runner (governance/runner_labels.py, fork_findings: anyone can open an issue), so the relay runs on a
+# GitHub-hosted runner and does nothing but dispatch. A run by hand is the same: `gh workflow run agent_job.yml -f issue=<n>`. Either way
+# the job admits the issue only on what GitHub holds (worker.py, admission): the label on the issue, last added by the project lead or the
+# agents App (merge_gate.yaml); an author who is one of them or an owner, member or collaborator; no branch agent/issue-<n> yet.
+#
+# Two jobs, so that what the model touched never runs with a credential that writes (worker.py's docstring):
+#   work     the model's container. The job token reads only. The model edits and commits on agent/issue-<n> and has no GitHub credential;
+#            its commits leave the job as a git bundle in the run's artifact.
+#   publish  a new container. Checks out main, fetches the bundle as data, refuses protected paths, another author, a merge commit, a
+#            secret in the diff, and only then pushes and opens the pull request as pgdt-agents[bot] (governance/as_app.py). The App's
+#            key is in the environment `agent-job`, whose deployment branches are main only, and reaches this job's one step.
+#
+# Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
+# required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
+#
+# The database: none. Runners labelled esi reach no database; the development database's runners (esi-db) serve the gates' database job
+# alone (tests/unit/test_runner_labels.py, DATABASE_JOBS; the scaler refuses any other job). The pull request's own gates read the
+# development database as pgdt_ci_ro, so a change is checked against it before it can merge, and the model never sees its rows.
+#
+# The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served (worker.py, step_admit); a run waits up
+# to 30 minutes for a slot. Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
+# agent_smoke.yml). One run per issue at a time: the concurrency group below.
+
+name: agent job
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: the issue's number (it must carry the label agent:work, added by a trusted account)
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: agent-job-${{ inputs.issue }}
+  cancel-in-progress: false
+
+env:
+  ISSUE: ${{ inputs.issue }}
+  AGENT_JOB_LABEL: "agent:work"            # the same name as agent_job_trigger.yml's condition (tests/unit/test_agent_job.py)
+  AGENT_JOB_MAX_RUNNING: "2"
+  TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+  PYTHONUTF8: "1"
+  PYTHONIOENCODING: utf-8
+  DT_DB_CONTAINER: none-no-db
+  DT_DSN: ""
+
+jobs:
+  work:
+    name: "agent job: the model's work on issue #${{ inputs.issue }}"
+    # Main's copy only: a run dispatched on another branch starts nothing. The environment of `publish` holds the same line on GitHub's side.
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi]
+    # Up to 30 minutes waiting for a slot, 45 for the model, the rest for the checkout and the bundle.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read          # the issue and its events, for the admission
+      actions: read         # the runs of this workflow in progress, for the rate limit
+    outputs:
+      admitted: ${{ steps.admit.outputs.admitted }}
+    steps:
+      - name: check out main, no credential kept
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0                  # the model reads history; lint_changed.py diffs against origin/main
+          persist-credentials: false
+
+      - name: the Python environment from the lock file, the repository installed
+        uses: ./.github/actions/setup-pgdt
+
+      - name: admission and the rate limit (the issue as GitHub holds it)
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export OUT="$RUNNER_TEMP/agent_job"
+          .venv/bin/python -m orchestration.agent_job admit
+          echo "admitted=true" >> "$GITHUB_OUTPUT"
+
+      - name: the model works on agent/issue-${{ inputs.issue }} (Claude Code, headless)
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GIT_AUTHOR_NAME: pgdt-agents[bot]
+          GIT_AUTHOR_EMAIL: 328700928+pgdt-agents[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: pgdt-agents[bot]
+          GIT_COMMITTER_EMAIL: 328700928+pgdt-agents[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          export OUT="$RUNNER_TEMP/agent_job"
+          # The CLI prefers these to the subscription token: whatever the runner's environment holds, the step has none.
+          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "::error::the secret CLAUDE_CODE_OAUTH_TOKEN is empty or not set"; exit 1; fi
+          git switch --quiet -c "agent/issue-${ISSUE}"
+          base="$(git rev-parse HEAD)"
+          .venv/bin/python -m orchestration.agent_job prompt > "$OUT/prompt.md"
+          mapfile -t args < <(.venv/bin/python -m orchestration.agent_job claude-args)
+          [ "${#args[@]}" -gt 0 ] || { echo "::error::no CLI flags"; exit 1; }
+          started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          status=0
+          # The step command files are no business of the model's; GH_TOKEN is not in this step at all.
+          env -u GITHUB_ENV -u GITHUB_OUTPUT -u GITHUB_PATH -u GITHUB_STATE -u GITHUB_STEP_SUMMARY \
+            timeout --kill-after=60 2700 claude -p "${args[@]}" < "$OUT/prompt.md" > "$OUT/claude.json" 2> "$OUT/claude.stderr" || status=$?
+          ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          # What the model may have written to this step's command files (their folder is readable to it) is dropped before the step ends.
+          : > "$GITHUB_ENV"; : > "$GITHUB_PATH"; : > "$GITHUB_OUTPUT"
+          # Nothing the model wrote is printed whole: its reply is data, and a line of it must not act as a workflow command.
+          echo "claude $(claude --version) exited ${status} (124 is the 45-minute limit); turns: $(jq -r '.num_turns // "?"' "$OUT/claude.json" 2>/dev/null)"
+          BASE_SHA="$base" MODEL_STARTED_AT="$started" MODEL_ENDED_AT="$ended" MODEL_EXIT="$status" .venv/bin/python -m orchestration.agent_job pack
+
+      - name: keep the model's commits and the run's record for publish
+        if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: agent-job-${{ inputs.issue }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/agent_job/work.json
+            ${{ runner.temp }}/agent_job/work.bundle
+            ${{ runner.temp }}/agent_job/claude.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  publish:
+    name: "agent job: check and open the pull request for issue #${{ inputs.issue }}"
+    needs: [work]
+    if: ${{ (!cancelled() && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi]
+    timeout-minutes: 15
+    # Holds the agents App's key (PGDT_AGENTS_KEY_PEM). Its deployment branches are main only, so a copy of this file on another branch,
+    # dispatched by hand, cannot read it (RUNBOOK, "Agent jobs on ESI").
+    environment: agent-job
+    permissions:
+      contents: read
+      issues: read          # the issue and its events, read again before the push
+    steps:
+      - name: check out main, no credential kept
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: the Python environment from the lock file (main's code only; nothing of the bundle runs)
+        uses: ./.github/actions/setup-pgdt
+        with:
+          install-repository: "false"
+
+      - name: the model's commits and the run's record, as data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: agent-job-${{ inputs.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/agent_job_work
+
+      # The key is written to a file under RUNNER_TEMP for as_app.py, which takes a path, and removed in the same step, as reviewer.yml does.
+      - name: check the commits, then push and open the pull request as pgdt-agents[bot]
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENTS_KEY_PEM: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds it
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -uo pipefail
+          export OUT="$RUNNER_TEMP/agent_job" ARTIFACT="$RUNNER_TEMP/agent_job_work"
+          if [ -z "${AGENTS_KEY_PEM:-}" ]; then echo "::error::the secret PGDT_AGENTS_KEY_PEM of the environment agent-job is empty or not set"; exit 1; fi
+          key="$RUNNER_TEMP/agents-app.pem"
+          trap 'rm -f "$key"' EXIT
+          ( umask 077; printf '%s\n' "$AGENTS_KEY_PEM" > "$key" )
+          unset AGENTS_KEY_PEM
+          PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish
+
+      - name: keep the run's measurement (label to pull request)
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: agent-job-summary-${{ inputs.issue }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/agent_job/summary.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -198,6 +198,14 @@ GUARD_PR = rl.SAME_REPOSITORY["pull_request"]
           runs-on: [self-hosted, unit]
           steps: [{{run: echo hi}}]
     """, "anyone can start its workflow (issue_comment)", id="a comment starts it"),
+    # The agent job's label (agent_job_trigger.yml): narrowing `issues` to `labeled` and naming the label in the condition does not make the
+    # event private, since an issue form can add a label for whoever opens the issue. The self-hosted work is dispatched instead.
+    pytest.param("{issues: {types: [labeled]}}", f"""\
+        a:
+          if: (github.event.label.name == 'agent:work') && {GUARD_PR}
+          runs-on: [self-hosted, linux, x64, esi]
+          steps: [{{run: echo hi}}]
+    """, "anyone can start its workflow (issues)", id="a label starts it"),
     pytest.param("[pull_request]", """\
         a:
           uses: ./.github/workflows/called.yml
