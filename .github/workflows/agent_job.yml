@@ -178,6 +178,20 @@ jobs:
           trap 'rm -f "$key"' EXIT
           ( umask 077; printf '%s\n' "$AGENTS_KEY_PEM" > "$key" )
           unset AGENTS_KEY_PEM
+          # The key's shape, never its content: a PEM header and footer are public text, so they are printed; anything else is described only by its
+          # length. A fingerprint (SHA256:...) pasted instead of the file, or a key whose line breaks were lost, fails here with a plain reason.
+          first="$(head -n 1 "$key" | tr -d '\r')"; last="$(grep -v '^[[:space:]]*$' "$key" | tail -n 1 | tr -d '\r')"; n="$(wc -l < "$key")"
+          case "$first" in
+            "-----BEGIN "*"PRIVATE KEY-----") ;;   # the glob keeps a literal key header out of the file (gitleaks reads one as a key)
+            SHA256:*) echo "::error::PGDT_AGENTS_KEY_PEM holds a key fingerprint (SHA256:...), not the key: paste the whole downloaded .pem file"; exit 1 ;;
+            *) echo "::error::PGDT_AGENTS_KEY_PEM does not start with a PEM private-key header (first line: ${#first} characters; ${n} lines): paste the whole downloaded .pem file"; exit 1 ;;
+          esac
+          case "$last" in
+            "-----END "*"PRIVATE KEY-----") ;;
+            *) echo "::error::PGDT_AGENTS_KEY_PEM has its header but not the matching footer as its last line (${n} lines): the paste was cut or its line breaks were lost"; exit 1 ;;
+          esac
+          if [ "$n" -lt 20 ]; then echo "::error::PGDT_AGENTS_KEY_PEM has ${n} lines; a 2048-bit PEM key has about 27: its line breaks were lost"; exit 1; fi
+          echo "the App key: ${first}, ${n} lines"
           PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish
 
       - name: keep the run's measurement (label to pull request)
