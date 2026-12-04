@@ -557,6 +557,9 @@ decodes a key it reads that way by the console's code page.
    (`DT_PUB_CONTAINER=<the restored container> python db/pub/apply_pub.py --verify`). Migration
    `migrate_pub_003` is not re-applied to a restored copy: later migrations moved tables it names, so it
    fails there. A migration newer than the archive is applied next with `apply_pub.py --apply`.
+   A recorded hash counts as equal when it is the file's sha256 with LF or with CRLF line ends (a database
+   built from a Windows checkout records the CRLF one); the drill and `--verify` share that rule
+   (`apply_pub.recorded_form`), and the drill notes the form. Any other hash is a failure.
 `db/pub/restore_check.py` does steps 1 to 5 from a live container into a throwaway (it compares the
 migrations and the table privileges with the source) and proves the key numbers; run it after a restore to
 the real container's data.

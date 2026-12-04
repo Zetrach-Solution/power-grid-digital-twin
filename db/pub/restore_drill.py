@@ -44,6 +44,7 @@ import argparse
 import collections
 import csv
 import datetime
+import functools
 import hashlib
 import io
 import json
@@ -211,7 +212,8 @@ def compare(restored, live):
 
 
 def compare_migrations(done, manifest_migrations, repo):
-    """(failures, notes): {version: sha256} the restored database records, manifest.json's `version|sha256` lines, and {version: sha256} of the repository's files."""
+    """(failures, notes): {version: sha256} the restored database records, manifest.json's `version|sha256` lines, and {version: f} for the repository's files, f(recorded sha256) being "disk", "LF", "CRLF" or None
+    (`apply_pub.recorded_form`, the rule `apply_pub --verify` follows): a hash equal in either line-end form is a note, any other is a failure."""
     recorded = {f"{v}|{h}" for v, h in done.items()}
     listed = {str(m) for m in manifest_migrations or []}
     failures = []
@@ -219,8 +221,15 @@ def compare_migrations(done, manifest_migrations, repo):
         failures.append("manifest.json lists no migrations")
     elif recorded != listed:
         failures.append(f"the restored database records {sorted(recorded - listed)} that manifest.json does not list, and lacks {sorted(listed - recorded)}")
-    failures += [f"{v}: recorded with a different hash than the file in this repository" for v in sorted(done) if v in repo and repo[v] != done[v]]
-    notes = [f"{v}: in this repository, not in the archive: a recovery applies it next" for v in sorted(repo) if v not in done]
+    notes = []
+    for v in sorted(done):
+        if v in repo:
+            form = repo[v](done[v])
+            if form is None:
+                failures.append(f"{v}: recorded with a different hash than the file in this repository")
+            elif form != "disk":
+                notes.append(f"{v}: recorded with {form} line ends, the file here has the other; the content is the same")
+    notes += [f"{v}: in this repository, not in the archive: a recovery applies it next" for v in sorted(repo) if v not in done]
     notes += [f"{v}: recorded in the archive, with no file in this checkout" for v in sorted(done) if v not in repo]
     return failures, notes
 
@@ -233,7 +242,7 @@ def file_hashes(path):
     disk = path.read_bytes()
     lf = disk.replace(b"\r\n", b"\n")
     blob = hashlib.sha1(b"blob %d\0" % len(lf) + lf, usedforsecurity=False).hexdigest()
-    return hashlib.sha256(disk).hexdigest(), hashlib.sha256(lf).hexdigest(), blob
+    return hashlib.sha256(disk).hexdigest(), apply_pub.line_end_hashes(disk)["LF"], blob
 
 
 def apply_pub_on_drill(mode):
@@ -592,7 +601,7 @@ def pub_drill(a, step):
             sys.exit("pg_restore failed: " + r.stderr.decode("utf-8", "replace")[-800:])
         t = step("roles created and dump restored", t)
         done = apply_pub.applied(DRILL)
-        repo = {apply_pub.version_of(f): apply_pub.sha256(f) for f in apply_pub.files()}
+        repo = {apply_pub.version_of(f): functools.partial(apply_pub.recorded_form, path=f) for f in apply_pub.files()}
         mfailures, mnotes = compare_migrations(done, manifest.get("migrations"), repo)
         t = step(f"read {len(done)} recorded migrations from the restored database", t)
         live = {tb: count(live_name, tb) for tb in tables(live_name)}

@@ -34,19 +34,63 @@ def test_a_table_missing_or_larger_than_the_running_one_fails_and_a_smaller_one_
     assert failures == [] and len(notes) == 1 and "2 more rows" in notes[0]
 
 
-def test_the_migrations_the_restored_database_records_must_be_the_manifests_and_the_repositorys():
-    done = {"pub_001": "aa", "pub_002": "bb"}
-    assert d.compare_migrations(done, ["pub_001|aa", "pub_002|bb"], {"pub_001": "aa", "pub_002": "bb"}) == ([], [])
-    failures, _ = d.compare_migrations(done, ["pub_001|aa"], {"pub_001": "aa", "pub_002": "bb"})
-    assert failures and "pub_002|bb" in failures[0]
-    failures, _ = d.compare_migrations(done, ["pub_001|aa", "pub_002|bb"], {"pub_001": "aa", "pub_002": "CHANGED"})
+def repo_of(tmp_path, files):
+    """{version: recorded_form bound to a file} for {version: bytes}, as the drill builds it."""
+    out = {}
+    for v, data in files.items():
+        f = tmp_path / f"{v}.sql"
+        f.write_bytes(data)
+        out[v] = lambda recorded, f=f: apply_pub.recorded_form(recorded, f)
+    return out
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def test_the_migrations_the_restored_database_records_must_be_the_manifests_and_the_repositorys(tmp_path):
+    a, b = b"select 1;\n", b"select 2;\n"
+    done = {"pub_001": sha(a), "pub_002": sha(b)}
+    listed = [f"{v}|{h}" for v, h in done.items()]
+    assert d.compare_migrations(done, listed, repo_of(tmp_path, {"pub_001": a, "pub_002": b})) == ([], [])
+    failures, _ = d.compare_migrations(done, listed[:1], repo_of(tmp_path, {"pub_001": a, "pub_002": b}))
+    assert failures and "pub_002|" in failures[0]
+    failures, _ = d.compare_migrations(done, listed, repo_of(tmp_path, {"pub_001": a, "pub_002": b"select 3;\n"}))
     assert any("pub_002" in f and "different hash" in f for f in failures)
     failures, _ = d.compare_migrations(done, [], {})
     assert failures == ["manifest.json lists no migrations"]
 
 
-def test_a_migration_written_after_the_archive_is_a_note_not_a_failure():
-    failures, notes = d.compare_migrations({"pub_001": "aa"}, ["pub_001|aa"], {"pub_001": "aa", "pub_002": "bb"})
+def test_a_hash_recorded_with_the_other_line_ends_is_a_note_and_a_different_content_a_failure(tmp_path):
+    lf = b"select 1;\nselect 2;\n"
+    crlf = lf.replace(b"\n", b"\r\n")
+    # recorded from a CRLF checkout, file here LF
+    done = {"pub_001": sha(crlf)}
+    failures, notes = d.compare_migrations(done, [f"pub_001|{sha(crlf)}"], repo_of(tmp_path, {"pub_001": lf}))
+    assert failures == [] and len(notes) == 1 and "CRLF" in notes[0]
+    # recorded from an LF checkout, file here CRLF
+    done = {"pub_001": sha(lf)}
+    failures, notes = d.compare_migrations(done, [f"pub_001|{sha(lf)}"], repo_of(tmp_path, {"pub_001": crlf}))
+    assert failures == [] and len(notes) == 1 and "LF" in notes[0] and "CRLF" not in notes[0]
+    # the content differs, in either line-end form
+    for data in (lf, crlf):
+        failures, _ = d.compare_migrations(done, [f"pub_001|{sha(lf)}"], repo_of(tmp_path, {"pub_001": data.replace(b"1", b"9")}))
+        assert any("different hash" in f for f in failures)
+
+
+def test_apply_pub_verify_follows_the_same_rule(tmp_path):
+    lf = b"select 1;\n"
+    f = tmp_path / "m.sql"
+    f.write_bytes(lf)
+    assert apply_pub.recorded_form(sha(lf), f) == "disk"
+    assert apply_pub.recorded_form(sha(lf.replace(b"\n", b"\r\n")), f) == "CRLF"
+    assert apply_pub.recorded_form(sha(b"other\n"), f) is None
+    f.write_bytes(lf.replace(b"\n", b"\r\n"))
+    assert apply_pub.recorded_form(sha(lf), f) == "LF"
+
+
+def test_a_migration_written_after_the_archive_is_a_note_not_a_failure(tmp_path):
+    failures, notes = d.compare_migrations({"pub_001": sha(b"a")}, [f"pub_001|{sha(b'a')}"], repo_of(tmp_path, {"pub_001": b"a", "pub_002": b"b"}))
     assert failures == [] and notes == ["pub_002: in this repository, not in the archive: a recovery applies it next"]
 
 
