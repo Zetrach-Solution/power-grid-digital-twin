@@ -224,7 +224,7 @@ def test_the_build_serves_exactly_the_register_count_from_key_numbers_and_stops_
     assert n != 6270 and n != 6105
 
 
-# ---- the content hash is recorded with the build (issue Zetrach-Solution/power-grid-dt-history#819) --------------------------------------------------------------------------------
+# ---- the content hash is recorded with the build (issue #241) --------------------------------------------------------------------------------
 def collection_queries(db):
     return [sql for _, sql in db.calls if "SELECT station_key, geometry" in sql]
 

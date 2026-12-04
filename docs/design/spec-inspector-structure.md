@@ -1,4 +1,4 @@
-# Spec: the inspector's structure, one frame at every scope ([Zetrach-Solution/power-grid-dt-history#1510](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1510))
+# Spec: the inspector's structure, one frame at every scope ([#319](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/319))
 
 Owned by the product designer. Written 2026-11-17 from the project lead's ask (the inspector reads as a long scroll of cards; one frame the member learns once, where a later function has a place to go), the Lead's benchmark (`PGDT_state/lead/research/inspector_and_screening_benchmark_2026-11-17.md`, documentation read as text, no live screens) and the Lead's corrections to it. This file replaces the section list of `spec-shell-control.md` section 8 (the seven station sections and the five national sections) with the frame below. Controls, sizes and density stay as `spec-inspector-density.md` has them; the width, splitter, collapse and phone rules of section 8 stay.
 

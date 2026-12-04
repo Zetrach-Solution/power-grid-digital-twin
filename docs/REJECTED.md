@@ -63,7 +63,7 @@ z2's correlation stops here** (it has the lowest marginal value). The one path l
   operational usability at the same time
 - **Real-time processing**: updates follow the data's own calendar (fiscal year, month). Nobody needs real time
 
-## Station positions and service areas (2026-11-10, [Zetrach-Solution/power-grid-dt-history#1232](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1232), [Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240))
+## Station positions and service areas (2026-11-10, [#289](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/289), [Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240))
 
 | What was tried | Verdict | Why |
 |---|---|---|

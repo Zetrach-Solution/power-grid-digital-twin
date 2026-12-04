@@ -169,7 +169,7 @@ def test_acquire_for_process_is_idempotent_and_a_refusal_is_an_exit(state):
 def test_racing_processes_get_exactly_one_lock(state, tmp_path):
     """Eight processes try the lock at the same moment and exactly one gets it. The moment is set by a file, not by the clock: every racer reports READY once it has
     started, the parent creates `go` only when all eight have, and the winner holds the lock until the parent has read all eight answers and creates `release`.
-    Nothing here depends on how long a process takes to start (the earlier barrier, `time.time() + 1.5`, failed under load: Zetrach-Solution/power-grid-dt-history#825)."""
+    Nothing here depends on how long a process takes to start (the earlier barrier, `time.time() + 1.5`, failed under load: #242)."""
     go, release = tmp_path / "go", tmp_path / "release"
     code = (f"import sys, time, pathlib; sys.path.insert(0, {str(REPO)!r}); from dt.db import lock\n"
             "go, release = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])\n"

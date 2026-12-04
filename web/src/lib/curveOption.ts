@@ -76,7 +76,7 @@ export interface CurveInput {
 
 /**
  * A curve chart as a chart option: lines over a numbered axis, a faint dotted zero line, optional gridlines, labels at chosen positions, points over the lines, and the unit at the top left. The
- * same builder draws the duration curves (Zetrach-Solution/power-grid-dt-history#1513), and, bare, the line of the year track. A pure function, so it is read in a test without the chart library.
+ * same builder draws the duration curves (#321), and, bare, the line of the year track. A pure function, so it is read in a test without the chart library.
  */
 export function curveOption(input: CurveInput): EChartsCoreOption {
   const {

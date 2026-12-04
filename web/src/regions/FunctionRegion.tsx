@@ -60,7 +60,7 @@ export function FunctionRegion() {
 }
 
 /**
- * Display in the map toolbar (Zetrach-Solution/power-grid-dt-history#1805, slice 3; the Designer's proposal, section 3): a button that opens the map's own tools (`FunctionRegion`) under it, so the details panel holds the selection
+ * Display in the map toolbar (#349, slice 3; the Designer's proposal, section 3): a button that opens the map's own tools (`FunctionRegion`) under it, so the details panel holds the selection
  * only. It is reached by the keyboard as every toolbar control is: Tab to the button, Enter or Space opens it and moves the focus into it, Tab walks the area filter, the layers and the scale,
  * and Escape closes it and returns the focus to the button; a press outside closes it too. On a phone, where there is no toolbar, the button heads the sheet's controls and the tools open
  * as a sheet over the bottom of the screen.

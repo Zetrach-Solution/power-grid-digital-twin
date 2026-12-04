@@ -22,7 +22,7 @@ sys.path.insert(0, str(REPO / "tests" / "unit"))
 
 
 def test_the_reasons_the_contract_names_are_the_reasons_the_loader_can_write():
-    """Zetrach-Solution/power-grid-dt-history#1097: the enum lacked no-covariates, which 50 units of the real run carry. The contract's two reason enums are the loader's own constants (dt/publish/headroom.py), which the
+    """#277: the enum lacked no-covariates, which 50 units of the real run carry. The contract's two reason enums are the loader's own constants (dt/publish/headroom.py), which the
     database CHECK of migrate_pub_005 repeats; a reason added in one place and not the others fails here."""
     from dt.publish import headroom
     written = {headroom.NO_CAPACITY, headroom.SERIES_SHARED, headroom.NO_COVARIATES, headroom.NEGATIVE_DEMAND, headroom.NO_PUBLISHED_FLOW}

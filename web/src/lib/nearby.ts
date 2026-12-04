@@ -9,7 +9,7 @@ export function basisChip(basis: string | undefined): BasisChip | null {
 }
 
 /**
- * The other substations of a substation's municipality, in the register's order and with no value: the net-flow details panel's context (Zetrach-Solution/power-grid-dt-history#1805, slice 3). The neighbourhood is the
+ * The other substations of a substation's municipality, in the register's order and with no value: the net-flow details panel's context (#349, slice 3). The neighbourhood is the
  * municipality's code within the area, never its name, as for the nearby list below. Empty where the substation has no municipality code.
  */
 export function sameMunicipality(units: Unit[], key: string): Unit[] {

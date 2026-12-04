@@ -46,7 +46,7 @@ def resolves(name, run):
 
 
 HISTORY_PREFIX = "seal_history_"
-REASON = re.compile(r"[A-Za-z0-9 .,;:()#/_+-]{10,300}")            # plain text with the pull requests (Zetrach-Solution/power-grid-dt-history#1234) in it; no quote, no backslash, no line break
+REASON = re.compile(r"[A-Za-z0-9 .,;:()#/_+-]{10,300}")            # plain text with the pull requests (#290) in it; no quote, no backslash, no line break
 
 
 def history_count(name, run):

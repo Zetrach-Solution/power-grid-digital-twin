@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The four DORA metrics of the members' site, from the production deployment records and the release tags (Zetrach-Solution/power-grid-dt-history#1772).
+"""The four DORA metrics of the members' site, from the production deployment records and the release tags (#343).
 
     python conf/deploy/dora.py --since 2026-11-01                       # up to now, read from GitHub with read-only `gh api` calls
     python conf/deploy/dora.py --since 2026-11-01 --until 2026-12-01

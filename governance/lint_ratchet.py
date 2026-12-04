@@ -1,4 +1,4 @@
-"""The language, naming and database ratchet (issue 666, decision 0026, the English-only rule in CLAUDE.md; Zetrach-Solution/power-grid-dt-history#1776 for the database).
+"""The language, naming and database ratchet (issue 666, decision 0026, the English-only rule in CLAUDE.md; #345 for the database).
 
     python governance/lint_ratchet.py --check            fail on any disallowed (unmarked) CJK character in a tracked text file, if marked characters
                                                          rise, if a new file is named with a version or a state, or if a
@@ -222,7 +222,7 @@ def scan(root=None, files=None, exempt=None):
     return counts, marks, sorted(names)
 
 
-# ---- the database ratchet (Zetrach-Solution/power-grid-dt-history#1776): no new psql shell-out, no new SQL built by string formatting -------------------------------------------------
+# ---- the database ratchet (#345): no new psql shell-out, no new SQL built by string formatting -------------------------------------------------
 #
 # dt/db binds values through the driver and composes identifiers with psycopg.sql. The rest of the repository still has psql shell-outs and SQL put
 # together by f-string, and converting it is work for its owners; this keeps it from growing. The baseline's `sql` section holds, per file, the number
@@ -395,7 +395,7 @@ def check_sql(counts, unparsable, baseline):
 
 def compare_sql_to_base(current, base):
     """Failure lines when the committed `sql` section is higher than the base branch's for any file. A base branch without the section is the
-    section's introduction (Zetrach-Solution/power-grid-dt-history#1776), so there is nothing to compare."""
+    section's introduction (#345), so there is nothing to compare."""
     if base is None or "sql" not in base:
         return []
     cur, old = current.get("sql", {}), base["sql"]

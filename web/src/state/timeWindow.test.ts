@@ -12,7 +12,7 @@ import {
 } from "./store";
 import { fromParams, fromParamsFull, toParams } from "./url";
 
-// The time window (docs/design/spec-time-mode.md, Zetrach-Solution/power-grid-dt-history#1512): a drag sets it, the charts zoom into it, playback loops inside it, and nothing is averaged over it.
+// The time window (docs/design/spec-time-mode.md, #320): a drag sets it, the charts zoom into it, playback loops inside it, and nothing is averaged over it.
 
 beforeEach(() => useGrid.setState({ ...initialState }));
 

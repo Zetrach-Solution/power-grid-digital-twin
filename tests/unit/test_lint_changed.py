@@ -119,7 +119,7 @@ def _git_repo(root, files):
 
 
 def test_a_head_that_leaves_a_formatted_package_unformatted_fails_the_gate(tmp_path, monkeypatch, capsys):
-    """Zetrach-Solution/power-grid-dt-history#1999: Zetrach-Solution/power-grid-dt-history#1996 committed three files of orchestration/dags/, a formatted package, outside ruff format's form. The gate run against the
+    """#377: Zetrach-Solution/power-grid-dt-history#1996 committed three files of orchestration/dags/, a formatted package, outside ruff format's form. The gate run against the
     base refuses that head and names the file; a file outside every formatted package is not held to the format, and a formatted head is clean."""
     git = _git_repo(tmp_path, {"pkg/a.py": "x = (1,)\n", "loose/b.py": "y = 2\n"})
     monkeypatch.setattr(lint_changed, "REPO", tmp_path)

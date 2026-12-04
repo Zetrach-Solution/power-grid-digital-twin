@@ -4,7 +4,7 @@
 `lab_data.estimation_run.t2_capture_pct` is published as `capture_fy2024` (dt/publish/gen_key_numbers.py) and shown on the map. Its one producer is
 dt/validate/coverage_reconcile.py: estimated net over EGC high- plus low-voltage sales, FY2024 annual. EGC is an examiner statistic, so this step belongs
 on the validation side, outside the estimating closure that governance/firewall_scope.py audits (contract C17). It used to be step 3 of
-pipelines/sync_canonical.py, which loaded coverage_reconcile through a dynamic import that C17 could not see (issue Zetrach-Solution/power-grid-dt-history#1751).
+pipelines/sync_canonical.py, which loaded coverage_reconcile through a dynamic import that C17 could not see (issue #339).
 
 Same values, same column, same runs as before the move: each area's champion run, and every `v5r_reconciled_fy2024_%` run of the area.
 

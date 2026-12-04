@@ -13,7 +13,7 @@ import { INSPECTOR_TABS, useGrid, type InspectorTab } from "@/state/store";
 
 /**
  * The inspector's one frame at every scope (docs/design/spec-inspector-structure.md): a fixed header (the scope type and its parent, the name, one close button) and under it the body.
- * - On the net-flow page the body holds the selection only (Zetrach-Solution/power-grid-dt-history#1805, slice 3; the Designer's proposal, section 3): one skeleton in every state and no tab row (`SelectionSkeleton`). The map's
+ * - On the net-flow page the body holds the selection only (#349, slice 3; the Designer's proposal, section 3): one skeleton in every state and no tab row (`SelectionSkeleton`). The map's
  *   own tools are under Display in the map toolbar, and each view's method is behind its info button.
  * - On the headroom page the body is a row of line tabs (Headroom, Data and Method) and the tab body, the only part that scrolls; its function controls are a block at the head of the Data tab.
  */

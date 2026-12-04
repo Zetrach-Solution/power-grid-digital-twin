@@ -98,7 +98,7 @@ utilities:
   KYUSHU:   "Kyushu Electric Power Transmission and Distribution"
   OKINAWA:  "Okinawa Electric Power"
 utility_list_source: "Flow records (the substation list)"
-# The date each utility's list file carries (Zetrach-Solution/power-grid-dt-history#1646), as the file itself states it, read from the files held in data/<area>/ on 20 November 2026 by opening them
+# The date each utility's list file carries (#329), as the file itself states it, read from the files held in data/<area>/ on 20 November 2026 by opening them
 # (nothing was imported or run). `year` is what the catalogue shows. `evidence` names where it was read and `link` the page the file came from, as the register's
 # builder recorded it (canonical.source_catalog; not fetched again): neither is served.
 # The rule for this field: a date the file states (printed in it), never a load date (substation_master.updated_at, official_haihen_roster.fetched) and
@@ -149,7 +149,7 @@ utility_flow_source: "Flow records (published flow files, one set per utility)"
 utility_flow_year: "not recorded"
 utility_list_consent: "Not requested"          # the freshness page and decision D52 cover these ten
 
-# The wording of the readable inputs table in each source's description (Zetrach-Solution/power-grid-dt-history#902). The facts in it are the ones above; only these labels are wording,
+# The wording of the readable inputs table in each source's description (#252). The facts in it are the ones above; only these labels are wording,
 # and the product manager passes them.
 inputs_table:
   heading: "Where the data in this table comes from"

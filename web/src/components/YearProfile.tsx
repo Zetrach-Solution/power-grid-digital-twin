@@ -7,7 +7,7 @@ import { yearProfileOption } from "@/lib/yearProfileOption";
 /**
  * The year profile of docs/design/spec-shell-control.md section 8: the daily minimum to maximum as a tinted band with the daily median as a line, on a labelled value axis, and a ringed
  * point at the lowest hour. It draws no peak mark, no maximum label and no project-size line (the option is built in `yearProfileOption`, where that is read). It adds a view; the duration
- * curve and the day chart stay. It is drawn by the chart library, loaded when the card first shows (Zetrach-Solution/power-grid-dt-history#1513).
+ * curve and the day chart stay. It is drawn by the chart library, loaded when the card first shows (#321).
  */
 export function YearProfile({
   values,

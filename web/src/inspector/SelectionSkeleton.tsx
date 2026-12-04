@@ -23,7 +23,7 @@ const HEADING = "mb-1 text-[11.5px] font-medium leading-4 text-mute";
 const DASH = "—";
 
 /**
- * The net-flow page's details panel, which holds the selection only (Zetrach-Solution/power-grid-dt-history#1805, slice 3; the Designer's proposal of 2026-11-24, section 3). One skeleton in every state, its sections always in the
+ * The net-flow page's details panel, which holds the selection only (#349, slice 3; the Designer's proposal of 2026-11-24, section 3). One skeleton in every state, its sections always in the
  * same order: the selected substations, their properties (one table, a column per substation), the series where the time dock has no room for them, and the context (the scope's share bars
  * while nothing is selected; the other substations of the municipality once one is). Before the first selection the sections say what to do and show the properties' labels with dashes,
  * so the first click fills the frame and does not change it. There are no tabs: the map's own tools are under Display in the map toolbar, and each view's method is behind its info button.

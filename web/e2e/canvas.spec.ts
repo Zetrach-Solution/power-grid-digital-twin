@@ -24,7 +24,7 @@ test("the net-flow page in the Control frame: the map and the inspector sit side
   const dock = await box(page, "dock-inspector");
   expect(time.x + time.width).toBeLessThanOrEqual(dock.x + 1);
   expect(dock.y).toBeLessThanOrEqual(map.y + 1);
-  // The map's own tools are under Display in the toolbar (Zetrach-Solution/power-grid-dt-history#1805, slice 3).
+  // The map's own tools are under Display in the toolbar (#349, slice 3).
   await page.getByTestId("display-button").click();
   await expect(page.getByTestId("function-region")).toBeVisible();
   await expect(page.getByTestId("time-region")).toBeVisible();

@@ -48,9 +48,9 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "eccodes".msg = "Import it as `from dt.core import eccodes_import as ec`: psycopg must be imported before eccodes (see dt/core/eccodes_import.py)."
 # PDFs are read through dt/core/pdf_read.py (pypdf), the one reader. pymupdf (import name `fitz` or `pymupdf`) is AGPL-3.0, which cannot be
-# combined with the repository's licence (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067), and it is not in requirements_lock.txt.
-"fitz".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067)."
-"pymupdf".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067)."
+# combined with the repository's licence (decision 0057, issue #389), and it is not in requirements_lock.txt.
+"fitz".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue #389)."
+"pymupdf".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue #389)."
 
 [tool.ruff.lint.per-file-ignores]
 # The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5), held out of a lint-only change,

@@ -39,7 +39,7 @@ schemas:
       - who: dt.validate.publish_capture
         writes: lab_data.estimation_run
         why: >
-          Issue Zetrach-Solution/power-grid-dt-history#1751. Writes t2_capture_pct, the published capture percentage, on the champion run and the
+          Issue #339. Writes t2_capture_pct, the published capture percentage, on the champion run and the
           v5r_reconciled_fy2024_% runs of each area, from coverage_reconcile (EGC sales, an examiner statistic).
           It moved here from pipelines/sync_canonical.py so that the estimating side no longer reaches the
           examiner statistics (contract C17). That one column only, by the module's own statement; C23 checks
@@ -142,7 +142,7 @@ schemas:
       - who: dt.api.store
         writes: metadata.access_log
         why: >
-          G1 of Zetrach-Solution/power-grid-dt-history#1136: the disclosure middleware's access log, one insert per request. The table is in the pgdt_pub database,
+          G1 of #281: the disclosure middleware's access log, one insert per request. The table is in the pgdt_pub database,
           not lab_database, and the connection is the insert-only role pub_log_w (no SELECT, UPDATE or DELETE; the module
           refuses any other role by asking current_user before it writes). The write is the API's own audit trail; nothing
           else in dt.api writes.

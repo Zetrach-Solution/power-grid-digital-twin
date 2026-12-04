@@ -3,7 +3,7 @@ import { nf, windowEnds } from "../src/lib/time";
 import { expect, test } from "./base";
 import { open, show } from "./helpers";
 
-// The time dock's derived views (Zetrach-Solution/power-grid-dt-history#1805, slice 2; the Designer's proposal of 2026-11-24, section 3): the day by hour heat map, the duration curve and the daily profile stand side by side under the
+// The time dock's derived views (#349, slice 2; the Designer's proposal of 2026-11-24, section 3): the day by hour heat map, the duration curve and the daily profile stand side by side under the
 // year track, all over the window. After a brush the three change span together and their captions name the window. The heat map is coloured on the map's own scale and outlines the cursor's
 // cell. No control chooses between them, and the duration curve has left the right panel: it is drawn once.
 

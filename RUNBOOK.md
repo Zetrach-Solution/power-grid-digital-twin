@@ -363,7 +363,7 @@ settings, above; `--dir` and `--env-file` name others for one run), so the backu
 `governance/check_backup_fresh.py` judges; `BACKUP_DIR` in the `.env` is no longer read. The size floor is
 `backup.min_bytes` in `conf/deploy/default.yaml`.
 
-**The roles go into the same archive ([Zetrach-Solution/power-grid-dt-history#1835](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1835)).** Right after `pg_dump`, the script runs `pg_dumpall --globals-only
+**The roles go into the same archive ([#357](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/357)).** Right after `pg_dump`, the script runs `pg_dumpall --globals-only
 --no-role-passwords` in the same container, as the same user, and copies the result out as `<db>_<stamp>.globals.sql`
 beside `<db>_<stamp>.dump`; one `7z a` seals both, so every `.7z` holds the dump and the roles it needs (their
 memberships and settings, and any tablespace). The file holds no password hash: `--no-role-passwords` leaves the
@@ -480,7 +480,7 @@ ARCH=$(ls -1 /d/backup/lab_database_wsl/lab_database_*.7z | sort | tail -n 1)   
 REH_DATA_DIR=D:/pgdt_rehearsal/pgdt_drill_lab reh_start pgdt_drill_lab <the image pgdt-db runs>; reh_wait pgdt_drill_lab 120
 reh_cp "$STAGE"/lab_database_*.dump pgdt_drill_lab:/tmp/r.dump
 reh_cp "$STAGE"/lab_database_*.globals.sql pgdt_drill_lab:/tmp/r.globals.sql
-# 3. the roles first: without them pg_restore fails every GRANT, owner change and policy that names a role (Zetrach-Solution/power-grid-dt-history#1835)
+# 3. the roles first: without them pg_restore fails every GRANT, owner change and policy that names a role (#357)
 reh_exec pgdt_drill_lab psql -U postgres -d postgres -X -f /tmp/r.globals.sql    # one error is expected: role "postgres" already exists
 # 4. then the restore, without proprietary; the owners come back with the roles, so there is no --no-owner
 reh_exec pgdt_drill_lab pg_restore -U postgres -d lab_database --exclude-schema=proprietary -j 4 /tmp/r.dump
@@ -500,7 +500,7 @@ secret (`ALTER ROLE ... PASSWORD`, over stdin, never in a file of the repository
 `.globals.sql`; its restore cannot carry the policies or the grants, and the drill reports that rather than calls it a
 restore of production. `PGDT_state/platform/drill_wsl.ps1` lives outside this repository and does not do this yet; to
 take the same order it must copy the `.globals.sql` in, run it before `pg_restore`, drop `--no-owner`, and fail unless the
-policy count is 14 and no error line names a missing role ([Zetrach-Solution/power-grid-dt-history#1835](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1835)).
+policy count is 14 and no error line names a missing role ([#357](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/357)).
 
 Record per run: the archive (name, size, written time), the time of each step (open, container, copy-in, restore, count), the exit code of `pg_restore` and its error lines, the restored size, and per-table counts against the live database. The archive is from 02:00 and the live database can have changed since: a difference in a table that the engine or a load writes to is explained by that, a difference in a table nothing writes to is a finding.
 
@@ -912,7 +912,7 @@ A published port is a door on every address of the host unless it names one. Doc
 | the Grafana container | 4000 | `127.0.0.1:4000` | allow from the IIS network range and the tailnet | not in the repository |
 | the Metabase container | 3000 | `127.0.0.1:3000` | allow from the IIS network range and the tailnet | not in the repository |
 
-`pgdt-db` has published on `127.0.0.1:5432` only since 2026-11-23 11:04 JST: it was recreated from `docker-compose.yml` (the line from [Zetrach-Solution/power-grid-dt-history#1136](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1136)), the external volume `pgdt-db-data` kept, and its line left `governance/published_all_addresses_debt.txt`. The two firewall rules for 5432 stay for a week and then go the way of the other rules. The three tools below are recreated from `C:\srv\lab_database\docker-compose.tools.yml`, a file outside the repository that only the `lab-db` account and Administrators can write. They and the frozen baseline (on `127.0.0.1:55432` since 2026-11-24 21:24 JST) bind to `127.0.0.1`, so the ledger is empty.
+`pgdt-db` has published on `127.0.0.1:5432` only since 2026-11-23 11:04 JST: it was recreated from `docker-compose.yml` (the line from [#281](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/281)), the external volume `pgdt-db-data` kept, and its line left `governance/published_all_addresses_debt.txt`. The two firewall rules for 5432 stay for a week and then go the way of the other rules. The three tools below are recreated from `C:\srv\lab_database\docker-compose.tools.yml`, a file outside the repository that only the `lab-db` account and Administrators can write. They and the frozen baseline (on `127.0.0.1:55432` since 2026-11-24 21:24 JST) bind to `127.0.0.1`, so the ledger is empty.
 
 What was checked before choosing loopback (all read-only, or on a throwaway container):
 
@@ -1058,7 +1058,7 @@ Every push to main builds `pgdt-api` and `pgdt-web` from that commit, once, on t
 
 ## Promoting to the members' site (2026-11-24)
 
-A promotion is a record first: the release tag, a production deployment record in the GitHub environment `production`, its status and, for `grid`, the `pgdt-api` and `pgdt-web` digests it deploys (`.github/workflows/promote.yml`, `conf/deploy/promote.py`, [Zetrach-Solution/power-grid-dt-history#1772](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1772); decision 0051, slice 5). Actions > promote > Run workflow, from `main` (a dispatch from any other branch runs no job). The job that writes records runs on the `deploy-staging` runner, which writes the image records and so has `PGDT_IMAGE_RECORDS`; `status` runs on the runner pool on ESI.
+A promotion is a record first: the release tag, a production deployment record in the GitHub environment `production`, its status and, for `grid`, the `pgdt-api` and `pgdt-web` digests it deploys (`.github/workflows/promote.yml`, `conf/deploy/promote.py`, [#343](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/343); decision 0051, slice 5). Actions > promote > Run workflow, from `main` (a dispatch from any other branch runs no job). The job that writes records runs on the `deploy-staging` runner, which writes the image records and so has `PGDT_IMAGE_RECORDS`; `status` runs on the runner pool on ESI.
 
 - **promote**, with the tag (`grid-X.Y.Z` or `data-platform-X.Y.Z`, the next version of that product) and the full main commit that staging served and the Lead walked. It refuses a tag that is not the next SemVer (X.Y.Z+1, X.Y+1.0 or X+1.0.0) of its product's newest release, the highest of its tags and of the entries of its changelog as the oldest commit that touches that file holds it (a repository made afresh has no tags, and its root's changelog is the floor, so no earlier number is cut again), a tag that exists on another commit or was already promoted, a commit off main, a commit whose changelog lacks `## [<tag>]`, a commit with no successful staging deployment record (Staging deploys itself), and, for `grid`, a commit with no image record (the build workflow never built it) or a runner where `PGDT_IMAGE_RECORDS` is unset. Then it cuts the annotated tag (when the job's token may not, it prints the two commands for the operator: `git tag -a` in the main checkout and the push through `as_app.py`; run them and dispatch again with the same inputs), records the deployment as in progress with the digests of the commit's image record, and prints them and the deploy steps in the run's summary.
 - **The deploy step is the Lead's, on this host**, until the gated job of slice 4 (SO-10 B): the job holds no secrets file. The members' site is the stack `pgdt_gateway_lan`, the identity `lan` (`conf/gateway/env/lan.env`, which names `compose.lan.yaml`); the identity `members` is another stack (`pgdt_members`) that serves nothing. For `grid`: nothing is built (the merge built the images once, and they are in this host's store); the summary's three lines go into `lan.secrets.env`, replacing the earlier ones (`PGDT_IMAGE_TAG=<tag>`, `PGDT_API_IMAGE=pgdt-api@sha256:...`, `PGDT_WEB_IMAGE=pgdt-web@sha256:...`), then, from a clean checkout of the tag (never the main checkout, never a copy of `conf/gateway/`), `PGDT_ENV_DIR=<folder of secrets files> ./conf/gateway/release_up.sh lan up`, then the availability probe of the Service levels section (decision 0051, slices 1 and 5).

@@ -21,7 +21,7 @@ info:
     **Run.** An internal response names the run it was built from (`runId`, with `asOf`); a member response has no `runId` at any depth (the middleware removes
     it), and a member is always served the current champion run. `run_id` is a query parameter on every data endpoint for the internal audience; omitted,
     the current champion run is served. A member that sends `run_id`, with any value, gets the one fixed 400 `parameter-not-allowed`. (Which run is the
-    champion is an open item, Zetrach-Solution/power-grid-dt-history#793.)
+    champion is an open item, #236.)
 
     **Transport.** The gateway compresses JSON (gzip); every size figure in the contract and in the client budget assumes it. Frames stay JSON: a float16
     form would break agreement between the map, the card and the export (Lead, 2026-10-22).

@@ -250,7 +250,7 @@ def test_an_empty_check_result_table_answers_an_empty_history():
         assert status == 200 and body["results"] == []
 
 
-# ---- what is expected: each check a producer writes, with the interval its schedule declares (Zetrach-Solution/power-grid-dt-history#1808, proposal section 6.2) ---------------------------------------------
+# ---- what is expected: each check a producer writes, with the interval its schedule declares (#352, proposal section 6.2) ---------------------------------------------
 DECLARED = """\
 tasks:
   PGDT_RestoreCheck:

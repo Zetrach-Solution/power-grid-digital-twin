@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Production promotion as a record (Zetrach-Solution/power-grid-dt-history#1772): the release tag, the GitHub Deployment in the environment `production`, its status, its image digests, and the rollback.
+"""Production promotion as a record (#343): the release tag, the GitHub Deployment in the environment `production`, its status, its image digests, and the rollback.
 
     python conf/deploy/promote.py promote --tag grid-0.6.1 --sha <40-char commit>   # check, cut the annotated tag, record the deployment (in_progress) with its digests
     python conf/deploy/promote.py rollback                                          # record a redeploy of the previous successful digests, read from the records

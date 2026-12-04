@@ -77,7 +77,7 @@ export function bandSide(
 
 /**
  * A check-result row's producer text (`measured` or `detail` of GET /v1/checks) in the page's language, from the copy rows "Monitoring, check text, <check id>, <field>[, <shape>]"
- * (docs/product/copy/workbench.md, Zetrach-Solution/power-grid-dt-history#1808). A producer writes English only, and each English row is that text verbatim with a `{name}` placeholder where the producer filled in a
+ * (docs/product/copy/workbench.md, #352). A producer writes English only, and each English row is that text verbatim with a `{name}` placeholder where the producer filled in a
  * figure: the served text is read against the English rows of its check and field, the values are taken from it as served, and the row in the page's language is drawn with them.
  * A placeholder takes digits with commas between groups only, so a value that is not a figure leaves the row unused. Where no row applies, the text is shown as served.
  */

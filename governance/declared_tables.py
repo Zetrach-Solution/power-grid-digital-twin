@@ -77,7 +77,7 @@ WHY_FORBIDDEN = "named by governance/firewall_scope.FORBIDDEN: dbt/firewall_chec
 # One row per relation of the warehouse database: schema, name, kind, whether it is a partition, whether an extension owns it, and whether
 # information_schema.tables lists it to the reading role. Partitions and extension objects are read so they can be counted out by name. The
 # schemas out of scope are left out in the query itself, so no name of a proprietary or validation table leaves the database here. The list
-# and the prefix are bound as values (CATALOGUE_PARAMS, through the runner's q(sql, params) and dt.db's binding), never formatted in (Zetrach-Solution/power-grid-dt-history#1776).
+# and the prefix are bound as values (CATALOGUE_PARAMS, through the runner's q(sql, params) and dt.db's binding), never formatted in (#345).
 CATALOGUE_SQL = """
 SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
        EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'),

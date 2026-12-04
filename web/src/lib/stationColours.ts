@@ -1,5 +1,5 @@
 /**
- * One colour per selected station, the same wherever the station is drawn: its ring on the map, its swatch in the inspector and its line in the time dock (Zetrach-Solution/power-grid-dt-history#1805, the Designer's proposal
+ * One colour per selected station, the same wherever the station is drawn: its ring on the map, its swatch in the inspector and its line in the time dock (#349, the Designer's proposal
  * section 3). A station takes the series token of its place in the selection, in the order stations were added. The order is the dark theme's: series-5, series-4 and series-3 first; series-1 is
  * too dark on the dark surface, and series-2 and series-6 read as the positive end of the net-flow scale or the accent, so they come late, and the near-black series-9 last. From the eleventh
  * station the order starts again.

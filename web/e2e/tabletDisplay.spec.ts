@@ -25,7 +25,7 @@ for (const [width, height] of [
   }) => {
     await page.setViewportSize({ width, height });
     await open(page, "/map?lang=en");
-    // The drawer is one scrolling frame at this height: the name and the selected substations (the panel's first section; it has no tabs since Zetrach-Solution/power-grid-dt-history#1805, slice 3) are inside its visible
+    // The drawer is one scrolling frame at this height: the name and the selected substations (the panel's first section; it has no tabs since #349, slice 3) are inside its visible
     // box without scrolling.
     const display = page.getByTestId("dock-inspector");
     await expect(page.getByTestId("inspector-name")).toBeVisible();

@@ -101,7 +101,7 @@ export function readDivergingStops(from: Element | null): { neg: Rgb; mid: Rgb; 
 }
 
 /**
- * The net-flow map's colour for a value, as the map draws it from `from` (Zetrach-Solution/power-grid-dt-history#1805): the station dots' ramp (square root, through the visible zero colour) where the map draws dots, else the
+ * The net-flow map's colour for a value, as the map draws it from `from` (#349): the station dots' ramp (square root, through the visible zero colour) where the map draws dots, else the
  * service-area wash, over the theme's tokens in the dark theme and the older ramp in the light one. One function for the map and every view drawn on the map's scale (the dock's heat map), so
  * the two never differ.
  */

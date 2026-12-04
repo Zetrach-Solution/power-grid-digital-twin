@@ -127,7 +127,7 @@ def test_a_new_schema_is_in_scope_without_anyone_listing_it():
 def test_the_query_leaves_the_proprietary_and_validation_schemas_out_itself():
     """No name of a table in those schemas leaves the database: the filter is in the SQL, built from the same list the module judges by."""
     sql, params = dtb.CATALOGUE_SQL, dtb.CATALOGUE_PARAMS
-    assert "n.nspname <> ALL(%s) AND left(n.nspname, %s) <> %s" in sql            # bound as values, never formatted in (Zetrach-Solution/power-grid-dt-history#1776)
+    assert "n.nspname <> ALL(%s) AND left(n.nspname, %s) <> %s" in sql            # bound as values, never formatted in (#345)
     assert set(params[0]) == {"proprietary", "validation", "information_schema"} == set(dtb.OUT_OF_SCOPE_SCHEMAS) and params[1:] == (3, "pg_")
     from dt.db import client as dbc  # the statement the server receives, bound by dt.db
     bound = dbc._statement(sql, params)

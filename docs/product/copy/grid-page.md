@@ -121,10 +121,10 @@ JA UI copy:
 
 ## grid-0.5.1: the figure note, from copy (audit N5)
 
-Product manager, 2026-10-21 ([Zetrach-Solution/power-grid-dt-history#729](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/729)). The page's figure note was typed in the template, named the file that holds the
+Product manager, 2026-10-21 ([#209](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/209)). The page's figure note was typed in the template, named the file that holds the
 published figures, and its Japanese was in plain form, unlike the rest of the page. A reader needs to know which number
 is a published figure, not where it is kept. The note now uses the glossary's term, published figure, and names
-no file. Platform reads these rows in place of the template strings ([Zetrach-Solution/power-grid-dt-history#730](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/730)).
+no file. Platform reads these rows in place of the template strings ([#210](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/210)).
 
 | Key | EN |
 |---|---|

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { open, show } from "./helpers";
 
 // spec-inspector-structure.md, acceptance 7: no control in the inspector is a pill (a computed radius of half its height or more), on any tab of either map. The net-flow map's inspector
-// has no tabs (Zetrach-Solution/power-grid-dt-history#1805, slice 3), so its one body is checked.
+// has no tabs (#349, slice 3), so its one body is checked.
 for (const [url, tabs] of [
   ["/map?lang=en", ["none"]],
   ["/map?lang=en&layer=headroom", ["headroom", "data"]],

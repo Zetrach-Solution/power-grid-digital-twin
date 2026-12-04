@@ -58,7 +58,7 @@ export function dockRange(rows: DockRow[], window: readonly [number, number]): [
 }
 
 /**
- * The time dock's chart as a chart option (Zetrach-Solution/power-grid-dt-history#1805): the selected stations over the time window, one colour each, on one MW axis with a dashed zero line. Over a window longer than 8 days it draws
+ * The time dock's chart as a chart option (#349): the selected stations over the time window, one colour each, on one MW axis with a dashed zero line. Over a window longer than 8 days it draws
  * each day's minimum to maximum as a band (the highlighted station only) and each day's median as a line; up to 8 days it draws each hour. The others are drawn dimmed. The x axis is the hour of
  * the year, from the window's first hour to its last, so the cursor and a pointer are placed by the same numbers (`PLOT`). A pure function of its inputs, read in a test without a chart library.
  */

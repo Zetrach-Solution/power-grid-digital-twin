@@ -5,7 +5,7 @@ import { useDerivedViewsHere, useDockChartHere } from "@/regions/TimeRegion";
 import { useGrid } from "@/state/store";
 
 /**
- * The selection's series where the time dock has no room for them (Zetrach-Solution/power-grid-dt-history#1805): below 1100 px, or in a short window, the dock is the time bar alone, so its chart stands here, in the details
+ * The selection's series where the time dock has no room for them (#349): below 1100 px, or in a short window, the dock is the time bar alone, so its chart stands here, in the details
  * panel's series section, and where the dock has no room for the derived views, they follow it, one under another. Each is drawn once. Nothing is drawn while nothing is selected, or for a
  * substation with no series (the selection section says so).
  */

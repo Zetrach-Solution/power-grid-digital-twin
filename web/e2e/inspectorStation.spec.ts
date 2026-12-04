@@ -11,7 +11,7 @@ for (const lang of ["en", "ja"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(`/map?lang=${lang}`);
     await expect(page.getByTestId("map-region")).toBeVisible();
-    // Over Japan the Profile says what to click (Zetrach-Solution/power-grid-dt-history#1805), and draws no chart of sums: the time dock draws the selection's year.
+    // Over Japan the Profile says what to click (#349), and draws no chart of sums: the time dock draws the selection's year.
     await expect(page.getByTestId("inspector-empty-click")).toHaveText(
       SERVED_COPY["workbench-controls"]![lang]!["Inspector, empty, click"]!,
     );

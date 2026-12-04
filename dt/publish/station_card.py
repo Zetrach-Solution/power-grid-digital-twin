@@ -223,7 +223,7 @@ def typical_keys_from_payload(payload):
 
 CARD_COPY_FILE = "docs/product/copy/station-card.md"
 # The items of the copy file the card needs, in both languages. The card has no wording of its own for any of them.
-# The validation tier on the card (grid-0.5.1, Zetrach-Solution/power-grid-dt-history#735; the Lead's ruling on Zetrach-Solution/power-grid-dt-history#480): internal-preview builds only. The notes' tier codes map to the page's own short names,
+# The validation tier on the card (grid-0.5.1, #215; the Lead's ruling on #13): internal-preview builds only. The notes' tier codes map to the page's own short names,
 # so the page never holds a code; a station whose code is None has no tier, which is not "not yet validated" (a tier of its own).
 TIER_WORDS = {
     "T1_measured": "measured",

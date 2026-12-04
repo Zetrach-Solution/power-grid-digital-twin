@@ -14,7 +14,7 @@ import { useGrid } from "@/state/store";
 
 /**
  * An analysis is a plugin: a manifest that says what it reads, what it produces and which API endpoint it uses, plus the component that draws its output. The analyses are the time dock's
- * derived views (Zetrach-Solution/power-grid-dt-history#1805, slice 2): every entry is drawn, side by side, over the time window, for the selected stations; there is no switch between them. A new analysis is a new entry here;
+ * derived views (#349, slice 2): every entry is drawn, side by side, over the time window, for the selected stations; there is no switch between them. A new analysis is a new entry here;
  * no region of the page changes.
  */
 export interface AnalysisManifest {

@@ -694,7 +694,7 @@ def test_the_eight_pv_descriptions_say_certified_and_the_overview_replaces_dbts_
     """data-platform-0.1.3 (docs/product/copy/data-platform.md): the PV sources are FIT certified capacity, and the catalogue home says what it is."""
     sources = yaml.safe_load(_text("models/sources.yml"))["sources"]
     tables = {t["name"]: t for src in sources for t in src.get("tables", [])}
-    described = [tables[n]["description"].split("\n\n{{ doc(")[0] for n in ("pv_mesh_1km", "pv_com_mesh_1km", "pv_capacity_cell", "substation_pv_area_weighted")]      # the readable inputs table (Zetrach-Solution/power-grid-dt-history#902) follows the PM's wording
+    described = [tables[n]["description"].split("\n\n{{ doc(")[0] for n in ("pv_mesh_1km", "pv_com_mesh_1km", "pv_capacity_cell", "substation_pv_area_weighted")]      # the readable inputs table (#252) follows the PM's wording
     model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "substation_pv")
     described += [model["description"]] + [c["description"] for c in model["columns"] if c["name"] in ("pv_res_kw", "pv_com_kw", "pv_total_kw")]
     assert len(described) == 8 and all(d.startswith("Certified ") for d in described), described

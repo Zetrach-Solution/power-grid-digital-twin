@@ -4,7 +4,7 @@ import { expect, test } from "./base";
 import { createFixtureData } from "../src/data/fixture";
 import { SERVED_COPY } from "../src/data/strings.served";
 
-// Monitoring (docs/design/spec-monitoring.md, Zetrach-Solution/power-grid-dt-history#1509): its own rail entry; Status first, numbers and state words only; the coverage grid in the fixed order, the state from one rule,
+// Monitoring (docs/design/spec-monitoring.md, #318): its own rail entry; Status first, numbers and state words only; the coverage grid in the fixed order, the state from one rule,
 // the two counts apart; a row opens the area card in a sheet. The pipeline-health tiles and the Data freshness view are not drawn until the platform serves their data.
 // The fixture's three areas: A is the calibration area (14 whole-station comparisons), B has 2 whole-station and 9 partial comparisons, C has no station-level truth.
 
@@ -257,7 +257,7 @@ for (const vp of WIDTHS)
     });
 
 // The rail writes Monitoring by its short row from 1100 px up, where the rail's labels show (the Designer, Zetrach-Solution/power-grid-dt-history#1542; the PM's row "Rail, monitoring, short", Zetrach-Solution/power-grid-dt-history#1556): the short row under
-// the icon, whole within the rail's width, and the item's accessible name is that short row, so a name spoken from the screen reaches it (WCAG 2.5.3; the Designer, Zetrach-Solution/power-grid-dt-history#1509). The full
+// the icon, whole within the rail's width, and the item's accessible name is that short row, so a name spoken from the screen reaches it (WCAG 2.5.3; the Designer, #318). The full
 // row stays its title and the page title. Below 1100 px the rail draws no label and the name is the full row; a phone keeps the full row in the More sheet (the test above).
 for (const width of [1100, 1440])
   for (const lang of ["en", "ja"] as const)

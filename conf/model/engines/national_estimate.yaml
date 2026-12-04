@@ -1,4 +1,4 @@
-# Registry entry of estimate-0.6.5 (decision 0034, Zetrach-Solution/power-grid-dt-history#792). One folder below the scientific parameters in conf/model/v6_5.yaml, which enter the run fingerprint; this file does not.
+# Registry entry of estimate-0.6.5 (decision 0034, #235). One folder below the scientific parameters in conf/model/v6_5.yaml, which enter the run fingerprint; this file does not.
 id: national_estimate
 entry_point: dt.engine.estimate.national_estimate:NationalEstimateEngine
 module: dt.engine.estimate.v6_5           # the package whose code the entry runs; persist stores it as the run's engine

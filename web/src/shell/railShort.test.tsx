@@ -16,7 +16,7 @@ vi.mock("@/state/store", () => ({ useGrid: () => ({}) }));
 
 const { useRailItems } = await import("./ControlChrome");
 
-// The rail's short Monitoring label (the Designer, Zetrach-Solution/power-grid-dt-history#1542 and Zetrach-Solution/power-grid-dt-history#1509; the PM's row "Rail, monitoring, short", Zetrach-Solution/power-grid-dt-history#1556): the rail writes the short row under the icon, read from the served
+// The rail's short Monitoring label (the Designer, Zetrach-Solution/power-grid-dt-history#1542 and #318; the PM's row "Rail, monitoring, short", Zetrach-Solution/power-grid-dt-history#1556): the rail writes the short row under the icon, read from the served
 // copy by its key, and the link is named by it where it is drawn; the full row stays the title, the name where the rail draws no text, and the More sheet's row.
 const row = (lang: Lang, key: string) => SERVED_COPY["workbench"]![lang]![key]!;
 
@@ -69,7 +69,7 @@ describe("the rail's short Monitoring label", () => {
       </MemoryRouter>,
     );
     const link = h.match(/<a[^>]*data-testid="rail-\/monitoring"[^>]*>/)![0];
-    // No aria-label: the name is the link's text, so it follows whichever label the width draws (WCAG 2.5.3; the Designer, Zetrach-Solution/power-grid-dt-history#1509).
+    // No aria-label: the name is the link's text, so it follows whichever label the width draws (WCAG 2.5.3; the Designer, #318).
     expect(link).not.toContain("aria-label");
     expect(link).toContain('title="Full name"');
     // The short label is drawn below 640 px and from 1100 px up, and hidden (out of the name) from 640 to 1099 px.

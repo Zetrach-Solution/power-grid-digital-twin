@@ -378,7 +378,7 @@ def test_any_other_change_of_unit_is_refused():
     assert lr.compare_to_base({**cur, "unit": "lines"}, no_unit) != []                       # none to something other than characters
 
 
-# ---- the database ratchet (Zetrach-Solution/power-grid-dt-history#1776): psql shell-outs and SQL built by string formatting may only fall
+# ---- the database ratchet (#345): psql shell-outs and SQL built by string formatting may only fall
 
 P = "ps" + "ql"                                     # the program name, built so that this file does not spell a shell-out itself
 

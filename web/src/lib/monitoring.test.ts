@@ -129,7 +129,7 @@ describe("the tolerance band", () => {
   });
 });
 
-// A check result's producer text in the page's language (Zetrach-Solution/power-grid-dt-history#1808): the producer writes English, the served copy's English row is that text verbatim, and the page draws the row of
+// A check result's producer text in the page's language (#352): the producer writes English, the served copy's English row is that text verbatim, and the page draws the row of
 // its language with the served figures. The texts below are the producers' own shapes (dt/publish/check_result.py, db/pub/restore_check.py); their figures are invented.
 describe("the producer text of a check result", () => {
   const ja = createI18n(SERVED_COPY, {}, "ja");

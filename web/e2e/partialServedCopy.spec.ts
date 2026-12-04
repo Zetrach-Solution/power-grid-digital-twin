@@ -2,7 +2,7 @@ import { SERVED_COPY } from "../src/data/strings.served";
 import { expect, test } from "./base";
 import { open } from "./helpers";
 
-// A preview whose served copy lags the code must still draw every element with its own words (issue Zetrach-Solution/power-grid-dt-history#1535): the page takes its words from the published copy the build carries,
+// A preview whose served copy lags the code must still draw every element with its own words (issue #323): the page takes its words from the published copy the build carries,
 // so a served copy without the status-bar rows or the inspector's tab labels changes nothing. ?copyWithout= (a development build only) serves a copy without the rows named.
 const WITHOUT = "copyWithout=Status%20bar|Inspector,%20tab";
 

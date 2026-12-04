@@ -75,7 +75,7 @@ def test_need_names_every_missing_row_and_language():
 # workbench (one) and headroom (two): the laptop frame's "Profile, bar, below zero_one", "Strip, bar, with a value_one" and "Inspector, head, with a value_one" (2026-11-19, Zetrach-Solution/power-grid-dt-history#1589).
 # headroom (one): "Card, nearby, no value, of total_one", the singular of the count line with its denominator (2026-11-21, Zetrach-Solution/power-grid-dt-history#1682 follow-up).
 # shell (one): "Map, place names note", shown in the English interface only, because the map's place names are Japanese in both (2026-11-11, Zetrach-Solution/power-grid-dt-history#1307).
-# workbench-controls (six): the export panel's singular forms ("Export, scope, list_one", "Export, count_one", "Export, count, series fewer_one"), 2026-11-11, the grid's order count ("Grid, order, headroom, count_one", "Grid, order, headroom, count, all_one"), 2026-11-19, and the time dock's "Time dock, substations_one", 2026-11-24 (Zetrach-Solution/power-grid-dt-history#1805).
+# workbench-controls (six): the export panel's singular forms ("Export, scope, list_one", "Export, count_one", "Export, count, series fewer_one"), 2026-11-11, the grid's order count ("Grid, order, headroom, count_one", "Grid, order, headroom, count, all_one"), 2026-11-19, and the time dock's "Time dock, substations_one", 2026-11-24 (#349).
 EN_ONLY = {"data-platform": 29, "grid-web": 5, "headroom": 12, "shell": 1, "workbench": 7, "workbench-controls": 6}
 JA_ONLY = {"freshness": 1, "shell": 7}
 

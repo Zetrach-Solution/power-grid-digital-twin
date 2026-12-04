@@ -4,7 +4,7 @@ import { createFixtureData } from "../src/data/fixture";
 import { leakedIdentifier } from "../src/data/identifierGuard";
 import { SERVED_COPY } from "../src/data/strings.served";
 
-// The Data page v3, slice 1 (Zetrach-Solution/power-grid-dt-history#1807): one table of the datasets the catalogue route lists, grouped, with a search, group chips, a format switch and one download per row; a phone list.
+// The Data page v3, slice 1 (#351): one table of the datasets the catalogue route lists, grouped, with a search, group chips, a format switch and one download per row; a phone list.
 // The fixture stands in for the route; a development build plays its states with ?datasets=.
 
 const row = (lang: "en" | "ja", key: string, ns = "workbench") => SERVED_COPY[ns]![lang][key]!;

@@ -63,7 +63,7 @@ export const show = async (page: Page, region: "map" | "function" | "time" | "di
   if (region === "time" && page.viewportSize()!.width < 640 && (await page.getByTestId("time-region").count()) === 0)
     await page.getByTestId("phone-hour").click();
   // On the headroom map the inspector has tabs: the function controls are the first block of the Data tab, and the display is the Headroom tab. The net-flow map's inspector has no tabs
-  // (Zetrach-Solution/power-grid-dt-history#1805, slice 3): its display is the inspector itself, and its function controls (the area filter, the layers and the scale) open under Display in the map toolbar, or in the sheet's
+  // (#349, slice 3): its display is the inspector itself, and its function controls (the area filter, the layers and the scale) open under Display in the map toolbar, or in the sheet's
   // controls on a phone.
   if (region === "function" || region === "display") {
     const headroom = new URL(page.url()).searchParams.get("layer") === "headroom";

@@ -11,7 +11,7 @@ const MAX_COLUMN_LABELS = 6;
 const hh = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 /**
- * The day by hour heat map of one station over the time window (Zetrach-Solution/power-grid-dt-history#1805, slice 2): one column per day, one row per hour of the day (midnight at the top), each cell in the net-flow map's own
+ * The day by hour heat map of one station over the time window (#349, slice 2): one column per day, one row per hour of the day (midnight at the top), each cell in the net-flow map's own
  * colour scale, the same ramp at the same cap (`mapRamp`, `useMapScale`), so a colour here means what it means on the map. A cell with no value is left blank, never drawn as zero. The time
  * cursor's cell is outlined, and a click on a cell moves the cursor to that hour, as a click in the dock's chart does.
  *

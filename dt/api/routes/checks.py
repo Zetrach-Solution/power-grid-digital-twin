@@ -14,7 +14,7 @@ from dt.publish import check_result
 CHECK_PARAMS = {"subject", "check_id", "limit", "history"}
 CHECK_DEFAULT_LIMIT = 200
 CHECK_MAX_LIMIT = 1000
-# How many results of each check one answer may carry: the monitoring page's 14-run strips (Zetrach-Solution/power-grid-dt-history#1808), with room for a month of daily runs.
+# How many results of each check one answer may carry: the monitoring page's 14-run strips (#352), with room for a month of daily runs.
 CHECK_MAX_HISTORY = 30
 
 

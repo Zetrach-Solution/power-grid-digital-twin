@@ -191,7 +191,7 @@ def test_restore_without_the_flag_writes_nothing(tmp_path, monkeypatch):
     assert list(work.iterdir()) == []
 
 
-# The producers' text and the copy rows that give it in the page's language (docs/product/copy/workbench.md, "Monitoring, check text"; Zetrach-Solution/power-grid-dt-history#1808). Each English row is a producer's
+# The producers' text and the copy rows that give it in the page's language (docs/product/copy/workbench.md, "Monitoring, check text"; #352). Each English row is a producer's
 # text verbatim, with a placeholder where the producer fills in a figure, and the page reads the served text against it (web/src/lib/monitoring.ts, checkText). A producer text
 # with no row, or a row no producer writes, fails here, so the producer and its rows change in the same pull request.
 CHECK_TEXT = "Monitoring, check text, "

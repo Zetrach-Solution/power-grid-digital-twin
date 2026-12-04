@@ -1,4 +1,4 @@
-# Production promotion as a record (Zetrach-Solution/power-grid-dt-history#1772): the release tag, the GitHub Deployment in `production`, its status and the rollback. What is checked and
+# Production promotion as a record (#343): the release tag, the GitHub Deployment in `production`, its status and the rollback. What is checked and
 # recorded is in conf/deploy/promote.py.
 #
 # Run by hand, never by an event: Actions > promote > Run workflow.

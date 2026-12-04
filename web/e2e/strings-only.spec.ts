@@ -255,7 +255,7 @@ for (const lang of ["en", "ja"] as const)
   }
 
 // The scan itself is checked: strings planted on a page that are not copy rows of that page's language must be reported, and a row of that language
-// with its placeholders filled must not be. The foreign strings are a row's label joined to a value (accepted on a Japanese page before issue Zetrach-Solution/power-grid-dt-history#1891), a
+// with its placeholders filled must not be. The foreign strings are a row's label joined to a value (accepted on a Japanese page before issue #367), a
 // string that only an unrelated row's placeholders could hold ("{n} of {N}" accepted it in English), a row of the other language, and the opening
 // clause of a real row of the page's language (a fragment, accepted by substring before backlog row 33). The same row drawn whole across two text
 // nodes of one element (its second clause in a <strong>) must not be reported, though each node on its own is a fragment.

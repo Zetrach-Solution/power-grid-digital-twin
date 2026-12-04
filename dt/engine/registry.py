@@ -1,4 +1,4 @@
-"""The engine registry (decision 0034, Zetrach-Solution/power-grid-dt-history#792): one entry per engine in `conf/model/engines/<id>.yaml`.
+"""The engine registry (decision 0034, #235): one entry per engine in `conf/model/engines/<id>.yaml`.
 
 Why a subfolder and not keys in `conf/model/<version>.yaml`: the run fingerprint hashes the whole of that file (`dt.config.fingerprint`), so adding registry keys there would change
 every run's `model_sha256`. The scientific parameters stay where they are; the registry, one folder down, names the engine, its class and its aliases. The fingerprint reads

@@ -147,7 +147,7 @@ interface Props {
   /** The focused unit among them, or null. */
   focused: number | null;
   /**
-   * The colour token of each selected unit's ring, in the order of `selected` (such as `--series-5`): the station's colour in the time dock and the inspector (Zetrach-Solution/power-grid-dt-history#1805). Each ring is drawn in its
+   * The colour token of each selected unit's ring, in the order of `selected` (such as `--series-5`): the station's colour in the time dock and the inspector (#349). Each ring is drawn in its
    * colour with a casing in the ground colour, and the focused one in its colour inside a casing in the ink. Without it every selected unit has the one dark ring and the focused one the ink ring.
    */
   ringColours?: string[];
