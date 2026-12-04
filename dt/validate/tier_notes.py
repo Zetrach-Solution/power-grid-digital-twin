@@ -250,6 +250,36 @@ def no_covariate_keys(db):
     return {f"{u}/{rid}" for u, rid in rows(db, NO_COVARIATES_SQL, 2)}
 
 
+RUN_LIKE = "stage2_pvaware_fy2024_%"  # the published runs, as load() selects them from the estimate's rows
+TIERS_SQL = "SELECT node_id, min(valid_tier) FROM canonical.demand GROUP BY 1"
+KEY_NODE_SQL = "SELECT DISTINCT utility, node_id, station_key FROM canonical.station_features"
+
+
+def _tiers_and_key_node(db):
+    """The decision layer's tier label per node, and the nodes each (utility, engine id) names: what a station's tier is read from."""
+    tiers = dict(rows(db, TIERS_SQL, 2))
+    key_node = collections.defaultdict(set)
+    for u_, n_, k_ in rows(db, KEY_NODE_SQL, 3):
+        key_node[(u_, k_)].add(n_)
+    return tiers, key_node
+
+
+def tier_counts(pairs, db=None):
+    """tier_counts_by_area(load()[0]) for the register pairs `pairs` (utility, engine id, register id, name, capacity), as load() bridges them:
+    what dt/publish/gen_key_numbers.py publishes as tiers.register, without the two scans of the estimate's ~54 million rows that load() makes
+    (most of contract C15's time).
+
+    The caller hands the pairs, bridged from the persist record (dt/registry/run_record.py: published_pairs), which holds the same stations as
+    the rows wherever run_record.compare holds; the full tier's C15 fails where it does not, and the 5,968 headline rests on the same record.
+    The Kansai roster and the no-covariate set are not read: in build_records they decide only the series state and the flag words, never which
+    stations there are or a station's tier_code, which come from the pairs, canonical.demand and canonical.station_features alone.
+    tests/unit/test_tier_notes.py holds the two equal on a fixture."""
+    if db is None:
+        from dt import db
+    tiers, key_node = _tiers_and_key_node(db)
+    return tier_counts_by_area(build_records(pairs, tiers, key_node, {}, frozenset())[0])
+
+
 def load():
     """Read the database (read-only) and return (stations, per_area) on the 5,968 register basis."""
     from dt import db
@@ -264,12 +294,7 @@ def load():
         ORDER BY 1, 2, 3""",
         5,
     )
-    tiers = dict(rows(db, "SELECT node_id, min(valid_tier) FROM canonical.demand GROUP BY 1", 2))
-    key_node = collections.defaultdict(set)
-    for u_, n_, k_ in rows(
-        db, "SELECT DISTINCT utility, node_id, station_key FROM canonical.station_features", 3
-    ):
-        key_node[(u_, k_)].add(n_)
+    tiers, key_node = _tiers_and_key_node(db)
     ros = collections.defaultdict(list)
     for nm, nid, emw, omw in rows(
         db,

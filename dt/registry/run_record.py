@@ -128,6 +128,28 @@ def summarise(
     return len(layer), srcs, sorted(records), sorted(layer)
 
 
+def register_bridge(
+    rows: Iterable[list[str]],
+) -> tuple[int, list[tuple[str, ...]]]:
+    """(n_covered, published_pairs) from the rows of C15's register bridge (dt/publish/gen_key_numbers.py), each
+    [published 't' or 'f', utility, engine id, register id, name, capacity]: the records' stations joined to the register, one row per distinct
+    (published, utility, engine id) and register station.
+
+    n_covered: the distinct register stations over every recorded run, keyed utility:register id as count(DISTINCT sm.utility||':'||sm.station_id) keyed them.
+    published_pairs: (utility, engine id, register id, name, capacity) of the runs the flag marks published, each field stripped and the list sorted,
+    as dt/validate/tier_notes.py's rows() gives its own bridge; the input of tier_notes.tier_counts. A published row of another shape stops, as rows() does."""
+    rows = list(rows)
+    covered = {f"{r[1]}:{r[3]}" for r in rows}
+    published = []
+    for r in rows:
+        if r[0] != "t":
+            continue
+        if len(r) != 6:
+            raise SystemExit(f"unexpected row shape {r!r} in the register bridge")
+        published.append(tuple(x.strip() for x in r[1:]))
+    return len(covered), sorted(published)
+
+
 def problem(records: Mapping[str, Any]) -> str | None:
     """Why the record cannot be used, or None: nothing recorded at all."""
     if not records:
