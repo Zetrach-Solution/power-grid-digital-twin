@@ -1617,7 +1617,8 @@ Every job of every workflow that can run on a self-hosted label also carries, at
 head is this repository (`github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`,
 the same for `pull_request_target` and the review events where the workflow has them, and
 `github.event.workflow_run.head_repository.full_name == github.repository` for `workflow_run`), and no workflow that a comment, an issue
-or a star can start has a self-hosted job (`governance/runner_labels.py`, `fork_findings`; `tests/unit/test_runner_labels.py`). For
+or a star can start has a self-hosted job, and no job of a `pull_request_target` or `workflow_run` workflow, on any runner, checks out
+anything but the default branch (`governance/runner_labels.py`, `fork_findings`; `tests/unit/test_runner_labels.py`). For
 `pull_request_target` and `workflow_run`, GitHub runs main's copy, so the condition holds against any fork; for `pull_request` it runs
 the fork's own copy, which the fork can change, so there the condition is defence in depth and the boundary is the approval of a fork's
 runs, the scaler's hold above, and, on the Windows host (whose runners stay registered between jobs), runner groups restricted to main's

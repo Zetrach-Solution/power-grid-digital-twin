@@ -31,6 +31,9 @@ Three checks, all run by tests/unit/test_runner_labels.py on every pull request:
               that anyone can start without a pull request (PUBLIC_EVENTS: a comment, an issue, a star) runs no job on a self-hosted
               runner at all. A reusable workflow with no trigger but workflow_call is read through its callers. This binds an honest fork only, since a fork's pull_request run reads the fork's copy of the workflow; for
               pull_request_target and workflow_run, GitHub runs the default branch's copy, which a fork cannot change.
+              In a workflow with either of those two triggers, every job, on any runner, checks out the default branch only (an
+              `actions/checkout` with no `ref`, or `ref: ${{ github.event.repository.default_branch }}`): such a job holds a token of
+              this repository, so the pull request's head is read as data, never checked out (GitHub's "pwn request").
 
 CI has no token that reads the live runner labels (the endpoint needs the repository's Administration permission), so the second check is
 on the declared file. `compare` reads the live list from standard input, as `gh api --paginate repos/OWNER/REPO/actions/runners` prints it,
@@ -70,6 +73,9 @@ SAME_REPOSITORY = {
     "workflow_run": "(github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)",
 }
 FORK_EVENTS = frozenset(SAME_REPOSITORY)
+# Events whose run reads the default branch's copy of the workflow with a token of this repository: their jobs check out the default branch only.
+BASE_COPY_EVENTS = frozenset({"pull_request_target", "workflow_run"})
+DEFAULT_BRANCH_REF = "${{ github.event.repository.default_branch }}"
 # Events anyone may start on a public repository without a pull request: no job of such a workflow runs on a self-hosted runner.
 PUBLIC_EVENTS = frozenset({"issue_comment", "issues", "discussion", "discussion_comment", "fork", "watch", "gollum"})
 
@@ -369,8 +375,21 @@ def same_repository_guard(events):
     return " && ".join(clause for event, clause in SAME_REPOSITORY.items() if event == "pull_request" or event in events)
 
 
+def _head_checkouts(where, job, events):
+    """One line for each `actions/checkout` step of the job that may check out anything but the default branch (a job of a workflow with these events)."""
+    out = []
+    for step in job.get("steps") or []:
+        if not isinstance(step, dict) or not str(step.get("uses", "")).startswith("actions/checkout@"):
+            continue
+        ref = (step.get("with") or {}).get("ref")
+        if ref is not None and " ".join(str(ref).split()) != DEFAULT_BRANCH_REF:
+            out.append(f"{where}: checks out `{ref}` under {', '.join(events)}, which runs with a token of this repository; only the default branch may be checked out")
+    return out
+
+
 def fork_findings(root=ROOT):
-    """(one line for each self-hosted job that a fork's event could start without the same-repository guard, the number of self-hosted jobs read)."""
+    """(one line for each self-hosted job that a fork's event could start without the same-repository guard and for each checkout of a
+    non-default ref under pull_request_target or workflow_run, the number of self-hosted jobs read)."""
     workflows = load_workflows(root)
     findings, seen = [], 0
     for wf, doc in sorted(workflows.items()):
@@ -380,6 +399,8 @@ def fork_findings(root=ROOT):
         for name, job in (doc.get("jobs") or {}).items():
             if not isinstance(job, dict):
                 continue
+            if events & BASE_COPY_EVENTS:
+                findings += _head_checkouts(f"{wf} job {name}", job, sorted(events & BASE_COPY_EVENTS))
             if not any(_may_be_self_hosted(j, i) for _, j, i in walk_jobs(wf, {"jobs": {name: job}}, root, workflows)):
                 continue
             seen += 1
