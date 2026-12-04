@@ -32,13 +32,16 @@ went out.
 It is also the one probe module (the concern service_probes). Every HTTP service probe of the repository asks a URL for its status through `http_status`, and
 a probe that needs several URLs to answer 200 calls `probe_urls`. Each caller keeps its own URLs, timeout, User-Agent and reasons:
   conf/deploy/promote.py         probe_members: RUNBOOK's availability probe of the members' site (8443) before `finish` records a grid success.
-  conf/deploy/staging_deploy.py  probe: the same probe on staging (18443) after a deploy, retried while the proxy starts.
+  conf/deploy/staging_deploy.py  probe: the same probe on staging (18443) after a deploy, retried while the proxy starts; on production, connected to
+                                 the bind address the proxy publishes on (probe_urls' `connect`), whatever the host name resolves to on the host.
 A caller that loads this file sends nothing: only `run_all` (and `main`) ping Healthchecks. It imports the standard library and `liveness_ping.py`; the API
 path and the publication container are read from `promote.py` and `apply_pub.py`, each loaded when its probe runs (loading either one runs nothing).
 """
+import http.client
 import importlib.util
 import os
 import pathlib
+import socket
 import ssl
 import subprocess
 import sys
@@ -106,14 +109,33 @@ def http_status(url, fetch, timeout, user_agent):
         return e.code
 
 
-def probe_urls(urls, timeout, user_agent, fetch=None):
+def connecting_opener(connect, ctx):
+    """An opener whose HTTPS connection to a host named in `connect` ({host: address}) is made to that address, with no proxy, while the TLS server name
+    and the Host header stay the URL's host: curl --resolve <host>:<port>:<address>."""
+    class Connection(http.client.HTTPSConnection):
+        def __init__(self, host, *args, **kwargs):
+            super().__init__(host, *args, **kwargs)
+            address = connect.get(self.host)
+            if address:
+                self._create_connection = lambda host_port, *rest: socket.create_connection((address, host_port[1]), *rest)
+
+    class Handler(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(Connection, req, context=ctx)
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), Handler(context=ctx))
+
+
+def probe_urls(urls, timeout, user_agent, fetch=None, connect=None):
     """(ok, detail): ok when every URL answers 200; detail is `answered <status> ...` in the order of the URLs. A URL that does not answer at all (an
     OSError) ends the probe with (False, `<url>: <exception class>`); any other error is raised. fetch is urlopen without certificate verification
-    unless the caller gives its own."""
+    unless the caller gives its own. connect ({host: address}) makes the connection to such a host at that address (connecting_opener)."""
     if fetch is None:
         ctx = unverified_context()
+        opener = connecting_opener(connect, ctx) if connect else None
 
         def fetch(req, timeout):
+            if opener is not None:
+                return opener.open(req, timeout=timeout)
             return urllib.request.urlopen(req, context=ctx, timeout=timeout)
     codes = []
     for u in urls:
