@@ -1,5 +1,6 @@
 import { expect, test } from "./base";
 import { createFixtureData } from "../src/data/fixture";
+import { mapArrives } from "./helpers";
 
 // The station grid on /data/stations (docs/design/spec-station-grid.md): every row reachable, filters that combine, a default order, a sort on the register attributes (and on headroom once its key line is served), a row that opens the card, the address.
 
@@ -191,9 +192,12 @@ test("a filter popover closes on Escape (focus back on its button), on a click o
 test("ticked rows, or one row's own action, show on the map: it marks and zooms to them, and the colour scale is the same", async ({
   page,
 }, info) => {
+  // Three map pages and two grids in one test: on the CI pool a map page takes 7-10 s to draw, and past 20 s under load.
+  test.slow();
   const units = (await createFixtureData("member").getBundle()).units;
   // The map's own opening view and key, for comparison.
   await page.goto("/map?layer=headroom&lang=en");
+  await mapArrives(page);
   const ends = page.getByTestId("legend-ends");
   await expect(ends).toBeAttached();
   const scale = (await ends.textContent())!;
@@ -218,6 +222,7 @@ test("ticked rows, or one row's own action, show on the map: it marks and zooms 
   // They are shown, not selected: no key in the address, nothing in the selection, and the page keeps its language.
   await expect(page).toHaveURL(/\/map\?layer=headroom&lang=en(&t=\d+)?(&tab=\w+)?$/);
   await expect(page.locator("html")).toHaveAttribute("lang", "en");
+  await mapArrives(page);
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-shown", "2");
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "");
   await expect(page.getByTestId("legend-ends")).toHaveText(scale);
@@ -226,6 +231,7 @@ test("ticked rows, or one row's own action, show on the map: it marks and zooms 
   if (info.project.name !== "phone") {
     await open(page);
     await page.getByTestId(`grid-map-${a}`).click();
+    await mapArrives(page);
     await expect(page.getByTestId("map-region")).toHaveAttribute("data-shown", "1");
     await expect.poll(zoomOf).toBeGreaterThan(opening);
     await expect(page.getByTestId("legend-ends")).toHaveText(scale);
@@ -236,6 +242,8 @@ test("showing every row on the map selects none of them: no key in the address, 
   page,
 }, info) => {
   test.skip(info.project.name === "phone", "the side navigation is the wider layouts'");
+  // Four map pages (two languages, two layers) in one test: on the CI pool that runs past the default budget.
+  test.slow();
   const units = (await createFixtureData("member").getBundle()).units;
   for (const lang of ["en", "ja"] as const) {
     await page.goto(`/data/stations?lang=${lang}`);
@@ -244,10 +252,13 @@ test("showing every row on the map selects none of them: no key in the address, 
     await page.getByTestId("grid-show-on-map").click();
     await expect(page).toHaveURL(new RegExp(`/map\\?layer=headroom&lang=${lang}(&t=\\d+)?(&tab=\\w+)?$`));
     await expect(page.locator("html")).toHaveAttribute("lang", lang);
+    await mapArrives(page);
     await expect(page.getByTestId("map-region")).toHaveAttribute("data-shown", String(units.length));
     expect(new URL(page.url()).searchParams.has("st")).toBe(false);
     // The shown set survives a change of module; the net-flow map must not take it for a selection (one series per station).
     await page.getByTestId("rail").locator('a[href^="/map?layer=net"]').first().click();
+    await expect(page).toHaveURL(/\/map\?layer=net/);
+    await mapArrives(page);
     await expect(page.getByTestId("map-region")).toHaveAttribute("data-stations", "");
     expect(new URL(page.url()).searchParams.has("st")).toBe(false);
   }

@@ -164,7 +164,8 @@ test("below 1100 px the dock is the time bar, and the selection's year heads the
 // panel calls undrawn never has a dot or a ring on the map (the walk of Zetrach-Solution/power-grid-dt-history#1813 found the fixture's undrawn unit drawn as a dot, with its ring).
 test("the panel says a station is not drawn only for a station with no point on the map", async ({ page }, info) => {
   test.skip(info.project.name !== "desktop", "one width is enough for a claim about the data");
-  test.setTimeout(90_000);
+  // A click on every unit's chip, each redrawing the map: past 90 s on the CI pool when the shards load the host. Three times the configured budget, which is larger in CI.
+  test.slow();
   const bundle = await createFixtureData("member").getBundle();
   const keys = bundle.units.map((u) => u.key);
   const pointless = bundle.units.filter((u) => u.centre === null).map((u) => u.key);

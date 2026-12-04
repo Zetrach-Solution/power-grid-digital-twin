@@ -1,5 +1,5 @@
 import { expect, test } from "./base";
-import { goByRail, open, show } from "./helpers";
+import { goByRail, mapArrives, open, show } from "./helpers";
 import { createFixtureData } from "../src/data/fixture";
 import { longDate } from "../src/lib/time";
 
@@ -95,7 +95,7 @@ test("the overview lists tasks, each leading to a module", async ({ page }) => {
   expect(hrefs).toEqual(["/map", "/map", "/map", "/map"]);
   await cards.first().click();
   await expect(page).toHaveURL(/\/map\?layer=headroom&lang=en/);
-  await expect(page.getByTestId("map-region")).toBeVisible();
+  await mapArrives(page);
   for (const href of new Set(hrefs)) {
     await page.goto(`${href}?lang=en`);
     await expect(page.getByTestId("stub")).toHaveCount(0);

@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+// The shared fixture (base.ts), as in every other spec: its page load waits for the map region and loads a page again when the host failed a request.
+import { expect, test } from "./base";
 import { open, show } from "./helpers";
 
 // spec-inspector-structure.md, acceptance 7: no control in the inspector is a pill (a computed radius of half its height or more), on any tab of either map. The net-flow map's inspector
