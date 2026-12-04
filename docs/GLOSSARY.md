@@ -493,6 +493,7 @@ that is worth knowing before claiming novelty.
 | `dt/disclosure` rules, audience × grain | access policy; data-sharing controls | |
 | C22 refuses when unsure | deny by default; fail-closed | |
 | run registry, `governance/provenance_debt.txt` | model inventory; lineage | |
+| archived history; `governance/provenance_archive.txt` (C21, decision 0056) | archived repository; lineage across a re-rooted repository | The history before the public root of 2026-12-04, kept read-only and never pushed. The file lists the commits of it that published runs were made at, each with the root that superseded it. **Not** a debt ledger: that code exists, in the archive |
 | `docs/key_numbers.json` | single source of truth for published figures | |
 | debt ledgers as ratchets (C20, C25) | baseline file with ratcheting | A checked-in list of known violations: a new entry fails the check, and the list may shrink and never grow. Android Lint and detekt baselines and Betterer work this way; SonarQube's "new code" quality gate applies the same rule by judging only the code changed since a reference point |
 | concern registry and C44 (2026-11-26) | paved road; architecture fitness function | One declared mechanism per concern, and a CI check that fails when a second one appears |

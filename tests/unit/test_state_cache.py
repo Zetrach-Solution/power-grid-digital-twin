@@ -74,7 +74,7 @@ def test_the_fingerprint_is_none_unless_the_database_says_it_is_fully_logged():
 
 def _run_sections(tmp_path, body):
     """Run a tiny runner whose sections C1 (state), C2 (state) and C3 (not state) execute `body` for each, under the recorder; returns the recorder."""
-    src = chr(10).join(["# C1 first", body.get("C1", "pass"), "# C2 second", body.get("C2", "pass"), "# C3 third", body.get("C3", "pass"), ""])
+    src = chr(10).join(["# C1 first", body.get("C1", "pass"), "# C2 second", body.get("C2", "pass"), "# C3 third", body.get("C3", "pass"), "# end of contracts", ""])
     rec = sc.Recorder(STATE, tmp_path)
     sys.addaudithook(rec.hook)
     try:
@@ -145,8 +145,9 @@ def test_the_runner_wires_the_cache_in_and_the_inputs_include_the_runner_itself(
     src = (ROOT / "governance" / "check_contracts.py").read_text(encoding="utf-8")
     assert "PGDT_CONTRACTS_STATE_CACHE" in src and "_SC_REC.finish" in src
     assert "governance/check_contracts.py" in sc.EXTRA_INPUTS and "governance/state_cache.py" in sc.EXTRA_INPUTS and "requirements_lock.txt" in sc.EXTRA_INPUTS
-    out = cs.instrument(chr(10).join(["x = 1", "# C1 first", "y = 2", ""]), "_REC.enter")
-    assert out.split(chr(10))[1].startswith('_REC.enter("C1")  # C1 first') and out.count(chr(10)) == 3
+    out = cs.instrument(chr(10).join(["x = 1", "# C1 first", "y = 2", "# end of contracts", "z = 3", ""]), "_REC.enter")
+    assert out.split(chr(10))[1].startswith('_REC.enter("C1")  # C1 first') and out.count(chr(10)) == 5
+    assert out.split(chr(10))[3] == '_REC.enter("end")  # end of contracts'           # the closing code is in no section: a state section's recorder stops watching there
 
 
 def test_a_full_run_that_does_not_use_the_cache_removes_it_before_anything_else():

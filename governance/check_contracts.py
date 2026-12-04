@@ -648,10 +648,26 @@ check("C20 layer rule: in dt/ and pipelines/, only dt/db reaches the database, a
 #   the migration, were still published. This looks at **where the provenance lives**, not at whether values match, so it is cheap
 #   and catches a drift between the products and the workspace early.
 #   All 17 handover checks were passing while this was already true.
+#   The repository was re-rooted on 2026-12-04 (decision 0056): the code of every run made before then is in the archived history, read-only, which this
+#   repository's root superseded. governance/provenance_archive.txt lists those commits, each with that root; a run at one of them has its provenance there,
+#   while the root it names is this repository's root. No commit can join the archive now, so the list is bounded by it; a line no published run uses is stale.
+_parch_file = _root/"governance"/"provenance_archive.txt"
+_parch = dict(l.split()[:2] for l in _parch_file.read_text(encoding="utf-8").splitlines()
+              if l.strip() and not l.startswith("#")) if _parch_file.exists() else {}
+_roots = set(_sp.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=_root, capture_output=True, text=True).stdout.split())
+_parch_bad = sorted(o for o, r in _parch.items() if r not in _roots or not re.fullmatch(r"[0-9a-f]{40}", o))
+
+
+def _archived(sha):
+    return len(sha) >= 7 and any(o.startswith(sha) and r in _roots for o, r in _parch.items())
+
+
 _rows = q("""SELECT run_id, coalesce(git_commit,''), is_published FROM lab_data.estimation_run
              WHERE git_commit IS NOT NULL ORDER BY run_id""")
 _orphan_pub, _orphan_any = [], []
-_seen = {}
+_arch_pub = [f"{_rid}@{_sha}" for _rid, _sha, _pub in _rows if _pub == "t" and _archived(_sha)]
+_parch_unused = sorted(o for o in _parch if not any(o.startswith(x.split("@")[1]) for x in _arch_pub))
+_seen = {_sha: True for _rid, _sha, _pub in _rows if _archived(_sha)}
 for _rid, _sha, _pub in _rows:
     if _sha not in _seen:
         _seen[_sha] = _sp.run(["git", "cat-file", "-t", _sha], cwd=_root,
@@ -667,11 +683,14 @@ _pdebt = {l.strip() for l in _pdebt_file.read_text(encoding="utf-8").splitlines(
 _new_orphan = sorted(set(_orphan_pub) - _pdebt)
 _cleared = sorted(_pdebt - set(_orphan_pub))
 check("C21 the provenance commit of every published run is in this repository (the debt does not grow)",
-      not _new_orphan and not _cleared,
-      (f"★newly published without provenance: {_new_orphan[:3]} " if _new_orphan else "")
-      + (f"the ledger is stale (resolved): {_cleared[:3]}" if _cleared else "")
+      not _new_orphan and not _cleared and not _parch_bad and not _parch_unused,
+      (f"★newly published without provenance: {_new_orphan[:3]} ({len(_new_orphan)} runs at {sorted({x.split('@')[1] for x in _new_orphan})}) " if _new_orphan else "")
+      + (f"the ledger is stale (resolved): {_cleared[:3]} " if _cleared else "")
+      + (f"★provenance_archive.txt names a root that is not this repository's, or a short sha: {_parch_bad[:3]} " if _parch_bad else "")
+      + (f"provenance_archive.txt is stale (no published run at): {_parch_unused[:3]}" if _parch_unused else "")
       or f"{sum(1 for r in _rows if r[2]=='t')} published, {len(_orphan_pub)} without provenance"
-         f" = as the ledger lists (v5R: regenerating moves figures, so it needs a decision)")
+         f" = as the ledger lists (v5R: regenerating moves figures, so it needs a decision);"
+         f" {len(_arch_pub)} at {len(_parch)} commit(s) of the archived history (provenance_archive.txt)")
 
 # C22 DISCLOSURE: the decision for what is handed out exists, is fail-closed, and pins the open-data decision (Phase 6, 2026-08-01; rewritten 2026-11-13)
 #   The project lead decided on 2026-11-13 that the public-data estimates are open data behind member login: there is no capacity floor and no coarser grain on offer.
@@ -1405,7 +1424,7 @@ check("C27 the repository's own contract count matches the runner (README, CLAUD
       f"★mismatch {_stale}; the runner has {_n_now}" if _stale
       else ("★no contract count found in the documents" if not _doc_counts
             else f"all {len(_doc_counts)} mentions say {_n_now}"))
-
+# end of contracts: the closing code below (timings, summary, exit status) is in no section, so no cut can blank it (contract_scope.END_MARKER)
 _total = sum(s for _, s in TIMES)
 print(f"\ntimings: {_total:.0f} s in {len(TIMES)} contracts; slowest: " + "; ".join(f"{n.split()[0]} {s:.0f} s" for n, s in sorted(TIMES, key=lambda x: -x[1])[:6]))
 _tp = __import__("os").environ.get("PGDT_CONTRACT_TIMINGS")

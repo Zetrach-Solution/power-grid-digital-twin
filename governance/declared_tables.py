@@ -88,8 +88,13 @@ SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
  ORDER BY 1, 2""".strip()
 CATALOGUE_PARAMS = (sorted(OUT_OF_SCOPE_SCHEMAS), len(SYSTEM_PREFIX), SYSTEM_PREFIX)
 
-# `dbt parse` renders the profile and never connects, so the connection settings are placeholders (the same ones conf/deploy/build_bundle.py uses).
-PARSE_ENV = {"DBT_PROFILES_DIR": ".", "DBT_PORT": "5432", "DBT_USER": "parse_only", "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
+# `dbt parse` renders the profile and never connects, so the connection settings are placeholders (the same ones conf/deploy/build_bundle.py uses). It also
+# renders the on-run-start guard (dbt/macros/guards.sql), whose checks of the host, the port and the target refuse anything but the warehouse of record even in a
+# parse; its check of the server's identity runs only when dbt executes. So the placeholder host and port are the record's: the port read from dbt's own pin
+# (pinned_port in dbt/dbt_project.yml), never typed here. The guard is unchanged, and a run, build or seed still meets every check.
+PARSE_ENV = {"DBT_PROFILES_DIR": ".", "DBT_HOST": "127.0.0.1",
+             "DBT_PORT": re.search(r"^\s+pinned_port:\s*(\d+)\s*$", (ROOT / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"), re.M).group(1),
+             "DBT_USER": "parse_only", "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
 DBT_RESOURCES = ("model", "seed", "snapshot")          # what dbt builds; a test or an operation builds no relation
 
 

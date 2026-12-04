@@ -14,7 +14,8 @@
     "key_numbers_extended_validation_panel": "2026-11-07: key_numbers gained validation_panel.* (the accuracy panel's figures per area, additive, PR #1172; copied from artifacts/validation/accuracy_panel; the few-comparison station scores sit under validation_panel.station_values, held back from members); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
     "key_numbers_extended_small_count_below": "2026-11-10: key_numbers.validation_panel gained small_count_below = 20 (one value, additive, PR #1262; the Validator's ruling on #1249, a constant declared in dt/publish/panel_key_numbers.py); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
     "key_numbers_extended_freshness": "2026-11-20: key_numbers gained freshness.<UTILITY>.{loaded_through_fy, loaded_on, published_through_fy, checked_on, status} (50 values: 10 utilities by 5; additive, PR #1596; made by dt/publish/freshness_rows.py from public_data.input_coverage and orchestration/freshness_published.yaml; held back in dt/core/disclosure_rules.py); 50 added, 0 changed, 0 removed, every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
-    "blind_monthly_hokuriku": "2026-11-28: blind_monthly.HOKURIKU.month_cv moved from 0.113 to 0.115 (one value; ratio_med 0.781 unchanged; every other value is as frozen). The Validator traced it to the publisher's corrected Hokuriku line file (ruling D1 of 2026-10-06) and the substation PV rebuild of 2026-10-15. The blind monthly table was rerun at main b286dbd3 after migrate_068 held the ten Chubu backbone lines, so Chubu reproduces its frozen 0.977 and 0.127. Merges on the reviewer's approval with the Validator's READY at the head (decision 0047)."
+    "blind_monthly_hokuriku": "2026-11-28: blind_monthly.HOKURIKU.month_cv moved from 0.113 to 0.115 (one value; ratio_med 0.781 unchanged; every other value is as frozen). The Validator traced it to the publisher's corrected Hokuriku line file (ruling D1 of 2026-10-06) and the substation PV rebuild of 2026-10-15. The blind monthly table was rerun at main b286dbd3 after migrate_068 held the ten Chubu backbone lines, so Chubu reproduces its frozen 0.977 and 0.127. Merges on the reviewer's approval with the Validator's READY at the head (decision 0047).",
+    "key_numbers_note_english": "2026-12-04: key_numbers.capture_fy2024.note is the English sentence dt/publish/gen_key_numbers.py writes, in place of the Japanese one it wrote before (one string; no number moves, and every other value is as frozen). Contract C15 compared the file with the generator and found only this string. Merges on the reviewer's approval with the Validator's READY at the head (decision 0047)."
   },
   "regions": {
     "CHUBU": {
@@ -203,7 +204,7 @@
       "outside_10pct": {
         "OKINAWA": 126
       },
-      "note": "沖縄126%=公的統計を推計に入れない原則(C17a)を貫いた素の値。REJECTED.md参照"
+      "note": "Okinawa's 126% is the raw value of an estimate that keeps public statistics out (the C17a rule). See docs/REJECTED.md"
     },
     "validation_panel": {
       "whole_station": {

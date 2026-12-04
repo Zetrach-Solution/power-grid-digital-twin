@@ -61,7 +61,7 @@
     "outside_10pct": {
       "OKINAWA": 126
     },
-    "note": "沖縄126%=公的統計を推計に入れない原則(C17a)を貫いた素の値。REJECTED.md参照"
+    "note": "Okinawa's 126% is the raw value of an estimate that keeps public statistics out (the C17a rule). See docs/REJECTED.md"
   },
   "validation_panel": {
     "whole_station": {
