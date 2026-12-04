@@ -1117,7 +1117,54 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
                                                                                    "pgdt-offsite-backup.timer"]
     assert {name: t["enabled"] for name, t in d[ht.SVC_HOST_SECTION].items()} == {
         "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "restore drill": False}
-    assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc)
+    assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc) | set(ht.user_host_units(d, "prd"))
+
+
+def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_services(monkeypatch, capsys):
+    """The production account pgdt-prd (to-do E21b), read by install_user_env.sh --role prd as the other accounts' are: user_host_timers, then
+    prd_host_timers (the Keycloak, publication and off-site backups enabled, the availability ping written disabled), then prd_host_services.
+    Every one of its own units is named pgdt-prd-*, so no unit of another account's role is installed or replaced by it."""
+    d = ht.load(DECLARED)
+    prd = ht.user_host_units(d, "prd")
+    assert list(prd)[:4] == list(ht.user_host_units(d, "user"))[:4]
+    own = list(prd)[4:]
+    assert own and all(u.startswith("pgdt-prd-") for u in own)
+    assert not set(own) & (set(ht.user_host_units(d, "user")) | set(ht.user_host_units(d, "svc")))
+    assert {"pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service", "pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"} <= set(prd)
+    for unit, (_, text) in prd.items():
+        rc, out = _run(monkeypatch, capsys, ["render", unit])
+        assert rc == 0 and out == text, unit
+        assert "127.0.0.1" not in text and "--publish 127." not in text, unit                  # nothing of production listens on the loopback
+    assert ht.enabled_host_timers(d, "prd") == ht.enabled_host_timers(d, "user") + ["pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
+                                                                                   "pgdt-prd-offsite-backup.timer"]
+    assert {name: t["enabled"] for name, t in d[ht.PRD_HOST_SECTION].items()} == {
+        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False}
+    for name, twin in (("Keycloak backup", "Keycloak backup"), ("publication backup", "publication backup"), ("off-site copy", "off-site copy")):
+        when = [ln for u, x in d[ht.PRD_HOST_SECTION][name]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
+        twin_when = [ln for u, x in d["wsl_timers"][twin]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
+        assert when == twin_when, name                                                          # each at its WSL twin's time
+
+
+def test_the_prd_backups_run_this_repositorys_scripts_against_the_production_containers():
+    d = ht.load(DECLARED)
+    units = ht.user_host_units(d, "prd")
+    kc = units["pgdt-prd-keycloak-backup.service"][1]
+    pub = units["pgdt-prd-pub-backup.service"][1]
+    off = units["pgdt-prd-offsite-backup.service"][1]
+    ping = units["pgdt-prd-availability-ping.service"][1]
+    assert "db/archive_keycloak.py prd --log %h/pgdt/logs/archive_keycloak.log" in kc and "--healthcheck" not in kc
+    assert "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in pub and "--name pgdt_pub_prd " in units["pgdt-prd-pubdb.service"][1]
+    assert "db/archive_warehouse.py offsite --log %h/pgdt/logs/archive_offsite.log" in off
+    assert "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in ping and "orchestration/availability_ping.py" in ping
+    for text in (kc, pub, off, ping):
+        for script in ht.unit_scripts(text):
+            assert (ROOT / script).is_file(), script
+        assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in text
+    readers = {"DT_PUB_CONTAINER": ROOT / "db" / "pub" / "apply_pub.py", "PGDT_MEMBERS_ORIGIN": ROOT / "orchestration" / "availability_ping.py"}
+    for name, reader in readers.items():                                                     # each name a unit sets is one the code reads
+        assert f'"{name}"' in reader.read_text(encoding="utf-8"), name
+    for text in (pub, ping):
+        assert set(ht.unit_environment(text)) <= {"DOCKER_HOST", *readers}
 
 
 @pytest.mark.parametrize("change, message", [

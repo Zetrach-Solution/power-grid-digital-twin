@@ -532,6 +532,9 @@ deployment:
     - compose: conf/gateway/compose.yaml
       envs: [conf/gateway/env/members.env, conf/gateway/env/drill.env]
       reason: the release stack of the identities members and drill; defined, started on no host yet
+    - envs: [conf/gateway/env/prd.env]
+      reason: production on ESI (RUNBOOK, Production on ESI), the user units of conf/deploy/host_tasks.yaml prd_host_services, not a compose stack;
+        drawn once it serves the members
 
 # Scheduled host jobs, by class (the deployment view draws the classes, not every task). checks: the Healthchecks checks of
 # orchestration/healthchecks_sync.py (CHECKS) that each class pings; the test fails on a check no class names, or the reverse.

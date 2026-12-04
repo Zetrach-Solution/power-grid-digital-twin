@@ -6,12 +6,15 @@
 #   bash ~/pgdt/repo/orchestration/host/install_user_env.sh --check          # report only: changes nothing; exit 1 when anything differs
 #   bash ~/pgdt/repo/orchestration/host/install_user_env.sh --disk-budget    # what the timer pgdt-disk-budget runs
 #   bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc [--check]   # the same, for the data platform account pgdt-svc
+#   bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role prd [--check]   # the same, for the production account pgdt-prd
 #
 # --role: which account of the host this is, and so which units and tools it gets (ROLE_UNITS, ROLE_TIMERS; governance/host_tasks.py
 # HOST_ROLES). `user`, the default, is the account where the agent sandbox, the runner pool, staging and the development database run:
 # conf/deploy/host_tasks.yaml user_host_timers and user_host_services, the kernel modules and the devcontainer CLI. `svc` is the service
 # account pgdt-svc (to-do E13: the warehouse, Airflow and the nightly backups): user_host_timers, svc_host_timers and svc_host_services, and
-# 7-Zip (7zz) and rclone for the backups and the off-site copy instead of the modules and the devcontainer CLI.
+# 7-Zip (7zz) and rclone for the backups and the off-site copy instead of the modules and the devcontainer CLI. `prd` is the production
+# account pgdt-prd (to-do E21b, RUNBOOK "Production on ESI": the members' site and its backups): user_host_timers, prd_host_timers and
+# prd_host_services, and the same two backup tools as svc (backup_tools, one step for both roles).
 #
 # A script of its own, not a mode of orchestration/wsl/install_linux_env.sh: that one builds a checkout's environments and leaves the host's
 # prerequisites to its root half (install_dev_prereqs_root.sh, with sudo). Here there is no root half; this script is that half done in user
@@ -25,7 +28,7 @@
 #      plugin (~/.docker/cli-plugins/docker-buildx); uv into ~/.local/bin when there is none (one of another version is left as it is);
 #      for the role user, the devcontainer CLI, unpacked into ~/.local/lib/pgdt/devcontainers-cli and started by ~/.local/bin/devcontainer
 #      with nvm's Node, which a non-interactive shell does not have on PATH; sops and age (age, age-keygen) into ~/.local/bin, for the
-#      units' secrets; for the role svc, 7zz (7-Zip's own Linux build: the backups' encryption) and rclone (unpacked from its release's
+#      units' secrets; for the roles svc and prd, 7zz (7-Zip's own Linux build: the backups' encryption) and rclone (unpacked from its release's
 #      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH.
 #      Once the account has an age key (~/.config/sops/age/keys.txt, mode 0600, made by the Lead on the host, never by this script),
 #      the sops creation rule ~/.config/pgdt/.sops.yaml: a file named *.sops.env is encrypted to that key's public recipient.
@@ -38,11 +41,14 @@
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
 #      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill) and the services of
-#      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow). Each unit's text from
+#      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow); for prd, the same two timers,
+#      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the availability ping) and the services of
+#      prd_host_services (the three production units and the two Keycloak units). Each unit's text from
 #      governance/host_tasks.py render, written into ~/.config/systemd/user, then each timer the file declares enabled is enabled
-#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled). A service is written and never enabled here: RUNBOOK does it,
-#      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI" and "The data platform on
-#      ESI".
+#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled; of prd_host_timers the three backups;
+#      the availability ping is written disabled). A service is written and never enabled here: RUNBOOK does it,
+#      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI", "The data platform on
+#      ESI" and "Production on ESI".
 # A file it replaces is kept beside it first as <file>.before_<UTC stamp>.
 #
 # --disk-budget: du of ~/pgdt and of the Docker data root (`docker info`, else ~/.local/share/docker; du runs in rootless Docker's user
@@ -86,10 +92,12 @@ LOGS_AGE=30d                      # ~/pgdt/logs
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
   [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
+  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
   [user]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer"
   [svc]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-warehouse-backup.timer pgdt-airflow-db-backup.timer pgdt-offsite-backup.timer"
+  [prd]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.timer"
 )
 MODULES="ip_set xt_set"           # .devcontainer/egress-allowlist.sh makes an ipset and matches it in iptables (the role user)
 
@@ -104,8 +112,8 @@ CLI_DIR="$HOME/.local/lib/pgdt/devcontainers-cli"
 CLI_WRAPPER="$LOCAL_BIN/devcontainer"
 SOPS_BIN="$LOCAL_BIN/sops"
 AGE_BIN="$LOCAL_BIN/age"
-SEVEN_ZIP_BIN="$LOCAL_BIN/7zz"                    # db/archive_warehouse.py finds 7zz on PATH (the role svc)
-RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs the rclone on PATH (the role svc)
+SEVEN_ZIP_BIN="$LOCAL_BIN/7zz"                    # db/archive_warehouse.py finds 7zz on PATH (the roles svc and prd)
+RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs the rclone on PATH (the roles svc and prd)
 AGE_KEY="$HOME/.config/sops/age/keys.txt"         # the account's age key: made by the Lead on the host (RUNBOOK, "Staging on ESI"), never here
 SOPS_CONFIG="$HOME/.config/pgdt/.sops.yaml"       # the creation rule of ~/.config/pgdt/*.sops.env: this account's own recipient
 UNIT_DIR="$HOME/.config/systemd/user"
@@ -123,7 +131,7 @@ export PATH
 $END"
 
 mode=install
-role=user                         # --role: user or svc (ROLE_UNITS)
+role=user                         # --role: user, svc or prd (ROLE_UNITS)
 host=""
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 pending=0                         # the changes a --check run found to make
@@ -274,7 +282,7 @@ install_tools() {
   fi
   summary+=("age:      $AGE_VERSION, sha256 of the release asset, $AGE_BIN and age-keygen")
 
-  if [ "$role" = svc ]; then backup_tools; return 0; fi
+  case "$role" in svc|prd) backup_tools; return 0 ;; esac         # the accounts that take backups; the devcontainer CLI is the role user's
 
   # the devcontainer CLI: the npm package unpacked (it has no dependencies), started by a wrapper that names nvm's Node
   node="$(nvm_node)"
@@ -303,7 +311,7 @@ exec '$node' '$CLI_DIR/devcontainer.js' \"\$@\""
   summary+=("devcontainer: @devcontainers/cli $DEVCONTAINER_CLI_VERSION, sha512 from npm's dist.integrity, on $node")
 }
 
-backup_tools() {  # the role svc: 7zz and rclone into ~/.local/bin, each checked against its pin before it is put in place
+backup_tools() {  # the roles svc and prd: 7zz and rclone into ~/.local/bin, each checked against its pin before it is put in place
   local have
   # 7zz: 7-Zip's own Linux build; the archive is checked against the pin, then 7zz is taken out of it
   have="$("$SEVEN_ZIP_BIN" 2> /dev/null | grep -m 1 -o '7-Zip (z) [0-9.]*' || true)"
@@ -459,6 +467,11 @@ install_units() {
     summary+=("services: pgdt-airflow-db and pgdt-airflow written, enabled by hand (RUNBOOK, The data platform on ESI); pgdt-mlflow written, never enabled")
     return 0
   fi
+  if [ "$role" = prd ]; then
+    summary+=("timers:   pgdt-prd-keycloak-backup (01:45), pgdt-prd-pub-backup (02:50) and pgdt-prd-offsite-backup (04:00) enabled; pgdt-prd-availability-ping written, disabled until its checks (host_tasks.yaml prd_host_timers)")
+    summary+=("services: pgdt-prd-pubdb, pgdt-prd-api, pgdt-prd-web, pgdt-prd-kcdb and pgdt-prd-keycloak written, enabled by hand (RUNBOOK, Production on ESI)")
+    return 0
+  fi
   summary+=("services: pgdt-runner-scaler.service written, enabled by hand (RUNBOOK, Runner pool on ESI)")
   summary+=("services: pgdt-stg-pubdb, pgdt-stg-api and pgdt-stg-web written, enabled by hand (RUNBOOK, Staging on ESI)")
   summary+=("services: pgdt-dev-db.service written, enabled by hand (RUNBOOK, Development database on ESI)")
@@ -502,7 +515,7 @@ disk_budget() {
 }
 
 main() {
-  local usage="usage: install_user_env.sh [--role user|svc] [--check | --disk-budget]" picked=""
+  local usage="usage: install_user_env.sh [--role user|svc|prd] [--check | --disk-budget]" picked=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --check|--disk-budget)
@@ -510,7 +523,7 @@ main() {
         picked="$1"
         if [ "$1" = --check ]; then mode=check; else mode=budget; fi ;;
       --role)
-        case "${2:-}" in user|svc) role="$2"; shift ;; *) echo "$usage" >&2; exit 2 ;; esac ;;
+        case "${2:-}" in user|svc|prd) role="$2"; shift ;; *) echo "$usage" >&2; exit 2 ;; esac ;;
       *) echo "$usage" >&2; exit 2 ;;
     esac
     shift

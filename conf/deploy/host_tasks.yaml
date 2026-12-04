@@ -1,4 +1,4 @@
-# The scheduled tasks of the Windows host, as they are registered (architecture review of 2026-11-26, section D item 4), the WSL systemd timers beside them, and the user timers and services of the user-space host (user_host_timers and user_host_services, then those of its data platform account pgdt-svc, svc_host_timers and svc_host_services, at the end).
+# The scheduled tasks of the Windows host, as they are registered (architecture review of 2026-11-26, section D item 4), the WSL systemd timers beside them, and the user timers and services of the user-space host (user_host_timers and user_host_services, then those of its data platform account pgdt-svc, svc_host_timers and svc_host_services, and of its production account pgdt-prd, prd_host_timers and prd_host_services, at the end).
 # Checked by tests/unit/test_host_tasks.py (governance/host_tasks.py): the shape, the placeholders, and that every Healthchecks check of
 # orchestration/healthchecks_sync.py CHECKS is pinged by a task or a timer here or listed under pending_checks. CI cannot read the host, so the Lead
 # compares the live tasks with this file by the read-only command in RUNBOOK, "Host tasks", and applies a change with what `render` prints.
@@ -484,8 +484,9 @@ wsl_services:
 # user-space host (no sudo)"). orchestration/host/install_user_env.sh reads each unit's text through `render <unit>`, writes it into
 # ~/.config/systemd/user and enables its timer; compare does not read that host. A unit here holds no placeholder (render prints it as
 # declared); `%h` and `%t` are systemd's, the home and the runtime folder. Docker is that account's rootless Docker, its binaries in ~/bin.
-# These two timers are each account's own housekeeping: the installer writes and enables them for both of its roles (`--role user`, the
-# default, and `--role svc`, the data platform account pgdt-svc, with svc_host_timers and svc_host_services at the end).
+# These two timers are each account's own housekeeping: the installer writes and enables them for every one of its roles (`--role user`, the
+# default, `--role svc`, the data platform account pgdt-svc, with svc_host_timers and svc_host_services, and `--role prd`, the production
+# account pgdt-prd, with prd_host_timers and prd_host_services, at the end).
 # The age-based retention of ~/pgdt/setup and ~/pgdt/logs is no unit here: the installer writes it to ~/.config/user-tmpfiles.d/pgdt.conf,
 # and systemd's own user timer systemd-tmpfiles-clean.timer applies it daily.
 user_host_timers:
@@ -923,6 +924,269 @@ svc_host_services:
         TimeoutStopSec=60
         Restart=on-failure
         RestartSec=30
+
+        [Install]
+        WantedBy=default.target
+
+# The production account pgdt-prd of the user-space host (to-do E21b, RUNBOOK "Production on ESI"): the members' site, a second copy of staging's
+# units above under the production profile of conf/deploy/staging_deploy.py (--environment production), plus Keycloak on its own PostgreSQL. A
+# Linux account with no sudo and linger on, its own rootless Docker, its clone ~/pgdt/repo and that clone's .venv (orchestration/wsl/install_linux_env.sh
+# --env). `install_user_env.sh --role prd` writes these units with user_host_timers above, by the same rules: no placeholder, `%h` and `%t`
+# systemd's, each unit's DOCKER_HOST set. A program that needs a host setting reads it from the account's host env file itself (dt/paths.py).
+# The backups are those of the WSL timers of the same names, run against this account's containers into this account's folders; 7-Zip is 7zz
+# and rclone that of ~/.local/bin (install_user_env.sh --role prd), on the PATH environment.d gives the account's systemd. This account's host
+# env file sets PGDT_OFFSITE_KINDS=pub,keycloak and a PGDT_OFFSITE_FOLDER of its own, so each kind keeps one writer in each folder. No
+# Healthchecks check pings them yet: the account has no state folder for the ping URLs. The availability ping is written disabled until the
+# checks of its own exist (orchestration/healthchecks_sync.py); until then the Windows task PGDT_LivenessPing probes the members' origin.
+prd_host_timers:
+  Keycloak backup:
+    schedule: daily 01:45 Tokyo time, Persistent=true
+    command: db/archive_keycloak.py prd, the clone ~/pgdt/repo's copy; the stack is the identity conf/gateway/env/prd.env, its containers found by the compose labels the two Keycloak units carry; the folder (DT_KEYCLOAK_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
+    healthchecks: []
+    enabled: true
+    # pg_dump of Keycloak's database (KC_DB postgres) and the admin API export, by docker exec into pgdt-prd-kcdb and pgdt-prd-keycloak.
+    units:
+      pgdt-prd-keycloak-backup.service: |
+        [Unit]
+        Description=PGDT production Keycloak backup of pgdt-prd-keycloak and pgdt-prd-kcdb (writes only the host setting DT_KEYCLOAK_BACKUP_DIR's folder)
+        After=docker.service pgdt-prd-keycloak.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_keycloak.py prd --log %h/pgdt/logs/archive_keycloak.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=15min
+      pgdt-prd-keycloak-backup.timer: |
+        [Unit]
+        Description=PGDT production Keycloak backup, daily 01:45 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 01:45:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  publication backup:
+    schedule: daily 02:50 Tokyo time, Persistent=true
+    command: db/pub/archive_pub.py on pgdt_pub_prd, the clone ~/pgdt/repo's copy; the folder (DT_PUB_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
+    healthchecks: []
+    enabled: true
+    # The served release's publication database: the container pgdt_pub_prd (archive_pub.py refuses a container not named pgdt_pub*).
+    units:
+      pgdt-prd-pub-backup.service: |
+        [Unit]
+        Description=PGDT production publication database backup of pgdt_pub_prd (writes only the host setting DT_PUB_BACKUP_DIR's folder)
+        After=docker.service pgdt-prd-pubdb.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=DT_PUB_CONTAINER=pgdt_pub_prd
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/archive_pub.py
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=3h
+      pgdt-prd-pub-backup.timer: |
+        [Unit]
+        Description=PGDT production publication database backup, daily 02:50 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 02:50:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  off-site copy:
+    schedule: daily 04:00 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the clone ~/pgdt/repo's copy, with rclone of ~/.local/bin to the remote the host settings PGDT_OFFSITE_REMOTE and PGDT_RCLONE_CONFIG_FILE name; the kinds pub and keycloak (PGDT_OFFSITE_KINDS)
+    healthchecks: []
+    enabled: true
+    units:
+      pgdt-prd-offsite-backup.service: |
+        [Unit]
+        Description=PGDT production off-site copy of the encrypted backup archives (reads the backup folders, writes the remote)
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py offsite --log %h/pgdt/logs/archive_offsite.log
+        TimeoutStartSec=3h
+      pgdt-prd-offsite-backup.timer: |
+        [Unit]
+        Description=PGDT production off-site copy of the backups, daily 04:00 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 04:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  availability ping:
+    schedule: every PT5M
+    command: orchestration/availability_ping.py, the clone ~/pgdt/repo's copy, against the members' origin on this host and the container pgdt_pub_prd; written, disabled until the checks of its own exist
+    healthchecks: []
+    enabled: false
+    units:
+      pgdt-prd-availability-ping.service: |
+        [Unit]
+        Description=PGDT production availability probe of the members' site, its API, Docker and pgdt_pub_prd (orchestration/availability_ping.py)
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=DT_PUB_CONTAINER=pgdt_pub_prd
+        Environment=PGDT_MEMBERS_ORIGIN=https://nedocm.iis.u-tokyo.ac.jp:8443
+        ExecStart=%h/pgdt/repo/.venv/bin/python orchestration/availability_ping.py
+        TimeoutStartSec=2min
+      pgdt-prd-availability-ping.timer: |
+        [Unit]
+        Description=PGDT production availability probe, every 5 minutes
+
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec=5min
+        AccuracySec=5s
+
+        [Install]
+        WantedBy=timers.target
+
+# Long-running services of the production account pgdt-prd: each unit's text whole, with no placeholder, as user_host_services. The installer
+# writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "Production on ESI", has the step).
+prd_host_services:
+  production:
+    command: the members' site on the user-space host (RUNBOOK, "Production on ESI"), staging's three units under the production profile, one container per unit on the Docker network pgdt-prd, each of the release conf/deploy/staging_deploy.py (bundle --environment production, rollback) wrote into ~/pgdt/production/current.env, pinned by digest
+    # As staging's units, with these differences. The publication database's container is pgdt_pub_prd (the backup and the probe refuse a
+    # name outside pgdt_pub*). The proxy publishes 8443 on the address the served file names (PGDT_PRD_BIND, which the deploy takes from the
+    # host setting PGDT_MEMBERS_SITE_ADDRESS after conf/gateway/preflight.py admits it), never on 127.0.0.1, and serves the site's
+    # certificate and key from the paths the deploy checked (PGDT_PRD_TLS_CERT, PGDT_PRD_TLS_KEY; --mount, so a missing file stops the start
+    # instead of becoming an empty folder). The API checks tokens against this stack's Keycloak inside the network, and keeps the audit
+    # record and the export files in volumes of its own, as conf/gateway/compose.yaml does. The secrets are in
+    # ~/.config/pgdt/production.sops.env. A deploy restarts these three units and never the two below.
+    units:
+      pgdt-prd-pubdb.service: |
+        [Unit]
+        Description=PGDT production: the publication database of the served release (the container pgdt_pub_prd), its own volume, on the network pgdt-prd only
+        After=docker.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        EnvironmentFile=%h/pgdt/production/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-prd > /dev/null 2>&1 || %h/bin/docker network create pgdt-prd'
+        ExecStartPre=-%h/bin/docker rm --force pgdt_pub_prd
+        ExecStartPre=%h/bin/docker volume inspect $PGDT_PRD_PUB_VOLUME
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/production.sops.env 'export POSTGRES_PASSWORD="$$PUB_DB_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt_pub_prd --network pgdt-prd --network-alias pub-db --shm-size 256m --env POSTGRES_PASSWORD --env POSTGRES_DB=pgdt_pub --volume "$$PGDT_PRD_PUB_VOLUME":/var/lib/postgresql/data "$$PGDT_PUBDB_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 90 pgdt_pub_prd
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=120
+
+        [Install]
+        WantedBy=default.target
+      pgdt-prd-api.service: |
+        [Unit]
+        Description=PGDT production: the API of the served release, on the network pgdt-prd only, reading its publication database as pub_api_ro, pub_api_internal and pub_log_w
+        After=docker.service pgdt-prd-pubdb.service
+        Wants=pgdt-prd-pubdb.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        EnvironmentFile=%h/pgdt/production/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-prd > /dev/null 2>&1 || %h/bin/docker network create pgdt-prd'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-prd-api
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/production.sops.env 'export PGDT_PUB_DSN_RO="host=pub-db port=5432 dbname=pgdt_pub user=pub_api_ro password=$$PUB_API_RO_PASSWORD" PGDT_PUB_DSN_INTERNAL="host=pub-db port=5432 dbname=pgdt_pub user=pub_api_internal password=$$PUB_API_INTERNAL_PASSWORD" PGDT_PUB_DSN_LOG="host=pub-db port=5432 dbname=pgdt_pub user=pub_log_w password=$$PUB_LOG_W_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt-prd-api --network pgdt-prd --network-alias api --env PGDT_PUB_DSN_RO --env PGDT_PUB_DSN_INTERNAL --env PGDT_PUB_DSN_LOG --env PGDT_ISSUER=https://nedocm.iis.u-tokyo.ac.jp:8443/auth/realms/pgdt --env PGDT_JWKS_URL=http://keycloak:8080/auth/realms/pgdt/protocol/openid-connect/certs --env PGDT_AUDIT_PATH=/audit/series_export.jsonl --env PGDT_EXPORT_DIR=/exports --volume pgdt-prd-audit:/audit --volume pgdt-prd-exports:/exports "$$PGDT_API_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 30 pgdt-prd-api
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=60
+
+        [Install]
+        WantedBy=default.target
+      pgdt-prd-web.service: |
+        [Unit]
+        Description=PGDT production: the proxy and the web application of the served release on PGDT_PRD_BIND:8443, with the site's own certificate
+        After=docker.service pgdt-prd-api.service pgdt-prd-keycloak.service
+        Wants=pgdt-prd-api.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        EnvironmentFile=%h/pgdt/production/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-prd > /dev/null 2>&1 || %h/bin/docker network create pgdt-prd'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-prd-web
+        ExecStartPre=%h/bin/docker volume inspect $PGDT_PRD_BASEMAP_VOLUME
+        ExecStart=/bin/sh -c 'exec %h/bin/docker run --pull never --rm --name pgdt-prd-web --network pgdt-prd --publish "$$PGDT_PRD_BIND":8443:8443 --env GATEWAY_HOST=nedocm.iis.u-tokyo.ac.jp --env "GATEWAY_TLS=/certs/site.crt /certs/site.key" --env GATEWAY_API_UPSTREAM=api:8000 --volume "$$PGDT_PRD_BASEMAP_VOLUME":/srv/basemap:ro --mount type=bind,source="$$PGDT_PRD_TLS_CERT",target=/certs/site.crt,readonly --mount type=bind,source="$$PGDT_PRD_TLS_KEY",target=/certs/site.key,readonly --volume pgdt-prd-caddy-data:/data "$$PGDT_WEB_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 30 pgdt-prd-web
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=60
+
+        [Install]
+        WantedBy=default.target
+  Keycloak:
+    command: Keycloak on its own PostgreSQL, conf/gateway/compose.yaml's services keycloak-db and keycloak as two units on the network pgdt-prd, with its pinned digests and settings, the compose labels of the identity conf/gateway/env/prd.env (project pgdt_prd) and no published port; administration by docker exec
+    # The flags are compose.yaml's (a test holds the digests and the KC_ settings equal), but for KC_HOSTNAME_ADMIN and the published admin
+    # port: nothing listens on the loopback, and kcadm.sh runs inside the container (docker exec; conf/gateway/invite.sh and admin_setup.py
+    # with KEYCLOAK_CONTAINER=pgdt-prd-keycloak). The labels are how db/archive_keycloak.py finds the two containers. The database volume
+    # must exist before the first start (the Lead makes it once, RUNBOOK "Production on ESI"), so Keycloak never starts on a store made by
+    # accident. Both images are pulled once by digest; `--pull never` makes a missing one an error. No deploy restarts these two units.
+    units:
+      pgdt-prd-kcdb.service: |
+        [Unit]
+        Description=PGDT production: Keycloak's PostgreSQL, the container pgdt-prd-kcdb on the volume pgdt-prd-keycloak-pg, on the network pgdt-prd only
+        After=docker.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-prd > /dev/null 2>&1 || %h/bin/docker network create pgdt-prd'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-prd-kcdb
+        ExecStartPre=%h/bin/docker volume inspect pgdt-prd-keycloak-pg
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/production.sops.env 'export POSTGRES_PASSWORD="$$KEYCLOAK_DB_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt-prd-kcdb --network pgdt-prd --network-alias keycloak-db --label com.docker.compose.project=pgdt_prd --label com.docker.compose.service=keycloak-db --env POSTGRES_PASSWORD --env POSTGRES_DB=keycloak --env POSTGRES_USER=keycloak --volume pgdt-prd-keycloak-pg:/var/lib/postgresql/data postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94'
+        ExecStop=%h/bin/docker stop --time 90 pgdt-prd-kcdb
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=120
+
+        [Install]
+        WantedBy=default.target
+      pgdt-prd-keycloak.service: |
+        [Unit]
+        Description=PGDT production: Keycloak on pgdt-prd-kcdb, on the network pgdt-prd only, the members' realm under the origin's /auth
+        After=docker.service pgdt-prd-kcdb.service
+        Wants=pgdt-prd-kcdb.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-prd > /dev/null 2>&1 || %h/bin/docker network create pgdt-prd'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-prd-keycloak
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/production.sops.env 'export KC_BOOTSTRAP_ADMIN_USERNAME="$$KEYCLOAK_ADMIN" KC_BOOTSTRAP_ADMIN_PASSWORD="$$KEYCLOAK_ADMIN_PASSWORD" KC_DB_PASSWORD="$$KEYCLOAK_DB_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt-prd-keycloak --network pgdt-prd --network-alias keycloak --label com.docker.compose.project=pgdt_prd --label com.docker.compose.service=keycloak --env KC_BOOTSTRAP_ADMIN_USERNAME --env KC_BOOTSTRAP_ADMIN_PASSWORD --env KC_HTTP_ENABLED=true --env KC_HTTP_RELATIVE_PATH=/auth --env KC_HOSTNAME=https://nedocm.iis.u-tokyo.ac.jp:8443/auth --env KC_PROXY_HEADERS=xforwarded --env KC_HEALTH_ENABLED=true --env KC_DB=postgres --env KC_DB_URL_HOST=keycloak-db --env KC_DB_URL_DATABASE=keycloak --env KC_DB_USERNAME=keycloak --env KC_DB_PASSWORD --env GATEWAY_ORIGIN=https://nedocm.iis.u-tokyo.ac.jp:8443 --mount type=bind,source=%h/pgdt/repo/conf/gateway/realm-pgdt.json,target=/opt/keycloak/data/import/realm-pgdt.json,readonly quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4 start --import-realm'
+        ExecStop=%h/bin/docker stop --time 60 pgdt-prd-keycloak
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=180
+        TimeoutStopSec=90
 
         [Install]
         WantedBy=default.target

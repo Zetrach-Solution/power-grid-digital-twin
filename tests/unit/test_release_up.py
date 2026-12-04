@@ -28,6 +28,9 @@ STAGING = env_check.parse((GW / "env" / "staging.env").read_text(encoding="utf-8
 MEMBERS = env_check.parse((GW / "env" / "members.env").read_text(encoding="utf-8"))
 DRILL = env_check.parse((GW / "env" / "drill.env").read_text(encoding="utf-8"))
 LAN = env_check.parse((GW / "env" / "lan.env").read_text(encoding="utf-8"))
+# Production on ESI: an identity of host units (conf/deploy/host_tasks.yaml prd_host_services), never started by release_up.sh, so not one of
+# env_check.ENVIRONMENTS; db/archive_keycloak.py reads it as it reads the others.
+PRD = env_check.parse((GW / "env" / "prd.env").read_text(encoding="utf-8"))
 # The admitted IIS-network address is a fact of the host, not of these tests: they stand in a documentation address (RFC 5737) for it.
 LAN_ADDR = "192.0.2.53"
 
@@ -44,12 +47,13 @@ def test_the_committed_identities_share_no_value_and_name_only_known_settings():
     assert set(MEMBERS) == set(DRILL) == set(env_check.IDENTITY)
     assert set(STAGING) == set(env_check.IDENTITY) - {"PUB_DB_VOLUME", "KEYCLOAK_ADMIN_PORT"} | {"GATEWAY_COMPOSE_FILE", "GATEWAY_BIND"}   # prod's compose file, the loopback committed
     assert set(LAN) == set(env_check.IDENTITY) - {"PUB_DB_VOLUME", "KEYCLOAK_ADMIN_PORT"} | {"GATEWAY_COMPOSE_FILE"}          # no publication database, no published console
+    assert set(PRD) == {"GATEWAY_PROJECT", "KEYCLOAK_VOLUME", "GATEWAY_COMPOSE_FILE"} and PRD["GATEWAY_COMPOSE_FILE"] == "compose.yaml"   # Keycloak on PostgreSQL
     for name in env_check.IDENTITY:
-        values = [e[name] for e in (STAGING, MEMBERS, DRILL, LAN) if name in e]
+        values = [e[name] for e in (STAGING, MEMBERS, DRILL, LAN, PRD) if name in e]
         if name == "GATEWAY_PORT":
             values = [e[name] for e in (STAGING, MEMBERS, DRILL)]                       # the LAN stack's 8443 is the members stack's: never started on one address
         assert len(set(values)) == len(values), name          # pairwise distinct in every value
-    assert sorted(p.stem for p in (GW / "env").glob("*.env")) == sorted(env_check.ENVIRONMENTS)
+    assert sorted(p.stem for p in (GW / "env").glob("*.env")) == sorted((*env_check.ENVIRONMENTS, "prd"))
     template = (GW / "env.template").read_text(encoding="utf-8")
     assert all(re.search(rf"^{n}=", template, re.M) for n in env_check.REQUIRED)
     assert not any(re.search(rf"^{n}=", template, re.M) for n in env_check.IDENTITY), "the identity is committed in env/<env>.env, not asked for again in the secrets file"
