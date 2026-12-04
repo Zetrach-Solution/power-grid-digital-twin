@@ -1862,7 +1862,7 @@ firewalld to the campus and VPN sources (rootless Docker listens in user space, 
 for n in PUB_DB_PASSWORD PUB_API_RO_PASSWORD PUB_API_INTERNAL_PASSWORD PUB_LOG_W_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN KEYCLOAK_ADMIN_PASSWORD; do
   printf '%s=%s\n' "$n" "$(openssl rand -hex 24)"; done \
   | SOPS_CONFIG=~/.config/pgdt/.sops.yaml sops encrypt --input-type dotenv --output-type dotenv --filename-override production.sops.env > production.sops.env
-grep -c '=ENC\[AES256_GCM,' production.sops.env                     # 7
+grep -c '=ENC\[AES256_GCM,' production.sops.env                     # 8: the seven names and sops_mac
 ```
 
 The account's host env file `~/.config/pgdt/host.env` (from `conf/deploy/host.env.template`) sets the origin `PGDT_MEMBERS_SITE_ORIGIN`
