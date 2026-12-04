@@ -6,6 +6,7 @@ the members' site's own compose file, then probed and recorded.
     python conf/deploy/staging_deploy.py bundle --dir RELEASE_BUNDLE      # staging on a user-space host (ESI): switch to a release bundle's digests
     python conf/deploy/staging_deploy.py rollback                         # ... back to the release served before, read from the deploy log
     python conf/deploy/staging_deploy.py show                             # ... what is served, what a rollback would serve, the volumes (read-only)
+    python conf/deploy/staging_deploy.py bundle --environment production --dir RELEASE_BUNDLE   # the same three for production on ESI (PROFILES)
 
 Run by the `deploy` job of .github/workflows/build_images.yml after its `build` job, on every push to main, with `--record`. Run by hand from a clean checkout of an
 earlier recorded commit to put that commit's images back on staging (the rollback: a redeploy of a recorded digest, never a build).
@@ -47,6 +48,15 @@ the age key ~/.config/sops/age/keys.txt), and `docker run --env NAME` passes eac
 (`docker inspect`, its config.v2.json), which only this account and root may read. It refuses a secrets file that holds a value in clear, and a key or a
 secrets file that another account may read. Every `docker run` of a pinned image has `--pull never`: an image that is not in the local store is an error, never a
 download.
+
+Production on ESI (RUNBOOK, "Production on ESI") is the same mechanism under another profile: `--environment production` on `bundle`, `rollback` and `show`
+(PROFILES; staging is the default, so every staging command is unchanged). Run as the production account pgdt-prd, it reads and writes ~/pgdt/production,
+restarts the units pgdt-prd-pubdb, pgdt-prd-api and pgdt-prd-web of host_tasks.yaml prd_host_services (never pgdt-prd-kcdb or pgdt-prd-keycloak: a deploy does
+not touch the accounts), decrypts ~/.config/pgdt/production.sops.env, which must also hold the Keycloak names, and names its volumes pgdt-prd-pub-<tag> and
+pgdt-prd-basemap-<tag>. Its probe asks the members' origin for the public copy, the Keycloak sign-in page and the web shell. Three served values come from the
+account's host env file at each switch, never from the deploy log: the bind address PGDT_MEMBERS_SITE_ADDRESS, which conf/gateway/preflight.py must admit (a
+plain IPv4 address of this host, never the loopback), and the paths of the site's certificate and key, PGDT_MEMBERS_SITE_CERT and PGDT_MEMBERS_SITE_KEY, each a
+file that exists, the key readable by this account alone. A missing or refused one stops the run before anything is loaded or restarted.
 """
 from __future__ import annotations
 
@@ -64,6 +74,7 @@ import stat
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -84,8 +95,8 @@ class Stop(Exception):
     """A check said no, or a step failed. The message names no secret."""
 
 
-def log(msg):
-    print(f"[staging] {msg}", flush=True)
+def log(msg, env=ENVIRONMENT):
+    print(f"[{env}] {msg}", flush=True)
 
 
 def load(name, path):
@@ -100,6 +111,8 @@ def load(name, path):
 digests = load("image_digests", HERE / "image_digests.py")
 promote = load("promote", HERE / "promote.py")
 env_check = load("env_check", GW / "env_check.py")
+gateway_preflight = load("gateway_preflight", GW / "preflight.py")   # the bind rule (bind_ok, members_site_problem): production's bind address
+host_paths = load("pgdt_host_paths", ROOT / "dt" / "paths.py")      # host settings: the environment, else the account's host env file
 probes = promote.load_probes()                 # orchestration/availability_ping.py, the one probe module
 PROBE = tuple(ORIGIN + p for p in promote.PROBE_PATHS)   # the deploy-time probe's paths, on staging
 
@@ -300,6 +313,44 @@ RESTORED = "restored and verified"                                 # pub-restore
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")               # conf/deploy/build_bundle.py check_tag: also a valid volume name after the prefix
 ENCRYPTED = re.compile(r"ENC\[AES256_GCM,")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+PLAIN = re.compile(r"[A-Za-z0-9@:._-]+")                          # a served value the units expand in a shell: name characters only
+PLAIN_PATH = re.compile(r"/[A-Za-z0-9@:._/-]+")                   # a served path (a file of Profile.host_values): an absolute path of the same characters
+
+
+class Profile(NamedTuple):
+    """One environment served on a user-space host by `bundle`, `rollback` and `show`. Staging and production run the same code; only these values differ.
+    The units of an environment are those of conf/deploy/host_tasks.yaml that read its served file; a test holds each profile to them."""
+    name: str
+    stage_dir: str                     # the served file and the deploy log
+    secrets: str                       # the encrypted secrets file the database steps decrypt
+    units: tuple                       # what a switch restarts: the publication database, the API and the proxy, never anything else
+    secret_names: tuple                # every name the secrets file must hold encrypted (the restore passes SECRET_NAMES only)
+    served_vars: tuple                 # the served file's names: the tag, the three pins, the database volume, the basemap volume, then host_values' own
+    pub_volume_prefix: str
+    basemap_volume_prefix: str
+    load_network: str
+    load_db: str
+    origin: str
+    probe: tuple                       # the URLs the deploy-time probe asks, each to answer 200
+    host_values: tuple = ()            # (served name, host setting, kind): read from the account's host env file at each switch; kind "bind", "file" or "key"
+
+
+STAGING = Profile(name=ENVIRONMENT, stage_dir=STAGE_DIR, secrets=SECRETS_FILE, units=USER_UNITS, secret_names=SECRET_NAMES, served_vars=SERVED_VARS,
+                  pub_volume_prefix=PUB_VOLUME_PREFIX, basemap_volume_prefix=BASEMAP_VOLUME_PREFIX, load_network=LOAD_NETWORK, load_db=LOAD_DB,
+                  origin=ORIGIN, probe=USER_PROBE)
+PRODUCTION_ORIGIN = "https://nedocm.iis.u-tokyo.ac.jp:8443"       # the members' site on ESI; KC_HOSTNAME and PGDT_ISSUER of the prd units name the same
+PRODUCTION = Profile(
+    name="production", stage_dir="~/pgdt/production", secrets="~/.config/pgdt/production.sops.env",
+    units=("pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service"),          # host_tasks.yaml prd_host_services; never the two Keycloak units
+    secret_names=SECRET_NAMES + ("KEYCLOAK_DB_PASSWORD", "KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD"),   # the Keycloak units decrypt the same file
+    served_vars=("PGDT_PRD_TAG", "PGDT_API_IMAGE", "PGDT_WEB_IMAGE", "PGDT_PUBDB_IMAGE", "PGDT_PRD_PUB_VOLUME", "PGDT_PRD_BASEMAP_VOLUME",
+                 "PGDT_PRD_BIND", "PGDT_PRD_TLS_CERT", "PGDT_PRD_TLS_KEY"),
+    pub_volume_prefix="pgdt-prd-pub-", basemap_volume_prefix="pgdt-prd-basemap-", load_network="pgdt-prd-load", load_db="pgdt-prd-load-db",
+    origin=PRODUCTION_ORIGIN,
+    probe=(*(PRODUCTION_ORIGIN + p for p in promote.PROBE_PATHS), PRODUCTION_ORIGIN + "/"),     # the public copy, the Keycloak sign-in page, the web shell
+    host_values=(("PGDT_PRD_BIND", gateway_preflight.MEMBERS_SITE_SETTING, "bind"),
+                 ("PGDT_PRD_TLS_CERT", "PGDT_MEMBERS_SITE_CERT", "file"), ("PGDT_PRD_TLS_KEY", "PGDT_MEMBERS_SITE_KEY", "key")))
+PROFILES = {p.name: p for p in (STAGING, PRODUCTION)}
 
 
 def expand(path) -> pathlib.Path:
@@ -360,31 +411,64 @@ def read_release(folder) -> dict:
     return {"tag": tag, "commit": commit, "run_id": run_id, "images": {n: images[n] for n in OWN}}
 
 
-def pub_volume(tag) -> str:
+def pub_volume(tag, profile=STAGING) -> str:
     if not TAG.fullmatch(tag or ""):
         raise Stop(f"{tag!r} is not a release tag")
-    return PUB_VOLUME_PREFIX + tag
+    return profile.pub_volume_prefix + tag
 
 
-def basemap_volume(tag) -> str:
-    return BASEMAP_VOLUME_PREFIX + pub_volume(tag)[len(PUB_VOLUME_PREFIX):]
+def basemap_volume(tag, profile=STAGING) -> str:
+    return profile.basemap_volume_prefix + pub_volume(tag, profile)[len(profile.pub_volume_prefix):]
 
 
-def served_values(entry) -> dict:
-    """The served file's values for a deploy log entry: the tag, the three pins, the database volume and the basemap volume."""
+def served_values(entry, profile=STAGING, host=None) -> dict:
+    """The served file's values for a deploy log entry: the tag, the three pins, the database volume and the basemap volume, in the profile's names,
+    then the values the profile reads from the host env file (`host`, from host_served; none for staging)."""
     pins = entry["images"]
-    return {"PGDT_STG_TAG": entry["tag"], "PGDT_API_IMAGE": pins["pgdt-api"], "PGDT_WEB_IMAGE": pins["pgdt-web"], "PGDT_PUBDB_IMAGE": pins["pgdt-pubdb"],
-            "PGDT_STG_PUB_VOLUME": entry["volume"], "PGDT_STG_BASEMAP_VOLUME": entry["basemap"]}
+    values = [entry["tag"], pins["pgdt-api"], pins["pgdt-web"], pins["pgdt-pubdb"], entry["volume"], entry["basemap"]]
+    return {**dict(zip(profile.served_vars[:len(values)], values, strict=True)), **(host or {})}
 
 
-def served_text(entry) -> str:
-    values = served_values(entry)
+def served_text(entry, profile=STAGING, host=None) -> str:
+    values = served_values(entry, profile, host)
+    paths_ = {name for name, _, kind in profile.host_values if kind in ("file", "key")}
+    missing = [n for n in profile.served_vars if n not in values]
+    if missing:
+        raise Stop(f"the served file of {profile.name} would have no {', '.join(missing)}")
     for name, value in values.items():
-        if not re.fullmatch(r"[A-Za-z0-9@:._-]+", value):
+        if not (PLAIN_PATH if name in paths_ else PLAIN).fullmatch(value):
             raise Stop(f"{name}={value!r} is not a plain value")        # the units expand these in a shell: nothing but name characters
-    head = ("# Written by conf/deploy/staging_deploy.py (bundle or rollback): the release the staging units run. No secret. Edited by nothing else;"
+    head = (f"# Written by conf/deploy/staging_deploy.py (bundle or rollback): the release the {profile.name} units run. No secret. Edited by nothing else;"
             " the deploy log beside it records each change.")
-    return NL.join([head] + [f"{n}={values[n]}" for n in SERVED_VARS]) + NL
+    return NL.join([head] + [f"{n}={values[n]}" for n in profile.served_vars]) + NL
+
+
+def host_served(profile, setting=None, environ=None, posix=None) -> dict:
+    """The served values `profile` reads from the account's host env file (Profile.host_values), each checked: a bind address that
+    conf/gateway/preflight.py admits and that is not the loopback (the members' site address), and files that exist, the key's mode 0600 on POSIX
+    (read by stat; the file is never opened). Raises Stop naming every one that is missing or refused, before anything is changed. `setting` is
+    dt/paths.setting (the tests give their own)."""
+    posix = (os.name == "posix") if posix is None else posix
+    setting = setting or (lambda name: host_paths.setting(name, required=False, environ=environ))
+    out, bad = {}, []
+    for served, name, kind in profile.host_values:
+        value = (setting(name) or "").strip()
+        if not value:
+            bad.append(f"the host setting {name} is not set (~/.config/pgdt/host.env; RUNBOOK, \"Production on ESI\")")
+        elif kind == "bind":
+            problem = gateway_preflight.members_site_problem(value)
+            if problem or not gateway_preflight.bind_ok(value, environ={**(environ or os.environ), name: value}):
+                bad.append(f"{name}={value!r} is refused by conf/gateway/preflight.py: {problem or 'not an admitted bind'}")
+        elif not pathlib.PurePosixPath(value).is_absolute() and not pathlib.Path(value).is_absolute():
+            bad.append(f"{name} is not an absolute path")
+        elif not pathlib.Path(value).is_file():
+            bad.append(f"{name} names {value}, which is not a file here (the site's certificate and key are placed by the Lead: RUNBOOK, \"Production on ESI\")")
+        elif kind == "key" and posix and stat.S_IMODE(pathlib.Path(value).stat().st_mode) & 0o077:
+            bad.append(f"{name} names a key another account may read: chmod 600 {value}")
+        out[served] = value
+    if bad:
+        raise Stop("; ".join(bad))
+    return out
 
 
 def read_log(path) -> list[dict]:
@@ -412,9 +496,9 @@ def rollback_target(entries) -> dict:
     return found[0]
 
 
-def secrets_problems(secrets, key, posix=None) -> list[str]:
+def secrets_problems(secrets, key, posix=None, names=SECRET_NAMES) -> list[str]:
     """What is wrong with the encrypted secrets file and the age key, read without decrypting anything: each exists and only this account may read it,
-    and the secrets file is sops's dotenv form with every one of SECRET_NAMES encrypted (sops leaves the names in clear, never a value)."""
+    and the secrets file is sops's dotenv form with every one of `names` (a profile's secret_names) encrypted (sops leaves the names in clear, never a value)."""
     posix = (os.name == "posix") if posix is None else posix
     out = []
     for what, path in (("the age key", key), ("the secrets file", secrets)):
@@ -428,7 +512,7 @@ def secrets_problems(secrets, key, posix=None) -> list[str]:
     lines = dict(line.split("=", 1) for line in pathlib.Path(secrets).read_text(encoding="utf-8").splitlines() if "=" in line and not line.startswith("#"))
     if "sops_mac" not in lines or not any(k.startswith("sops_age__") for k in lines):
         out.append(f"{secrets} is not a sops file encrypted to an age key: make it with the command of RUNBOOK, \"Staging on ESI\"")
-    for name in SECRET_NAMES:
+    for name in names:
         if name not in lines:
             out.append(f"{secrets} names no {name}")
         elif not ENCRYPTED.match(lines[name]):
@@ -446,19 +530,20 @@ def bundle_problems(folder, posix=None) -> list[str]:
     return [f"{len(out)} part(s) of {folder} may be read by another account, {out[0]} first: chmod -R go-rwx {folder.parent}"] if out else []
 
 
-def load_db_command(docker, pin, volume) -> str:
+def load_db_command(docker, pin, volume, profile=STAGING) -> str:
     """The shell command sops exec-env runs to start the throwaway database of a restore: the password reaches docker by name only."""
     return ("export POSTGRES_PASSWORD=\"$PUB_DB_PASSWORD\"; exec " + " ".join(shlex.quote(str(a)) for a in [
-        docker, "run", "--pull", "never", "--detach", "--rm", "--name", LOAD_DB, "--network", LOAD_NETWORK, "--network-alias", "pub-db", "--shm-size", "256m",
-        "--env", "POSTGRES_PASSWORD", "--env", "POSTGRES_DB=pgdt_pub", "--volume", f"{volume}:/var/lib/postgresql/data", pin]))
+        docker, "run", "--pull", "never", "--detach", "--rm", "--name", profile.load_db, "--network", profile.load_network, "--network-alias", "pub-db",
+        "--shm-size", "256m", "--env", "POSTGRES_PASSWORD", "--env", "POSTGRES_DB=pgdt_pub", "--volume", f"{volume}:/var/lib/postgresql/data", pin]))
 
 
-def restore_command(docker, pin, snapshot, basemap) -> str:
-    """The shell command sops exec-env runs for the bundle's own restore (pub-restore.sh), with the four passwords passed by name."""
+def restore_command(docker, pin, snapshot, basemap, profile=STAGING) -> str:
+    """The shell command sops exec-env runs for the bundle's own restore (pub-restore.sh), with the four passwords passed by name (SECRET_NAMES only:
+    a profile's other secrets, Keycloak's, never reach the restore)."""
     env = [a for n in SECRET_NAMES for a in ("--env", n)]
     return "exec " + " ".join(shlex.quote(str(a)) for a in [
-        docker, "run", "--pull", "never", "--rm", "--network", LOAD_NETWORK, *env, "--volume", f"{snapshot}:/snapshot:ro", "--volume", f"{basemap}:/basemap",
-        "--entrypoint", "/bin/sh", pin, "/snapshot/pub-restore.sh"])
+        docker, "run", "--pull", "never", "--rm", "--network", profile.load_network, *env, "--volume", f"{snapshot}:/snapshot:ro", "--volume",
+        f"{basemap}:/basemap", "--entrypoint", "/bin/sh", pin, "/snapshot/pub-restore.sh"])
 
 
 class UserHost:
@@ -504,11 +589,11 @@ def _now():
     return datetime.datetime.now(datetime.UTC).strftime(STAMP)
 
 
-def write_served(stage, entry):
+def write_served(stage, entry, profile=STAGING, host=None):
     stage = pathlib.Path(stage)
     stage.mkdir(parents=True, exist_ok=True)
     tmp = stage / (SERVED_FILE + ".writing")
-    tmp.write_bytes(served_text(entry).encode("utf-8"))
+    tmp.write_bytes(served_text(entry, profile, host).encode("utf-8"))
     os.replace(tmp, stage / SERVED_FILE)
 
 
@@ -517,28 +602,28 @@ def append_log(stage, entry):
         f.write(json.dumps(entry, sort_keys=True) + NL)
 
 
-def restore_pub(host, release, pin, volume, basemap, snapshot):
+def restore_pub(host, release, pin, volume, basemap, snapshot, profile=STAGING):
     """The bundle's snapshot into the release's own database and basemap volumes, through its pub-restore.sh on a throwaway database container. A
     volume that already holds this snapshot is only verified (pub-restore.sh's own rule). A volume this run made and could not fill is removed again."""
     made = [v for v in (volume, basemap) if not host.volume_exists(v)]
     for v in made:
-        if host.docker("volume", "create", "--label", f"pgdt.staging.tag={release['tag']}", "--label", f"pgdt.staging.run={release['run_id']}",
+        if host.docker("volume", "create", "--label", f"pgdt.{profile.name}.tag={release['tag']}", "--label", f"pgdt.{profile.name}.run={release['run_id']}",
                        v).returncode != 0:
             raise Stop(f"docker could not create the volume {v}")
-    host.docker("rm", "--force", LOAD_DB)                                # a throwaway left by an interrupted run; never the served database
-    if host.docker("network", "inspect", LOAD_NETWORK).returncode != 0:
-        host.docker("network", "create", "--internal", LOAD_NETWORK)
+    host.docker("rm", "--force", profile.load_db)                        # a throwaway left by an interrupted run; never the served database
+    if host.docker("network", "inspect", profile.load_network).returncode != 0:
+        host.docker("network", "create", "--internal", profile.load_network)
     ok, detail = False, ""
     try:
-        r = host.with_secrets(load_db_command(host.docker_bin, pin, volume))
+        r = host.with_secrets(load_db_command(host.docker_bin, pin, volume, profile))
         if r.returncode != 0:
             raise Stop(f"the throwaway database did not start: {(r.stderr or r.stdout).strip()[-300:]}")
-        r = host.with_secrets(restore_command(host.docker_bin, pin, snapshot, basemap))
+        r = host.with_secrets(restore_command(host.docker_bin, pin, snapshot, basemap, profile))
         print((r.stdout or "")[-1500:], flush=True)
         ok = r.returncode == 0 and RESTORED in (r.stdout or "")
         detail = (r.stderr or r.stdout or "").strip()[-500:]
     finally:
-        host.docker("stop", "--time", "60", LOAD_DB)
+        host.docker("stop", "--time", "60", profile.load_db)
         if not ok:
             for v in made:
                 host.docker("volume", "rm", v)
@@ -547,35 +632,38 @@ def restore_pub(host, release, pin, volume, basemap, snapshot):
                    + (f"; the volume(s) this run made were removed ({', '.join(made)})" if made else "") + f": {detail}")
 
 
-def switch(stage, host, entry, before, prober) -> dict:
-    """Serve `entry`: the served file, the three units restarted, the probe. On a failed probe the entry `before` (if any) is served again. The outcome is
-    appended to the deploy log either way; a failure raises Stop."""
-    write_served(stage, entry)
-    code = host.restart(USER_UNITS)
+def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> dict:
+    """Serve `entry`: the served file, the profile's three units restarted, the probe. On a failed probe the entry `before` (if any) is served again. The
+    outcome is appended to the deploy log either way; a failure raises Stop. `values` are the profile's host values (host_served), the same for both."""
+    write_served(stage, entry, profile, values)
+    code = host.restart(profile.units)
     ok, detail = (False, f"systemctl --user restart exited {code}") if code != 0 else prober()
     entry = dict(entry, outcome="served" if ok else "failed", detail=detail)
     append_log(stage, entry)
     if ok:
-        log(f"{entry['tag']} ({entry['commit'][:10]}) is served on {ORIGIN}; probe {detail}")
+        log(f"{entry['tag']} ({entry['commit'][:10]}) is served on {profile.origin}; probe {detail}", profile.name)
         return entry
     if before is not None:
-        write_served(stage, before)
-        back = f"; {before['tag']} is served again" if host.restart(USER_UNITS) == 0 else f"; putting {before['tag']} back failed too: systemctl --user status"
+        write_served(stage, before, profile, values)
+        back = (f"; {before['tag']} is served again" if host.restart(profile.units) == 0
+                else f"; putting {before['tag']} back failed too: systemctl --user status")
     else:
-        back = ("; there was no release before it, so the staging units are stopped" if host.stop(USER_UNITS) == 0
-                else "; there was no release before it, and stopping the staging units failed: systemctl --user status")
+        back = (f"; there was no release before it, so the {profile.name} units are stopped" if host.stop(profile.units) == 0
+                else f"; there was no release before it, and stopping the {profile.name} units failed: systemctl --user status")
     raise Stop(f"{entry['action']} of {entry['tag']} failed: {detail}{back}")
 
 
-def user_deploy(bundle, stage, host, prober=None, now=_now) -> dict:
-    """`bundle`: staging on the user-space host switched to a release bundle's digests and its data (see the module's docstring)."""
-    prober = prober or (lambda: probe(USER_PROBE, attempts=18))
+def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
+    """`bundle`: the profile's environment on the user-space host switched to a release bundle's digests and its data (see the module's docstring).
+    `values`: the profile's host values; read and checked by host_served when None."""
+    prober = prober or (lambda: probe(profile.probe, attempts=18))
     bundle, stage = pathlib.Path(bundle).resolve(), pathlib.Path(stage)
-    bad = secrets_problems(host.secrets, host.key)
+    bad = secrets_problems(host.secrets, host.key, names=profile.secret_names)
     if bad:
         raise Stop("; ".join(bad))
     if not pathlib.Path(host.sops).is_file():
         raise Stop(f"no sops at {host.sops}: run orchestration/host/install_user_env.sh")
+    values = host_served(profile) if values is None else values
     entries = read_log(stage / DEPLOY_LOG)
     now_served = served_entry(entries)
     bad = bundle_problems(bundle)
@@ -595,21 +683,23 @@ def user_deploy(bundle, stage, host, prober=None, now=_now) -> dict:
                 raise Stop(f"docker load of images/{n}.tar failed")
             if host.image_id(pins[n]) != release["images"][n]:
                 raise Stop(digests.NO_PIN.format(ref=pins[n]) + "; on Linux, \"features\": {\"containerd-snapshotter\": true} in ~/.config/docker/daemon.json")
-    volume, basemap = pub_volume(release["tag"]), basemap_volume(release["tag"])
-    log(f"restoring the run {release['run_id']} into {volume} and {basemap}")
-    restore_pub(host, release, pins["pgdt-pubdb"], volume, basemap, bundle / "snapshot")
+    volume, basemap = pub_volume(release["tag"], profile), basemap_volume(release["tag"], profile)
+    log(f"restoring the run {release['run_id']} into {volume} and {basemap}", profile.name)
+    restore_pub(host, release, pins["pgdt-pubdb"], volume, basemap, bundle / "snapshot", profile)
     entry = {"id": max([e.get("id", 0) for e in entries], default=0) + 1, "at": now(), "action": "deploy", "tag": release["tag"],
              "commit": release["commit"], "run_id": release["run_id"], "images": pins, "volume": volume, "basemap": basemap, "bundle": str(bundle),
              "previous": now_served["id"] if now_served else None}
-    return switch(stage, host, entry, now_served, prober)
+    return switch(stage, host, entry, now_served, prober, profile, values)
 
 
-def user_rollback(stage, host, prober=None, now=_now) -> dict:
-    """`rollback`: the release served before the current one, from the deploy log; nothing is loaded, restored or built."""
-    prober = prober or (lambda: probe(USER_PROBE, attempts=18))
+def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
+    """`rollback`: the release served before the current one, from the deploy log; nothing is loaded, restored or built. The profile's host values
+    are read again (host_served when `values` is None): they are the host's, never the log's."""
+    prober = prober or (lambda: probe(profile.probe, attempts=18))
     stage = pathlib.Path(stage)
     entries = read_log(stage / DEPLOY_LOG)
     target = rollback_target(entries)
+    values = host_served(profile) if values is None else values
     current = served_entry(entries)
     for ref in target["images"].values():
         if host.image_id(ref) != ref.split("@", 1)[1]:
@@ -621,11 +711,11 @@ def user_rollback(stage, host, prober=None, now=_now) -> dict:
              "run_id": target["run_id"], "images": dict(target["images"]), "volume": target["volume"], "basemap": target["basemap"],
              "bundle": target.get("bundle", ""),
              "previous": target.get("previous"), "rolled_back_from": current["tag"]}
-    return switch(stage, host, entry, current, prober)
+    return switch(stage, host, entry, current, prober, profile, values)
 
 
-def user_show(stage, host) -> list[str]:
-    """What is served (or that nothing is, and why), what a rollback would serve, and the staging volumes neither uses (a deploy never removes
+def user_show(stage, host, profile=STAGING) -> list[str]:
+    """What is served (or that nothing is, and why), what a rollback would serve, and the profile's volumes neither uses (a deploy never removes
     one). Changes nothing."""
     entries = read_log(pathlib.Path(stage) / DEPLOY_LOG)
     now_served = served_entry(entries)
@@ -633,7 +723,7 @@ def user_show(stage, host) -> list[str]:
     failed = [f"last {last['action']}: {last['tag']} failed at {last['at']}: {last.get('detail', '')}"] if last and last.get("outcome") == "failed" else []
     if now_served is None:
         if failed:
-            return ["served: nothing; the staging units were stopped, as there was no release before the one that failed", *failed]
+            return [f"served: nothing; the {profile.name} units were stopped, as there was no release before the one that failed", *failed]
         return ["served: nothing yet"]
     lines = [f"served: {now_served['tag']} ({now_served['commit'][:10]}, run {now_served['run_id']}), {now_served['action']} at {now_served['at']}, "
              f"volumes {now_served['volume']} and {now_served['basemap']}", *failed]
@@ -645,8 +735,8 @@ def user_show(stage, host) -> list[str]:
         keep |= {target["volume"], target["basemap"]}
     except Stop as e:
         lines.append(f"rollback: {e}")
-    spare = [v for prefix in (PUB_VOLUME_PREFIX, BASEMAP_VOLUME_PREFIX) for v in host.volumes(prefix) if v not in keep]
-    lines.append("other staging volumes (neither served nor the rollback target): " + (", ".join(spare) if spare else "none"))
+    spare = [v for prefix in (profile.pub_volume_prefix, profile.basemap_volume_prefix) for v in host.volumes(prefix) if v not in keep]
+    lines.append(f"other {profile.name} volumes (neither served nor the rollback target): " + (", ".join(spare) if spare else "none"))
     return lines
 
 
@@ -657,25 +747,29 @@ def main(argv=None) -> int:
     d.add_argument("--sha", required=True)
     d.add_argument("--record", action="store_true", help="record a GitHub Deployment in `staging` (needs GITHUB_TOKEN and GITHUB_REPOSITORY)")
     d.add_argument("--summary", default="", help="a file the result is appended to (the job summary)")
-    b = sub.add_parser("bundle", help="staging on a user-space host: switch to a release bundle's digests and data (RUNBOOK, \"Staging on ESI\")")
+    b = sub.add_parser("bundle", help="an environment on a user-space host (--environment): switch to a release bundle's digests and data (RUNBOOK, \"Staging on ESI\", \"Production on ESI\")")
     b.add_argument("--dir", required=True, help="the release bundle's folder on this host, e.g. ~/pgdt/staging/releases/<tag>")
-    r = sub.add_parser("rollback", help="staging on a user-space host: serve the release served before the current one, from the deploy log")
-    s = sub.add_parser("show", help="staging on a user-space host: what is served and what a rollback would serve; changes nothing")
+    r = sub.add_parser("rollback", help="an environment on a user-space host: serve the release served before the current one, from the deploy log")
+    s = sub.add_parser("show", help="an environment on a user-space host: what is served and what a rollback would serve; changes nothing")
     for p in (b, r, s):
-        p.add_argument("--stage-dir", default=STAGE_DIR, help=f"the served file and the deploy log (default {STAGE_DIR})")
+        p.add_argument("--environment", choices=sorted(PROFILES), default=ENVIRONMENT,
+                       help=f"the environment of this account (PROFILES; default {ENVIRONMENT}): its folder, units, secrets file, volumes and probe")
+        p.add_argument("--stage-dir", default=None, help=f"the served file and the deploy log (default: the environment's, {STAGE_DIR} for staging)")
         p.add_argument("--docker", default=DOCKER, help=f"rootless Docker's client (default {DOCKER}, else docker on PATH)")
     a = ap.parse_args(argv)
     if a.cmd in ("bundle", "rollback", "show"):
-        host = UserHost(docker=a.docker)
+        profile = PROFILES[a.environment]
+        stage = expand(a.stage_dir or profile.stage_dir)
         try:
+            host = UserHost(docker=a.docker, secrets=profile.secrets)
             if a.cmd == "bundle":
-                user_deploy(expand(a.dir), expand(a.stage_dir), host)
+                user_deploy(expand(a.dir), stage, host, profile=profile)
             elif a.cmd == "rollback":
-                user_rollback(expand(a.stage_dir), host)
+                user_rollback(stage, host, profile=profile)
             else:
-                print(NL.join(user_show(expand(a.stage_dir), host)))
+                print(NL.join(user_show(stage, host, profile)))
         except (Stop, digests.RecordError) as e:
-            print(f"[staging] STOP: {e}", file=sys.stderr, flush=True)
+            print(f"[{profile.name}] STOP: {e}", file=sys.stderr, flush=True)
             return 1
         return 0
     gh = None

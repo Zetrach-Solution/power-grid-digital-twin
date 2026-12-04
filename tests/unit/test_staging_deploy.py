@@ -538,3 +538,144 @@ def test_a_failed_first_deploy_stops_the_units_and_show_says_so(tmp_path):
     assert shown[0] == "served: nothing; the staging units were stopped, as there was no release before the one that failed"
     assert shown[1].startswith(f"last deploy: {TAG1} failed at ") and shown[1].endswith("answered 502 502")
     assert sd.served_entry(sd.read_log(stage / sd.DEPLOY_LOG)) is None
+
+
+# ---- production on ESI (RUNBOOK, "Production on ESI"): the same commands under the production profile
+
+PRD_VALUES = {"PGDT_PRD_BIND": "192.0.2.10", "PGDT_PRD_TLS_CERT": "/home/prd/.config/pgdt/tls/site.crt",
+              "PGDT_PRD_TLS_KEY": "/home/prd/.config/pgdt/tls/site.key"}      # a documentation address (RFC 5737), never a host's
+
+
+def production_host(tmp):
+    host = FakeUserHost(tmp)
+    encrypted_secrets(pathlib.Path(host.secrets), names=sd.PRODUCTION.secret_names)
+    pathlib.Path(host.secrets).chmod(0o600)
+    return host
+
+
+def test_staging_is_the_default_profile_and_keeps_todays_values():
+    assert sd.PROFILES == {"staging": sd.STAGING, "production": sd.PRODUCTION}
+    s = sd.STAGING
+    assert (s.stage_dir, s.secrets, s.units, s.secret_names, s.served_vars) == (sd.STAGE_DIR, sd.SECRETS_FILE, sd.USER_UNITS, sd.SECRET_NAMES, sd.SERVED_VARS)
+    assert (s.pub_volume_prefix, s.basemap_volume_prefix, s.load_network, s.load_db, s.probe) == (
+        "pgdt-stg-pub-", "pgdt-stg-basemap-", "pgdt-stg-load", "pgdt-stg-load-db", sd.USER_PROBE)
+    assert s.host_values == () and s.name == sd.ENVIRONMENT == "staging"
+
+
+def test_the_production_profile_is_its_own_in_every_name_and_probes_the_keycloak_path():
+    p = sd.PRODUCTION
+    assert p.stage_dir == "~/pgdt/production" and p.secrets == "~/.config/pgdt/production.sops.env"
+    assert p.units == ("pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service")
+    assert (p.pub_volume_prefix, p.basemap_volume_prefix, p.load_network, p.load_db) == ("pgdt-prd-pub-", "pgdt-prd-basemap-", "pgdt-prd-load", "pgdt-prd-load-db")
+    assert p.origin == "https://nedocm.iis.u-tokyo.ac.jp:8443"
+    assert p.probe == (p.origin + sd.promote.API_PROBE_PATH, p.origin + sd.promote.PROBE_PATHS[1], p.origin + "/")
+    assert "/auth/realms/pgdt" in sd.promote.PROBE_PATHS[1]                                            # the Keycloak sign-in page
+    assert set(sd.SECRET_NAMES) < set(p.secret_names) and {"KEYCLOAK_DB_PASSWORD", "KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD"} <= set(p.secret_names)
+    assert [h[1] for h in p.host_values] == ["PGDT_MEMBERS_SITE_ADDRESS", "PGDT_MEMBERS_SITE_CERT", "PGDT_MEMBERS_SITE_KEY"]
+    template = (ROOT / "conf" / "deploy" / "host.env.template").read_text(encoding="utf-8")
+    assert all(re.search(rf"^{name}=", template, re.M) for _, name, _ in p.host_values)               # host settings, listed with their meaning
+    for a, b in ((sd.STAGING, p),):
+        assert not set(a.units) & set(b.units) and a.stage_dir != b.stage_dir and a.secrets != b.secrets and a.load_db != b.load_db
+
+
+def test_the_production_profile_names_the_units_of_prd_host_services_and_never_a_keycloak_unit():
+    ht = sd.load("host_tasks_for_prd_test", ROOT / "governance" / "host_tasks.py")
+    units = ht.user_host_units(ht.load(ht.DECLARED), "prd")
+    p = sd.PRODUCTION
+    assert all(u in units and units[u][0] == "production" for u in p.units)
+    text = "".join(units[u][1] for u in p.units)
+    for name in p.served_vars[1:]:
+        assert name in text, name                                                                    # every pin, volume, bind and path is read
+    assert "%h/pgdt/production/current.env" in text and "%h/.config/pgdt/production.sops.env" in text
+    assert not [u for u in p.units if "keycloak" in u or "kcdb" in u]
+    keycloak = [u for u, (entry, _) in units.items() if entry == "Keycloak"]
+    assert keycloak == ["pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"]
+    assert f"PGDT_ISSUER={p.origin}/auth/realms/pgdt " in units["pgdt-prd-api.service"][1]
+    assert f"KC_HOSTNAME={p.origin}/auth " in units["pgdt-prd-keycloak.service"][1]
+
+
+def test_a_production_deploy_serves_its_own_names_restarts_its_three_units_and_keeps_keycloak_out_of_the_restore(tmp_path):
+    stage, host = tmp_path / "stage", production_host(tmp_path)
+    b1 = make_bundle(tmp_path / "releases", TAG1)
+    entry = sd.user_deploy(b1, stage, host, prober=lambda: (True, "answered 200 200 200"), profile=sd.PRODUCTION, values=PRD_VALUES)
+    assert served(stage) == {"PGDT_PRD_TAG": TAG1, "PGDT_API_IMAGE": "pgdt-api@" + digest_of("pgdt-api" + TAG1),
+                             "PGDT_WEB_IMAGE": "pgdt-web@" + digest_of("pgdt-web" + TAG1), "PGDT_PUBDB_IMAGE": "pgdt-pubdb@" + digest_of("pgdt-pubdb" + TAG1),
+                             "PGDT_PRD_PUB_VOLUME": "pgdt-prd-pub-" + TAG1, "PGDT_PRD_BASEMAP_VOLUME": "pgdt-prd-basemap-" + TAG1, **PRD_VALUES}
+    assert list(served(stage)) == list(sd.PRODUCTION.served_vars)
+    assert [c for c in host.calls if c[0] in ("restart", "stop")] == [("restart", sd.PRODUCTION.units)]
+    assert host.vols == {"pgdt-prd-pub-" + TAG1, "pgdt-prd-basemap-" + TAG1}
+    assert ("docker", "stop", "--time", "60", "pgdt-prd-load-db") in host.calls
+    assert any(c[:2] == ("docker", "volume") and "pgdt.production.tag=" + TAG1 in c for c in host.calls)
+    restore = [c for c in host.secret_commands if "pub-restore.sh" in c]
+    assert restore and not [c for c in host.secret_commands if "KEYCLOAK" in c]                       # the restore gets the four pub passwords only
+    assert all("--network pgdt-prd-load " in c for c in host.secret_commands)
+    assert entry["volume"] == "pgdt-prd-pub-" + TAG1 and "PGDT_PRD_BIND" not in entry                  # the host's values are never logged
+    second = sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION,
+                            values=PRD_VALUES)
+    moved = dict(PRD_VALUES, PGDT_PRD_BIND="192.0.2.11")
+    back = sd.user_rollback(stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION, values=moved)
+    assert back["tag"] == TAG1 and second["previous"] == entry["id"] and served(stage)["PGDT_PRD_BIND"] == "192.0.2.11"   # read again, never from the log
+    shown = sd.user_show(stage, host, sd.PRODUCTION)
+    assert shown[-1].startswith("other production volumes (neither served nor the rollback target): ")
+
+
+def test_a_production_secrets_file_without_the_keycloak_names_is_refused_before_anything_is_loaded(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)                                           # staging's four names only
+    with pytest.raises(sd.Stop, match="names no KEYCLOAK_DB_PASSWORD"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION, values=PRD_VALUES)
+    assert not [c for c in host.calls if c[0] == "load"] and host.restarts == 0 and not (stage / sd.SERVED_FILE).exists()
+
+
+def test_the_production_host_values_are_read_from_the_host_env_file_and_each_checked(tmp_path):
+    cert, key = tmp_path / "site.crt", tmp_path / "site.key"
+    cert.write_bytes(b"")                                                                             # stand-ins: never a real certificate or key
+    key.write_bytes(b"")
+    key.chmod(0o600)
+    good = {"PGDT_MEMBERS_SITE_ADDRESS": "192.0.2.10", "PGDT_MEMBERS_SITE_CERT": str(cert), "PGDT_MEMBERS_SITE_KEY": str(key)}
+    environ = {"PGDT_HOST_ENV": str(tmp_path / "absent_host.env")}
+    assert sd.host_served(sd.PRODUCTION, setting=good.get, environ=environ, posix=False) == {
+        "PGDT_PRD_BIND": "192.0.2.10", "PGDT_PRD_TLS_CERT": str(cert), "PGDT_PRD_TLS_KEY": str(key)}
+    assert sd.host_served(sd.STAGING, setting=lambda name: pytest.fail(name)) == {}                   # staging reads nothing from the host
+    with pytest.raises(sd.Stop) as e:
+        sd.host_served(sd.PRODUCTION, setting={}.get, environ=environ, posix=False)
+    assert all(f"the host setting {n} is not set" in str(e.value) for n in good)
+    for bad, why in (("127.0.0.1", "refused by conf/gateway/preflight.py"), ("0.0.0.0", "refused"), ("100.64.0.5", "refused"), ("site", "refused")):
+        with pytest.raises(sd.Stop, match=why):
+            sd.host_served(sd.PRODUCTION, setting=dict(good, PGDT_MEMBERS_SITE_ADDRESS=bad).get, environ=environ, posix=False)
+    with pytest.raises(sd.Stop, match="PGDT_MEMBERS_SITE_CERT names .* which is not a file here"):
+        sd.host_served(sd.PRODUCTION, setting=dict(good, PGDT_MEMBERS_SITE_CERT=str(tmp_path / "none.crt")).get, environ=environ, posix=False)
+    with pytest.raises(sd.Stop, match="PGDT_MEMBERS_SITE_KEY is not an absolute path"):
+        sd.host_served(sd.PRODUCTION, setting=dict(good, PGDT_MEMBERS_SITE_KEY="site.key").get, environ=environ, posix=False)
+    if os.name == "posix":
+        key.chmod(0o640)
+        with pytest.raises(sd.Stop, match="a key another account may read: chmod 600"):
+            sd.host_served(sd.PRODUCTION, setting=good.get, environ=environ)
+
+
+def test_a_production_deploy_with_a_missing_host_value_changes_nothing(tmp_path, monkeypatch):
+    stage, host = tmp_path / "stage", production_host(tmp_path)
+    monkeypatch.setattr(sd, "host_served", lambda profile: (_ for _ in ()).throw(sd.Stop("the host setting PGDT_MEMBERS_SITE_CERT is not set")))
+    with pytest.raises(sd.Stop, match="PGDT_MEMBERS_SITE_CERT is not set"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION)
+    assert not [c for c in host.calls if c[0] == "load"] and host.restarts == 0 and not host.secret_commands and not host.vols
+
+
+def test_the_served_file_takes_a_path_only_where_the_profile_reads_one():
+    entry = {"tag": TAG1, "images": {n: f"{n}@{digest_of(n)}" for n in sd.OWN}, "volume": "pgdt-prd-pub-x", "basemap": "pgdt-prd-basemap-x"}
+    assert sd.served_text(entry, sd.PRODUCTION, PRD_VALUES).splitlines()[1:] == [f"{k}={v}" for k, v in sd.served_values(entry, sd.PRODUCTION, PRD_VALUES).items()]
+    for name, value in (("PGDT_PRD_TLS_CERT", "/a b"), ("PGDT_PRD_TLS_KEY", "relative/site.key"), ("PGDT_PRD_BIND", "/192.0.2.10"),
+                        ("PGDT_PRD_TLS_CERT", "/x;rm -rf ~")):
+        with pytest.raises(sd.Stop, match="not a plain value"):
+            sd.served_text(entry, sd.PRODUCTION, dict(PRD_VALUES, **{name: value}))
+    with pytest.raises(sd.Stop, match="would have no PGDT_PRD_BIND"):
+        sd.served_text(entry, sd.PRODUCTION, {k: v for k, v in PRD_VALUES.items() if k != "PGDT_PRD_BIND"})
+    with pytest.raises(sd.Stop, match="not a plain value"):
+        sd.served_text(dict(entry, volume="/var/lib/x"))                                              # staging takes no path at all
+
+
+def test_the_environment_selector_defaults_to_staging_and_takes_production(tmp_path, capsys):
+    assert sd.main(["show", "--stage-dir", str(tmp_path / "s")]) == 0
+    assert sd.main(["show", "--environment", "production", "--stage-dir", str(tmp_path / "p")]) == 0
+    assert capsys.readouterr().out.splitlines() == ["served: nothing yet", "served: nothing yet"]
+    with pytest.raises(SystemExit):
+        sd.main(["show", "--environment", "members"])
