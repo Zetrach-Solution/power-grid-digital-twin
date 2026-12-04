@@ -58,10 +58,10 @@ import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]      # db/pub, then db/ (archive_keycloak, archive_warehouse)
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
-import archive_pub as ap  # noqa: E402  (it puts db/ on the path)
 import archive_keycloak as akc  # noqa: E402
+import archive_pub as ap  # noqa: E402
 import yaml  # noqa: E402
 from archive_warehouse import Failure  # noqa: E402
 
@@ -129,7 +129,8 @@ def remove_drill(name):
     label pgdt.throwaway=true is removed, with its anonymous data volume (docker rm -v); a running database, or any other name, is refused before Docker is asked."""
     if name not in DRILL_CONTAINERS:
         return f"refusing to remove {name}: this drill removes only its own containers {', '.join(DRILL_CONTAINERS)}"
-    r = subprocess.run(["docker", "inspect", "--format", '{{ index .Config.Labels "%s" }}' % THROWAWAY[0], name], capture_output=True, timeout=60)
+    label = "{{ index .Config.Labels " + f'"{THROWAWAY[0]}"' + " }}"
+    r = subprocess.run(["docker", "inspect", "--format", label, name], capture_output=True, timeout=60)
     if r.returncode != 0:
         err = r.stderr.decode("utf-8", "replace")
         return None if "no such" in err.lower() else f"docker inspect {name} failed (exit {r.returncode}): {err.strip()[-300:]}"
@@ -162,7 +163,7 @@ def start_drill(name, image, settings):
 def docker_answers():
     r = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"], capture_output=True, timeout=60)
     if r.returncode != 0:
-        sys.exit("Docker does not answer (docker version exit %d); on a rootless account: export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock" % r.returncode)
+        sys.exit(f"Docker does not answer (docker version exit {r.returncode}); on a rootless account: export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock")
 
 
 def archive_age(archive, now=None):
