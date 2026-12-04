@@ -108,6 +108,27 @@ export interface Session {
   restart(search: string): Promise<void>;
 }
 
+/**
+ * Why the page could not sign in. "refused": the identity provider sent the person back with an error, or the returning redirect could not be finished.
+ * "unreachable": the provider did not answer when the page went to it (it is down, or a gateway in front of it answers 502).
+ */
+export type SignInFailure = "refused" | "unreachable";
+
+/** Signs in and resolves null, or resolves why it could not. It never rejects, so the page ends on the app or on the sign-in-failed page, never on a blank one. */
+export async function signIn(
+  session: Pick<Session, "start">,
+  pathname: string,
+  search: string,
+): Promise<SignInFailure | null> {
+  if (callbackFailed(pathname, search)) return "refused";
+  try {
+    await session.start(pathname + search);
+    return null;
+  } catch {
+    return pathname === "/oidc/callback" ? "refused" : "unreachable";
+  }
+}
+
 export function createSession(settings: UserManagerSettings): Session {
   const manager = new UserManager(settings);
   const hold = (token: string | null) => setTokenProvider(() => token);

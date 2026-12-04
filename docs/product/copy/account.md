@@ -10,7 +10,8 @@ Japanese pair are in `docs/GLOSSARY.md` first.
 - One pair of words everywhere: "sign in" and "sign out" in English, and the glossary's pair in Japanese. Never
   "log in", or "login" as a verb, and never the other Japanese rendering the glossary row rules out.
 - A failure message says what happened and what to do, and nothing about why the identity provider refused. It never
-  says whether an account exists.
+  says whether an account exists. "Sign-in failed" is for a returning redirect that carries an error or cannot be
+  finished; "Sign-in unreachable" is for the identity provider not answering when the page sends the person to it.
 - The no-access page (an HTTP 403 for a signed-in account) says only that this account cannot open the page. It never
   names what the page holds, which accounts can open it, or why, so it reveals nothing about the page or other
   accounts.
@@ -36,6 +37,7 @@ JA UI copy:
 | Key | EN |
 |---|---|
 | Sign-in failed | Sign-in did not succeed. Try again, or contact the person who invited you. |
+| Sign-in unreachable | The sign-in page could not be reached. Try again in a few minutes, or contact the person who invited you. |
 | Session expired | Your session has expired. Sign in again to continue. |
 | Signed out | You have signed out. |
 
@@ -43,6 +45,7 @@ JA UI copy:
 
 ```text
 | Sign-in failed | ログインできませんでした。もう一度お試しいただくか、招待した担当者にお問い合わせください。 |
+| Sign-in unreachable | ログインのページに接続できませんでした。しばらくしてからもう一度お試しいただくか、招待した担当者にお問い合わせください。 |
 | Session expired | ログインの有効期限が切れました。続けるには、もう一度ログインしてください。 |
 | Signed out | ログアウトしました。 |
 ```

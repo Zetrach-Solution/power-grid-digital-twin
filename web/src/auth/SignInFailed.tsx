@@ -3,14 +3,24 @@ import { useEffect } from "react";
 import type { Lang } from "@/data/types";
 import { Mark } from "@/shell/Mark";
 import { useShellTheme } from "@/shell/theme";
+import type { SignInFailure } from "./session";
 
 const rows = (lang: Lang) => PUBLISHED_COPY["account"]?.[lang] ?? PUBLISHED_COPY["account"]?.["en"] ?? {};
 
 /**
- * What the person sees when the identity provider sends them back to /oidc/callback with an error, for instance after a sign-in page left open until its session expired.
+ * What the person sees when sign-in does not finish: the identity provider sends them back to /oidc/callback with an error, for instance after a sign-in page left open until
+ * its session expired ("refused"), or the provider does not answer when the page goes to it ("unreachable").
  * It stands outside the app (no copy request, no router): one sentence and one button that starts the sign-in again. The provider's code and description are not shown.
  */
-export function SignInFailed({ lang, onRetry }: { lang: Lang; onRetry: () => void }) {
+export function SignInFailed({
+  lang,
+  reason = "refused",
+  onRetry,
+}: {
+  lang: Lang;
+  reason?: SignInFailure;
+  onRetry: () => void;
+}) {
   const r = rows(lang);
   const [theme] = useShellTheme();
   // The page is outside the app, which sets the document's language from the address: say it here too.
@@ -37,7 +47,7 @@ export function SignInFailed({ lang, onRetry }: { lang: Lang; onRetry: () => voi
           role="alert"
           data-testid="sign-in-failed-text"
         >
-          {r["Sign-in failed"]}
+          {reason === "unreachable" ? r["Sign-in unreachable"] : r["Sign-in failed"]}
         </p>
         <button
           type="button"
