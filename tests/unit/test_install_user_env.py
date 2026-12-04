@@ -186,12 +186,15 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
         assert timer["enabled"] is True and timer["healthchecks"] == [], name
 
 
-def test_docker_hygiene_prunes_the_build_cache_to_a_budget_and_dangling_images_by_age_only():
+def test_docker_hygiene_runs_the_retention_module_from_the_clone_with_the_hosts_python():
+    """The unit runs orchestration/docker_hygiene (its own tests: test_docker_hygiene.py) from the clone, as the scaler runs, with no flag that
+    could widen it: no --dry-run, no --all, no --force, no volume, no system prune."""
     service = _sections(HOST_UNITS["pgdt-docker-hygiene.service"])["Service"]
     runs = [v for k, v in service if k == "ExecStart"]
-    assert runs == ["%h/bin/docker buildx prune --force --max-used-space 50gb", "%h/bin/docker image prune --force --filter until=168h"]
-    assert not [r for r in runs if re.search(r"\s(-a|--all)\b", r)]            # never a tagged image: RUNBOOK keeps every recorded one
-    assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in service
+    assert runs == ["/usr/bin/python3 -s -E -m orchestration.docker_hygiene --docker %h/bin/docker"]
+    assert not [r for r in runs if re.search(r"\s(-a|--all|-f|--force|--dry-run)\b|volume|system prune", r)]
+    assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in service and ("WorkingDirectory", "%h/pgdt/repo") in service
+    assert (REPO / "orchestration" / "docker_hygiene" / "__main__.py").is_file()
 
 
 def test_the_disk_budget_unit_runs_this_script_with_its_default():

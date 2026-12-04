@@ -492,22 +492,26 @@ wsl_services:
 user_host_timers:
   Docker hygiene:
     schedule: daily 04:30 Tokyo time, up to 30 minutes later at random, Persistent=true
-    command: docker buildx prune down to 50 GB of build cache, then docker image prune of dangling images older than 7 days
+    command: python3 -m orchestration.docker_hygiene (orchestration/docker_hygiene/prune.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); dangling images and named images nothing keeps, each older than 24 hours, then the build cache down to 20 GB
     healthchecks: []
     enabled: true
-    # Dangling images only, never --all: a tagged image stays, and with it every recorded image of RUNBOOK, "Images are built once per merge",
-    # which no prune may remove. --max-used-space is buildx's budget for the build cache (it replaced --keep-storage).
+    # The retention of the account's Docker stores, one line per image removed or kept in the unit's journal. A named image goes only when no
+    # container uses it and the keep list does not name it: the runner image's latest and prev, every image and digest the compose files,
+    # Dockerfiles and these units name (the development database's image among them), every recorded digest of RUNBOOK, "Images are built
+    # once per merge", which no prune may remove, and every digest of a staging or production deploy log. A source it cannot read keeps
+    # every named image and fails the unit. Never a volume, never `system prune`, never --all or --force. --max-used-space is buildx's budget
+    # for the build cache (it replaced --keep-storage).
     units:
       pgdt-docker-hygiene.service: |
         [Unit]
-        Description=PGDT Docker hygiene: the build cache down to 50 GB, dangling images older than 7 days removed
+        Description=PGDT Docker hygiene: dangling and unkept named images older than 24 hours removed, the build cache down to 20 GB
         After=docker.service
 
         [Service]
         Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStart=%h/bin/docker buildx prune --force --max-used-space 50gb
-        ExecStart=%h/bin/docker image prune --force --filter until=168h
+        ExecStart=/usr/bin/python3 -s -E -m orchestration.docker_hygiene --docker %h/bin/docker
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=1h

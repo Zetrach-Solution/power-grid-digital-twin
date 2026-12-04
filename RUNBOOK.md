@@ -1347,7 +1347,7 @@ it is put in place, and a file it replaces is kept beside it as `<file>.before_<
 
 | timer | when | what |
 |---|---|---|
-| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `docker buildx prune --max-used-space 50gb`, then `docker image prune --filter until=168h`: dangling images only, never `--all`, so no recorded image goes ("Images are built once per merge") |
+| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`; never a volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
 | `pgdt-disk-budget.timer` | daily 05:30 Tokyo time | `install_user_env.sh --disk-budget`: `du` of `~/pgdt` and of Docker's data root (inside rootless Docker's user namespace, where every file can be read) against `PGDT_DISK_BUDGET_GB`, 500 GB by default; over it, the unit fails |
 | `systemd-tmpfiles-clean.timer` | daily | the retention in `~/.config/user-tmpfiles.d/pgdt.conf`: `~/pgdt/setup` 14 days, `~/pgdt/logs` 30 days, by age; `~/pgdt/repo` has none |
 
@@ -1479,6 +1479,7 @@ image, so the image is rebuilt (below) for a change to it to reach the runners.
 
 ```bash
 cd ~/pgdt/repo
+docker tag pgdt-runner:latest pgdt-runner:prev                                     # the image before this build, for a rollback
 docker buildx build --load --target runner -t pgdt-runner -f .devcontainer/Dockerfile .
 docker run --rm --entrypoint /opt/actions-runner/bin/Runner.Listener pgdt-runner --version   # prints the pinned version
 docker run --rm --entrypoint cat pgdt-runner /opt/venv/.pgdt-lock-sha256; sha256sum requirements_lock.txt   # the same hash twice
@@ -1525,6 +1526,28 @@ gh run list --workflow agent_smoke.yml --limit 1      # then gh run view <id> --
 
 A run that ends "is empty or not set" lacks the secret; one that times out or cannot connect points at the egress allowlist
 (`.devcontainer/egress-allowlist.sh`, which admits `api.anthropic.com` by the addresses it resolved to when the container started).
+
+**Retention of the account's Docker stores.** The pool's builds and runs fill this account's rootless Docker; `pgdt-docker-hygiene.timer`
+("A user-space host (no sudo)") trims it daily at 04:30 with `python3 -m orchestration.docker_hygiene` (`orchestration/docker_hygiene/prune.py`):
+dangling images older than 24 hours (`docker image prune`, never `--all`); each named image that no container, running or stopped, uses, that is
+older than 24 hours and that the keep list does not name (`docker image rm`, never `--force`); then the build cache down to 20 GB
+(`docker buildx prune --max-used-space 20gb`, `BUILD_CACHE_CAP`: the most recently used layers stay, so a rebuild of `pgdt-runner` reuses
+them). The keep list is derived on every run, never typed: `pgdt-runner:latest` and `pgdt-runner:prev` (the scaler's `IMAGE`), every
+`image:` and every sha256 digest of the compose files, the Dockerfiles and `conf/deploy/host_tasks.yaml` (the development database's
+`pgdt-postgis-h3` image, the pinned base images), every digest `python conf/deploy/image_digests.py keep` lists when `PGDT_IMAGE_RECORDS`
+names a folder on the account, and every digest of the staging and production deploy logs (`~/pgdt/staging/deploys.jsonl`,
+`~/pgdt/production/deploys.jsonl`). A source it cannot read keeps every named image and fails the unit (`systemctl --user --failed`).
+**Volumes are excluded**: it never names a volume, never runs `docker system prune` or `--volumes`, so the development database's data is
+never in reach. Each image removed or kept is one line in the journal, with its size; a dry run changes nothing:
+
+```bash
+cd ~/pgdt/repo && DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock python3 -s -E -m orchestration.docker_hygiene --docker ~/bin/docker --dry-run
+journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove and build cache lines
+```
+
+To install it after a pull request that changes the unit: `git -C ~/pgdt/repo pull --ff-only`, then
+`bash ~/pgdt/repo/orchestration/host/install_user_env.sh` (it writes `pgdt-docker-hygiene.service` again and keeps the timer enabled), and
+`systemctl --user start pgdt-docker-hygiene.service` for a first run now.
 
 **Stop it.** `systemctl --user disable --now pgdt-runner-scaler.service`: no runner starts after that, and each running container
 finishes its job and exits. To end them at once as well: `docker ps -q --filter label=pgdt.runner-pool | xargs -r docker stop` (both labels).
