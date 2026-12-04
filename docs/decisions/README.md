@@ -107,6 +107,7 @@ number stays taken here.
 | [0055](0055-deletion-under-a-committed-retention-rule-is-the-agents.md) | Deletion under a committed retention rule is the agents' work (amends hard stop 2 of the charter) | 2026-12-01 | Project lead |
 | [0056](0056-the-code-is-public-under-apache-2-0-the-data-stay-private.md) | The code is public under Apache-2.0 in one repository; the data stay private; the public repository starts from a fresh root (its licence replaced by 0057) | 2026-12-02 | Project lead |
 | [0057](0057-the-code-is-source-available-under-polyform-shield.md) | The code is source-available under PolyForm Shield 1.0.0; other uses by agreement with the licensor; Apache-2.0 after ten years without maintenance | 2026-12-02 | Project lead |
+| [0058](0058-a-metrics-store-for-diagnosis.md) | A metrics store for diagnosis: Prometheus 3 on the ESI server, Grafana as a diagnosis surface only, telemetry as OTLP over a Unix socket (amends 0049) | 2026-12-04 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
