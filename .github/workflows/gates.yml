@@ -16,7 +16,8 @@
 # and the database, beside the pull requests' own jobs.
 #
 # Two tiers of contracts (2026-11-24). `unit_checks` (no database) runs the 16 contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
-# side; the database job runs the rest (`--db-only`), and only when a path a database contract can read changed, or a file that defines the job (`changes.db_job`).
+# side; the database job runs the rest (`--db-only`), and only when a path a database contract can read changed, or a file that defines the job (its own first step
+# asks the base's contract_scope.py, `db_job_needed`; until 2026-12-04 the `changes` job asked, and the database job waited for it).
 #
 # Everything here already existed and was run by hand. That is the problem this
 # file solves: a check somebody has to remember is a check that lapses. Three
@@ -40,7 +41,9 @@
 # labelled esi, which reach no database, and `gates` on a runner labelled esi-db, the
 # only runners that join the development database's network and hold the read-only
 # role's files. The jobs that do not wait for one another start together, so a pull
-# request's checks take as long as the longest job, not the sum (2026-12-03).
+# request's checks take as long as the longest job, not the sum (2026-12-03). Only `web`
+# waits for `changes`; the three jobs behind the required checks wait for nothing that
+# another runner must start first, but `unit`, which gathers its parts (2026-12-04).
 
 name: gates
 
@@ -70,12 +73,12 @@ concurrency:
 
 jobs:
   changes:
-    name: changes (does this need the database?)
-    # Says which of the other jobs a pull request needs, from the list of the files it changes, and runs nothing of the pull request to say it. Both answers are the
-    # base's governance/contract_scope.py: the database job runs unless no path a database check reads changed (`db_job_needed`), the front end job unless nothing the
-    # front end reads changed (`front_end_needed`: web/, the product copy and the Python that reads it, the API description, the files that define the jobs; e2e.yml
-    # asks the same rule for the end-to-end specs). A job skipped by its `if` counts as passed for a required check. A manual run has no `changes`, so its outputs are
-    # empty, which is not 'false', and everything runs.
+    name: changes (does this need the front end?)
+    # Says whether a pull request needs the `web` job, from the list of the files it changes, and runs nothing of the pull request to say it. The answer is the base's
+    # governance/contract_scope.py: the front end job runs unless nothing the front end reads changed (`front_end_needed`: web/, the product copy and the Python that
+    # reads it, the API description, the environment, the rule, this file; e2e.yml asks the same rule for the end-to-end specs). The database job asks its own
+    # question in its first step (2026-12-04), so no required check waits for this job. A manual run has no `changes`, so its output is empty, which is not 'false',
+    # and the `web` job runs.
     # A few seconds on the runner pool on ESI (2026-12-03: 55 s before, 41 of them building a Python environment only to run one standard-library script): no checkout
     # of the pull request, no environment, the base's one file and the runner image's own Python. dorny/paths-filter is pinned by commit (v3.0.4).
     if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
@@ -90,7 +93,6 @@ jobs:
       pull-requests: read
     outputs:
       web: ${{ steps.n.outputs.web }}
-      db_job: ${{ steps.n.outputs.db_job }}
     steps:
       # The BASE's governance/contract_scope.py and the files its front-end rule reads (contract_scope.FRONT_END_SPARSE: the copy loader's entry and the Python it
       # imports), nothing else: one commit deep, no file contents but those (a sparse checkout without blobs), no credentials kept. With the rule's file alone the
@@ -119,18 +121,16 @@ jobs:
           filters: |
             all:
               - '**'
-      - name: which jobs does this need? (the base's contract_scope decides)
+      - name: does the front end need to run? (the base's contract_scope decides)
         id: n
         env:
           CHANGED_FILES_JSON: ${{ steps.l.outputs.all_files }}
         run: |
-          if [ ! -f governance/contract_scope.py ]; then echo "the base's contract_scope.py was not checked out: every job runs"; exit 0; fi
-          for rule in db_job:--needs-db-job web:--needs-front-end; do
-            answer="$(python3 -I -S governance/contract_scope.py "${rule#*:}")" || answer=""
-            answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
-            echo "${rule%%:*} needed: ${answer:-no answer, so it runs}"
-            if [ "$answer" = true ] || [ "$answer" = false ]; then echo "${rule%%:*}=$answer" >> "$GITHUB_OUTPUT"; fi
-          done
+          if [ ! -f governance/contract_scope.py ]; then echo "the base's contract_scope.py was not checked out: the web job runs"; exit 0; fi
+          answer="$(python3 -I -S governance/contract_scope.py --needs-front-end)" || answer=""
+          answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
+          echo "front end needed: ${answer:-no answer, so it runs}"
+          if [ "$answer" = true ] || [ "$answer" = false ]; then echo "web=$answer" >> "$GITHUB_OUTPUT"; fi
 
   web:
     name: front end (web/)
@@ -301,12 +301,11 @@ jobs:
     # runner and outran 45 minutes on ESI's rotational disk (C2 alone over 33 minutes). The state cache and a faster C2 are the follow-up.
     timeout-minutes: 120
     # Beside the unit job, not after it (2026-11-22): a failing test must not hide a database regression, nor the reverse (the reason for two
-    # jobs), and the two legs no longer add up. Only `changes` comes first, to say whether the database is needed at all.
-    needs: [changes]
-    # Skipped (and so passed, for the required check) when only web/, docs/product/ or docs/design/ changed. `changes` is empty for a manual run or when it failed,
-    # which is not 'false', so the job runs.
-    # A push to main runs it in full (no `changes`, so the outputs are empty and nothing skips it). A pull request runs it when `changes.db_job` is not 'false' (contract_scope).
-    if: ${{ (!cancelled() && needs.changes.outputs.db_job != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # jobs), and the two legs no longer add up. Nothing comes first (2026-12-04): whether the database is needed at all is the job's own first step
+    # (`scope`), which costs a second or two on a runner already started, where waiting for `changes` cost a runner wave (27 s queued and 12 s run at the
+    # median, 2026-12-04). When the answer is 'false' every later step is skipped and the job, so the required check, succeeds. A push to main and a manual
+    # run have no answer, which is not 'false', so they run in full.
+    if: ${{ ((github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     defaults:
       run:
         shell: bash
@@ -328,10 +327,32 @@ jobs:
           # the difference is real and worth keeping visible.
           fetch-depth: 0
 
+      # Does this pull request need the database job? The base's governance/contract_scope.py decides (`db_job_needed`), as it did in the `changes` job: a pull request
+      # cannot change the rule that decides whether its own database checks run. The checkout is the pull request's merge commit, whose first parent is the base, so
+      # the base's rule is `git show HEAD^1:...` and the pull request's files are `git diff HEAD^1 HEAD`. The rule runs with the runner image's python3 -I -S from a
+      # folder of its own, outside the checkout. Every later step runs unless the answer is 'false'; a checkout that is not a merge, a base without the rule, or
+      # any other failure gives no answer, so the job runs. Not asked on a push or a manual run: they run everything.
+      - name: does this need the database? (the base's contract_scope decides)
+        id: scope
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          dir="$RUNNER_TEMP/scope/governance"
+          mkdir -p "$dir"
+          if ! git rev-parse -q --verify 'HEAD^2' > /dev/null || ! git show 'HEAD^1:governance/contract_scope.py' > "$dir/contract_scope.py" 2> /dev/null; then
+            echo "the checkout is not a merge onto the base, or the base has no contract_scope.py: the database job runs"; exit 0
+          fi
+          files="$(git diff --name-only --no-renames 'HEAD^1' HEAD | python3 -I -S -c 'import json, sys; print(json.dumps(sys.stdin.read().splitlines()))')" || files=""
+          answer="$(CHANGED_FILES_JSON="$files" python3 -I -S "$dir/contract_scope.py" --needs-db-job)" || answer=""
+          answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
+          echo "database job needed: ${answer:-no answer, so it runs}"
+          if [ "$answer" = true ] || [ "$answer" = false ]; then echo "needed=$answer" >> "$GITHUB_OUTPUT"; fi
+
       - name: the Python environment from the lock file, the repository installed
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         uses: ./.github/actions/setup-pgdt
 
       - name: the database must be reachable, as the read-only role
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         run: |
           # Fail here, loudly, rather than letting each later step fail in its own way. This job reads the database only as the read-only role pgdt_ci_ro, over TCP,
           # through dt/db's read-only route; a set DT_DB_CONTAINER or DT_DSN means a runner that is not the database pool's. Any other role is a wrong runner.
@@ -347,6 +368,7 @@ jobs:
           echo "database answering as pgdt_ci_ro"
 
       - name: the database password is masked in this job's log
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         run: |
           # The runner's entrypoint copied the read-only role's password file to PGPASSFILE (0600). Its password field (pgpass's escapes undone) is registered
           # with the runner as a secret, so no later step's output can show it. It is read into a variable, never printed; only the mask command carries it.
@@ -364,9 +386,11 @@ jobs:
       # dbt has its own locked environment (dbt/uv.lock, kept apart from requirements_lock.txt: dbt/pyproject.toml says why); `dbt parse` reads no database.
       # uv is the runner image's (the setup action's Linux step uses it too), so nothing is downloaded but the locked packages.
       - name: dbt's own environment, for the declared-table contract
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         run: uv sync --frozen --project dbt
 
       - name: contracts
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         env:
           # The unit job runs the whole suite and is a required check of its own, so this job does not wait for it (2026-11-22):
           # the two run side by side and feedback takes the longer leg, not the sum. A push to main has no unit job: full_suite.yml runs the suite there.
@@ -385,6 +409,7 @@ jobs:
       # GitHub's cache: restored from this branch's saves or main's (a pull request never reads another pull request's), and saved under a new key only when the check
       # wrote a new one. A cache that cannot be reached is a miss, never a failure: the check then runs in full, as before.
       - name: the golden reference's last recorded pass
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
         continue-on-error: true
         timeout-minutes: 2
@@ -395,6 +420,7 @@ jobs:
 
       - name: golden reference — the numbers have not moved
         id: golden
+        if: ${{ steps.scope.outputs.needed != 'false' }}
         env:
           PGDT_GOLDEN_CACHE: ${{ runner.temp }}/golden-pass/golden_pass.json
         run: |

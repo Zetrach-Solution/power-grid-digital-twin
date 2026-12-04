@@ -1535,7 +1535,12 @@ a runner, and no other:
 
 At most two run at once (`--max-database-runners`), within the pool's eight, and one is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
-this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). The job's first step
+this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
+for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
+asks the base's `contract_scope.py --needs-db-job` about the merge commit's files (`git diff HEAD^1 HEAD`). When the answer is
+`false` every later step is skipped and the job succeeds within seconds of its start, so a front-end pull request holds a database
+runner for that long; one that needs the database no longer waits a runner wave for `changes` (27 s queued and 12 s run at the
+median) before its own runner can start. The job's first step
 refuses a set `DT_DB_CONTAINER` or `DT_DSN`, a missing DSN file and a missing psql client, and requires dt/db to report the route `dsn`,
 the role `pgdt_ci_ro` and the database's `current_user` `pgdt_ci_ro`; the next registers the password with the runner as a secret
 (`::add-mask::`, read from `PGPASSFILE`, never printed), so no later step's output can show it.

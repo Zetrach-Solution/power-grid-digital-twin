@@ -119,7 +119,7 @@ def test_the_database_job_keeps_the_record_in_githubs_cache_around_the_check():
         assert s["continue-on-error"] is True and s["timeout-minutes"] <= 2
         assert s["with"]["path"] == "${{ runner.temp }}/golden-pass"
     assert restore["with"]["restore-keys"] == "pgdt-golden-pass-" and save["with"]["key"].startswith("pgdt-golden-pass-${{ github.run_id }}")
-    assert check["env"] == {sc.GOLDEN_ENV_PATH: "${{ runner.temp }}/golden-pass/golden_pass.json"} and "if" not in check
+    assert check["env"] == {sc.GOLDEN_ENV_PATH: "${{ runner.temp }}/golden-pass/golden_pass.json"} and check["if"] == "${{ steps.scope.outputs.needed != 'false' }}"
     assert "governance/golden.py --check" in check["run"] and 'echo "recorded=true" >> "$GITHUB_OUTPUT"' in check["run"]
     assert save["if"] == "${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}" and check["id"] == "golden"
 

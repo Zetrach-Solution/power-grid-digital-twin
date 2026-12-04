@@ -111,11 +111,11 @@ def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_
 
 def test_the_database_job_condition_and_the_push_trigger():
     assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
-    assert "needs.changes.outputs.db_job != 'false'" in JOBS["gates"]["if"] and "github.event.pull_request.draft" in JOBS["gates"]["if"]
+    assert "github.event.pull_request.draft" in JOBS["gates"]["if"] and "outputs" not in JOBS["gates"]["if"]
     assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
     for name in ("unit", "unit_checks", "unit_pytest", "web"):
         assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
-    assert "db_job" in JOBS["changes"]["outputs"] and JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
+    assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
 
 
 def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
@@ -163,7 +163,7 @@ def test_the_database_job_runs_the_database_half_on_a_pull_request_and_everythin
     imp = _step("gates", "imports resolve")
     assert imp["if"] == "${{ github.event_name != 'pull_request' }}" and 'check_imports.py --jobs "${PGDT_CPUS:?' in imp["run"]    # a pull request ran them in the unit job
     golden = next(s for s in JOBS["gates"]["steps"] if str(s.get("name", "")).startswith("golden reference"))
-    assert "golden.py --check" in golden["run"] and "if" not in golden                       # golden runs on every database-job run, on a push too
+    assert "golden.py --check" in golden["run"] and golden["if"] == "${{ steps.scope.outputs.needed != 'false' }}"   # every database-job run that needs it, a push too
 
 
 def test_a_push_gives_the_state_cut_what_its_merge_brought_and_keeps_no_other_skip():
@@ -176,15 +176,14 @@ def test_a_push_run_is_not_cancelled_by_the_next_merge_and_a_pull_request_run_st
     assert GATES["concurrency"] == {"group": "gates-${{ github.ref }}", "cancel-in-progress": "${{ github.event_name != 'push' }}"}
 
 
-def test_the_changes_job_asks_the_bases_contract_scope_and_a_failure_runs_the_database_job():
-    n = _step("changes", "which jobs does this need? (the base's contract_scope decides)")
-    assert n["id"] == "n" and 'python3 -I -S governance/contract_scope.py "${rule#*:}"' in n["run"]          # the standard library only: no environment is built for it
-    assert "for rule in db_job:--needs-db-job web:--needs-front-end; do" in n["run"]
-    assert JOBS["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}", "db_job": "${{ steps.n.outputs.db_job }}"}
+def test_the_changes_job_asks_the_bases_contract_scope_for_the_front_end_alone_and_a_failure_runs_it():
+    n = _step("changes", "does the front end need to run? (the base's contract_scope decides)")
+    assert n["id"] == "n" and 'python3 -I -S governance/contract_scope.py --needs-front-end' in n["run"]      # the standard library only: no environment is built for it
+    assert JOBS["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}"}                 # the database job asks its own question (its `scope` step)
     assert n["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}"
     assert JOBS["changes"]["runs-on"] == ["self-hosted", "linux", "x64", "esi"] and JOBS["changes"]["defaults"]["run"]["shell"] == "bash"
-    assert "exit 0" in n["run"] and '${rule%%:*}=$answer' in n["run"]                          # nothing written on a failure: the output is empty, which is not 'false'
-    assert "[ ! -f governance/contract_scope.py ]" in n["run"]                                 # no base file: no answer, so the database job runs
+    assert "exit 0" in n["run"] and 'echo "web=$answer"' in n["run"]                           # nothing written on a failure: the output is empty, which is not 'false'
+    assert "[ ! -f governance/contract_scope.py ]" in n["run"]                                 # no base file: no answer, so the web job runs
     steps = JOBS["changes"]["steps"]
     checkout = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkout) == 1 and steps.index(checkout[0]) < steps.index(n)
@@ -193,6 +192,77 @@ def test_the_changes_job_asks_the_bases_contract_scope_and_a_failure_runs_the_da
     assert w["sparse-checkout-cone-mode"] is False and w["filter"] == "blob:none" and w["fetch-depth"] == 1 and w["persist-credentials"] is False
     assert checkout[0]["continue-on-error"] is True
     assert not [s for s in steps if s.get("uses") == "./.github/actions/setup-pgdt"]                # no Python environment: the job is seconds, not 55 s
+
+
+def test_no_required_check_waits_for_changes_and_the_database_job_asks_the_bases_rule_itself():
+    """`changes` cost a runner wave (27 s queued, 12 s run at the median, 2026-12-04) before the database job could even queue. The job now asks the base's rule in its
+    first step after the checkout, and every later step runs unless the answer is 'false', so a skip is a success of the required check, never a missing one."""
+    for name in ("gates", "unit", "unit_checks", "unit_pytest"):
+        assert "changes" not in (JOBS[name].get("needs") or []), name
+    steps = JOBS["gates"]["steps"]
+    scope = next(s for s in steps if s.get("id") == "scope")
+    assert scope["if"] == "${{ github.event_name == 'pull_request' }}"                          # a push and a manual run have no answer: everything runs
+    assert steps.index(scope) == 1 and str(steps[0].get("uses", "")).startswith("actions/checkout@") and steps[0]["with"]["fetch-depth"] == 0
+    assert "git show 'HEAD^1:governance/contract_scope.py'" in scope["run"] and "python3 -I -S \"$dir/contract_scope.py\" --needs-db-job" in scope["run"]
+    assert "git diff --name-only --no-renames 'HEAD^1' HEAD" in scope["run"] and 'echo "needed=$answer"' in scope["run"]
+    for s in steps[2:]:
+        assert "steps.scope.outputs.needed != 'false'" in s.get("if", "") or s.get("if") == "${{ github.event_name != 'pull_request' }}" or \
+            "steps.golden.outputs." in s.get("if", ""), s.get("name")
+
+
+def _scope_env(tmp_path):
+    """GITHUB_OUTPUT, RUNNER_TEMP and a PATH whose python3 is this interpreter (the runner image's python3; on Windows the name is the Store's stand-in)."""
+    out, temp, shim = tmp_path / "github_output", tmp_path / "runner_temp", tmp_path / "shim"
+    out.write_text("", encoding="utf-8")
+    temp.mkdir()
+    shim.mkdir()
+    (shim / "python3").write_text(f'#!/usr/bin/env bash\nexec "{pathlib.Path(sys.executable).as_posix()}" "$@"\n', encoding="utf-8", newline="\n")
+    (shim / "python3").chmod(0o755)
+    return out, {**os.environ, "GITHUB_OUTPUT": out.as_posix(), "RUNNER_TEMP": temp.as_posix(), "PATH": str(shim) + os.pathsep + os.environ.get("PATH", "")}
+
+
+def _merge_repo(tmp_path, bash, changed):
+    """A base commit holding this checkout's contract_scope.py, a pull request commit that writes `changed`, and the merge of the two, checked out as GitHub does."""
+    repo = tmp_path / "repo"
+    (repo / "governance").mkdir(parents=True)
+    shutil.copyfile(REPO / "governance" / "contract_scope.py", repo / "governance" / "contract_scope.py")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"]
+    for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-q", "-m", "base"], ["checkout", "-q", "-b", "pr"]):
+        subprocess.run(git + argv, cwd=str(repo), check=True, capture_output=True)
+    for f in changed:
+        (repo / f).parent.mkdir(parents=True, exist_ok=True)
+        (repo / f).write_text("x\n", encoding="utf-8")
+    for argv in (["add", "-A"], ["commit", "-q", "-m", "pr"], ["checkout", "-q", "main"], ["merge", "-q", "--no-ff", "-m", "merge", "pr"]):
+        subprocess.run(git + argv, cwd=str(repo), check=True, capture_output=True)
+    return repo
+
+
+@pytest.mark.parametrize("changed, want", [(["docs/decisions/0048.md", "web/src/a.tsx"], "needed=false"), (["docs/a.md", "dt/db/client.py"], "needed=true"),
+                                           ([".github/workflows/gates.yml"], "needed=true")])
+def test_the_scope_step_answers_from_the_merge_commit_as_github_checks_it_out(tmp_path, changed, want):
+    from bash_support import usable_bash
+    bash = usable_bash()
+    if bash is None:
+        pytest.skip("no usable bash")
+    repo = _merge_repo(tmp_path, bash, changed)
+    run = next(s for s in JOBS["gates"]["steps"] if s.get("id") == "scope")["run"]
+    out, env = _scope_env(tmp_path)
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(repo), env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert out.read_text(encoding="utf-8").strip() == want, (r.stdout, r.stderr)
+
+
+def test_the_scope_step_gives_no_answer_when_the_checkout_is_not_a_merge(tmp_path):
+    from bash_support import usable_bash
+    bash = usable_bash()
+    if bash is None:
+        pytest.skip("no usable bash")
+    repo = _merge_repo(tmp_path, bash, ["docs/a.md"])
+    subprocess.run(["git", "checkout", "-q", "pr"], cwd=str(repo), check=True, capture_output=True)
+    run = next(s for s in JOBS["gates"]["steps"] if s.get("id") == "scope")["run"]
+    out, env = _scope_env(tmp_path)
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(repo), env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and out.read_text(encoding="utf-8") == "" and "the database job runs" in r.stdout, (r.stdout, r.stderr)
 
 
 def test_db_job_needed_runs_the_job_for_a_path_a_database_contract_reads_or_a_file_that_defines_it_and_in_doubt():
