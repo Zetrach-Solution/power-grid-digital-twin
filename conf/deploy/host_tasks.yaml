@@ -942,6 +942,7 @@ svc_host_services:
 # env file sets PGDT_OFFSITE_KINDS=pub,keycloak and a PGDT_OFFSITE_FOLDER of its own, so each kind keeps one writer in each folder. No
 # Healthchecks check pings them yet: the account has no state folder for the ping URLs. The availability ping is written disabled until the
 # checks of its own exist (orchestration/healthchecks_sync.py); until then the Windows task PGDT_LivenessPing probes the members' origin.
+# The monthly restore drill is written disabled until the Lead has run it once by hand.
 prd_host_timers:
   Keycloak backup:
     schedule: daily 01:45 Tokyo time, Persistent=true
@@ -1060,6 +1061,41 @@ prd_host_timers:
         OnBootSec=1min
         OnUnitActiveSec=5min
         AccuracySec=5s
+
+        [Install]
+        WantedBy=timers.target
+  restore drill:
+    schedule: monthly, the first Sunday 06:00 Tokyo time, Persistent=true
+    command: db/pub/restore_drill.py --keycloak prd, then db/pub/restore_drill.py on pgdt_pub_prd, the clone ~/pgdt/repo's copy; the newest archive of each restored into its throwaway (pgdt_kc_drill, pgdt_pub_drill) and counted against the running database read-only; written, disabled until the Lead has run both by hand once (RUNBOOK, "Restore drills on ESI")
+    healthchecks: []
+    enabled: false
+    # A backup nobody has restored is not a backup (to-do E24). Each run measures the recovery time and the archive's age, and its journal is
+    # the record (RUNBOOK, "Restore drills on ESI"). Keycloak's comes first: it is small, and a failed ExecStart= ends the unit failed, so a
+    # failure of either shows in `systemctl --user --failed`. No Nice= or idle I/O class: the time measured is the time a recovery would take.
+    # The first Sunday at 06:00 follows the night's backups (01:45, 02:50), the off-site copy (04:00), the Docker hygiene (04:30) and the
+    # disk budget (05:30). The folders, the key file and 7zz come from the account's host env file and PATH, as for the backups.
+    units:
+      pgdt-prd-restore-drill.service: |
+        [Unit]
+        Description=PGDT production restore drill of the newest Keycloak and publication database archives (writes only its throwaway containers pgdt_kc_drill and pgdt_pub_drill)
+        After=docker.service pgdt-prd-kcdb.service pgdt-prd-pubdb.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=DT_PUB_CONTAINER=pgdt_pub_prd
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --keycloak prd
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py
+        TimeoutStartSec=3h
+      pgdt-prd-restore-drill.timer: |
+        [Unit]
+        Description=PGDT production restore drill, monthly, the first Sunday 06:00 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
 
         [Install]
         WantedBy=timers.target

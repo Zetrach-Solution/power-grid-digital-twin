@@ -42,11 +42,11 @@
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
 #      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill) and the services of
 #      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow); for prd, the same two timers,
-#      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the availability ping) and the services of
+#      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the availability ping, the restore drill) and the services of
 #      prd_host_services (the three production units and the two Keycloak units). Each unit's text from
 #      governance/host_tasks.py render, written into ~/.config/systemd/user, then each timer the file declares enabled is enabled
 #      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled; of prd_host_timers the three backups;
-#      the availability ping is written disabled). A service is written and never enabled here: RUNBOOK does it,
+#      the availability ping and the restore drill are written disabled). A service is written and never enabled here: RUNBOOK does it,
 #      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI", "The data platform on
 #      ESI" and "Production on ESI".
 # A file it replaces is kept beside it first as <file>.before_<UTC stamp>.
@@ -92,7 +92,7 @@ LOGS_AGE=30d                      # ~/pgdt/logs
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
   [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
-  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
+  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
   [user]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer"
@@ -468,7 +468,7 @@ install_units() {
     return 0
   fi
   if [ "$role" = prd ]; then
-    summary+=("timers:   pgdt-prd-keycloak-backup (01:45), pgdt-prd-pub-backup (02:50) and pgdt-prd-offsite-backup (04:00) enabled; pgdt-prd-availability-ping written, disabled until its checks (host_tasks.yaml prd_host_timers)")
+    summary+=("timers:   pgdt-prd-keycloak-backup (01:45), pgdt-prd-pub-backup (02:50) and pgdt-prd-offsite-backup (04:00) enabled; pgdt-prd-availability-ping written, disabled until its checks; pgdt-prd-restore-drill written, disabled until the Lead's first run by hand (host_tasks.yaml prd_host_timers)")
     summary+=("services: pgdt-prd-pubdb, pgdt-prd-api, pgdt-prd-web, pgdt-prd-kcdb and pgdt-prd-keycloak written, enabled by hand (RUNBOOK, Production on ESI)")
     return 0
   fi

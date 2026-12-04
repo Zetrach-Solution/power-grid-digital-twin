@@ -1,12 +1,18 @@
 #!/usr/bin/env python3
-"""Restore drill for the publication database backup: open the newest archive, restore it into a throwaway container, count what came back, time every step.
+"""Restore drills of the publication database's and Keycloak's backups: open the newest archive, restore it into a throwaway container, count what came back, time every step.
 
-    python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--rehearse-pending]
+    python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE] [--rehearse-pending]   # the publication database (DT_PUB_CONTAINER)
+    python db/pub/restore_drill.py --keycloak STACK [--archive FILE] [--stage DIR] [--env-file FILE]       # Keycloak's PostgreSQL of a stack (prd)
 
-A backup nobody has restored is a hope. This does RUNBOOK.md's "Restore" end to end and says how long it took, so the recovery time is measured, not guessed:
+A backup nobody has restored is a hope. This does RUNBOOK.md's "Restore" end to end and says how long it took, so the recovery time is measured, not guessed, and how
+old the archive was, so the recovery point is too. It runs on any host that takes the backups (the WSL account, the production account pgdt-prd of ESI): the archive
+folder and the key file are the backups' own host settings (dt/paths.py), the running database is the one the backup reads (DT_PUB_CONTAINER, as archive_pub.py; for
+Keycloak the container of the stack's compose labels, as archive_keycloak.py finds it), and docker and 7-Zip are the ones on PATH (7zz on ESI; DOCKER_HOST names a
+rootless daemon). The publication database:
   1. open the archive with the key (7-Zip), into a staging folder;
   2. check the dump's sha256 against manifest.json;
-  3. start a container from the image the manifest names (pgdt_pub_drill, 127.0.0.1:55499, no volume), create the roles from roles.sql, pg_restore the dump;
+  3. start a container from the image the manifest names (pgdt_pub_drill: labelled pgdt.throwaway=true, no network, no published port, only its own anonymous data
+     volume), create the roles from roles.sql, pg_restore the dump;
   4. read the migrations the restored database records and compare them with manifest.json and with the files in this repository (`apply_pub --verify`'s rule);
      migrations written after the archive are information only: a recovery would apply them next with apply_pub --apply;
   5. count the rows of every table in the four schemas, here and in the running pgdt_pub (read-only). A table missing here, or more rows here than there, fails;
@@ -20,17 +26,30 @@ a recovery or a live apply takes next. The Lead's GO for a live apply names the 
   9. run each migration's own checks, when it has any: rehearse_pub_NNN.sql beside the migration, as the administrative role in one transaction that is rolled
      back, followed in that transaction by the API statements that read what the migration made (API_READS), each under the role that serves it;
  10. print each applied file's sha256 (the bytes on disk, which apply_pub records, and the LF bytes of the git blob) and the live command, which it does not run.
-Only the drill container is ever written, started or removed, by its own name; the staging folder is deleted at the end. The running pgdt_pub is only read,
-in read-only sessions (default_transaction_read_only, given to the container as apply_pub's read-only mode gives it).
+Keycloak's database (--keycloak STACK, a stack whose store is PostgreSQL; the identity's compose file names the database, its user and its image):
+  1. open only keycloak.dump and manifest.json of the newest <STACK>-<stamp>.7z with the key (the JSON files of the export, which hold names and e-mail addresses,
+     are never written out), and check the dump's sha256 against manifest.json;
+  2. start pgdt_kc_drill from the image of the stack's database service, as the publication database's drill copy is started, and pg_restore the dump;
+  3. count the rows of every table of the restored copy and of the running database, in read-only sessions on both: the realm pgdt must be there, the tables of
+     realms, clients, users and credentials must hold rows, and the realm's users and clients must be the counts the archive's own export recorded. A difference
+     from the running database is information only (accounts invited or removed since the archive). Nothing but table names and counts is read or printed.
+     No Keycloak server is started against the copy.
+Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill), by its own name, and only when it carries the label
+pgdt.throwaway=true that db/rehearsal/lib.sh gives every throwaway: an unlabelled container of that name is left alone and the drill stops. `docker rm -v` removes
+its anonymous data volume with it. The staging folder is deleted at the end; an archive is never moved or deleted. The running databases are only read, in read-only
+sessions (default_transaction_read_only, given to the container as apply_pub's read-only mode gives it). Every failure is a line `FAIL: ...` and exit 1; a clean
+drill's last line says `clean`, with the recovery time and the archive's age.
 """
 import argparse
 import collections
 import csv
+import datetime
 import hashlib
 import io
 import json
 import os
 import pathlib
+import re
 import secrets
 import shutil
 import subprocess
@@ -39,14 +58,19 @@ import tempfile
 import time
 
 HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]      # db/pub, then db/ (archive_keycloak, archive_warehouse)
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
+import archive_keycloak as akc  # noqa: E402
 import archive_pub as ap  # noqa: E402
+import yaml  # noqa: E402
+from archive_warehouse import Failure  # noqa: E402
 
 from dt import paths  # noqa: E402
 
 DRILL = "pgdt_pub_drill"
-PORT = 55499
+KC_DRILL = "pgdt_kc_drill"
+DRILL_CONTAINERS = (DRILL, KC_DRILL)            # the only containers this script starts or removes
+THROWAWAY = ("pgdt.throwaway", "true")          # db/rehearsal/lib.sh's label: a container without it is never removed
 DATABASE = "pgdt_pub"
 SCHEMAS = ("pub", "pub_internal", "metadata", "tenancy")
 CHECKS_FILE = "rehearse_{version}.sql"          # a migration's own checks, beside it: db/pub/rehearse_pub_011.sql for migrate_pub_011
@@ -81,20 +105,76 @@ SELECT 'contents ' || schemaname || '.' || tablename || ' '
 """
 
 
-def psql_run(container, data, quiet=False, single_transaction=False):
-    """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the drill's is read-only: the server refuses a write in it."""
+def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE):
+    """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the publication database's drill copy is read-only: the server
+    refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database."""
     guard = [] if container == DRILL else ["-e", apply_pub.READ_ONLY_OPTIONS]
-    cmd = ["docker", "exec", "-i"] + guard + [container, "psql", "-U", apply_pub.ADMIN, "-d", DATABASE, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
+    cmd = ["docker", "exec", "-i"] + guard + [container, "psql", "-U", user or apply_pub.ADMIN, "-d", database, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
     cmd += (["-q"] if quiet else []) + (["-1"] if single_transaction else []) + ["-f", "-"]
     r = subprocess.run(cmd, input=data, capture_output=True, timeout=1800)
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
 
-def psql_in(container, sql=None, data=None):
-    code, out, err = psql_run(container, sql.encode("utf-8") if sql is not None else data)
+def psql_in(container, sql=None, data=None, **session):
+    code, out, err = psql_run(container, sql.encode("utf-8") if sql is not None else data, **session)
     if code != 0:
         sys.exit(f"psql failed in {container}: " + err[-600:])
     return out
+
+
+# ---- the drill containers: started and removed here only ------------------------------------------------------------------------------------
+
+def remove_drill(name):
+    """None once no container `name` is left, else why it was left alone. Only a drill container (DRILL_CONTAINERS) that carries db/rehearsal/lib.sh's
+    label pgdt.throwaway=true is removed, with its anonymous data volume (docker rm -v); a running database, or any other name, is refused before Docker is asked."""
+    if name not in DRILL_CONTAINERS:
+        return f"refusing to remove {name}: this drill removes only its own containers {', '.join(DRILL_CONTAINERS)}"
+    label = "{{ index .Config.Labels " + f'"{THROWAWAY[0]}"' + " }}"
+    r = subprocess.run(["docker", "inspect", "--format", label, name], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        err = r.stderr.decode("utf-8", "replace")
+        return None if "no such" in err.lower() else f"docker inspect {name} failed (exit {r.returncode}): {err.strip()[-300:]}"
+    if r.stdout.decode("utf-8", "replace").strip() != THROWAWAY[1]:
+        return f"refusing to remove {name}: it does not carry the label {'='.join(THROWAWAY)}, so no drill made it; it is left as it is"
+    r = subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=300)
+    if r.returncode != 0:
+        return f"docker rm -f -v {name} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
+    return None
+
+
+def start_drill(name, image, settings):
+    """Start the drill container `name` from `image` and wait until its server is up: labelled pgdt.throwaway=true, no network and no published port (everything
+    reaches it by docker exec), and no volume but the image's own anonymous one. `settings` ({name: value}) reach Docker in its environment, by name, never on
+    its command line. The caller has removed a leftover of an earlier run first, by remove_drill's rule."""
+    cmd =["docker", "run", "-d", "--name", name, "--label", "=".join(THROWAWAY), "--network", "none"]
+    for key in settings:
+        cmd += ["-e", key]
+    r = subprocess.run(cmd + [image], capture_output=True, timeout=300, env=dict(os.environ, **settings))
+    if r.returncode != 0:
+        sys.exit(f"docker run of {name} from {image} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+    for _ in range(120):                              # the image restarts its server once while it initialises
+        logs = subprocess.run(["docker", "logs", name], capture_output=True, timeout=60)
+        if (logs.stdout + logs.stderr).count(b"ready to accept connections") >= 2:
+            return
+        time.sleep(2)
+    sys.exit(f"the drill container {name} did not come up")
+
+
+def docker_answers():
+    r = subprocess.run(["docker", "version", "--format", "{{.Server.Version}}"], capture_output=True, timeout=60)
+    if r.returncode != 0:
+        sys.exit(f"Docker does not answer (docker version exit {r.returncode}); on a rootless account: export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock")
+
+
+def archive_age(archive, now=None):
+    """(the archive's written time in UTC, its age in hours): the recovery point a restore of it gives."""
+    written = datetime.datetime.fromtimestamp(archive.stat().st_mtime, datetime.UTC)
+    return written, max(0.0, ((now or datetime.datetime.now(datetime.UTC)) - written).total_seconds() / 3600)
+
+
+def open_archive(seven, password, archive, stage, members=()):
+    """`7z x` of the archive (only `members`, when named) into the staging folder, the key on 7-Zip's standard input."""
+    ap.run([seven, "x", f"-o{stage}", "-y", str(archive), *members], 3600, "7z x", secret=True, feed=ap.key_stdin(password))
 
 
 def tables(container):
@@ -113,11 +193,12 @@ def recorded(container):
     return dict(line.split("|", 1) for line in out.splitlines() if line)
 
 
-def newest_archive(folder):
-    """The newest pgdt_pub_YYYYMMDD_HHMMSS.7z in the folder, by the stamp in its name."""
-    found = [f for f in folder.iterdir() if ap.ARCHIVE.match(f.name)]
+def newest_archive(folder, pattern=ap.ARCHIVE):
+    """The newest archive in the folder whose name `pattern` matches (pgdt_pub_YYYYMMDD_HHMMSS.7z; <stack>-<yyyymmdd>T<hhmmss>Z.7z for Keycloak), by the
+    stamp in its name. Archives are only read: the drill never moves or deletes one."""
+    found = [f for f in folder.iterdir() if pattern.match(f.name)] if folder.is_dir() else []
     if not found:
-        sys.exit(f"no archive pgdt_pub_YYYYMMDD_HHMMSS.7z in {folder}")
+        sys.exit(f"no archive matching {pattern.pattern} in {folder}")
     return max(found, key=lambda f: f.name)
 
 
@@ -337,16 +418,146 @@ def rehearse(done, live_done, live_name, step):
     return failures
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])
-    p.add_argument("--archive", default=None)
-    p.add_argument("--stage", default=None)
-    p.add_argument("--env-file", default=None)
-    p.add_argument("--rehearse-pending", action="store_true", help="after the restore, rehearse the migrations newer than the archive on the drill copy")
-    a = p.parse_args(argv)
+# ---- the Keycloak drill (--keycloak STACK) ----------------------------------------------------------------------------------------------------
+
+KC_DUMP = "keycloak.dump"                       # archive_keycloak.dump_postgres's file; with manifest.json, the only members the drill opens
+KC_REQUIRED = ("realm", "client", "user_entity", "credential")   # a store that serves anyone has rows in each: empty or missing in the copy is a failure
+# Every statement the Keycloak drill sends, to the restored copy and to the running database alike, each in a read-only session. They read table names
+# and counts only: never a user name, an e-mail address, a credential or a hash (a test holds them to that). The realm is archive_keycloak.REALM.
+KC_SQL = {
+    "tables": "SELECT tablename || '|' || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM public.%I', tablename), false, true, '')))[1]::text"
+              " FROM pg_tables WHERE schemaname = 'public' ORDER BY 1",
+    "realm": "SELECT count(*) FROM public.realm WHERE name = 'pgdt'",
+    "users": "SELECT count(*) FROM public.user_entity WHERE realm_id = (SELECT id FROM public.realm WHERE name = 'pgdt')"
+             " AND service_account_client_link IS NULL",                  # the admin API's user list, which archive_keycloak counted, has no service account
+    "clients": "SELECT count(*) FROM public.client WHERE realm_id = (SELECT id FROM public.realm WHERE name = 'pgdt')",
+}
+
+
+def kc_image(s):
+    """The image of the stack's database service in its compose file: the one its running database uses (the production units take compose.yaml's digests)."""
+    try:
+        image = yaml.safe_load((akc.GATEWAY / s["compose"]).read_text(encoding="utf-8"))["services"][s["db_service"]]["image"]
+    except (OSError, yaml.YAMLError, KeyError, TypeError) as e:
+        sys.exit(f"the image of the service {s['db_service']} in {s['compose']} cannot be read: {type(e).__name__}: {e}")
+    return image
+
+
+def kc_tables(container, session):
+    """{table: rows} of the public schema, in a read-only session."""
+    out = psql_in(container, KC_SQL["tables"], **session)
+    return {t: int(n) for t, n in (line.split("|", 1) for line in out.splitlines() if line)}
+
+
+def kc_count(container, name, session):
+    return int(psql_in(container, KC_SQL[name], **session).strip() or 0)
+
+
+def kc_reason(err):
+    """A pg_restore or psql error as one line, without the DETAIL a constraint error carries: its key values may be a user name or an address."""
+    lines = [ln.strip() for ln in err.splitlines() if ("ERROR" in ln or "error:" in ln) and "DETAIL" not in ln and "Key (" not in ln]
+    return re.sub(r"\)=\(.*?\)", ")=(...)", (lines[0] if lines else "no error line")[:240])
+
+
+def compare_keycloak(restored, live, realm, users, clients, exported):
+    """(failures, notes) from {table: rows} of the restored copy and of the running database, the count of the realm pgdt in the copy, its users and clients
+    there, and the counts the archive's export recorded (manifest.json `counts`)."""
+    failures = [f"{t}: not in the restored copy" for t in KC_REQUIRED if t not in restored]
+    failures += [f"{t}: no rows in the restored copy" for t in KC_REQUIRED if restored.get(t) == 0]
+    if realm != 1:
+        failures.append(f"the realm {akc.REALM} is not in the restored copy")
+    for what, n in (("users", users), ("clients", clients)):
+        want = (exported or {}).get(what)
+        if want is None:
+            failures.append(f"manifest.json records no count of {what}")
+        elif n != want:
+            failures.append(f"{n:,} {what} of the realm {akc.REALM} restored, but the archive's export recorded {want:,}")
+    notes = [f"{t}: in the running database, not in the restored copy (Keycloak's schema changed since the archive?)" for t in sorted(live)
+             if t not in restored and t not in KC_REQUIRED]
+    notes += [f"{t}: {restored[t]:,} rows restored, {live[t]:,} in the running database" for t in sorted(restored) if t in live and restored[t] != live[t]]
+    return failures, notes
+
+
+def keycloak_drill(a, step):
+    s = akc.stack_settings(a.keycloak)
+    if s["store"] != "postgres":
+        sys.exit(f"the stack {a.keycloak} keeps Keycloak in the embedded file store (KC_DB {s['kc_db']}); this drill restores a PostgreSQL dump only")
+    image = kc_image(s)
+    session = {"user": s["db_user"], "database": s["db"]}
+    docker_answers()
+    live_name = akc.find_container(s["project"], s["db_service"])        # by its compose labels, as the backup finds it
+    if live_name in DRILL_CONTAINERS:
+        sys.exit(f"the running database of {a.keycloak} is named {live_name}, a drill container's name: the drill never takes it for its copy")
+    seven = ap.find_seven_zip()
+    try:                                                  # the folder and the key file are the Keycloak backup's host settings (dt/paths.py)
+        archive = pathlib.Path(a.archive) if a.archive else newest_archive(pathlib.Path(paths.setting(akc.DIR_SETTING)), akc.archive_pattern(a.keycloak))
+        env_file = a.env_file or paths.setting(ap.KEY_FILE_SETTING)
+    except paths.Unset as e:
+        sys.exit(str(e))
+    password = ap.read_password(env_file)
+    leftover = remove_drill(KC_DRILL)
+    if leftover:
+        sys.exit(leftover)
+    stage = pathlib.Path(a.stage or tempfile.mkdtemp(prefix="pgdt_kc_drill_"))
+    t0 = time.monotonic()
+    written, age = archive_age(archive)
+    try:
+        print(f"archive {archive.name} ({archive.stat().st_size:,} bytes, written {written:%Y-%m-%d %H:%M} UTC, {age:.1f} h ago), staging in {stage}", flush=True)
+        t = time.monotonic()
+        open_archive(seven, password, archive, stage, (akc.MANIFEST, KC_DUMP))   # the export's JSON files, names and addresses, stay in the archive
+        t = step("opened the dump and the manifest with the key", t)
+        manifest = json.loads((stage / akc.MANIFEST).read_text(encoding="utf-8"))
+        dump = stage / KC_DUMP
+        if manifest.get("store") != "postgres" or not dump.is_file():
+            sys.exit(f"{archive.name} holds no {KC_DUMP} (its manifest gives the store {manifest.get('store')!r}): not a backup of a PostgreSQL store")
+        if akc.sha256(dump) != (manifest.get("files") or {}).get(KC_DUMP, {}).get("sha256"):
+            sys.exit(f"the sha256 of {KC_DUMP} does not match manifest.json: the backup is damaged")
+        t = step(f"dump {dump.stat().st_size:,} bytes, the sha256 manifest.json gives", t)
+        start_drill(KC_DRILL, image, {"POSTGRES_PASSWORD": secrets.token_hex(16), "POSTGRES_USER": s["db_user"], "POSTGRES_DB": s["db"]})
+        t = step(f"container {KC_DRILL} up from {image}, no network", t)
+        docker(["docker", "cp", str(dump), f"{KC_DRILL}:/tmp/{KC_DUMP}"], 1800, "docker cp of the dump")
+        r = subprocess.run(["docker", "exec", KC_DRILL, "pg_restore", "-U", s["db_user"], "-d", s["db"], "--exit-on-error", f"/tmp/{KC_DUMP}"],
+                           capture_output=True, timeout=3600)
+        if r.returncode != 0:
+            sys.exit("pg_restore failed: " + kc_reason(r.stderr.decode("utf-8", "replace")))
+        t = step("dump restored", t)
+        restored, live = kc_tables(KC_DRILL, session), kc_tables(live_name, session)
+        realm, users, clients = (kc_count(KC_DRILL, name, session) for name in ("realm", "users", "clients"))
+        step(f"counted {len(restored)} restored tables against {len(live)} in {live_name}, read-only on both", t)
+        exported = manifest.get("counts") or {}
+        print(f"   realm {akc.REALM}: {'present' if realm == 1 else 'MISSING'}; {users:,} users and {clients:,} clients restored, the archive's export recorded "
+              f"{exported.get('users', '?')} and {exported.get('clients', '?')}")
+        print("   rows restored (running): " + ", ".join(f"{t} {restored.get(t, 0):,} ({live.get(t, 0):,})" for t in KC_REQUIRED))
+        failures, notes = compare_keycloak(restored, live, realm, users, clients, exported)
+        for n in notes:
+            print("   note: " + n)
+        for f in failures:
+            print("   FAIL: " + f)
+        total = time.monotonic() - t0
+        print(f"Keycloak restore drill of {a.keycloak} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables; "
+              f"the whole run took {total:.0f} s ({total / 60:.1f} min); the archive was {age:.1f} h old")
+        result = 1 if failures else 0
+    finally:
+        leftover = remove_drill(KC_DRILL)                 # only our own container, by name and label, with its anonymous volume
+        shutil.rmtree(stage, ignore_errors=True)
+        if leftover:
+            print("FAIL: " + leftover, flush=True)
+    return 1 if leftover else result
+
+
+# ---- the publication database drill ---------------------------------------------------------------------------------------------------------
+
+def docker(cmd, timeout, what):
+    """A Docker command that writes only the drill container; a failure stops the drill, naming the step."""
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout)
+    if r.returncode != 0:
+        sys.exit(f"{what} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+
+
+def pub_drill(a, step):
     live_name = apply_pub.container()
-    if live_name == DRILL:
-        sys.exit(f"DT_PUB_CONTAINER names the drill container {DRILL}: the drill compares its copy with the running database, which it never removes")
+    if live_name in DRILL_CONTAINERS:
+        sys.exit(f"DT_PUB_CONTAINER names the drill container {live_name}: the drill compares its copy with the running database, which it never removes")
     seven = ap.find_seven_zip()
     try:                                                  # the folder and the key file are archive_pub's host settings (dt/paths.py)
         archive = pathlib.Path(a.archive) if a.archive else newest_archive(pathlib.Path(paths.setting(ap.DIR_SETTING)))
@@ -354,39 +565,28 @@ def main(argv=None):
     except paths.Unset as e:
         sys.exit(str(e))
     password = ap.read_password(env_file)
+    docker_answers()
+    leftover = remove_drill(DRILL)
+    if leftover:
+        sys.exit(leftover)
     stage = pathlib.Path(a.stage or tempfile.mkdtemp(prefix="pgdt_pub_drill_"))
-    marks = []
     t0 = time.monotonic()
-
-    def step(label, since):
-        marks.append((label, time.monotonic() - since))
-        print(f"{len(marks)}. {label}: {marks[-1][1]:.0f} s", flush=True)
-        return time.monotonic()
-
+    written, age = archive_age(archive)
     try:
-        print(f"archive {archive.name} ({archive.stat().st_size:,} bytes), staging in {stage}", flush=True)
+        print(f"archive {archive.name} ({archive.stat().st_size:,} bytes, written {written:%Y-%m-%d %H:%M} UTC, {age:.1f} h ago), staging in {stage}", flush=True)
         t = time.monotonic()
-        ap.run([seven, "x", f"-o{stage}", "-y", str(archive)], 3600, "7z x", secret=True, feed=ap.key_stdin(password))   # the key on 7-Zip's stdin
+        open_archive(seven, password, archive, stage)     # the key on 7-Zip's stdin
         t = step("opened the archive with the key", t)
         manifest = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
         dump = next(stage.glob("pgdt_pub_*.dump"))
         if ap.sha256_of(dump) != manifest["dump_sha256"]:
             sys.exit("the dump's sha256 does not match manifest.json: the backup is damaged")
         t = step(f"dump {dump.stat().st_size:,} bytes, the sha256 manifest.json gives", t)
-        subprocess.run(["docker", "rm", "-f", DRILL], capture_output=True)
         image = manifest["image"]
-        subprocess.run(["docker", "run", "-d", "--name", DRILL, "-e", f"POSTGRES_PASSWORD={secrets.token_hex(16)}", "-e", f"POSTGRES_DB={DATABASE}",
-                        "-p", f"127.0.0.1:{PORT}:5432", image], check=True, capture_output=True, timeout=300)
-        for _ in range(120):                              # the image restarts its server once while it initialises
-            logs = subprocess.run(["docker", "logs", DRILL], capture_output=True)
-            if (logs.stdout + logs.stderr).count(b"ready to accept connections") >= 2:
-                break
-            time.sleep(2)
-        else:
-            sys.exit("the drill container did not come up")
-        t = step(f"container {DRILL} up from {image} on 127.0.0.1:{PORT}", t)
+        start_drill(DRILL, image, {"POSTGRES_PASSWORD": secrets.token_hex(16), "POSTGRES_DB": DATABASE})
+        t = step(f"container {DRILL} up from {image}, no network", t)
         psql_in(DRILL, data=(stage / "roles.sql").read_bytes())
-        subprocess.run(["docker", "cp", str(dump), f"{DRILL}:/tmp/pub.dump"], check=True, capture_output=True, timeout=1800)
+        docker(["docker", "cp", str(dump), f"{DRILL}:/tmp/pub.dump"], 1800, "docker cp of the dump")
         r = subprocess.run(["docker", "exec", DRILL, "pg_restore", "-U", apply_pub.ADMIN, "-d", DATABASE, "--exit-on-error", "/tmp/pub.dump"], capture_output=True, timeout=7200)
         if r.returncode != 0:
             sys.exit("pg_restore failed: " + r.stderr.decode("utf-8", "replace")[-800:])
@@ -412,11 +612,44 @@ def main(argv=None):
             print("   FAIL: " + f)
         total = time.monotonic() - t0
         what = "restore drill and rehearsal" if a.rehearse_pending else "restore drill"
-        print(f"{what} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables; the whole run took {total:.0f} s ({total / 60:.1f} min)")
-        return 1 if failures else 0
+        print(f"{what} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables; the whole run took {total:.0f} s "
+              f"({total / 60:.1f} min); the archive was {age:.1f} h old")
+        result = 1 if failures else 0
     finally:
-        subprocess.run(["docker", "rm", "-f", DRILL], capture_output=True)       # only our own container, by name
+        leftover = remove_drill(DRILL)                    # only our own container, by name and label, with its anonymous volume
         shutil.rmtree(stage, ignore_errors=True)
+        if leftover:
+            print("FAIL: " + leftover, flush=True)
+    return 1 if leftover else result
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])
+    p.add_argument("--keycloak", metavar="STACK", choices=akc.stacks(), help="drill the newest Keycloak archive of this stack (prd on ESI) instead of the publication database")
+    p.add_argument("--archive", default=None)
+    p.add_argument("--stage", default=None)
+    p.add_argument("--env-file", default=None)
+    p.add_argument("--rehearse-pending", action="store_true", help="after the restore, rehearse the migrations newer than the archive on the drill copy")
+    a = p.parse_args(argv)
+    if a.keycloak and a.rehearse_pending:
+        p.error("--rehearse-pending rehearses the publication database's migrations; it does not go with --keycloak")
+    marks = []
+
+    def step(label, since):
+        marks.append((label, time.monotonic() - since))
+        print(f"{len(marks)}. {label}: {marks[-1][1]:.0f} s", flush=True)
+        return time.monotonic()
+
+    try:
+        return (keycloak_drill if a.keycloak else pub_drill)(a, step)
+    except Failure as e:                                  # archive_keycloak's and archive_warehouse's steps
+        print(f"FAIL: {e}", flush=True)
+        return 1
+    except SystemExit as e:                               # a step that stopped the drill, with its reason; argparse's own exits pass through
+        if not isinstance(e.code, str):
+            raise
+        print(f"FAIL: {e.code}", flush=True)
+        return 1
 
 
 if __name__ == "__main__":
