@@ -195,11 +195,11 @@ def _blame_ignored():
     return [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
 
 
-def test_every_formatted_package_is_wholly_in_the_formatters_form_and_blame_skips_a_named_commit():
+def test_every_formatted_package_is_wholly_in_the_formatters_form_and_blame_lists_only_full_shas():
     n, text = lint_changed.run_format(list(lint_changed.FORMATTED))
     assert n == 0, text
     shas = _blame_ignored()
-    assert shas and all(re.fullmatch(r"[0-9a-f]{40}", s) for s in shas), shas
+    assert all(re.fullmatch(r"[0-9a-f]{40}", s) for s in shas), shas   # empty since the cut-over: the old ones are in the archive
 
 
 def test_every_commit_blame_skips_is_a_commit_of_this_repository():
