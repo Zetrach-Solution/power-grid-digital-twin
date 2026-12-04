@@ -542,7 +542,9 @@ def test_a_failed_first_deploy_stops_the_units_and_show_says_so(tmp_path):
 
 # ---- production on ESI (RUNBOOK, "Production on ESI"): the same commands under the production profile
 
-PRD_VALUES = {"PGDT_PRD_BIND": "192.0.2.10", "PGDT_PRD_TLS_CERT": "/home/prd/.config/pgdt/tls/site.crt",
+PRD_ORIGIN = "https://members.example.test:8443"                     # a made-up host: the real origin is a host setting, never in the tree
+PRD_VALUES = {"PGDT_PRD_ORIGIN": PRD_ORIGIN, "PGDT_PRD_HOST": "members.example.test", "PGDT_PRD_BIND": "192.0.2.10",
+              "PGDT_PRD_TLS_CERT": "/home/prd/.config/pgdt/tls/site.crt",
               "PGDT_PRD_TLS_KEY": "/home/prd/.config/pgdt/tls/site.key"}      # a documentation address (RFC 5737), never a host's
 
 
@@ -557,7 +559,7 @@ def test_staging_is_the_default_profile_and_keeps_todays_values():
     assert sd.PROFILES == {"staging": sd.STAGING, "production": sd.PRODUCTION}
     s = sd.STAGING
     assert (s.stage_dir, s.secrets, s.units, s.secret_names, s.served_vars) == (sd.STAGE_DIR, sd.SECRETS_FILE, sd.USER_UNITS, sd.SECRET_NAMES, sd.SERVED_VARS)
-    assert (s.pub_volume_prefix, s.basemap_volume_prefix, s.load_network, s.load_db, s.probe) == (
+    assert (s.pub_volume_prefix, s.basemap_volume_prefix, s.load_network, s.load_db, s.probe_urls({})) == (
         "pgdt-stg-pub-", "pgdt-stg-basemap-", "pgdt-stg-load", "pgdt-stg-load-db", sd.USER_PROBE)
     assert s.host_values == () and s.name == sd.ENVIRONMENT == "staging"
 
@@ -567,11 +569,12 @@ def test_the_production_profile_is_its_own_in_every_name_and_probes_the_keycloak
     assert p.stage_dir == "~/pgdt/production" and p.secrets == "~/.config/pgdt/production.sops.env"
     assert p.units == ("pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service")
     assert (p.pub_volume_prefix, p.basemap_volume_prefix, p.load_network, p.load_db) == ("pgdt-prd-pub-", "pgdt-prd-basemap-", "pgdt-prd-load", "pgdt-prd-load-db")
-    assert p.origin == "https://nedocm.iis.u-tokyo.ac.jp:8443"
-    assert p.probe == (p.origin + sd.promote.API_PROBE_PATH, p.origin + sd.promote.PROBE_PATHS[1], p.origin + "/")
+    assert p.origin == ""                                                                            # the host's, never written here
+    assert p.probe_urls(PRD_VALUES) == (PRD_ORIGIN + sd.promote.API_PROBE_PATH, PRD_ORIGIN + sd.promote.PROBE_PATHS[1], PRD_ORIGIN + "/")
     assert "/auth/realms/pgdt" in sd.promote.PROBE_PATHS[1]                                            # the Keycloak sign-in page
     assert set(sd.SECRET_NAMES) < set(p.secret_names) and {"KEYCLOAK_DB_PASSWORD", "KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD"} <= set(p.secret_names)
-    assert [h[1] for h in p.host_values] == ["PGDT_MEMBERS_SITE_ADDRESS", "PGDT_MEMBERS_SITE_CERT", "PGDT_MEMBERS_SITE_KEY"]
+    assert [h[1] for h in p.host_values] == ["PGDT_MEMBERS_SITE_ORIGIN", "PGDT_MEMBERS_SITE_ORIGIN", "PGDT_MEMBERS_SITE_ADDRESS",
+                                             "PGDT_MEMBERS_SITE_CERT", "PGDT_MEMBERS_SITE_KEY"]
     template = (ROOT / "conf" / "deploy" / "host.env.template").read_text(encoding="utf-8")
     assert all(re.search(rf"^{name}=", template, re.M) for _, name, _ in p.host_values)               # host settings, listed with their meaning
     for a, b in ((sd.STAGING, p),):
@@ -590,8 +593,8 @@ def test_the_production_profile_names_the_units_of_prd_host_services_and_never_a
     assert not [u for u in p.units if "keycloak" in u or "kcdb" in u]
     keycloak = [u for u, (entry, _) in units.items() if entry == "Keycloak"]
     assert keycloak == ["pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"]
-    assert f"PGDT_ISSUER={p.origin}/auth/realms/pgdt " in units["pgdt-prd-api.service"][1]
-    assert f"KC_HOSTNAME={p.origin}/auth " in units["pgdt-prd-keycloak.service"][1]
+    assert 'PGDT_ISSUER="$$PGDT_PRD_ORIGIN"/auth/realms/pgdt ' in units["pgdt-prd-api.service"][1]
+    assert 'KC_HOSTNAME="$$PGDT_PRD_ORIGIN"/auth ' in units["pgdt-prd-keycloak.service"][1]
 
 
 def test_a_production_deploy_serves_its_own_names_restarts_its_three_units_and_keeps_keycloak_out_of_the_restore(tmp_path):
@@ -631,14 +634,20 @@ def test_the_production_host_values_are_read_from_the_host_env_file_and_each_che
     cert.write_bytes(b"")                                                                             # stand-ins: never a real certificate or key
     key.write_bytes(b"")
     key.chmod(0o600)
-    good = {"PGDT_MEMBERS_SITE_ADDRESS": "192.0.2.10", "PGDT_MEMBERS_SITE_CERT": str(cert), "PGDT_MEMBERS_SITE_KEY": str(key)}
+    good = {"PGDT_MEMBERS_SITE_ORIGIN": PRD_ORIGIN, "PGDT_MEMBERS_SITE_ADDRESS": "192.0.2.10", "PGDT_MEMBERS_SITE_CERT": str(cert),
+            "PGDT_MEMBERS_SITE_KEY": str(key)}
     environ = {"PGDT_HOST_ENV": str(tmp_path / "absent_host.env")}
     assert sd.host_served(sd.PRODUCTION, setting=good.get, environ=environ, posix=False) == {
-        "PGDT_PRD_BIND": "192.0.2.10", "PGDT_PRD_TLS_CERT": str(cert), "PGDT_PRD_TLS_KEY": str(key)}
+        "PGDT_PRD_ORIGIN": PRD_ORIGIN, "PGDT_PRD_HOST": "members.example.test", "PGDT_PRD_BIND": "192.0.2.10", "PGDT_PRD_TLS_CERT": str(cert),
+        "PGDT_PRD_TLS_KEY": str(key)}
     assert sd.host_served(sd.STAGING, setting=lambda name: pytest.fail(name)) == {}                   # staging reads nothing from the host
     with pytest.raises(sd.Stop) as e:
         sd.host_served(sd.PRODUCTION, setting={}.get, environ=environ, posix=False)
-    assert all(f"the host setting {n} is not set" in str(e.value) for n in good)
+    assert all(str(e.value).count(f"the host setting {n} is not set") == 1 for n in good)              # the origin named once, though read twice
+    for bad in ("http://members.example.test:8443", "https://members.example.test", "https://members.example.test:443",
+                "https://members.example.test:8443/", "https://members example.test:8443"):
+        with pytest.raises(sd.Stop, match="is not the members' site origin https://<host>:8443"):
+            sd.host_served(sd.PRODUCTION, setting=dict(good, PGDT_MEMBERS_SITE_ORIGIN=bad).get, environ=environ, posix=False)
     for bad, why in (("127.0.0.1", "refused by conf/gateway/preflight.py"), ("0.0.0.0", "refused"), ("100.64.0.5", "refused"), ("site", "refused")):
         with pytest.raises(sd.Stop, match=why):
             sd.host_served(sd.PRODUCTION, setting=dict(good, PGDT_MEMBERS_SITE_ADDRESS=bad).get, environ=environ, posix=False)

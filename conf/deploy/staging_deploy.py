@@ -53,10 +53,12 @@ Production on ESI (RUNBOOK, "Production on ESI") is the same mechanism under ano
 (PROFILES; staging is the default, so every staging command is unchanged). Run as the production account pgdt-prd, it reads and writes ~/pgdt/production,
 restarts the units pgdt-prd-pubdb, pgdt-prd-api and pgdt-prd-web of host_tasks.yaml prd_host_services (never pgdt-prd-kcdb or pgdt-prd-keycloak: a deploy does
 not touch the accounts), decrypts ~/.config/pgdt/production.sops.env, which must also hold the Keycloak names, and names its volumes pgdt-prd-pub-<tag> and
-pgdt-prd-basemap-<tag>. Its probe asks the members' origin for the public copy, the Keycloak sign-in page and the web shell. Three served values come from the
-account's host env file at each switch, never from the deploy log: the bind address PGDT_MEMBERS_SITE_ADDRESS, which conf/gateway/preflight.py must admit (a
-plain IPv4 address of this host, never the loopback), and the paths of the site's certificate and key, PGDT_MEMBERS_SITE_CERT and PGDT_MEMBERS_SITE_KEY, each a
-file that exists, the key readable by this account alone. A missing or refused one stops the run before anything is loaded or restarted.
+pgdt-prd-basemap-<tag>. Its probe asks the members' origin for the public copy, the Keycloak sign-in page and the web shell. The served values that are the
+host's come from the account's host env file at each switch, never from the deploy log and never from this repository: the origin PGDT_MEMBERS_SITE_ORIGIN
+(https://<host>:8443, no path; the units take it and its host name from the served file), the bind address PGDT_MEMBERS_SITE_ADDRESS, which
+conf/gateway/preflight.py must admit (a plain IPv4 address of this host, never the loopback), and the paths of the site's certificate and key,
+PGDT_MEMBERS_SITE_CERT and PGDT_MEMBERS_SITE_KEY, each a file that exists, the key readable by this account alone. A missing or refused one stops the run
+before anything is loaded or restarted.
 """
 from __future__ import annotations
 
@@ -315,6 +317,7 @@ ENCRYPTED = re.compile(r"ENC\[AES256_GCM,")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
 PLAIN = re.compile(r"[A-Za-z0-9@:._-]+")                          # a served value the units expand in a shell: name characters only
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9@:._/-]+")                   # a served path (a file of Profile.host_values): an absolute path of the same characters
+SITE_ORIGIN = re.compile(r"https://([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*):(8443)")   # the proxy publishes 8443
 
 
 class Profile(NamedTuple):
@@ -330,25 +333,33 @@ class Profile(NamedTuple):
     basemap_volume_prefix: str
     load_network: str
     load_db: str
-    origin: str
-    probe: tuple                       # the URLs the deploy-time probe asks, each to answer 200
-    host_values: tuple = ()            # (served name, host setting, kind): read from the account's host env file at each switch; kind "bind", "file" or "key"
+    origin: str                        # "" when the origin is a host setting: the served value of the kind "origin"
+    probe_paths: tuple                 # the paths the deploy-time probe asks on the origin, each to answer 200
+    host_values: tuple = ()            # (served name, host setting, kind): read from the account's host env file at each switch; kind "origin",
+                                       # "origin_host" (that origin's host name), "bind", "file" or "key"
+
+    def origin_in(self, values) -> str:
+        """The origin: the profile's own, else the served value of the kind "origin" in `values` (host_served's)."""
+        return self.origin or next(values[s] for s, _, kind in self.host_values if kind == "origin")
+
+    def probe_urls(self, values) -> tuple:
+        return tuple(self.origin_in(values) + p for p in self.probe_paths)
 
 
 STAGING = Profile(name=ENVIRONMENT, stage_dir=STAGE_DIR, secrets=SECRETS_FILE, units=USER_UNITS, secret_names=SECRET_NAMES, served_vars=SERVED_VARS,
                   pub_volume_prefix=PUB_VOLUME_PREFIX, basemap_volume_prefix=BASEMAP_VOLUME_PREFIX, load_network=LOAD_NETWORK, load_db=LOAD_DB,
-                  origin=ORIGIN, probe=USER_PROBE)
-PRODUCTION_ORIGIN = "https://nedocm.iis.u-tokyo.ac.jp:8443"       # the members' site on ESI; KC_HOSTNAME and PGDT_ISSUER of the prd units name the same
+                  origin=ORIGIN, probe_paths=(promote.API_PROBE_PATH, "/"))
 PRODUCTION = Profile(
     name="production", stage_dir="~/pgdt/production", secrets="~/.config/pgdt/production.sops.env",
     units=("pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service"),          # host_tasks.yaml prd_host_services; never the two Keycloak units
     secret_names=SECRET_NAMES + ("KEYCLOAK_DB_PASSWORD", "KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD"),   # the Keycloak units decrypt the same file
     served_vars=("PGDT_PRD_TAG", "PGDT_API_IMAGE", "PGDT_WEB_IMAGE", "PGDT_PUBDB_IMAGE", "PGDT_PRD_PUB_VOLUME", "PGDT_PRD_BASEMAP_VOLUME",
-                 "PGDT_PRD_BIND", "PGDT_PRD_TLS_CERT", "PGDT_PRD_TLS_KEY"),
+                 "PGDT_PRD_ORIGIN", "PGDT_PRD_HOST", "PGDT_PRD_BIND", "PGDT_PRD_TLS_CERT", "PGDT_PRD_TLS_KEY"),
     pub_volume_prefix="pgdt-prd-pub-", basemap_volume_prefix="pgdt-prd-basemap-", load_network="pgdt-prd-load", load_db="pgdt-prd-load-db",
-    origin=PRODUCTION_ORIGIN,
-    probe=(*(PRODUCTION_ORIGIN + p for p in promote.PROBE_PATHS), PRODUCTION_ORIGIN + "/"),     # the public copy, the Keycloak sign-in page, the web shell
-    host_values=(("PGDT_PRD_BIND", gateway_preflight.MEMBERS_SITE_SETTING, "bind"),
+    origin="",                                                                                  # the host's: PGDT_MEMBERS_SITE_ORIGIN, never written here
+    probe_paths=(*promote.PROBE_PATHS, "/"),                                                    # the public copy, the Keycloak sign-in page, the web shell
+    host_values=(("PGDT_PRD_ORIGIN", "PGDT_MEMBERS_SITE_ORIGIN", "origin"), ("PGDT_PRD_HOST", "PGDT_MEMBERS_SITE_ORIGIN", "origin_host"),
+                 ("PGDT_PRD_BIND", gateway_preflight.MEMBERS_SITE_SETTING, "bind"),
                  ("PGDT_PRD_TLS_CERT", "PGDT_MEMBERS_SITE_CERT", "file"), ("PGDT_PRD_TLS_KEY", "PGDT_MEMBERS_SITE_KEY", "key")))
 PROFILES = {p.name: p for p in (STAGING, PRODUCTION)}
 
@@ -432,11 +443,12 @@ def served_values(entry, profile=STAGING, host=None) -> dict:
 def served_text(entry, profile=STAGING, host=None) -> str:
     values = served_values(entry, profile, host)
     paths_ = {name for name, _, kind in profile.host_values if kind in ("file", "key")}
+    origins = {name for name, _, kind in profile.host_values if kind == "origin"}
     missing = [n for n in profile.served_vars if n not in values]
     if missing:
         raise Stop(f"the served file of {profile.name} would have no {', '.join(missing)}")
     for name, value in values.items():
-        if not (PLAIN_PATH if name in paths_ else PLAIN).fullmatch(value):
+        if not (PLAIN_PATH if name in paths_ else SITE_ORIGIN if name in origins else PLAIN).fullmatch(value):
             raise Stop(f"{name}={value!r} is not a plain value")        # the units expand these in a shell: nothing but name characters
     head = (f"# Written by conf/deploy/staging_deploy.py (bundle or rollback): the release the {profile.name} units run. No secret. Edited by nothing else;"
             " the deploy log beside it records each change.")
@@ -444,7 +456,8 @@ def served_text(entry, profile=STAGING, host=None) -> str:
 
 
 def host_served(profile, setting=None, environ=None, posix=None) -> dict:
-    """The served values `profile` reads from the account's host env file (Profile.host_values), each checked: a bind address that
+    """The served values `profile` reads from the account's host env file (Profile.host_values), each checked: an origin https://<host>:8443 with no
+    path (and its host name, for the proxy), a bind address that
     conf/gateway/preflight.py admits and that is not the loopback (the members' site address), and files that exist, the key's mode 0600 on POSIX
     (read by stat; the file is never opened). Raises Stop naming every one that is missing or refused, before anything is changed. `setting` is
     dt/paths.setting (the tests give their own)."""
@@ -455,6 +468,12 @@ def host_served(profile, setting=None, environ=None, posix=None) -> dict:
         value = (setting(name) or "").strip()
         if not value:
             bad.append(f"the host setting {name} is not set (~/.config/pgdt/host.env; RUNBOOK, \"Production on ESI\")")
+        elif kind in ("origin", "origin_host"):
+            m = SITE_ORIGIN.fullmatch(value)
+            if not m:
+                bad.append(f"{name}={value!r} is not the members' site origin https://<host>:8443 (a host name, port 8443, no path)")
+            elif kind == "origin_host":
+                value = m.group(1)
         elif kind == "bind":
             problem = gateway_preflight.members_site_problem(value)
             if problem or not gateway_preflight.bind_ok(value, environ={**(environ or os.environ), name: value}):
@@ -467,7 +486,7 @@ def host_served(profile, setting=None, environ=None, posix=None) -> dict:
             bad.append(f"{name} names a key another account may read: chmod 600 {value}")
         out[served] = value
     if bad:
-        raise Stop("; ".join(bad))
+        raise Stop("; ".join(dict.fromkeys(bad)))                       # a setting two served values read is named once
     return out
 
 
@@ -641,7 +660,7 @@ def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> 
     entry = dict(entry, outcome="served" if ok else "failed", detail=detail)
     append_log(stage, entry)
     if ok:
-        log(f"{entry['tag']} ({entry['commit'][:10]}) is served on {profile.origin}; probe {detail}", profile.name)
+        log(f"{entry['tag']} ({entry['commit'][:10]}) is served on {profile.origin_in(values or {})}; probe {detail}", profile.name)
         return entry
     if before is not None:
         write_served(stage, before, profile, values)
@@ -656,7 +675,6 @@ def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> 
 def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
     """`bundle`: the profile's environment on the user-space host switched to a release bundle's digests and its data (see the module's docstring).
     `values`: the profile's host values; read and checked by host_served when None."""
-    prober = prober or (lambda: probe(profile.probe, attempts=18))
     bundle, stage = pathlib.Path(bundle).resolve(), pathlib.Path(stage)
     bad = secrets_problems(host.secrets, host.key, names=profile.secret_names)
     if bad:
@@ -664,6 +682,7 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
     if not pathlib.Path(host.sops).is_file():
         raise Stop(f"no sops at {host.sops}: run orchestration/host/install_user_env.sh")
     values = host_served(profile) if values is None else values
+    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18))
     entries = read_log(stage / DEPLOY_LOG)
     now_served = served_entry(entries)
     bad = bundle_problems(bundle)
@@ -695,11 +714,11 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
 def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
     """`rollback`: the release served before the current one, from the deploy log; nothing is loaded, restored or built. The profile's host values
     are read again (host_served when `values` is None): they are the host's, never the log's."""
-    prober = prober or (lambda: probe(profile.probe, attempts=18))
     stage = pathlib.Path(stage)
     entries = read_log(stage / DEPLOY_LOG)
     target = rollback_target(entries)
     values = host_served(profile) if values is None else values
+    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18))
     current = served_entry(entries)
     for ref in target["images"].values():
         if host.image_id(ref) != ref.split("@", 1)[1]:

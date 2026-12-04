@@ -1757,7 +1757,7 @@ on every `staging_deploy.py` command. Until the cut-over, the members' site on t
 |---|---|---|
 | units | `pgdt-stg-pubdb`, `pgdt-stg-api`, `pgdt-stg-web` (`user_host_services`) | `pgdt-prd-pubdb` (its container is `pgdt_pub_prd`, the name the backup admits), `pgdt-prd-api`, `pgdt-prd-web`, and the Keycloak units `pgdt-prd-kcdb` and `pgdt-prd-keycloak` (`prd_host_services`) |
 | listener | 127.0.0.1:18443, Caddy's internal CA | port 8443 on the address of the host setting `PGDT_MEMBERS_SITE_ADDRESS`, which `conf/gateway/preflight.py` must admit; the site's own certificate. Nothing listens on the loopback |
-| origin and probe | https://localhost:18443: `/api/v1/copy` and `/` | https://nedocm.iis.u-tokyo.ac.jp:8443: the same two and the Keycloak sign-in page (`promote.PROBE_PATHS`) |
+| origin and probe | https://localhost:18443: `/api/v1/copy` and `/` | the host setting `PGDT_MEMBERS_SITE_ORIGIN` (https://<members-site-host>:8443, never written in the repository): the same two and the Keycloak sign-in page (`promote.PROBE_PATHS`) |
 | secrets | the four database passwords | those four and `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`; none shared with staging or the Windows host |
 | timers | the housekeeping two | and `prd_host_timers`: the Keycloak backup (01:45), the publication backup (02:50) and the off-site copy (04:00), enabled; the availability ping, written disabled until it has Healthchecks checks of its own |
 
@@ -1773,7 +1773,8 @@ for n in PUB_DB_PASSWORD PUB_API_RO_PASSWORD PUB_API_INTERNAL_PASSWORD PUB_LOG_W
 grep -c '=ENC\[AES256_GCM,' production.sops.env                     # 7
 ```
 
-The account's host env file `~/.config/pgdt/host.env` (from `conf/deploy/host.env.template`) sets `PGDT_MEMBERS_SITE_ADDRESS`,
+The account's host env file `~/.config/pgdt/host.env` (from `conf/deploy/host.env.template`) sets the origin `PGDT_MEMBERS_SITE_ORIGIN`
+(the deploy writes it and its host name into the served file; Keycloak and the availability ping read it from this file), `PGDT_MEMBERS_SITE_ADDRESS`,
 `PGDT_MEMBERS_SITE_CERT`, `PGDT_MEMBERS_SITE_KEY`, the backup folders `DT_PUB_BACKUP_DIR` and `DT_KEYCLOAK_BACKUP_DIR`, the key's
 `PGDT_BACKUP_ENV_FILE`, and the off-site copy's settings with `PGDT_OFFSITE_KINDS=pub,keycloak` and a `PGDT_OFFSITE_FOLDER` of this
 account's own: the WSL host copies the same two kinds until it retires, and two writers in one folder would prune each other.
@@ -1822,7 +1823,7 @@ members' site; removing its volumes is a one-way door.
 ```bash
 systemctl --user status pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service
 docker ps --format '{{.Names}} {{.Ports}}'                         # five containers; only pgdt-prd-web publishes, on the site address, port 8443
-curl -s -o /dev/null -w '%{http_code}\n' https://nedocm.iis.u-tokyo.ac.jp:8443/api/v1/copy   # 200, with the certificate verified
+curl -s -o /dev/null -w '%{http_code}\n' "$(. ~/pgdt/repo/conf/deploy/host_env.sh; pgdt_setting PGDT_MEMBERS_SITE_ORIGIN)/api/v1/copy"   # 200, with the certificate verified
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_keycloak.py prd --check   # the backup finds both Keycloak containers by their labels
 ```
 
