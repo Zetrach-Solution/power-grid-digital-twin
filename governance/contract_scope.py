@@ -14,6 +14,7 @@ import ast
 import json
 import pathlib
 import re
+import subprocess
 
 DB_CONTRACTS = frozenset({"C1", "C2", "C4", "C8", "C10", "C12", "C13", "C14", "C15", "C21", "C28",
                           "C30", "C31", "C32", "C33", "C34", "C35", "C36", "C37", "C42", "C43"})
@@ -306,6 +307,36 @@ def plan(src, paths, state=False, fast=True, root=None, tier=None):
     return sorted(skip, key=lambda c: int(re.match(r"C(\d+)", c).group(1))), "; ".join(why)
 
 
+def run_paths(argv, env, root=None):
+    """The files a check_contracts.py run with these arguments lists as changed: `git diff --name-only --no-renames` against `--changed-from BASE`, or else against
+    change_base(env). None when there is no base or git cannot list it: the change cannot be listed."""
+    root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
+    if "--changed-from" in argv:
+        i = argv.index("--changed-from")
+        base = argv[i + 1] if i + 1 < len(argv) else ""
+    else:
+        base = change_base(env)          # a pull request: its base branch; a push in Actions: the previous head. The job checks out full history; the state cut needs what changed
+    if not base:
+        return None
+    d = subprocess.run(["git", "diff", "--name-only", "--no-renames", base], cwd=str(root), capture_output=True, text=True, encoding="utf-8")
+    return [line for line in d.stdout.splitlines() if line.strip()] if d.returncode == 0 else None
+
+
+def run_plan(src, argv, env, root=None):
+    """plan() for a check_contracts.py run with these arguments in this environment: the one rule the runner cuts by, and the one `--runs-state-contracts` reports.
+    The change is listed only when a cut needs it (the state cut or the fast tier)."""
+    state, fast = state_off(argv, env), "--changed-from" in argv
+    tier = "no-db" if "--no-db" in argv else "db-only" if "--db-only" in argv else None
+    return plan(src, run_paths(argv, env, root) if (state or fast) else None, state=state, fast=fast, root=root, tier=tier)
+
+
+def state_contracts_run(src, argv, env, root=None):
+    """True when a check_contracts.py run with these arguments in this environment runs at least one state contract (STATE_CONTRACTS): their shared full read of the
+    estimation input is the run's longest. The state cache of the merge gate (governance/state_cache.py) can still cut them in a run that has its variables; this does
+    not ask it, and answers True."""
+    return not STATE_CONTRACTS <= set(run_plan(src, argv, env, root)[0])
+
+
 def cut(src, skip, label="fast tier", state_ids=(), state_label="database state, not run on a pull request: it runs when the database is written and daily on main"):
     """The source with each skipped section replaced by one check() call that records the contract as passed-by-skip, and blank lines for the rest of its range, so line
     numbers and the runner's own count of contracts (C27) do not move. A section may hold more than one check() call only in branches, of which one runs. The closing
@@ -337,14 +368,29 @@ def instrument(src, hook="_SC_REC.enter"):
 def main(argv=None):
     """`contract_scope.py --needs-db-job` (the database job), `--needs-front-end` (gates.yml's `web` job) or `--needs-e2e` (e2e.yml's end-to-end shards): prints `true`
     or `false`, read from the JSON list of changed files in $CHANGED_FILES_JSON (what a workflow's `changes` step hands it). Anything it cannot read, and an empty list,
-    answers `true`: when in doubt, the job runs."""
+    answers `true`: when in doubt, the job runs.
+
+    `contract_scope.py --runs-state-contracts [the runner's arguments]`: prints `true` when check_contracts.py, given those arguments in this environment, runs a state
+    contract (state_contracts_run, by run_plan: the runner's own rule, listing the change as the runner does), else `false`. The database job of gates.yml asks it to
+    decide whether the golden reference reads beside the contracts or after them. Anything that fails answers `true`."""
     import json
     import os
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ["--runs-state-contracts"]:
+        try:
+            root = pathlib.Path(__file__).resolve().parent.parent
+            src = (root / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+            answer = state_contracts_run(src, ["check_contracts.py"] + argv[1:], os.environ, root)
+        except Exception as e:          # noqa: BLE001  in doubt, the state contracts are taken to run
+            print(f"contract_scope: no answer ({type(e).__name__}: {e}); taken as true", file=sys.stderr)
+            answer = True
+        print("true" if answer else "false")
+        return 0
     rules = {"--needs-db-job": db_job_needed, "--needs-front-end": front_end_needed, "--needs-e2e": lambda files: front_end_needed(files, job="e2e")}
     if len(argv) != 1 or argv[0] not in rules:
-        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end | --needs-e2e   (changed files as a JSON list in $CHANGED_FILES_JSON)")
+        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end | --needs-e2e   (changed files as a JSON list in $CHANGED_FILES_JSON)\n"
+                 "       contract_scope.py --runs-state-contracts [check_contracts.py's arguments]")
     try:
         files = json.loads(os.environ.get("CHANGED_FILES_JSON") or "null")
         files = [str(x) for x in files] if isinstance(files, list) else None

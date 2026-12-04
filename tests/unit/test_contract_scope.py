@@ -98,7 +98,8 @@ def test_the_values_the_cut_sections_hand_on_are_defined_outside_them():
 
 def test_the_runner_turns_the_state_cut_on_for_a_pull_request_in_ci_and_on_request():
     head = SRC.split("# Contracts lock, two slots", 1)[0]
-    assert "_cs0.state_off(sys.argv, _ev)" in head and "state=_STATE_OFF" in head
+    assert "_cs0.state_off(sys.argv, _ev)" in head and "_cs.run_plan(_src, sys.argv, _ev," in head      # run_plan asks state_off itself, with the same argv and environment
+    assert "git" not in head.split("_cs.run_plan(", 1)[0].split("import contract_scope as _cs\n", 1)[1]  # the change is listed in contract_scope, never by a copy here
 
 
 def test_an_edit_to_a_state_contract_itself_makes_it_run_on_the_pull_request():
@@ -168,7 +169,70 @@ def test_a_push_that_asks_for_the_state_cut_runs_the_state_contracts_when_its_me
 
 def test_the_runner_lists_the_change_through_change_base_and_names_a_push_cut_as_such():
     head = SRC.split("# Contracts lock, two slots", 1)[0]
-    assert "_cs.change_base(_ev)" in head and "not run for a merge to main that touches none of its inputs" in head
+    assert "_cs.run_plan(" in head and "not run for a merge to main that touches none of its inputs" in head
+
+
+def test_the_change_is_listed_against_changed_from_or_else_change_base_and_only_when_a_cut_needs_it(monkeypatch, tmp_path):
+    seen = []
+
+    class Done:
+        returncode, stdout = 0, "governance/check_contracts.py\n\nweb/a.ts\n"
+    monkeypatch.setattr(cs.subprocess, "run", lambda args, **kw: seen.append((args, kw["cwd"])) or Done())
+    pr = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main"}
+    assert cs.run_paths(["x"], pr, tmp_path) == ["governance/check_contracts.py", "web/a.ts"]
+    assert seen[-1] == (["git", "diff", "--name-only", "--no-renames", "origin/main"], str(tmp_path))
+    assert cs.run_paths(["x", "--changed-from", "abc"], pr, tmp_path) and seen[-1][0][-1] == "abc"
+    assert cs.run_paths(["x"], {}, tmp_path) is None and len(seen) == 2                    # no base: nothing is listed, the change cannot be listed
+    Done.returncode = 128
+    assert cs.run_paths(["x"], pr, tmp_path) is None                                    # git failed: cannot be listed
+    n = len(seen)
+    shell = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main"}            # a base to list against, but not CI: no state cut
+    assert cs.run_plan(SRC, ["x", "--db-only"], shell, tmp_path)[0] == cs.plan(SRC, None, tier="db-only")[0] and len(seen) == n   # no state cut, no fast tier: not listed
+
+
+STATE_RUN_CASES = [  # (the runner's arguments, the event, the changed files, do the state contracts run)
+    (["--db-only"], "pull_request", ["governance/check_contracts.py"], True),              # the runner itself: the state contracts run, golden waits
+    (["--db-only"], "pull_request", ["governance/flow_year.py", "web/src/App.tsx"], True),   # a module a state section imports
+    (["--db-only"], "pull_request", ["web/src/App.tsx", "docs/product/x.md"], False),       # the front end and documents only: cut, golden reads beside
+    (["--db-only"], "pull_request", ["dt/api/app.py"], False),                              # a database contract's input, not a state contract's
+    (["--db-only"], "pull_request", None, True),                                             # the change cannot be listed: they run
+    (["--skip-state"], "push", ["docs/decisions/0052.md"], False),                           # a merge that touches none of their inputs
+    (["--skip-state"], "push", ["dt/db/client.py"], True),
+    ([], "workflow_dispatch", ["docs/x.md"], True),                                          # a manual run runs every contract
+]
+
+
+@pytest.mark.parametrize("args, event, changed, runs", STATE_RUN_CASES)
+def test_the_state_contracts_run_question_is_answered_by_the_runners_own_rule(monkeypatch, args, event, changed, runs):
+    monkeypatch.setattr(cs, "run_paths", lambda argv, env, root=None: changed)
+    env = {"GITHUB_EVENT_NAME": event, "GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main"}
+    assert cs.state_contracts_run(SRC, ["check_contracts.py"] + args, env) is runs
+    skip, _ = cs.run_plan(SRC, ["check_contracts.py"] + args, env)
+    assert runs == (not STATE <= set(skip))                                                 # the answer is what the runner's cut does
+    assert runs == (not STATE <= set(cs.plan(SRC, changed, state=cs.state_off(["x"] + args, env), fast=False,
+                                             tier="db-only" if "--db-only" in args else None)[0]))
+
+
+@pytest.mark.parametrize("args, event, changed, runs", STATE_RUN_CASES)
+def test_the_cli_prints_whether_the_state_contracts_run(monkeypatch, capsys, args, event, changed, runs):
+    monkeypatch.setattr(cs, "run_paths", lambda argv, env, root=None: changed)
+    for k, v in {"GITHUB_EVENT_NAME": event, "GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main"}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("PGDT_CONTRACTS_FULL", raising=False)
+    assert cs.main(["--runs-state-contracts"] + args) == 0
+    assert capsys.readouterr().out.strip() == ("true" if runs else "false")
+
+
+def test_the_cli_answers_true_when_it_cannot_tell(monkeypatch, capsys):
+    def boom(argv, env, root=None):
+        raise OSError("no git")
+    monkeypatch.setattr(cs, "run_paths", boom)
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("PGDT_CONTRACTS_FULL", raising=False)
+    assert cs.main(["--runs-state-contracts", "--db-only"]) == 0
+    out = capsys.readouterr()
+    assert out.out.strip() == "true" and "taken as true" in out.err
 
 
 def test_verify_sets_the_flag_for_the_contracts_it_runs():
