@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./base";
 import { createFixtureData } from "../src/data/fixture";
-import { allAreas, pickArea, projectStable, show } from "./helpers";
+import { allAreas, mapArrives, pickArea, projectStable, show } from "./helpers";
 
 // S3: the headroom map follows the area and the search. The fixture lays three areas side by side: A, B and C, 1.4 degrees apart.
 
@@ -42,7 +42,7 @@ const onArea = async (page: Page, area: string) => {
 
 test("an area in the address opens the map on that area", async ({ page }) => {
   await page.goto("/map?layer=headroom&lang=en&area=AREA_B");
-  await expect(page.getByTestId("map-region")).toBeVisible();
+  await mapArrives(page);
   await onArea(page, "AREA_B");
 });
 
@@ -67,12 +67,16 @@ test("choosing an area moves the map to it, and all areas moves it back", async 
 });
 
 test("a selection outside the new area is cleared; one inside it stays", async ({ page }) => {
+  // Two map pages and two area picks: 16-53 s on the CI pool, past the 60 s default when the shards load the host.
+  test.slow();
   await page.goto("/map?layer=headroom&lang=en&st=AREA_A%2FS02");
+  await mapArrives(page);
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "AREA_A/S02");
   await show(page, "function");
   await pickArea(page, "AREA_B");
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "");
   await page.goto("/map?layer=headroom&lang=en&st=AREA_A%2FS02");
+  await mapArrives(page);
   await show(page, "function");
   await pickArea(page, "AREA_A");
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "AREA_A/S02");
@@ -107,16 +111,18 @@ test("picking a municipality fits the map to the stations in it", async ({ page 
   await page.getByTestId("map-search-input").fill(town);
   await page.getByTestId("map-search-municipality").filter({ hasText: town }).click();
   const here = bundle.units.filter((u) => u.municipality === town && u.centre);
-  await page.waitForTimeout(900);
-  const [w, s, e, n] = await view(page);
-  for (const u of here) {
-    expect(u.centre![0]).toBeGreaterThanOrEqual(w);
-    expect(u.centre![0]).toBeLessThanOrEqual(e);
-    expect(u.centre![1]).toBeGreaterThanOrEqual(s);
-    expect(u.centre![1]).toBeLessThanOrEqual(n);
-  }
-  // The view is closer than the whole country, and the panel is still empty: a municipality is not a station.
-  expect(e - w).toBeLessThan(3);
+  // The map flies to the municipality: the view is read until the flight has ended there, not after a fixed pause.
+  await expect
+    .poll(async () => {
+      const [w, s, e, n] = await view(page);
+      const outside = here.filter(
+        (u) => u.centre![0] < w || u.centre![0] > e || u.centre![1] < s || u.centre![1] > n,
+      ).length;
+      // The view is closer than the whole country, and holds every station of the municipality.
+      return { outside, closer: e - w < 3 };
+    })
+    .toEqual({ outside: 0, closer: true });
+  // The panel is still empty: a municipality is not a station.
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "");
 });
 

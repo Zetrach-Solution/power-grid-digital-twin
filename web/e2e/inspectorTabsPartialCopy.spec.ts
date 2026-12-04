@@ -1,4 +1,5 @@
-import { expect, test } from "@playwright/test";
+// The shared fixture (base.ts), as in every other spec: its page load waits for the map region and loads a page again when the host failed a request.
+import { expect, test } from "./base";
 import { open } from "./helpers";
 
 // A preview whose copy was loaded before the newest rows must still draw the inspector's three tabs: a missing label row shows the row's key, never nothing. Only the headroom page has

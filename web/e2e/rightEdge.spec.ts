@@ -51,25 +51,36 @@ for (const lang of ["en", "ja"] as const)
       page,
     }, info) => {
       test.skip(info.project.name !== "desktop", "the sizes are set here");
-      test.setTimeout(120_000);
+      // Twenty-one window sizes of a map page: 28-58 s on the CI pool, past 120 s when the shards load the host. Three times the configured budget, which is larger in CI.
+      test.slow();
       await open(page, `/map?layer=${layer}&lang=${lang}`);
       await signIn(page, "A Member With A Rather Long Account Name");
       for (const w of WINDOWS)
         for (const z of ZOOMS) {
           const width = Math.round(w / z);
           await page.setViewportSize({ width, height: Math.round(900 / z) });
-          await page.waitForTimeout(150);
-          const where = `${layer} ${lang} window ${w} at ${Math.round(z * 100)}% (page ${width})`;
-          expect(
-            await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-            `${where}: page scrolls sideways`,
-          ).toBeLessThanOrEqual(1);
-          expect(await clipped(page, '[data-testid="frame-top-bar"]'), `${where}: header bar`).toEqual([]);
-          if ((await page.getByTestId("frame-scope-bar").count()) > 0)
-            expect(await clipped(page, '[data-testid="frame-scope-bar"]'), `${where}: scope bar`).toEqual([]);
-          const lang_ = (await page.getByTestId("lang-switch").boundingBox())!;
-          expect(lang_.x + lang_.width, `${where}: the language switch ends inside the window`).toBeLessThanOrEqual(
-            width + 0.5,
+          // The bars lay themselves out again from a resize observer: two frames after the resize that layout is drawn, and each check is retried until it holds
+          // (or its budget ends), not read once after a fixed pause.
+          await page.evaluate(
+            () => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))),
           );
+          const where = `${layer} ${lang} window ${w} at ${Math.round(z * 100)}% (page ${width})`;
+          await expect
+            .poll(
+              () => page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+              `${where}: page scrolls sideways`,
+            )
+            .toBeLessThanOrEqual(1);
+          await expect.poll(() => clipped(page, '[data-testid="frame-top-bar"]'), `${where}: header bar`).toEqual([]);
+          if ((await page.getByTestId("frame-scope-bar").count()) > 0)
+            await expect
+              .poll(() => clipped(page, '[data-testid="frame-scope-bar"]'), `${where}: scope bar`)
+              .toEqual([]);
+          await expect
+            .poll(async () => {
+              const box = await page.getByTestId("lang-switch").boundingBox();
+              return box ? box.x + box.width : Number.POSITIVE_INFINITY;
+            }, `${where}: the language switch ends inside the window`)
+            .toBeLessThanOrEqual(width + 0.5);
         }
     });

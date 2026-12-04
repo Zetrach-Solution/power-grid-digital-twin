@@ -4,12 +4,24 @@ import { createFixtureData } from "../src/data/fixture";
 /** The key of the build's opening station. The map opens at the national scope with nothing selected; a test that needs a station asks for this one in the address. */
 export const openingStation = async () => (await createFixtureData("member").getBundle()).opening.station.unitKey;
 
+/**
+ * How long a map page may take to draw its map region after a navigation: a `goto`, a reload, a link or a redirect into the map. The map page is loaded on demand and draws
+ * MapLibre in software on the CI pool (no GPU): 7-10 s a page, and past 20 s while the other shards load the host (the failed shards of 2026-12-04). The
+ * expectation default (10 s in CI) is for a step on a page that is already there; the arrival is the one step that is slower by design, so it has its own budget, as the
+ * dev server's start does. The wait ends as soon as the region is on the page.
+ */
+export const MAP_ARRIVAL_MS = 30_000;
+
+/** Waits for a map page to arrive: its map region is on the page. For a step that navigates into the map (a goto through base.ts already waits up to 10 s for the region first). */
+export const mapArrives = async (page: Page) =>
+  expect(page.getByTestId("map-region")).toBeVisible({ timeout: MAP_ARRIVAL_MS });
+
 export const open = async (page: Page, url = "/map?lang=en") => {
   // The map opens with nothing selected, so a test that opens it to work on a station asks for one.
   if (url.startsWith("/map") && !/[?&]st=/.test(url))
     url += `${url.includes("?") ? "&" : "?"}st=${await openingStation()}`;
   await page.goto(url);
-  await expect(page.getByTestId("map-region")).toBeVisible();
+  await mapArrives(page);
   // The opening finding has seeded the cursor once the primary station is selected.
   await expect(page.getByTestId("map-region")).not.toHaveAttribute("data-selected", "");
 };
@@ -17,7 +29,7 @@ export const open = async (page: Page, url = "/map?lang=en") => {
 /** The national opening: the map with nothing selected, which is where the opening hour and its sentence are drawn (a station's Profile carries nothing of the scope's). */
 export const openNational = async (page: Page, url = "/map?lang=en") => {
   await page.goto(url);
-  await expect(page.getByTestId("map-region")).toBeVisible();
+  await mapArrives(page);
 };
 
 /** On a phone one region shows at a time, switched by the segmented control; this switches to one. Elsewhere every region is already visible. */

@@ -96,6 +96,10 @@ export default defineConfig({
   // inotify instances (128 on that host) ran out when the end-to-end shards started their servers at once: EMFILE, too many open files
   // (2026-12-04). Nothing edits files during a CI run, so nothing needs a reload. Locally the watcher stays.
   server: { host: "127.0.0.1", port: 18950, strictPort: true, watch: process.env.CI ? null : undefined },
+  // The end-to-end run starts three dev servers in this folder at once (playwright.config.ts), and each names its own dependency cache here. In Vite's one default
+  // folder they raced to rename node_modules/.vite/deps_temp_* to deps (ENOTEMPTY, a shard of 2026-12-04), and that shard's first map test lost its page to a
+  // navigation at the same moment. Unset, Vite's default.
+  cacheDir: process.env.PGDT_VITE_CACHE_DIR || undefined,
   preview: { host: "127.0.0.1", port: 18950, strictPort: true },
   test: { environment: "node", include: ["src/**/*.test.{ts,tsx}"] },
 });

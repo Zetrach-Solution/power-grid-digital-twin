@@ -4,6 +4,7 @@ import {
   allAreas,
   byArea,
   cursorHour,
+  mapArrives,
   open,
   pickArea,
   projectStable,
@@ -178,6 +179,7 @@ test("the view is mirrored in the URL and a reload reopens it", async ({ page })
   await expect.poll(() => new URL(page.url()).searchParams.get("area")).toBe("AREA_A");
   expect(new URL(page.url()).searchParams.get("lang")).toBe("en");
   await page.reload();
+  await mapArrives(page);
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-hour", "3000");
   await show(page, "function");
   await expect(page.getByTestId("area-AREA_A")).toBeChecked();
@@ -400,8 +402,9 @@ test("every unit in the bundle can be reached, as a polygon, as a point or by se
   page,
 }) => {
   // It walks every unit in the bundle, waiting for the map to settle at each; with twelve workers sharing the machine that exceeds the default 30 s, and the
-  // page closing under it showed up as the map handle being undefined.
-  test.setTimeout(120_000);
+  // page closing under it showed up as the map handle being undefined. On the CI pool it ran past 120 s when the shards loaded the host: three times the
+  // configured budget, which is larger in CI.
+  test.slow();
   await open(page);
   await show(page, "map");
   const map = page.getByTestId("map-region");

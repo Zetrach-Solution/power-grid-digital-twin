@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "./base";
+import { mapArrives } from "./helpers";
 
 // The map route in the Control frame: the map and the inspector side by side, the time card over the map's foot, and the toolbar's guards.
 
@@ -35,7 +36,7 @@ test("the headroom layer has no time panel, and the older routes forward into th
 }, info) => {
   test.skip(info.project.name !== "desktop", "the layout is set for a wide screen");
   await page.goto("/map?layer=headroom&lang=en");
-  await expect(page.getByTestId("map-region")).toBeVisible();
+  await mapArrives(page);
   await expect(page.getByTestId("frame-time")).toHaveCount(0);
   for (const [from, layer] of [
     ["/headroom?lang=en&dir=load", "headroom"],
@@ -43,7 +44,8 @@ test("the headroom layer has no time panel, and the older routes forward into th
     ["/canvas/map?lang=en", "net"],
   ] as const) {
     await page.goto(from);
-    await expect(page.getByTestId("map-region")).toBeVisible();
+    // An older route forwards on the page, so the load lands on /canvas/... and the map arrives after the forward.
+    await mapArrives(page);
     const u = new URL(page.url());
     expect(u.pathname).toBe("/map");
     expect(u.searchParams.get("layer")).toBe(layer);

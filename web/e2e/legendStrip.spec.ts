@@ -2,7 +2,7 @@ import { expect, test } from "./base";
 import { createFixtureData } from "../src/data/fixture";
 import { SERVED_COPY } from "../src/data/strings.served";
 import { MAP_MARKS } from "../src/lib/legendMarks";
-import { allAreas, open, openAllSymbols, openKey, pickArea, setSlider, show } from "./helpers";
+import { allAreas, mapArrives, open, openAllSymbols, openKey, pickArea, setSlider, show } from "./helpers";
 
 // The legend names every mark in view and no other; the controls column holds controls only; the finding strip is drawn only from its copy rows.
 
@@ -117,6 +117,7 @@ test("stations sent from the grid add one legend row, in the PM's words, only wh
   await expect(page.getByTestId("station-grid")).toBeVisible();
   await page.getByTestId("grid-select-all").check();
   await page.getByTestId("grid-show-on-map").click();
+  await mapArrives(page);
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-shown", /^[1-9]/);
   await openKey(page);
   await expect(page.getByTestId("legend-mark-from-list")).toBeVisible();
