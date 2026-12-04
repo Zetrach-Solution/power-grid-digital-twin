@@ -6,7 +6,7 @@ import "@fontsource/noto-sans-jp/700.css";
 import "./styles/index.css";
 import App from "./App";
 import { SignInFailed } from "./auth/SignInFailed";
-import { authSettings, callbackFailed, createSession, type AuthEnv } from "./auth/session";
+import { authSettings, createSession, signIn, type AuthEnv } from "./auth/session";
 import { langFromSearch } from "./i18n";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } });
@@ -19,20 +19,19 @@ async function main() {
   if (settings) {
     const session = createSession(settings);
     const { pathname, search } = window.location;
-    // A returning redirect that carries an error, or one that cannot be finished, ends on one sentence and a way to sign in again, never on a blank page.
-    const failed = () =>
-      root.render(
+    // A returning redirect that carries an error or cannot be finished, and an identity provider that does not answer, each end on one sentence and a way to
+    // sign in again, never on a blank page. After a refusal the person starts afresh from the front page; after no answer the page tries the same address again.
+    const failure = await signIn(session, pathname, search);
+    if (failure)
+      return root.render(
         <StrictMode>
-          <SignInFailed lang={langFromSearch(search)} onRetry={() => void session.restart(search)} />
+          <SignInFailed
+            lang={langFromSearch(search)}
+            reason={failure}
+            onRetry={failure === "unreachable" ? () => window.location.reload() : () => void session.restart(search)}
+          />
         </StrictMode>,
       );
-    if (callbackFailed(pathname, search)) return failed();
-    try {
-      await session.start(pathname + search);
-    } catch {
-      if (pathname === "/oidc/callback") return failed();
-      throw new Error("sign-in failed");
-    }
   }
   root.render(
     <StrictMode>
