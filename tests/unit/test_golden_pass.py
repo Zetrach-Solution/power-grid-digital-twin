@@ -52,7 +52,7 @@ def test_a_pass_is_recorded_and_the_next_check_on_the_same_state_is_skipped_sayi
 
 
 def test_the_check_prints_its_own_time_last_whichever_way_it_ends(world, capsys):
-    """`golden: <n> s` closes the output of a full read, a reused pass and a drift, so the database job's log shows what golden cost beside or after the contracts."""
+    """`golden: <n> s` closes the output of a full read, a reused pass and a drift, so the database job's log shows what golden cost beside the contracts."""
     import re
     last = lambda: capsys.readouterr().out.rstrip().splitlines()[-1]                  # noqa: E731
     assert golden.main() == 0 and re.fullmatch(r"golden: \d+ s", last())
@@ -135,9 +135,9 @@ def test_the_database_job_keeps_the_record_in_githubs_cache_around_the_check():
     assert save["if"] == "${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}" and check["id"] == "golden"
 
 
-def _run_step(tmp_path, golden, contracts, scope, env_extra=None):
+def _run_step(tmp_path, golden, contracts, env_extra=None):
     """The database job's contracts-and-golden step, run by bash -e as GitHub runs it, in tmp_path, against stand-ins for .venv/bin/python and uv. `golden` and
-    `contracts` are the stand-ins' shell bodies; `scope` is what the stand-in does for governance/contract_scope.py. None when no usable bash is there."""
+    `contracts` are the stand-ins' shell bodies; every script the step hands the python stand-in is listed in runner_temp/calls. None when no usable bash is there."""
     import os
     import subprocess
 
@@ -149,8 +149,8 @@ def _run_step(tmp_path, golden, contracts, scope, env_extra=None):
     run = next(s for s in steps if s.get("id") == "golden")["run"]
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
-    body = (f'case "$1" in\n  governance/golden.py) {golden} ;;\n  governance/check_contracts.py) {contracts} ;;\n'
-            f'  governance/contract_scope.py) {scope} ;;\nesac\nexit 9\n')
+    body = (f'echo "$1" >> "$RUNNER_TEMP/calls"\n'
+            f'case "$1" in\n  governance/golden.py) {golden} ;;\n  governance/check_contracts.py) {contracts} ;;\nesac\nexit 9\n')
     fake.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8", newline="\n")
     fake.chmod(0o755)
     shim = tmp_path / "shim"
@@ -159,7 +159,7 @@ def _run_step(tmp_path, golden, contracts, scope, env_extra=None):
     (shim / "uv").chmod(0o755)
     temp = tmp_path / "runner_temp"
     temp.mkdir()
-    env = {k: v for k, v in os.environ.items() if k != "PGDT_CONTRACTS_FULL"}
+    env = {**os.environ}
     env.update({"GITHUB_OUTPUT": (tmp_path / "github_output").as_posix(), "RUNNER_TEMP": temp.as_posix(), "GITHUB_EVENT_NAME": "pull_request",
                 "PATH": str(shim) + os.pathsep + os.environ.get("PATH", ""), **(env_extra or {})})
     (tmp_path / "github_output").write_text("", encoding="utf-8")
@@ -167,19 +167,17 @@ def _run_step(tmp_path, golden, contracts, scope, env_extra=None):
                           errors="replace", timeout=120)          # the step prints an em dash: the locale's codec (cp932) would lose the output
 
 
-@pytest.mark.parametrize("existing, writes, rc, recorded, contracts, state", [(None, "new", 0, True, 0, "false"), ("old", "old", 0, False, 0, "false"),
-                                                                              ("old", "new", 0, True, 0, "false"), (None, None, 0, False, 0, "false"),
-                                                                              ("old", None, 1, False, 0, "false"), (None, "new", 0, True, 1, "false"),
-                                                                              (None, "new", 0, True, 1, "true"), ("old", None, 1, False, 0, "true")])
-def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded, contracts, state):
-    """A skipped check (the record unchanged) saves nothing again, and the step fails when either the contracts or golden failed, golden beside the contracts or after
-    them: its pass is recorded whatever the contracts say."""
+@pytest.mark.parametrize("existing, writes, rc, recorded, contracts", [(None, "new", 0, True, 0), ("old", "old", 0, False, 0), ("old", "new", 0, True, 0),
+                                                                        (None, None, 0, False, 0), ("old", None, 1, False, 0), (None, "new", 0, True, 1)])
+def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp_path, existing, writes, rc, recorded, contracts):
+    """A skipped check (the record unchanged) saves nothing again, and the step fails when either the contracts or golden failed. Golden runs beside the contracts:
+    its pass is recorded whatever the contracts say."""
     record = tmp_path / "pass" / "golden_pass.json"
     record.parent.mkdir()
     if existing:
         record.write_text(existing, encoding="utf-8")
     golden = ((f'printf %s {writes} > "$PGDT_GOLDEN_CACHE"; ' if writes else "") + f"exit {rc}")
-    r = _run_step(tmp_path, "sleep 1; " + golden, f"exit {contracts}", f"echo {state}; exit 0", {"PGDT_GOLDEN_CACHE": record.as_posix()})
+    r = _run_step(tmp_path, "sleep 1; " + golden, f"exit {contracts}", {"PGDT_GOLDEN_CACHE": record.as_posix()})
     if r is None:
         pytest.skip("no usable bash")
     assert (r.returncode == 0) == (rc == 0 and contracts == 0), r.stderr
@@ -188,49 +186,16 @@ def test_the_check_step_says_recorded_only_when_the_check_wrote_a_new_record(tmp
     assert ("::error::golden reference" in r.stdout) == (rc != 0) and ("::error::contracts" in r.stdout) == (contracts != 0)
 
 
-def _scope_repo(tmp_path, changed):
-    """tmp_path as a git checkout of a pull request: the runner and the rule (governance/check_contracts.py, governance/contract_scope.py) on `origin/main`, and a
-    working tree that changes `changed` against it, as the database job's checkout does."""
-    import shutil
-    import subprocess
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]
-    (tmp_path / "governance").mkdir()
-    for f in ("check_contracts.py", "contract_scope.py"):
-        shutil.copyfile(ROOT / "governance" / f, tmp_path / "governance" / f)
-    for f in ("web/src/App.tsx", "docs/notes.md"):
-        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / f).write_text("x\n", encoding="utf-8")
-    for args in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "base"], ["update-ref", "refs/remotes/origin/main", "HEAD"]):
-        subprocess.run(git + args, cwd=str(tmp_path), check=True, capture_output=True)
-    for f in changed:
-        with open(tmp_path / f, "a", encoding="utf-8") as fh:
-            fh.write("\n# changed\n")
-
-
-@pytest.mark.parametrize("changed, after", [(["governance/check_contracts.py"], True), (["web/src/App.tsx", "docs/notes.md"], False)])
-def test_golden_reads_after_the_contracts_when_the_state_contracts_run_and_beside_them_otherwise(tmp_path, changed, after):
-    """On a pull request the step asks the real contract_scope.py (--runs-state-contracts --db-only, the runner's own rule over `git diff origin/main`) before it starts
-    golden. A change to the runner runs the state contracts, whose full read of the estimation input and golden's scans slowed each other (#414): golden starts only after
-    the contracts end. A change to web/ and docs/ cuts them: golden starts first and reads while the contracts run."""
-    import sys as _sys
-    _scope_repo(tmp_path, changed)
-    py = pathlib.Path(_sys.executable).as_posix()
-    golden = ('if [ -e "$RUNNER_TEMP/contracts.done" ]; then echo after > "$RUNNER_TEMP/order"; else echo beside > "$RUNNER_TEMP/order"; fi; exit 0')
+@pytest.mark.parametrize("event", ["pull_request", "push", "workflow_dispatch"])
+def test_golden_reads_beside_the_contracts_on_every_run(tmp_path, event):
+    """Golden starts in the background before dbt's environment and the contracts, whatever the run: after the contracts it saved nothing (#422: C1 took 868 s with
+    golden after them, 829 s beside them, and golden then added its own 128 s). The step asks no other script which order to take."""
+    golden = 'if [ -e "$RUNNER_TEMP/contracts.done" ]; then echo after > "$RUNNER_TEMP/order"; else echo beside > "$RUNNER_TEMP/order"; fi; exit 0'
     contracts = 'sleep 2; touch "$RUNNER_TEMP/contracts.done"; exit 0'
-    r = _run_step(tmp_path, golden, contracts, f'exec "{py}" "$@"',
-                  {"GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main", "PGDT_GOLDEN_CACHE": (tmp_path / "pass" / "golden_pass.json").as_posix()})
+    r = _run_step(tmp_path, golden, contracts, {"GITHUB_EVENT_NAME": event, "PGDT_GOLDEN_CACHE": (tmp_path / "pass" / "golden_pass.json").as_posix()})
     if r is None:
         pytest.skip("no usable bash")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert (tmp_path / "runner_temp" / "order").read_text(encoding="utf-8").strip() == ("after" if after else "beside")
-    assert ("golden reads after the contracts" in r.stdout) == after and ("golden reads beside the contracts" in r.stdout) == (not after)
-
-
-def test_no_answer_from_the_rule_runs_golden_after_the_contracts(tmp_path):
-    golden = 'if [ -e "$RUNNER_TEMP/contracts.done" ]; then echo after > "$RUNNER_TEMP/order"; else echo beside > "$RUNNER_TEMP/order"; fi; exit 0'
-    r = _run_step(tmp_path, golden, 'touch "$RUNNER_TEMP/contracts.done"; exit 0', "exit 3",
-                  {"PGDT_GOLDEN_CACHE": (tmp_path / "pass" / "golden_pass.json").as_posix()})
-    if r is None:
-        pytest.skip("no usable bash")
-    assert r.returncode == 0 and "(no answer)" in r.stdout
-    assert (tmp_path / "runner_temp" / "order").read_text(encoding="utf-8").strip() == "after"
+    assert (tmp_path / "runner_temp" / "order").read_text(encoding="utf-8").strip() == "beside"
+    calls = (tmp_path / "runner_temp" / "calls").read_text(encoding="utf-8").split()
+    assert sorted(calls) == ["governance/check_contracts.py", "governance/golden.py"]

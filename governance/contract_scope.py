@@ -323,18 +323,11 @@ def run_paths(argv, env, root=None):
 
 
 def run_plan(src, argv, env, root=None):
-    """plan() for a check_contracts.py run with these arguments in this environment: the one rule the runner cuts by, and the one `--runs-state-contracts` reports.
+    """plan() for a check_contracts.py run with these arguments in this environment: the one rule the runner cuts by.
     The change is listed only when a cut needs it (the state cut or the fast tier)."""
     state, fast = state_off(argv, env), "--changed-from" in argv
     tier = "no-db" if "--no-db" in argv else "db-only" if "--db-only" in argv else None
     return plan(src, run_paths(argv, env, root) if (state or fast) else None, state=state, fast=fast, root=root, tier=tier)
-
-
-def state_contracts_run(src, argv, env, root=None):
-    """True when a check_contracts.py run with these arguments in this environment runs at least one state contract (STATE_CONTRACTS): their shared full read of the
-    estimation input is the run's longest. The state cache of the merge gate (governance/state_cache.py) can still cut them in a run that has its variables; this does
-    not ask it, and answers True."""
-    return not STATE_CONTRACTS <= set(run_plan(src, argv, env, root)[0])
 
 
 def cut(src, skip, label="fast tier", state_ids=(), state_label="database state, not run on a pull request: it runs when the database is written and daily on main"):
@@ -368,29 +361,14 @@ def instrument(src, hook="_SC_REC.enter"):
 def main(argv=None):
     """`contract_scope.py --needs-db-job` (the database job), `--needs-front-end` (gates.yml's `web` job) or `--needs-e2e` (e2e.yml's end-to-end shards): prints `true`
     or `false`, read from the JSON list of changed files in $CHANGED_FILES_JSON (what a workflow's `changes` step hands it). Anything it cannot read, and an empty list,
-    answers `true`: when in doubt, the job runs.
-
-    `contract_scope.py --runs-state-contracts [the runner's arguments]`: prints `true` when check_contracts.py, given those arguments in this environment, runs a state
-    contract (state_contracts_run, by run_plan: the runner's own rule, listing the change as the runner does), else `false`. The database job of gates.yml asks it to
-    decide whether the golden reference reads beside the contracts or after them. Anything that fails answers `true`."""
+    answers `true`: when in doubt, the job runs."""
     import json
     import os
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv[:1] == ["--runs-state-contracts"]:
-        try:
-            root = pathlib.Path(__file__).resolve().parent.parent
-            src = (root / "governance" / "check_contracts.py").read_text(encoding="utf-8")
-            answer = state_contracts_run(src, ["check_contracts.py"] + argv[1:], os.environ, root)
-        except Exception as e:          # noqa: BLE001  in doubt, the state contracts are taken to run
-            print(f"contract_scope: no answer ({type(e).__name__}: {e}); taken as true", file=sys.stderr)
-            answer = True
-        print("true" if answer else "false")
-        return 0
     rules = {"--needs-db-job": db_job_needed, "--needs-front-end": front_end_needed, "--needs-e2e": lambda files: front_end_needed(files, job="e2e")}
     if len(argv) != 1 or argv[0] not in rules:
-        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end | --needs-e2e   (changed files as a JSON list in $CHANGED_FILES_JSON)\n"
-                 "       contract_scope.py --runs-state-contracts [check_contracts.py's arguments]")
+        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end | --needs-e2e   (changed files as a JSON list in $CHANGED_FILES_JSON)")
     try:
         files = json.loads(os.environ.get("CHANGED_FILES_JSON") or "null")
         files = [str(x) for x in files] if isinstance(files, list) else None

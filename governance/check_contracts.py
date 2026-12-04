@@ -68,7 +68,6 @@ if ("--changed-from" in sys.argv or _STATE_OFF or _NO_DB or _DB_ONLY) and "_FAST
     import contract_scope as _cs
     _src = _pl.Path(__file__).read_text(encoding="utf-8")
     # The change is listed against --changed-from BASE or, without it, contract_scope.change_base (a pull request: its base branch; a push in Actions: the previous head).
-    # One rule: gates.yml asks the same function, through `contract_scope.py --runs-state-contracts`, whether this run reads the state contracts before it starts golden.
     _skip, _why = _cs.run_plan(_src, sys.argv, _ev, _pl.Path(__file__).resolve().parent.parent)
     print(f"fast tier: {len(_skip)} contract(s) skipped ({_why})" + (": " + " ".join(_skip) if _skip else ""), flush=True)
     if _skip:
