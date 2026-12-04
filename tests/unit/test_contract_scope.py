@@ -190,49 +190,22 @@ def test_the_change_is_listed_against_changed_from_or_else_change_base_and_only_
     assert cs.run_plan(SRC, ["x", "--db-only"], shell, tmp_path)[0] == cs.plan(SRC, None, tier="db-only")[0] and len(seen) == n   # no state cut, no fast tier: not listed
 
 
-STATE_RUN_CASES = [  # (the runner's arguments, the event, the changed files, do the state contracts run)
-    (["--db-only"], "pull_request", ["governance/check_contracts.py"], True),              # the runner itself: the state contracts run, golden waits
+@pytest.mark.parametrize("args, event, changed, runs", [  # (the runner's arguments, the event, the changed files, do the state contracts run)
+    (["--db-only"], "pull_request", ["governance/check_contracts.py"], True),              # the runner itself
     (["--db-only"], "pull_request", ["governance/flow_year.py", "web/src/App.tsx"], True),   # a module a state section imports
-    (["--db-only"], "pull_request", ["web/src/App.tsx", "docs/product/x.md"], False),       # the front end and documents only: cut, golden reads beside
+    (["--db-only"], "pull_request", ["web/src/App.tsx", "docs/product/x.md"], False),       # the front end and documents only: cut
     (["--db-only"], "pull_request", ["dt/api/app.py"], False),                              # a database contract's input, not a state contract's
     (["--db-only"], "pull_request", None, True),                                             # the change cannot be listed: they run
     (["--skip-state"], "push", ["docs/decisions/0052.md"], False),                           # a merge that touches none of their inputs
     (["--skip-state"], "push", ["dt/db/client.py"], True),
     ([], "workflow_dispatch", ["docs/x.md"], True),                                          # a manual run runs every contract
-]
-
-
-@pytest.mark.parametrize("args, event, changed, runs", STATE_RUN_CASES)
-def test_the_state_contracts_run_question_is_answered_by_the_runners_own_rule(monkeypatch, args, event, changed, runs):
+])
+def test_run_plan_cuts_the_state_contracts_by_the_runners_arguments_and_the_change(monkeypatch, args, event, changed, runs):
     monkeypatch.setattr(cs, "run_paths", lambda argv, env, root=None: changed)
     env = {"GITHUB_EVENT_NAME": event, "GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main"}
-    assert cs.state_contracts_run(SRC, ["check_contracts.py"] + args, env) is runs
     skip, _ = cs.run_plan(SRC, ["check_contracts.py"] + args, env)
-    assert runs == (not STATE <= set(skip))                                                 # the answer is what the runner's cut does
-    assert runs == (not STATE <= set(cs.plan(SRC, changed, state=cs.state_off(["x"] + args, env), fast=False,
-                                             tier="db-only" if "--db-only" in args else None)[0]))
-
-
-@pytest.mark.parametrize("args, event, changed, runs", STATE_RUN_CASES)
-def test_the_cli_prints_whether_the_state_contracts_run(monkeypatch, capsys, args, event, changed, runs):
-    monkeypatch.setattr(cs, "run_paths", lambda argv, env, root=None: changed)
-    for k, v in {"GITHUB_EVENT_NAME": event, "GITHUB_ACTIONS": "true", "GITHUB_BASE_REF": "main"}.items():
-        monkeypatch.setenv(k, v)
-    monkeypatch.delenv("PGDT_CONTRACTS_FULL", raising=False)
-    assert cs.main(["--runs-state-contracts"] + args) == 0
-    assert capsys.readouterr().out.strip() == ("true" if runs else "false")
-
-
-def test_the_cli_answers_true_when_it_cannot_tell(monkeypatch, capsys):
-    def boom(argv, env, root=None):
-        raise OSError("no git")
-    monkeypatch.setattr(cs, "run_paths", boom)
-    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
-    monkeypatch.setenv("GITHUB_ACTIONS", "true")
-    monkeypatch.delenv("PGDT_CONTRACTS_FULL", raising=False)
-    assert cs.main(["--runs-state-contracts", "--db-only"]) == 0
-    out = capsys.readouterr()
-    assert out.out.strip() == "true" and "taken as true" in out.err
+    assert runs == (not STATE <= set(skip))
+    assert skip == cs.plan(SRC, changed, state=cs.state_off(["x"] + args, env), fast=False, tier="db-only" if "--db-only" in args else None)[0]
 
 
 def test_verify_sets_the_flag_for_the_contracts_it_runs():

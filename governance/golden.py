@@ -320,7 +320,7 @@ def main():
     started = time.monotonic()
     try:
         return _check()
-    finally:            # its own time, on every way out, so the database job's log shows what it cost beside the contracts or after them
+    finally:            # its own time, on every way out, so the database job's log shows what it cost beside the contracts
         print(f"golden: {time.monotonic() - started:.0f} s", flush=True)
 
 
