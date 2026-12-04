@@ -1380,7 +1380,7 @@ controller's loop on the account's rootless Docker, without the cluster.
 Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
 `gates.yml` the jobs `changes`, `web`, `unit_checks`, `unit_pytest` (four shards), `unit`, the guard of the result
 (`guard_diff.yml`), the end-to-end specs (`e2e.yml`: `changes`, eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
-of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below) and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
+of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below), the agent job's two jobs (`agent_job.yml`, "Agent jobs on ESI") and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
 required checks among them (`unit tests (no database)`, the guard of the result and the database job) all run here, so while the
 scaler is stopped every pull request waits in GitHub's queue and none can merge. The jobs that stay on the Windows host's runners, and
 why, are listed in `tests/unit/test_runner_labels.py` (`WINDOWS_HOST_JOBS`): the image build, the staging deploy, the production records
@@ -1666,6 +1666,69 @@ runners or for Actions Runner Controller on a Kubernetes cluster. Then: disable 
 pull request removes the unit from `user_host_services` and `install_user_env.sh`, `orchestration/runners/`, the `runner` stage of
 `.devcontainer/Dockerfile` with its line in `Dockerfile.dockerignore`, the runner profile and the database lines of
 `egress-allowlist.sh`, `runner_files` of `db/dev_database.py`, this section and the glossary rows.
+
+## Agent jobs on ESI (2026-12-04)
+
+An **agent job** (to-do row E20) is a writing agent run as a CI job: Claude Code, headless, in one ephemeral container of the runner
+pool (label `esi`), for one issue, ending in a pull request that goes through the normal gates. The Lead's and the project lead's
+sessions stay interactive on Windows. The parts:
+
+| part | what |
+|---|---|
+| `.github/workflows/agent_job_trigger.yml` | on `issues: labeled` with the label `agent:work`: a GitHub-hosted job that only dispatches `agent_job.yml` on main with the issue's number. An issue event may not start a self-hosted job (`fork_findings`: anyone can open an issue), so the relay runs nothing of the repository |
+| `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database |
+| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (`governance/as_app.py`: its key, its root guard, its request), comments on the issue and removes the label |
+| `orchestration/agent_job/worker.py` | every decision: admission, the queue, the model's flags and tool rules, the checks before the push, the pull request's text and the measurement |
+| `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
+
+**Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). By hand,
+for an issue that already carries the label: `python governance/as_app.py -- gh workflow run agent_job.yml -f issue=<n>`. The job admits
+the issue only on what GitHub holds when it starts, and again before the push: the label is on the issue and its last `labeled` event is
+the project lead's or the agents App's (`governance/policies/merge_gate.yaml`, `project_lead_login` and `bot_login`; who is trusted is the
+project lead's to change there); the author is one of those or an owner, member or collaborator, since the issue's text becomes the task;
+it is an open issue; no branch `agent/issue-<n>` exists. Anything else stops at the job's first step, with the reason in the log.
+
+**What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, restore),
+`.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, under
+`--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
+checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
+`Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/`, `.claude/`, `.devcontainer/`,
+`docs/charter/`, `governance/policies/`, `CLAUDE.md`, the agent job's and the pool's own code, any `.gitattributes`, the gate files of
+`roles.yaml` `code_owner_review`, every `firewall_widening` path), is authored or committed by anyone else, is a merge, holds a private key
+block or the subscription token, or the diff exceeds 5 MB. The pull request is ready for review, so its gates start, when the model exited
+cleanly; a draft otherwise, which runs nothing until someone marks it ready. The database checks are the pull request's own gates
+(`esi-db` serves the gates' database job alone).
+
+**The rate limit.** At most `AGENT_JOB_MAX_RUNNING` (2) runs at once across the repository, first come first served: a run waits while
+that many runs started before it are in progress, up to 30 minutes, then stops ("remove the label and add it again later"). One run per
+issue at a time (the concurrency group `agent-job-<n>`). The model may use 45 minutes and 300 turns. Every run spends the one subscription
+the desktop sessions share; lower the cap in `agent_job.yml` when the sessions are short of it.
+
+**Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
+once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless
+`publish` had already finished. After the pull request opened: close it and delete its branch.
+
+**Measure it.** Each `publish` keeps `summary.json` as the artifact `agent-job-summary-<n>-<run>` (90 days): the label's time and author,
+admission, the model's start, end, exit and turns, the outcome and the pull request. The pull request's description carries the same
+facts in an HTML comment, `<!-- pgdt-agent-job {...} -->`, which outlives the artifact. The trial's two measures: lead time, from
+`labeled_at` to the time the pull request's last required check turned green; rework rate, the share of agent pull requests that took a
+commit by anyone but the bot before they merged, or were closed unmerged.
+
+**Set it up, once (the Lead, on GitHub).**
+
+1. Create the label `agent:work` ("an agent job works on this issue; only the project lead and the agents App add it").
+2. Create the environment `agent-job` (Settings, Environments): deployment branches and tags "Selected", the branch `main` only; add the
+   environment secret `PGDT_AGENTS_KEY_PEM`, the agents App's private key (the same `.pem` as_app.py uses). Never a repository secret:
+   the branch rule is what keeps a copy of the workflow on another branch from reading it.
+3. The organisation secret `CLAUDE_CODE_OAUTH_TOKEN` (the one `agent_smoke.yml` uses) must reach this repository; run `agent_smoke.yml`
+   first if the pool's image was rebuilt.
+4. The runner pool serves `esi` already; nothing changes on the host.
+5. Try it on a small issue the Lead opened: label it and follow the run (`gh run list --workflow agent_job.yml`).
+
+**Retire condition.** The trial retires when its measures do not beat the interactive route after the first ten agent pull requests (a
+longer label-to-green lead time, or a rework rate above a half), or when a mainstream hosted coding agent replaces it. Then one pull
+request removes both workflows, `orchestration/agent_job/`, `.github/onloop/agent_job.prompt.md`, `tests/unit/test_agent_job.py`, this
+section and the glossary row, and the Lead deletes the label and the environment.
 
 ## Staging on ESI (2026-12-03)
 

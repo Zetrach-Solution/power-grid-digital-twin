@@ -1,0 +1,33 @@
+# The relay that starts an agent job (RUNBOOK.md, "Agent jobs on ESI") when an issue gets the label `agent:work`.
+#
+# An `issues` event may not start a job on a self-hosted runner: anyone can open an issue, and fork_findings (governance/runner_labels.py)
+# refuses a self-hosted job in a workflow that such an event starts, whatever its condition. So this job runs on a GitHub-hosted runner,
+# checks out nothing, runs nothing of the repository, and only dispatches agent_job.yml on main with the issue's number. A dispatch made with
+# the job token starts a run (GitHub's one exception, with repository_dispatch, to "the job token starts no workflow"). Who may start an
+# agent job is decided there, on the issue as GitHub holds it (orchestration/agent_job/worker.py, admission), not here: a label added by
+# anyone but a trusted account starts a run that stops at its first step.
+
+name: agent job trigger
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  dispatch:
+    name: start the agent job for the labelled issue
+    if: ${{ github.event.label.name == 'agent:work' && !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write        # workflow_dispatch of agent_job.yml, and nothing else
+    steps:
+      - name: dispatch agent_job.yml on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "issue=$ISSUE"
