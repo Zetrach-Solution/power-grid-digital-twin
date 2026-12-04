@@ -14,7 +14,8 @@ That is the whole exception to the rule that proprietary data goes
 to no third party but the AI provider: no plain file, no extract, no other service. So:
 
   - only the newest `*.7z` of each WSL backup is copied (check_backup_fresh.TWINS: the warehouse and the Airflow database in DT_BACKUP_DIR,
-    the publication database in DT_PUB_BACKUP_DIR, the members' site Keycloak in DT_KEYCLOAK_BACKUP_DIR), chosen by its kind's name
+    the publication database in DT_PUB_BACKUP_DIR, the members' site Keycloak in DT_KEYCLOAK_BACKUP_DIR, its stack lan or, on the production
+    account of ESI, prd: check_backup_fresh.KEYCLOAK_STACKS), chosen by its kind's name
     pattern; a .dump, a .sql, a log or a partial archive is never chosen. PGDT_OFFSITE_KINDS, a comma list of kinds (KIND_FOLDERS'
     values), names the kinds this host copies, for a host that holds only some of the backups; unset or empty, all four. A kind not
     named is neither copied nor pruned, and its folder setting is not needed;

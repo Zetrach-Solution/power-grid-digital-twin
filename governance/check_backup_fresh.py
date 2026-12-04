@@ -69,8 +69,11 @@ NAME = re.compile(r"^lab_database_\d{8}_\d{6}\.(7z|dump)$")
 PUB_SETTING = "DT_PUB_BACKUP_DIR"                    # the host setting of the publication database's backup (db/pub/archive_pub.py), encrypted archives only
 PUB_NAME = re.compile(r"^pgdt_pub_\d{8}_\d{6}\.7z$")
 KEYCLOAK_SETTING = "DT_KEYCLOAK_BACKUP_DIR"         # the host setting of the gateway Keycloak's backups (db/archive_keycloak.py)
-KEYCLOAK_STACK = "lan"                             # the stack the nightly backup saves: its archives are lan-<stamp>.7z
-KEYCLOAK_NAME = re.compile(rf"^{KEYCLOAK_STACK}-\d{{8}}T\d{{6}}Z\.7z$")    # db/archive_keycloak.py archive_pattern(); a test holds the two together
+KEYCLOAK_STACK = "lan"                             # the stack the WSL timer's nightly backup saves: its archives are lan-<stamp>.7z
+# The stacks with a nightly Keycloak backup: the WSL timer's lan, and prd, production on ESI (conf/deploy/host_tasks.yaml prd_host_timers).
+# Each account's DT_KEYCLOAK_BACKUP_DIR holds its own stack's archives only; the off-site copy takes the kind keycloak by this name.
+KEYCLOAK_STACKS = (KEYCLOAK_STACK, "prd")
+KEYCLOAK_NAME = re.compile(rf"^(?:{'|'.join(KEYCLOAK_STACKS)})-\d{{8}}T\d{{6}}Z\.7z$")   # db/archive_keycloak.py archive_pattern(); a test holds them together
 AIRFLOW_NAME = re.compile(r"^airflow_\d{8}_\d{6}\.7z$")    # db/archive_warehouse.py on pgdt_airflow_db: <database>_<stamp>.7z
 # The WSL timers that write a backup folder (conf/deploy/host_tasks.yaml, wsl_timers): (the timer's entry there, the setting of the WSL
 # account that names its folder, the archives it writes). The warehouse and Airflow database backups share one folder, told apart by name.

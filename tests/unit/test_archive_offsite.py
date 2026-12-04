@@ -494,3 +494,16 @@ def test_the_probe_passes_a_hash_name_rclone_takes_as_an_argument(offered, passe
         return 0, answers[args[0]]
 
     assert oc.probe(rc, "onedrive")["hash"] == passed
+
+
+def test_the_production_account_copies_pub_and_its_own_keycloak_archives(world, capsys):
+    """ESI's production account (conf/deploy/host_tasks.yaml prd_host_timers, off-site copy) sets PGDT_OFFSITE_KINDS=pub,keycloak and a folder
+    of its own; its Keycloak archives are prd-<stamp>.7z (db/archive_keycloak.py prd), which the kind keycloak takes as it takes lan's."""
+    prd = "prd-20261204T014500Z.7z"
+    for p in world.folders["DT_KEYCLOAK_BACKUP_DIR"].iterdir():
+        p.unlink()
+    world.plant("DT_KEYCLOAK_BACKUP_DIR", prd, seven_zip(payload=b"prd" * 10), age=8100)
+    world.plant("DT_KEYCLOAK_BACKUP_DIR", "members-20261204T090000Z.7z", seven_zip(payload=b"by hand" * 3), age=60)   # by hand: never copied
+    assert world.run(**{oc.KINDS_SETTING: "pub,keycloak", oc.FOLDER_SETTING: "pgdt_offsite_prd", "DT_BACKUP_DIR": None}) == 0
+    assert [c[1] for c in world.commands("copyto")] == [f"onedrive:pgdt_offsite_prd/keycloak/{prd}", f"onedrive:pgdt_offsite_prd/pub/{PUB}"]
+    assert "ok: the newest archive of each of the 2 kinds is on onedrive:pgdt_offsite_prd, verified" in capsys.readouterr().out

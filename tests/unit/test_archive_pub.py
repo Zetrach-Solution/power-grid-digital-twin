@@ -254,3 +254,31 @@ def test_an_archive_cut_short_stops_the_run_so_the_wrapper_and_the_unit_ping_fai
     with pytest.raises(SystemExit, match="of the one before"):
         b.main(faked["args"])
     assert len(list(faked["folder"].glob("pgdt_pub_*.7z"))) == 2
+
+
+def test_7zip_is_found_as_every_backup_finds_it_and_none_is_a_stop(tmp_path, monkeypatch):
+    """The production account has 7-Zip's own Linux build, 7zz, and no 7z (install_user_env.sh --role prd): the publication backup takes the
+    warehouse backup's lookup (PGDT_SEVEN_ZIP, then 7z, 7zz or 7za on PATH), and a missing 7-Zip is still a stop with nothing written."""
+    seven = tmp_path / "7zz"
+    seven.write_bytes(b"")
+    monkeypatch.setenv(w.SEVEN_ZIP_ENV, str(seven))
+    assert b.find_seven_zip() == str(seven)
+    monkeypatch.delenv(w.SEVEN_ZIP_ENV)
+    monkeypatch.setattr(w.shutil, "which", lambda name: str(seven) if name == "7zz" else None)
+    assert b.find_seven_zip() == str(seven)                                                   # 7zz alone on PATH, as on ESI
+    monkeypatch.setattr(w.shutil, "which", lambda name: None)
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "none"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "none"))
+    with pytest.raises(SystemExit, match="backup stopped: 7-Zip was not found"):
+        b.find_seven_zip()
+
+
+def test_the_production_container_name_passes_the_pub_guard_and_another_does_not(monkeypatch):
+    """The production units name the publication database pgdt_pub_prd (conf/deploy/host_tasks.yaml prd_host_services), so that this guard,
+    unchanged, admits it; the staging and production unit names of the other containers stay refused."""
+    monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_prd")
+    assert apply_pub.container() == "pgdt_pub_prd"
+    for other in ("pgdt-prd-pubdb", "pgdt-stg-pubdb", "pgdt-prd-kcdb"):
+        monkeypatch.setenv("DT_PUB_CONTAINER", other)
+        with pytest.raises(SystemExit, match="refusing container"):
+            apply_pub.container()

@@ -562,7 +562,7 @@ def test_the_archive_a_run_writes_is_the_one_the_freshness_check_judges(fake, tm
     fake()
     dest = tmp_path / "kc"
     assert kb.main([fresh.KEYCLOAK_STACK, "--dest", str(dest)]) == 0
-    assert fresh.KEYCLOAK_NAME.pattern == kb.archive_pattern(fresh.KEYCLOAK_STACK).pattern and fresh.KEYCLOAK_SETTING == kb.DIR_SETTING
+    assert fresh.KEYCLOAK_STACK in fresh.KEYCLOAK_STACKS and fresh.KEYCLOAK_SETTING == kb.DIR_SETTING      # the names: the test after the production one
     found = fresh.archives(dest, fresh.KEYCLOAK_NAME)
     assert [a.name for a in found] == [p.name for p in dest.iterdir()] and len(found) == 1
 
@@ -575,3 +575,38 @@ def test_a_night_whose_archive_is_cut_short_pings_fail_never_success(fake, tmp_p
     os.utime(older, ((dt.datetime.now() - dt.timedelta(days=1)).timestamp(),) * 2)
     assert kb.main(["lan", "--dest", str(dest), "--healthcheck", "keycloak-backup"]) == 1
     assert pings["calls"][-1][:2] == ("keycloak-backup", "fail") and "the check of the archive" in pings["calls"][-1][2]
+
+
+def test_the_production_stack_is_keycloak_on_postgres_found_by_the_labels_its_units_carry(fake, tmp_path):
+    """Production on ESI (identity prd): not a compose stack, but its two Keycloak units carry the identity's compose labels, so the backup finds
+    the containers by project and service as it does for a compose stack, and dumps Keycloak's PostgreSQL by docker exec."""
+    sys.path.insert(0, str(REPO / "governance"))
+    import host_tasks as ht
+    s = settle("prd")
+    assert s["store"] == "postgres" and s["project"] == "pgdt_prd"
+    assert (s["db_service"], s["db"], s["db_user"]) == ("keycloak-db", "keycloak", "keycloak")
+    units = ht.user_host_units(ht.load(ht.DECLARED), "prd")
+    for unit, service in (("pgdt-prd-keycloak.service", "keycloak"), ("pgdt-prd-kcdb.service", s["db_service"])):
+        assert f"--label com.docker.compose.project={s['project']} --label com.docker.compose.service={service} " in units[unit][1], unit
+    assert "db/archive_keycloak.py prd " in units["pgdt-prd-keycloak-backup.service"][1]
+    f = fake(project="pgdt_prd", kc_mounts=[])
+    dest = tmp_path / "kc"
+    assert kb.main(["prd", "--dest", str(dest)]) == 0
+    ps = [c for c, _ in f.calls if c[:2] == ["docker", "ps"]]
+    assert len(ps) == 2 and all("label=com.docker.compose.project=pgdt_prd" in c for c in ps)
+    assert any("pg_dump" in c for c, _ in f.calls) and not any(c[:2] == ["docker", "cp"] for c, _ in f.calls)
+    names = [p.name for p in dest.iterdir()]
+    assert len(names) == 1 and kb.archive_pattern("prd").fullmatch(names[0]), names
+
+
+def test_the_off_site_copy_takes_each_nightly_stacks_archives_and_no_other(tmp_path):
+    """check_backup_fresh.KEYCLOAK_NAME, the kind keycloak of the off-site copy, names the archives of the stacks with a nightly backup (lan on
+    the WSL host, prd on ESI's production account) as archive_pattern() names them, and never a backup by hand of another stack."""
+    sys.path.insert(0, str(REPO / "governance"))
+    import check_backup_fresh as fresh
+    assert set(fresh.KEYCLOAK_STACKS) == {"lan", "prd"} and set(fresh.KEYCLOAK_STACKS) <= set(kb.stacks())
+    for stack in kb.stacks():
+        name = f"{stack}-20261204T014500Z.7z"
+        assert kb.archive_pattern(stack).fullmatch(name)
+        assert bool(fresh.KEYCLOAK_NAME.fullmatch(name)) is (stack in fresh.KEYCLOAK_STACKS), stack
+    assert not fresh.KEYCLOAK_NAME.fullmatch("prd-20261204T014500Z.7z.partial")
