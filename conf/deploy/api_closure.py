@@ -41,7 +41,10 @@ DATA_DIRS = ["dt/api"]
 EXTRA_DISTS = ["uvicorn"]
 # jwt: PyJWT verifies RS256 only when cryptography is installed, and lists it as an optional extra (pyjwt[crypto]), so no import and no required dependency reaches it;
 # without it every valid token is refused inside the image (MissingCryptographyError). Its own requirements (cffi, pycparser) follow from its metadata.
-DIST_FOR_IMPORT = {"yaml": ["pyyaml"], "jwt": ["pyjwt", "cryptography"], "psycopg": ["psycopg", "psycopg-binary"]}
+# opentelemetry: a namespace shared by many distributions; dt/api/telemetry.py imports the SDK, the OTLP HTTP exporter and the FastAPI instrumentation
+# (decision 0058), and the API, proto and instrumentation packages they need follow from their metadata.
+DIST_FOR_IMPORT = {"yaml": ["pyyaml"], "jwt": ["pyjwt", "cryptography"], "psycopg": ["psycopg", "psycopg-binary"],
+                   "opentelemetry": ["opentelemetry-sdk", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-instrumentation-fastapi"]}
 LOCAL_TOPS = ("dt",)
 
 

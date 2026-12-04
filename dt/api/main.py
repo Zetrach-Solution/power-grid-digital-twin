@@ -16,6 +16,7 @@ Environment (the Control Plane's names; `build_app()` reads them and a missing o
                             Without one, /v1/datasets and /v1/export/dataset answer 503
     PGDT_EXPORT_DIR         optional; an absolute folder outside the working tree where the dataset files are built and kept, one folder per run. Without
                             it, or without a kept audit location (PGDT_AUDIT_PATH), the dataset downloads answer 503
+    OTEL_EXPORTER_OTLP_ENDPOINT optional; the OTLP endpoint the request metrics are sent to (dt/api/telemetry.py). Unset, no telemetry is set up at all
 
 The routes are served at /v1/..., not /api/v1/...: the gateway strips the /api prefix. `dt.api.main:app` is built on first use, not at import, so importing this
 module reads no environment and opens no connection; no network is touched until a token is verified.
@@ -32,7 +33,7 @@ import yaml
 from fastapi import FastAPI
 
 from dt.api import app as api_app
-from dt.api import logjson, store, tokens
+from dt.api import logjson, store, telemetry, tokens
 
 HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -73,6 +74,8 @@ def build_app(
     app = api_app.create_app(
         pub, resolve=tokens.resolver(verifier), log=store.pg_access_log(env, connect=connect)
     )
+    # Request metrics over OTLP; nothing at all unless OTEL_EXPORTER_OTLP_ENDPOINT is set.
+    telemetry.instrument(app, env)
     if warm:
         threading.Thread(target=query.warm, name="connection-warm", daemon=True).start()
         threading.Thread(target=pub.warm, name="aggregate-warm", daemon=True).start()

@@ -1806,6 +1806,12 @@ each of `PUB_DB_PASSWORD`, `PUB_API_RO_PASSWORD`, `PUB_API_INTERNAL_PASSWORD` an
 names in clear), and runs the restore under `sops exec-env` too. The API holds no key of its own: its secrets are the three role
 passwords; it fetches the token keys from the issuer, which staging here does not have.
 
+**The API's request metrics** (decision 0058, slice 2). Setting `OTEL_EXPORTER_OTLP_ENDPOINT` in the API's environment makes it send
+`http.server.request.duration` over OTLP (HTTP/protobuf) to that endpoint every minute, with the route template, the method and the
+status only, and the service name, environment and audience from `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`; `/healthz` is
+not counted (`dt/api/telemetry.py`). It is off by default: unset, the API sets up no telemetry at all. No unit sets it yet: slice 3
+adds the collectors under `conf/observability/` that receive it.
+
 **Set it up, once, as `pgdt-stg`.** From the clone `~/pgdt/repo` at a merged commit:
 
 ```bash
