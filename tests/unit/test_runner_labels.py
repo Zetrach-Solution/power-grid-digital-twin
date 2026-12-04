@@ -114,6 +114,8 @@ def test_every_self_hosted_job_runs_for_a_fork_s_event_only_when_its_head_is_thi
     assert found == [] and seen >= 14, (found, seen)
     review = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]
     assert rl.SAME_REPOSITORY["workflow_run"] in rl.condition(review)                       # a gates run of a fork's head starts no review
+    base_copy = {wf for wf, doc in rl.load_workflows(ROOT).items() if rl.triggers(doc) & rl.BASE_COPY_EVENTS}
+    assert base_copy == {f".github/workflows/{n}.yml" for n in ("authority_alert", "guard_diff", "reviewer")}, base_copy   # each checks out main only (fork_findings)
 
 
 def test_a_fork_s_pull_request_fails_a_check_of_its_own_and_reaches_no_runner_of_this_repository():
@@ -208,6 +210,33 @@ def test_a_self_hosted_job_without_the_same_repository_guard_is_reported(tmp_pat
     planted = [x for x in found if x.startswith(".github/workflows/planted.yml")]
     assert len(planted) >= 1 and any(said in x for x in planted), found
     assert not any(x.startswith(".github/workflows/called.yml") for x in found)              # a reusable workflow alone has no event of its own
+
+
+@pytest.mark.parametrize("on, ref", [
+    pytest.param("[pull_request_target]", "${{ github.event.pull_request.head.sha }}", id="the head's sha"),
+    pytest.param("[pull_request_target]", "${{ github.head_ref }}", id="the head's branch"),
+    pytest.param("[pull_request_target]", "refs/pull/${{ github.event.pull_request.number }}/merge", id="the merge ref"),
+    pytest.param("{workflow_run: {workflows: [gates]}}", "${{ github.event.workflow_run.head_sha }}", id="a workflow_run's head"),
+])
+def test_a_base_copy_workflow_that_checks_out_the_head_is_reported_on_any_runner(tmp_path, on, ref):
+    """pull_request_target and workflow_run run main's copy with a token of this repository: checking out the head there is a pwn request, hosted or not."""
+    root = _tree(tmp_path, {"pwn.yml": f"""\
+        on: {on}
+        jobs:
+          a:
+            runs-on: ubuntu-latest
+            steps: [{{uses: actions/checkout@v4, with: {{ref: "{ref}"}}}}, {{run: make}}]
+          b:
+            runs-on: ubuntu-latest
+            steps: [{{uses: actions/checkout@v4}}, {{uses: actions/checkout@v4, with: {{ref: "${{{{ github.event.repository.default_branch }}}}"}}}}]
+    """})
+    found, seen = rl.fork_findings(root)
+    assert len(found) == 1 and found[0].startswith(".github/workflows/pwn.yml job a: checks out") and seen == 0, found
+    plain = _tree(tmp_path / "plain", {"pr.yml": f"""\
+        on: [pull_request]
+        jobs: {{a: {{runs-on: ubuntu-latest, steps: [{{uses: actions/checkout@v4, with: {{ref: "{ref}"}}}}]}}}}
+    """})
+    assert rl.fork_findings(plain) == ([], 0)                                                # under pull_request the head is what runs, with a read token
 
 
 def test_a_guarded_or_hosted_job_is_not_reported(tmp_path):
