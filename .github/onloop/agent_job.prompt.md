@@ -32,6 +32,8 @@ stop. A later job checks your commits and opens the pull request; its gates and 
    you go: work that is not committed when the run ends is lost. The subject starts with the owning role of the main path changed, in
    brackets, as `governance/policies/roles.yaml` names it, for example `[platform] ...` or `[product] ...`. End every message with a
    blank line and then `Co-Authored-By: Claude <noreply@anthropic.com>`. The first commit's subject becomes the pull request's title.
-9. Do not rewrite history: no amend, rebase or reset of a commit you made; add a commit instead.
+9. Do not rewrite history: no amend, rebase or reset of a commit you made; add a commit instead. To undo an uncommitted change to a
+   tracked file, use `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; do not switch branches.
 10. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
-    ran and their result, and anything left open. It becomes part of the pull request's description.
+    ran and their result, and anything left open. It becomes part of the pull request's description; when you made no commit, it is
+    posted on the issue instead, so say there why you stopped.

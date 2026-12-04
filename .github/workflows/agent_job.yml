@@ -14,7 +14,8 @@
 #            its commits leave the job as a git bundle in the run's artifact.
 #   publish  a new container. Checks out main, fetches the bundle as data, refuses protected paths, another author, a merge commit, a
 #            secret in the diff, and only then pushes and opens the pull request as pgdt-agents[bot] (governance/as_app.py). The App's
-#            key is in the environment `agent-job`, whose deployment branches are main only, and reaches this job's one step.
+#            key is in the environment `agent-job`, whose deployment branches are main only, and reaches this job's one step. When the
+#            model made no commit, it posts the model's closing message (claude.json) on the issue instead, and the run fails.
 #
 # Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
 # required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
