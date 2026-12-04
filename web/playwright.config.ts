@@ -22,6 +22,11 @@ export default defineConfig({
   // five shards. Each shard now takes its container's CPU quota (PGDT_CPUS, set by the runner pool) less two, for the dev server and the test runner.
   timeout: process.env.CI ? 60_000 : 30_000,
   workers: process.env.CI ? Math.max(1, Number(process.env.PGDT_CPUS ?? "6") - 2) : undefined,
+  // A failed test runs again in CI, at most twice (the setting Playwright's own project template writes for CI). The 21 failures of 2026-12-04 in 11 shard jobs
+  // were on pull requests that did not touch web/, each a test green in its other projects, in other runs or locally: a map page drawn in software on a loaded
+  // host, not the change under test. A test green on a retry is counted "flaky" in the list and the HTML report, so it stays in sight; one red on every attempt
+  // fails the shard as before. Locally no retry.
+  retries: process.env.CI ? 2 : 0,
   expect: { ...(process.env.CI ? { timeout: 10_000 } : {}), toHaveScreenshot: { maxDiffPixelRatio: 0.01 } },
   use: {
     baseURL: PLAIN,
@@ -35,12 +40,15 @@ export default defineConfig({
         "--enable-gpu-rasterization",
       ],
     },
-    trace: "retain-on-failure",
+    // In CI the trace is recorded on the first retry only (as Playwright's project template writes it for CI): "retain-on-failure" records every test and drops the passing ones'
+    // traces, which costs the CPU the software-drawn maps are short of. A test red on every attempt keeps its first retry's trace in the HTML report.
+    trace: process.env.CI ? "on-first-retry" : "retain-on-failure",
   },
   webServer: [
     {
       command: `npx vite --host 127.0.0.1 --port ${PORTS.plain} --strictPort`,
-      env: { VITE_BASEMAP_URL: "" },
+      // Each server optimizes its dependencies into its own folder (vite.config.ts, PGDT_VITE_CACHE_DIR): in one shared folder the three raced on start.
+      env: { VITE_BASEMAP_URL: "", PGDT_VITE_CACHE_DIR: `node_modules/.vite-e2e-${PORTS.plain}` },
       url: PLAIN,
       reuseExistingServer: false,
       timeout: 60_000,
@@ -48,7 +56,10 @@ export default defineConfig({
     // A second build with the basemap on (its tiles are answered by the test), for what only exists where a basemap is drawn: the map's credit.
     {
       command: `npx vite --host 127.0.0.1 --port ${PORTS.raster} --strictPort`,
-      env: { VITE_BASEMAP_URL: `${RASTER}/tiles/{z}/{x}/{y}.png` },
+      env: {
+        VITE_BASEMAP_URL: `${RASTER}/tiles/{z}/{x}/{y}.png`,
+        PGDT_VITE_CACHE_DIR: `node_modules/.vite-e2e-${PORTS.raster}`,
+      },
       url: RASTER,
       reuseExistingServer: false,
       timeout: 60_000,
@@ -59,6 +70,7 @@ export default defineConfig({
       env: {
         VITE_BASEMAP_URL: "",
         VITE_BASEMAP_PMTILES_URL: `${VECTOR}/basemap/japan_20261112_z13.pmtiles`,
+        PGDT_VITE_CACHE_DIR: `node_modules/.vite-e2e-${PORTS.vector}`,
       },
       url: VECTOR,
       reuseExistingServer: false,
