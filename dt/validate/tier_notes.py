@@ -250,7 +250,8 @@ def no_covariate_keys(db):
     return {f"{u}/{rid}" for u, rid in rows(db, NO_COVARIATES_SQL, 2)}
 
 
-RUN_LIKE = "stage2_pvaware_fy2024_%"  # the published runs, as load() selects them from the estimate's rows
+# the published runs, as load() selects them from the estimate's rows
+RUN_LIKE = "stage2_pvaware_fy2024_%"
 TIERS_SQL = "SELECT node_id, min(valid_tier) FROM canonical.demand GROUP BY 1"
 KEY_NODE_SQL = "SELECT DISTINCT utility, node_id, station_key FROM canonical.station_features"
 
