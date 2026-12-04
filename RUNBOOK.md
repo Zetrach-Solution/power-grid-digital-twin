@@ -1591,10 +1591,21 @@ the role `pgdt_ci_ro` and the database's `current_user` `pgdt_ci_ro`; the next r
 
 **Golden beside the contracts** (2026-12-04). One step, `contracts and the golden reference`, starts `golden.py --check` in the
 background on every run, builds dbt's environment and runs the contracts in the foreground, then prints golden's output whole, ending
-with its own time (`golden: <n> s`); it fails when either failed and names which. Both only read the database, so the step takes the
+with its own time (`golden: <n> s`); it fails when any check in it failed and names which. Both only read the database, so the step takes the
 longer of the two, not the sum. Golden after the contracts when the state contracts run was tried (#419) and saved nothing: C1's time
 is its read of the estimation input on a loaded host, 868 s with golden after the contracts against 829 s beside them (#414), and golden
 then added its own 128 s.
+
+**dbt's tests beside the contracts** (E29, 2026-12-04). The same step runs `dbt test --target ci --select path:tests/contracts`, the
+data tests that take over contracts, in the background as soon as dbt's environment is built, so it adds nothing to the step's time;
+its output is printed whole after the contracts, under `==== dbt's tests of the contracts (exit <n>)`, and its failure fails the step
+and is named (`::error::dbt's tests of the contracts`). The ci target (`dbt/profiles.yml`) connects as `pgdt_ci_ro`, with the host,
+port and database of the DSN file (read by dt/db's own reader) and an empty password, so libpq reads `PGPASSFILE`: no new secret.
+`dbt/macros/guards.sql` lets that target run `dbt test` alone, refuses `--store-failures` and any test's `store_failures`, and before
+the first test asks the session for the role, a read-only transaction and the copy's mark (`pgdt.copy = development`), so it never
+runs on the warehouse of record. `pgdt_ci_ro` can read `validation`, which `dbt_runner` cannot, so `dbt/firewall_check.py` runs over
+the project first. dbt's `run_results.json` is kept as the run's artifact `dbt-run-results-<run>-<attempt>` for seven days. Until a
+test is in `dbt/tests/contracts/`, the run selects nothing and passes.
 
 **The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no

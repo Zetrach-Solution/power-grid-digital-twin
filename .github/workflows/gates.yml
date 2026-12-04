@@ -408,6 +408,14 @@ jobs:
       # uv is the runner image's (the setup action's Linux step uses it too), so nothing is downloaded but the locked packages.
       # A pull request runs the contracts that read the database (`--db-only`; the others ran in the unit job). A push: every contract, the five state contracts under the
       # pull request's state rule, applied to what the merge brought (`--skip-state`, contract_scope.change_base; no base lists nothing and cuts nothing). A manual run: every contract.
+      # dbt's tests of the contracts run beside both (E29, 2026-12-04): `dbt test --target ci --select path:tests/contracts`, the data tests that take over contracts, on
+      # the same database, so a contract and the test that replaces it give their verdicts in the same run. They start in the background as soon as dbt's environment
+      # is built, so they add nothing to the step's time; their output is printed whole after the contracts. The ci target (dbt/profiles.yml) connects as pgdt_ci_ro
+      # with the host, port and database of the role's DSN file, read by dt/db's own reader (which refuses a DSN that carries a password or another user), and an
+      # empty password, so libpq reads PGPASSFILE as every other client here does. dbt/macros/guards.sql lets that target run `dbt test` alone, never storing
+      # failures, on a read-only session of the copy that carries the copy's mark. The role can read what dbt's own role cannot (validation among them), so
+      # dbt/firewall_check.py runs over the project first. dbt writes its run_results.json under RUNNER_TEMP, kept as an artifact below. The step fails when any of
+      # the three failed and names each.
       - name: contracts and the golden reference
         id: golden
         if: ${{ steps.scope.outputs.needed != 'false' }}
@@ -424,11 +432,25 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi
           contracts=0
-          echo "==== dbt's own environment, for the declared-table contract"
+          dbt_tests=0
+          echo "==== dbt's own environment, for the declared-table contract and dbt's tests"
           uv sync --frozen --project dbt || contracts=$?
           if [ "$contracts" = 0 ]; then
+            (
+              conn="$(.venv/bin/python -c 'from psycopg.conninfo import conninfo_to_dict; from dt.db import client; d = conninfo_to_dict(client.read_only_dsn()); print(d["host"], d.get("port") or 5432, d["dbname"])')"
+              read -r DBT_HOST DBT_PORT DBT_DBNAME <<< "$conn"
+              export DBT_HOST DBT_PORT DBT_DBNAME DBT_PROFILES_DIR="$PWD/dbt"
+              .venv/bin/python dbt/firewall_check.py
+              cd dbt
+              .venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse --target-path "$RUNNER_TEMP/dbt-tests" --log-path "$RUNNER_TEMP/dbt-tests"
+            ) > "$RUNNER_TEMP/dbt_tests.log" 2>&1 &
+            dbt_pid=$!
             echo "==== contracts"
             .venv/bin/python governance/check_contracts.py "${mode[@]}" || contracts=$?
+            wait "$dbt_pid" || dbt_tests=$?
+            echo "==== dbt's tests of the contracts (exit $dbt_tests)"; cat "$RUNNER_TEMP/dbt_tests.log"
+          else
+            dbt_tests=$contracts
           fi
           golden=0
           wait "$pid" || golden=$?
@@ -436,8 +458,9 @@ jobs:
           after="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"
           if [ "$golden" = 0 ] && [ -n "$after" ] && [ "$after" != "$before" ]; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi
           if [ "$contracts" != 0 ]; then echo "::error::contracts (or dbt's environment): exit $contracts"; fi
+          if [ "$dbt_tests" != 0 ]; then echo "::error::dbt's tests of the contracts (or dbt's environment): exit $dbt_tests"; fi
           if [ "$golden" != 0 ]; then echo "::error::golden reference: exit $golden"; fi
-          [ "$contracts" = 0 ] && [ "$golden" = 0 ]
+          [ "$contracts" = 0 ] && [ "$dbt_tests" = 0 ] && [ "$golden" = 0 ]
 
       - name: the golden reference's pass, kept for the next run
         if: ${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}
@@ -447,6 +470,18 @@ jobs:
         with:
           path: ${{ runner.temp }}/golden-pass
           key: pgdt-golden-pass-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # dbt's own record of its tests (run_results.json: each test, its status and its count of failing rows), kept seven days, as build_images.yml keeps its record.
+      # Also when the step failed: that is when it is read. An upload that fails never fails the job; a run where dbt did not start has no file, and says so.
+      - name: dbt's test results, kept seven days
+        if: ${{ !cancelled() && steps.scope.outputs.needed != 'false' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: dbt-run-results-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dbt-tests/run_results.json
+          if-no-files-found: warn
+          retention-days: 7
 
       # Published figures against the database: contract C15 inside the contracts runs dt/publish/gen_key_numbers.py --check, once. A separate step
       # used to run the same command again (2-3.7 min a job, 2026-11-23). It compares the figures with the database, not the bytes with the disk: the file records

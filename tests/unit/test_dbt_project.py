@@ -51,18 +51,46 @@ def _text(path):
 def test_the_profile_is_environment_only_and_has_a_dev_default_and_a_prod_target():
     prof = yaml.safe_load(_text("profiles.yml"))["pgdt"]
     assert prof["target"] == "dev"                                      # an agent's manual run, with no --target, builds dbt_dev
-    assert {name: out["schema"] for name, out in prof["outputs"].items()} == {"dev": "dbt_dev", "prod": "dbt_prod"}
-    assert yaml.safe_load(_text("dbt_project.yml"))["vars"]["target_schemas"] == {"dev": "dbt_dev", "prod": "dbt_prod"}   # the guard's pins say the same
-    for out in prof["outputs"].values():
+    assert {name: out["schema"] for name, out in prof["outputs"].items()} == {"dev": "dbt_dev", "prod": "dbt_prod", "ci": "dbt_ci"}
+    pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]
+    assert pins["target_schemas"] == {"dev": "dbt_dev", "prod": "dbt_prod"}       # the guard's pins say the same: the two targets that build
+    assert pins["ci_target"]["schema"] == "dbt_ci"                                 # the ci target builds nothing (below)
+    for name in ("dev", "prod"):
         for key in ("host", "port", "user", "password", "dbname"):
-            assert "env_var(" in str(out[key]), f"{key} must come from the environment"
+            assert "env_var(" in str(prof["outputs"][name][key]), f"{name}: {key} must come from the environment"
     dev, prod = prof["outputs"]["dev"], prof["outputs"]["prod"]
     assert {k: v for k, v in dev.items() if k != "schema"} == {k: v for k, v in prod.items() if k != "schema"}   # the same server and role: only the schema differs
     assert "pgdt-db" not in _text("profiles.yml").replace("# ", "") and "lab_database" not in _text("profiles.yml").replace("# ", "")  # no database name written in
 
+
+def test_the_ci_target_is_the_read_only_role_with_the_jobs_connection_and_no_password_of_its_own():
+    """The gates workflow's database job: host, port and database from the environment (the step reads them from the role's DSN file), the role written in
+    as the guard's pin, and an empty password, so libpq reads it from PGPASSFILE (measured with dbt 1.12.5 and psycopg2 2.9.13 against a stand-in server that
+    asked for a password: `password retrieved from file`, and without an entry `fe_sendauth: no password supplied`). One thread: one connection of the role's
+    eight, beside the contracts and golden."""
+    ci = yaml.safe_load(_text("profiles.yml"))["pgdt"]["outputs"]["ci"]
+    pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]["ci_target"]
+    for key in ("host", "port", "dbname"):
+        assert "env_var(" in str(ci[key]), f"ci: {key} must come from the environment"
+    assert "127.0.0.1" not in ci["host"]                                            # no local default: the job's DSN names the server
+    assert ci["user"] == pins["role"] and ci["password"] == "" and ci["threads"] == 1
+
+
+def test_the_ci_targets_pins_are_the_read_only_role_and_the_copys_mark_of_their_owners():
+    """dbt cannot import Python, so the pins are written in dbt_project.yml and held equal here to what defines them."""
+    pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]["ci_target"]
+    spec = importlib.util.spec_from_file_location("_dev_database_for_dbt", REPO / "db" / "dev_database.py")
+    dev = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(dev)
+    from dt.db import client
+    assert pins == {"schema": "dbt_ci", "role": client.READ_ONLY_ROLE, "command": "test", "copy_setting": dev.COPY_SETTING, "copy_value": dev.COPY_VALUE}
+    assert pins["role"] == dev.CI_ROLE
+
+
 def test_the_profile_password_has_dbts_secret_prefix_so_dbt_scrubs_it_from_its_logs():
-    for out in yaml.safe_load(_text("profiles.yml"))["pgdt"]["outputs"].values():
-        assert "env_var('DBT_ENV_SECRET_PASSWORD')" in out["password"]  # dbt hides DBT_ENV_SECRET_* values in its own output
+    for name, out in yaml.safe_load(_text("profiles.yml"))["pgdt"]["outputs"].items():
+        if name != "ci":                                                # the ci target has none: libpq reads PGPASSFILE (above)
+            assert "env_var('DBT_ENV_SECRET_PASSWORD')" in out["password"]  # dbt hides DBT_ENV_SECRET_* values in its own output
 
 
 
@@ -528,13 +556,16 @@ class _Rows:
         self.columns = [types.SimpleNamespace(values=lambda v=value: [v])]
 
 
-def _render_guard(port=15432, host="127.0.0.1", schema="dbt_dev", identity=None, execute=True, pins=None, name="dev", environ=None):
-    """Render macros/guards.sql's pgdt_assert_safe_target() with jinja2 and a stand-in dbt context.
+def _render_guard(port=15432, host="127.0.0.1", schema="dbt_dev", identity=None, execute=True, pins=None, name="dev", environ=None, user="dbt_runner",
+                  which="build", store_failures=False, session=None):
+    """Render macros/guards.sql's pgdt_assert_safe_target() with jinja2 and a stand-in dbt context. `which` and `store_failures` are dbt's flags (the command and
+    --store-failures); `session` is what the ci target's query answers (current_user, transaction_read_only, the copy's mark), None for no answer.
     Returns None when the guard lets the target through; raises _Refused with dbt's message otherwise."""
     import jinja2
 
     pinned = {"pinned_port": 15432, "pinned_system_identifier": RECORD_ID,
-              "target_schemas": {"dev": "dbt_dev", "prod": "dbt_prod"}, "prod_dag_id": "pgdt_dbt"}
+              "target_schemas": {"dev": "dbt_dev", "prod": "dbt_prod"}, "prod_dag_id": "pgdt_dbt",
+              "ci_target": yaml.safe_load(_text("dbt_project.yml"))["vars"]["ci_target"]}
     pinned.update(pins or {})
 
     def raise_compiler_error(msg):
@@ -543,11 +574,12 @@ def _render_guard(port=15432, host="127.0.0.1", schema="dbt_dev", identity=None,
     env = jinja2.Environment()
     template = env.from_string(_text("macros/guards.sql") + "{{ pgdt_assert_safe_target() }}")
     template.render(
-        target=types.SimpleNamespace(host=host, port=port, schema=schema, dbname="lab_database", name=name),
+        target=types.SimpleNamespace(host=host, port=port, schema=schema, dbname="lab_database", name=name, user=user),
         var=lambda key: pinned[key],
         env_var=lambda key, default=None: (environ or {}).get(key, default),
         execute=execute,
-        run_query=lambda sql: _Rows(identity),
+        flags=types.SimpleNamespace(WHICH=which, STORE_FAILURES=store_failures),
+        run_query=lambda sql: (types.SimpleNamespace(rows=[] if session is None else [session]) if "current_user" in sql else _Rows(identity)),
         exceptions=types.SimpleNamespace(raise_compiler_error=raise_compiler_error),
     )
 
@@ -628,8 +660,8 @@ def test_the_parse_placeholders_meet_the_guard_in_a_parse_and_a_run_against_them
         _render_guard(port=5432, execute=False)                                                             # the old placeholder: the parse C43 met
 
 
-def _schema_for(target_name, custom=None, resource_type="model"):
-    """Render macros/guards.sql's generate_schema_name() for one node, as dbt calls it when it parses."""
+def _schema_for(target_name, custom=None, resource_type="model", store_failures=None, store_failures_as=None):
+    """Render macros/guards.sql's generate_schema_name() for one node, as dbt calls it when it parses (with the node's config already built)."""
     import jinja2
 
     def raise_compiler_error(msg):
@@ -638,7 +670,8 @@ def _schema_for(target_name, custom=None, resource_type="model"):
     pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]
     template = jinja2.Environment().from_string(_text("macros/guards.sql") + "{{ generate_schema_name(custom, node) }}")
     return template.render(target=types.SimpleNamespace(name=target_name, schema="ignored"), var=lambda key: pins[key], custom=custom,
-                           node=types.SimpleNamespace(name="substation_pv", resource_type=resource_type),
+                           node=types.SimpleNamespace(name="substation_pv", resource_type=resource_type,
+                                                      config=types.SimpleNamespace(store_failures=store_failures, store_failures_as=store_failures_as)),
                            exceptions=types.SimpleNamespace(raise_compiler_error=raise_compiler_error)).strip()
 
 
@@ -649,6 +682,65 @@ def test_the_schema_of_every_node_is_its_targets_and_no_model_names_its_own():
         _schema_for("prod", custom="canonical")
     with pytest.raises(_Refused, match="target 'staging' has no schema"):
         _schema_for("staging")
+
+
+# --- the ci target: dbt's tests in the gates workflow's database job, on the development copy, as the read-only role --------------------------------
+
+CI_SESSION = ("pgdt_ci_ro", "on", "development")          # current_user, transaction_read_only, the copy's mark
+
+
+def _render_ci(**kw):
+    return _render_guard(**{"name": "ci", "schema": "dbt_ci", "host": "pgdt-dev-db", "port": 5432, "user": "pgdt_ci_ro", "which": "test",
+                            "session": CI_SESSION, "identity": None, **kw})
+
+
+def test_the_ci_target_runs_dbt_test_on_the_copy_as_the_read_only_role():
+    """The development copy is not local, not on the pinned port, and has its own identity: the ci target trades those pins for the session's own answers."""
+    _render_ci()
+    _render_ci(execute=False, session=None)                       # a parse asks the server nothing
+
+
+@pytest.mark.parametrize("which", ["run", "build", "seed", "snapshot", "run-operation", "compile", "show", "generate", "freshness", "parse", "retry"])
+def test_the_ci_target_refuses_every_command_but_test_even_when_it_only_parses(which):
+    for execute in (False, True):
+        with pytest.raises(_Refused, match=f"the ci target runs `dbt test` alone, not `dbt {which}`"):
+            _render_ci(which=which, execute=execute)
+
+
+def test_the_ci_target_refuses_to_store_failures_by_flag_and_by_config():
+    with pytest.raises(_Refused, match=r"never stores failures \(--store-failures\)"):
+        _render_ci(store_failures=True, execute=False)
+    for config in ({"store_failures": True}, {"store_failures_as": "table"}, {"store_failures_as": "view"}):
+        with pytest.raises(_Refused, match="store_failures on substation_pv: the ci target never stores failures"):
+            _schema_for("ci", resource_type="test", **config)
+    assert _schema_for("ci", resource_type="test") == "dbt_ci" and _schema_for("ci", resource_type="test", store_failures=False) == "dbt_ci"
+    assert _schema_for("ci", resource_type="test", store_failures_as="ephemeral") == "dbt_ci"       # dbt's own word for "store nothing"
+    assert _schema_for("ci") == "dbt_ci"                                                              # a model is named there and never built (only `test` runs)
+    assert _schema_for("dev", resource_type="test", store_failures=True) == "dbt_dev"                 # the other targets keep stored failures in their own schema
+
+
+@pytest.mark.parametrize("session, why", [(("pgdt_platform", "on", "development"), "the ci session is pgdt_platform, not pgdt_ci_ro"),
+                                          (("pgdt_ci_ro", "off", "development"), "the ci session is not read only"),
+                                          (("pgdt_ci_ro", "on", ""), "does not carry the development copy's mark"),
+                                          (None, "the ci session did not say who it is; unknown means refuse")])
+def test_the_ci_target_refuses_a_session_that_is_not_the_read_only_role_on_the_copy(session, why):
+    """The warehouse of record and the frozen servers carry no copy's mark (db/dev_database.py sets it on the restored copy alone)."""
+    with pytest.raises(_Refused, match=re.escape(why)):
+        _render_ci(session=session)
+
+
+def test_the_ci_target_refuses_another_user_or_schema_before_it_connects():
+    with pytest.raises(_Refused, match="the ci target connects as pgdt_ci_ro alone, not dbt_runner"):
+        _render_ci(user="dbt_runner", execute=False)
+    with pytest.raises(_Refused, match="the target ci names only dbt_ci"):
+        _render_ci(schema="dbt_prod", execute=False)
+
+
+def test_the_ci_branch_leaves_the_other_targets_pins_as_they_were():
+    """dev and prod still meet every pin; a dev or prod run in the job (any host but local) is refused as before."""
+    _render_guard(identity=RECORD_ID, which="build")
+    with pytest.raises(_Refused, match="not local"):
+        _render_guard(host="pgdt-dev-db", port=5432, identity=RECORD_ID, which="test")
 
 
 def test_the_identity_is_not_read_when_dbt_only_parses():

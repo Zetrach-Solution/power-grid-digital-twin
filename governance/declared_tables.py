@@ -54,12 +54,16 @@ BASELINE = ROOT / "governance" / "undeclared_tables_baseline.txt"
 PUB_GRANTS = ROOT / "db" / "pub" / "grants.yml"
 ROLES = ROOT / "governance" / "policies" / "roles.yaml"
 PROFILES = ROOT / "dbt" / "profiles.yml"
+DBT_PROJECT = ROOT / "dbt" / "dbt_project.yml"
 
 
-def target_schemas(path=PROFILES):
-    """The schema of each target of dbt's profile (dbt/profiles.yml), sorted: where dbt builds its models, one schema per target."""
+def target_schemas(path=PROFILES, project=DBT_PROJECT):
+    """The schema of each target of dbt's profile (dbt/profiles.yml) that builds, sorted: where dbt builds its models, one schema per target. A target
+    builds when dbt_project.yml's var target_schemas names it (dev, prod); the ci target runs `dbt test` alone (dbt/macros/guards.sql), so its schema
+    holds nothing and a relation found there is undeclared."""
     profile = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8"))["pgdt"]
-    return tuple(sorted({out["schema"] for out in profile["outputs"].values()}))
+    building = yaml.safe_load(pathlib.Path(project).read_text(encoding="utf-8"))["vars"]["target_schemas"]
+    return tuple(sorted({out["schema"] for name, out in profile["outputs"].items() if name in building}))
 
 
 TARGET_SCHEMAS = target_schemas()
