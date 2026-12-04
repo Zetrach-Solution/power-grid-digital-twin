@@ -460,7 +460,7 @@ install_units() {
       run systemctl --user enable --now "$unit"
     fi
   done
-  summary+=("timers:   pgdt-docker-hygiene.timer (build cache 50 GB, dangling images 7 days), pgdt-disk-budget.timer (${PGDT_DISK_BUDGET_GB:-$BUDGET_GB} GB by default)")
+  summary+=("timers:   pgdt-docker-hygiene.timer (images nothing keeps after 24 h, build cache 20 GB), pgdt-disk-budget.timer (${PGDT_DISK_BUDGET_GB:-$BUDGET_GB} GB by default)")
   if [ "$role" = svc ]; then
     summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; pgdt-restore-drill written, disabled until its script (host_tasks.yaml svc_host_timers)")
     summary+=("services: pgdt-db.service written, enabled by hand once record restore has made its container (RUNBOOK, Warehouse of record on ESI)")
