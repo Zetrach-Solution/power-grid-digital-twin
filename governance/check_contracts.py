@@ -66,19 +66,10 @@ if _NO_DB:
 if ("--changed-from" in sys.argv or _STATE_OFF or _NO_DB or _DB_ONLY) and "_FAST_TIER" not in globals():
     sys.path.insert(0, str(_pl.Path(__file__).resolve().parent))
     import contract_scope as _cs
-    _paths = None
-    _base = ""
-    if "--changed-from" in sys.argv:
-        _i = sys.argv.index("--changed-from")
-        _base = sys.argv[_i + 1] if _i + 1 < len(sys.argv) else ""
-    else:
-        _base = _cs.change_base(_ev)          # a pull request: its base branch; a push in Actions: the previous head. The job checks out full history; the state cut needs what changed
-    if _base:
-        _d = subprocess.run(["git", "diff", "--name-only", "--no-renames", _base], cwd=str(_pl.Path(__file__).resolve().parent.parent),
-                            capture_output=True, text=True, encoding="utf-8") if _base else None
-        _paths = [l for l in _d.stdout.splitlines() if l.strip()] if _d is not None and _d.returncode == 0 else None
     _src = _pl.Path(__file__).read_text(encoding="utf-8")
-    _skip, _why = _cs.plan(_src, _paths, state=_STATE_OFF, fast="--changed-from" in sys.argv, tier="no-db" if _NO_DB else "db-only" if _DB_ONLY else None)
+    # The change is listed against --changed-from BASE or, without it, contract_scope.change_base (a pull request: its base branch; a push in Actions: the previous head).
+    # One rule: gates.yml asks the same function, through `contract_scope.py --runs-state-contracts`, whether this run reads the state contracts before it starts golden.
+    _skip, _why = _cs.run_plan(_src, sys.argv, _ev, _pl.Path(__file__).resolve().parent.parent)
     print(f"fast tier: {len(_skip)} contract(s) skipped ({_why})" + (": " + " ".join(_skip) if _skip else ""), flush=True)
     if _skip:
         _tier_ids = _skip if (_NO_DB or _DB_ONLY) else (_cs.STATE_CONTRACTS if "database state" in _why else ())
@@ -226,13 +217,15 @@ _has_hold = q("SELECT to_regclass('public_data.flow_input_hold') IS NOT NULL")[0
 # The estimation input, read once for C1, C2, C33 and C34 (each judges its part below). It is the view itself, never a copy of its rules: the view's fiscal_year is a CASE
 # (the Kyushu spill above), so no filter on it can prune a partition, and every read of the view scans every row of flow_measured, every area and year. So it is read
 # once, into one hash aggregate (no count(DISTINCT), which sorts per group): each row counts once under its device and once under its hour (the LATERAL pair, `per` 1
-# and 2), and the device keys (C1, C33, C34), the years (C1) and C2's rows, devices and hours all come from those groups. A count of groups is a count of distinct
+# and 2), and the device keys (C1, C33, C34), the years (C1) and C2's rows, devices and hours all come from those groups. The hours (`per` 2) are read by C2's FY2024
+# fill rate alone, so only FY2024's rows are counted under their hour; every other part reads `per` 1. A count of groups is a count of distinct
 # values: a NULL key would be a group of its own, and count(column) leaves it out as count(DISTINCT) does.
 def _input_read(member, hold):
     parts = ["""WITH g AS MATERIALIZED (
                   SELECT i.utility, i.fiscal_year, x.per, x.equipment_id, x.ts, count(*) AS n
                     FROM public_data.flow_estimation_input i
                    CROSS JOIN LATERAL (VALUES (1, i.equipment_id, NULL::timestamptz), (2, NULL, i.ts)) AS x(per, equipment_id, ts)
+                   WHERE x.per = 1 OR i.fiscal_year = 2024
                    GROUP BY 1, 2, 3, 4, 5)
                 SELECT 'year'::text, utility, fiscal_year::text FROM g WHERE per = 1 GROUP BY 2, 3""",
              "SELECT 'fill', utility, round(100.0 * c / (eq::bigint * h), 1)::text FROM (SELECT utility, sum(n) FILTER (WHERE per = 1) AS c, "

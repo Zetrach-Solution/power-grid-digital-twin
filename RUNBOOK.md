@@ -1559,11 +1559,13 @@ refuses a set `DT_DB_CONTAINER` or `DT_DSN`, a missing DSN file and a missing ps
 the role `pgdt_ci_ro` and the database's `current_user` `pgdt_ci_ro`; the next registers the password with the runner as a secret
 (`::add-mask::`, read from `PGPASSFILE`, never printed), so no later step's output can show it.
 
-**Golden beside the contracts** (2026-12-04). One step, `contracts and the golden reference, side by side`, starts
-`golden.py --check` in the background, builds dbt's environment and runs the contracts in the foreground, then prints golden's
-output whole; it fails when either failed and names which. Both only read the database, so the step takes the longer of the two
-(contracts 133-174 s, golden 154-155 s when it reads the tables) where the two steps took the sum. If the development database's disk
-turns out to slow both by more than that saves, the job's timings in its log show it: put golden back after the contracts.
+**Golden beside the contracts, unless the state contracts run** (2026-12-04). One step, `contracts and the golden reference`, first
+asks `contract_scope.py --runs-state-contracts` with the runner's arguments (`run_plan`, the rule the runner cuts by) whether this run
+reads the state contracts. When it does not (most pull requests: the contracts about 118 s), `golden.py --check` starts in the
+background, dbt's environment is built and the contracts run in the foreground, so the step takes the longer of the two, not the sum.
+When it does, or gives no answer, golden runs after the contracts: on #414 the two full scans side by side slowed each other (the
+contracts 1,013 s, the estimation input's read 829 s against 203 s alone). Golden's output is printed whole afterwards, ending with its
+own time (`golden: <n> s`); the step fails when either failed and names which.
 
 **The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no

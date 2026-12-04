@@ -60,6 +60,7 @@ import os
 import pathlib
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -316,6 +317,15 @@ def main():
         print(f"  tiers {cur.get('tiers')}")
         return 0
 
+    started = time.monotonic()
+    try:
+        return _check()
+    finally:            # its own time, on every way out, so the database job's log shows what it cost beside the contracts or after them
+        print(f"golden: {time.monotonic() - started:.0f} s", flush=True)
+
+
+def _check():
+    """--check: the stored state against the reference (0 unchanged, 1 drifted), or the recorded pass reused."""
     if not GOLDEN.exists():
         sys.exit(f"[golden] no reference at {GOLDEN}. Run --freeze first.")
     watched = _last_pass()

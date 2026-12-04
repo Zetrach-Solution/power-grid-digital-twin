@@ -397,18 +397,21 @@ jobs:
           key: pgdt-golden-pass-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: pgdt-golden-pass-
 
-      # The contracts and the golden reference, side by side (2026-12-04). Both only read the database (the read-only role, read-only sessions), neither reads what the
-      # other writes, and when golden reads the stored tables again they were the job's two longest steps one after the other (the contracts 133-174 s, golden
-      # 154-155 s on ESI), so the step now takes the longer of the two, not the sum. Golden starts first, in the background, its output kept in a file; dbt's own
-      # environment is built while it reads; the contracts run in the foreground and print as they go; golden's output is printed whole afterwards. The step fails
-      # when either failed, and says which, so one failure never hides the other. Golden's record guards itself (governance/state_cache.py): a database written while
-      # it reads is not recorded, and the contracts write nothing.
+      # The contracts and the golden reference (2026-12-04). Both only read the database (the read-only role, read-only sessions) and neither reads what the other writes.
+      # Golden scans the estimate's rows twice; the state contracts (contract_scope.STATE_CONTRACTS) scan every row of the estimation input. Those two scans on one disk
+      # slow each other: on #414, where the state contracts ran, the contracts took 1,013 s with golden beside them, 829 s of it the estimation input's read charged to C1,
+      # which took 203 s alone (RUNBOOK, "Contracts that check database state"). So the step first asks contract_scope.py --runs-state-contracts, the runner's own rule
+      # (run_plan) given the same arguments, whether this run reads them. When it does, or gives no answer, golden runs after the contracts. When it does not (most pull
+      # requests; the contracts then take about 118 s), golden starts first, in the background, and the step takes the longer of the two, not the sum. Either way its
+      # output is kept in a file and printed whole afterwards, with its own time (`golden: <n> s`); dbt's own environment is built first; the contracts print as they go.
+      # The step fails when either failed, and says which, so one failure never hides the other. Golden's record guards itself (governance/state_cache.py): a database
+      # written while it reads is not recorded, and the contracts write nothing.
       # Contract C43 (decision 0049, the declared-table contract) compares the database's tables with dbt's declarations, from a `dbt parse` of this checkout.
       # dbt has its own locked environment (dbt/uv.lock, kept apart from requirements_lock.txt: dbt/pyproject.toml says why); `dbt parse` reads no database.
       # uv is the runner image's (the setup action's Linux step uses it too), so nothing is downloaded but the locked packages.
       # A pull request runs the contracts that read the database (`--db-only`; the others ran in the unit job). A push: every contract, the five state contracts under the
       # pull request's state rule, applied to what the merge brought (`--skip-state`, contract_scope.change_base; no base lists nothing and cuts nothing). A manual run: every contract.
-      - name: contracts and the golden reference, side by side
+      - name: contracts and the golden reference
         id: golden
         if: ${{ steps.scope.outputs.needed != 'false' }}
         env:
@@ -418,17 +421,29 @@ jobs:
           PGDT_GOLDEN_CACHE: ${{ runner.temp }}/golden-pass/golden_pass.json
         run: |
           before="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"
-          .venv/bin/python governance/golden.py --check > "$RUNNER_TEMP/golden.log" 2>&1 &
-          pid=$!
           mode=()
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi
           if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi
+          state="$(.venv/bin/python governance/contract_scope.py --runs-state-contracts "${mode[@]}")" || state=""
+          state="$(printf '%s' "$state" | tr -d '[:space:]')"
+          pid=""
+          if [ "$state" = false ]; then
+            echo "==== the state contracts are cut: golden reads beside the contracts"
+            .venv/bin/python governance/golden.py --check > "$RUNNER_TEMP/golden.log" 2>&1 &
+            pid=$!
+          else
+            echo "==== the state contracts run (${state:-no answer}): golden reads after the contracts, so the two full scans do not share the disk"
+          fi
           contracts=0
           echo "==== dbt's own environment, for the declared-table contract"
           uv sync --frozen --project dbt || contracts=$?
           if [ "$contracts" = 0 ]; then
             echo "==== contracts"
             .venv/bin/python governance/check_contracts.py "${mode[@]}" || contracts=$?
+          fi
+          if [ -z "$pid" ]; then
+            .venv/bin/python governance/golden.py --check > "$RUNNER_TEMP/golden.log" 2>&1 &
+            pid=$!
           fi
           golden=0
           wait "$pid" || golden=$?

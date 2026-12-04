@@ -66,6 +66,20 @@ def test_c2_takes_rows_devices_and_hours_from_the_one_read():
         assert part in sql, part
 
 
+def test_only_fy2024_rows_are_counted_under_their_hour_because_only_c2_reads_hours_and_only_for_fy2024():
+    """The hours (`per` 2) of other years were grouped and never read. Each part of the read that is not C2's fill rate reads `per = 1`; the fill rate reads FY2024."""
+    read, _ky = _builder()
+    sql = read(True, True)
+    assert "WHERE x.per = 1 OR i.fiscal_year = 2024" in sql.split(") AS x(per, equipment_id, ts)", 1)[1].split("GROUP BY 1, 2, 3, 4, 5)", 1)[0]
+    outer = sql.split("GROUP BY 1, 2, 3, 4, 5)", 1)[1]
+    parts = outer.split("UNION ALL")
+    for part in parts:
+        if "'fill'" in part:
+            assert "WHERE fiscal_year = 2024" in part and part.count("per = 2") == 1
+        else:
+            assert "per = 2" not in part and "per = 1" in part, part
+
+
 def test_c33_leak_is_members_in_the_read_that_are_measured_devices():
     c33 = SECTIONS["C33"]
     assert VIEW not in c33 and '_leak = str(_input_n["leak"])' in c33
