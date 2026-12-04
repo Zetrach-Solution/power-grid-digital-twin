@@ -471,3 +471,15 @@ def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_ste
     lines = [ln.strip() for ln in step["run"].strip().splitlines()]
     assert lines[-1] == 'PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish'   # its exit is the step's
     assert "claude.json" not in step["run"] and "eval" not in step["run"]                         # the model's text never meets the shell
+
+
+def test_the_brief_names_every_allowed_shell_command():
+    """Rule 10 of the brief tells the model which shell commands run. Two runs stopped after one refused command, believing the whole shell
+    was gone; the list the model reads must be the one the job enforces, so a command added to ALLOWED_TOOLS is named in the brief too."""
+    brief = (ROOT / ".github" / "onloop" / "agent_job.prompt.md").read_text(encoding="utf-8")
+    shell = [t[len("Bash("):-1].rstrip("*").strip() for t in wk.ALLOWED_TOOLS if t.startswith("Bash(")]
+    for command in shell:
+        words = command.split()
+        named = command in brief or (words[0] == "git" and f"`git` " in brief and words[1] in brief)
+        assert named, f"the brief does not name the allowed command {command!r}"
+    assert "A refused command means that one command only" in brief

@@ -34,6 +34,11 @@ stop. A later job checks your commits and opens the pull request; its gates and 
    blank line and then `Co-Authored-By: Claude <noreply@anthropic.com>`. The first commit's subject becomes the pull request's title.
 9. Do not rewrite history: no amend, rebase or reset of a commit you made; add a commit instead. To undo an uncommitted change to a
    tracked file, use `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; do not switch branches.
-10. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
+10. The shell runs only the commands the job allows: `git` status, diff, log, show, add, commit, rm, mv and restore, `git checkout --`,
+    `.venv/bin/python ...`, `npm --prefix web ...` and `ls`. A refused command means that one command only: the others still run, so
+    never conclude that the shell is gone or stop committing because one was refused. Read and search with the Read, Grep and Glob
+    tools rather than `cat`, `grep` or `cd`; change files with the Edit and Write tools or `.venv/bin/python <script>`, never
+    `python3` or a heredoc; run one command at a time, not a chain joined with `;` or `&&`.
+11. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
     ran and their result, and anything left open. It becomes part of the pull request's description; when you made no commit, it is
     posted on the issue instead, so say there why you stopped.
