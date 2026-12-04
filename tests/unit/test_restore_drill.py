@@ -77,16 +77,56 @@ def csv_row(check_id, audience):
     return f'00000000-0000-0000-0000-00000000000{1 if audience == "member" else 2},2026-11-26 01:00:00+00,{check_id},rehearse,,{{}},restore,warn,{audience},,,,,,restore_drill,'
 
 
-class Docker:
+class Daemon:
+    """The containers a faked Docker daemon holds, {name: the value of its label pgdt.throwaway}: docker inspect reads the label, docker run adds a container
+    with the label it is given, docker rm removes one. `containers` are there before the drill starts."""
+
+    def __init__(self, containers=None):
+        self.containers = dict(containers or {})
+        self.calls = []
+
+    def lifecycle(self, cmd):
+        if cmd[:2] == ["docker", "inspect"]:
+            if cmd[-1] in self.containers:
+                return ok(self.containers[cmd[-1]].encode() + b"\n")
+            return ok(stderr=f"Error: No such object: {cmd[-1]}".encode(), code=1)
+        if cmd[:2] == ["docker", "run"]:
+            labels = [cmd[i + 1] for i, c in enumerate(cmd) if c == "--label"]
+            self.containers[cmd[cmd.index("--name") + 1]] = next((v.split("=", 1)[1] for v in labels if v.startswith("pgdt.throwaway=")), "")
+        if cmd[:2] == ["docker", "rm"]:
+            self.containers.pop(cmd[-1], None)
+        if cmd[:2] == ["docker", "logs"]:
+            return ok(b"ready to accept connections\n" * 2)
+        return None
+
+    def docker_targets(self):
+        """The container each Docker command acted on (docker version and docker ps act on none)."""
+        out = []
+        for cmd, _ in self.calls:
+            if cmd[0] != "docker" or cmd[1] in ("version", "ps"):
+                continue
+            if "psql" in cmd:
+                out.append(container_of(cmd))
+            elif cmd[1] == "run":
+                out.append(cmd[cmd.index("--name") + 1])
+            elif cmd[1] == "cp":
+                out.append(cmd[-1].split(":")[0])
+            else:
+                out.append(cmd[-1] if cmd[1] in ("rm", "logs", "inspect") else cmd[2])
+        return out
+
+
+class Docker(Daemon):
     """subprocess.run for the drill: Docker, the drill's psql sessions, the running database's read-only ones and apply_pub run as a child, all faked. It
     records every command, and it keeps the drill copy's recorded migrations so a second apply finds the first one's record."""
 
-    def __init__(self, archived, live=None, verify_code=0, reapply=False, rerun_changes=False, checks_code=0, member_audience="member"):
+    def __init__(self, archived, live=None, verify_code=0, reapply=False, rerun_changes=False, checks_code=0, member_audience="member", containers=None):
+        super().__init__(containers)
         self.drill = dict(archived)
         self.live = dict(archived if live is None else live)
         self.verify_code, self.reapply, self.rerun_changes = verify_code, reapply, rerun_changes
         self.checks_code, self.member_audience = checks_code, member_audience
-        self.calls, self.applies, self.mutated, self.sessions = [], 0, False, []
+        self.applies, self.mutated, self.sessions = 0, False, []
 
     def state(self):
         lines = ["relation metadata.schema_migrations r false", "rows metadata.schema_migrations " + str(len(self.drill))]
@@ -149,25 +189,7 @@ class Docker:
             return self.apply_pub(cmd[-1], env)
         if cmd[:2] == ["docker", "exec"] and "psql" in cmd:
             return self.psql(cmd, input)
-        if cmd[:2] == ["docker", "logs"]:
-            return ok(b"ready to accept connections\n" * 2)
-        return ok()
-
-    def docker_targets(self):
-        """The container each Docker command acted on."""
-        out = []
-        for cmd, _ in self.calls:
-            if cmd[0] != "docker":
-                continue
-            if "psql" in cmd:
-                out.append(container_of(cmd))
-            elif cmd[1] == "run":
-                out.append(cmd[cmd.index("--name") + 1])
-            elif cmd[1] == "cp":
-                out.append(cmd[-1].split(":")[0])
-            else:
-                out.append(cmd[-1] if cmd[1] in ("rm", "logs") else cmd[2])
-        return out
+        return self.lifecycle(cmd) or ok()
 
 
 def archived():
@@ -379,11 +401,11 @@ def test_the_drill_with_rehearse_pending_writes_only_its_own_container_and_remov
     out = capsys.readouterr().out
     assert set(docker.docker_targets()) == {d.DRILL, LIVE}
     for cmd, _ in docker.calls:
-        if cmd[0] == "docker" and cmd[1] in ("run", "rm", "cp", "logs"):
+        if cmd[0] == "docker" and cmd[1] in ("run", "rm", "cp", "logs", "inspect"):
             assert d.DRILL in " ".join(cmd) and LIVE not in [c.split(":")[0] for c in cmd]
         if cmd[0] == "docker" and "psql" in cmd and container_of(cmd) == LIVE:
             assert apply_pub.READ_ONLY_OPTIONS in cmd and "-1" not in cmd and "-q" not in cmd
-    assert docker.calls[-1][0] == ["docker", "rm", "-f", d.DRILL]
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", "-v", d.DRILL]
     assert "   note: pub_011: in this repository, not in the archive: a recovery applies it next" in out
     assert "DT_PUB_CONTAINER=pgdt_pub ALLOW_DB_WRITE=1 python db/pub/apply_pub.py --apply" in out
     assert re.search(r"restore drill and rehearsal clean: 5 rows in 1 tables", out)
@@ -449,23 +471,247 @@ def test_a_broken_guard_or_api_read_in_the_checks_session_is_a_fail_line_and_the
     assert ("rehearse_pub_011.sql: ok: pub_api_ro reads" in out) == (broken == "member")
     assert "live command: none, the rehearsal FAILED" in out and "ALLOW_DB_WRITE=1" not in out
     assert re.search(r"restore drill and rehearsal FAILED: 5 rows in 1 tables", out) and "rehearsal clean" not in out
-    assert docker.calls[-1][0] == ["docker", "rm", "-f", d.DRILL]
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", "-v", d.DRILL]
 
 
-def test_the_drill_refuses_to_take_its_own_container_for_the_running_database(monkeypatch):
+def test_the_drill_refuses_to_take_its_own_container_for_the_running_database(monkeypatch, capsys):
     monkeypatch.setenv("DT_PUB_CONTAINER", d.DRILL)
     monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
-    with pytest.raises(SystemExit, match="names the drill container"):
-        d.main(["--rehearse-pending"])
+    assert d.main(["--rehearse-pending"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("FAIL: DT_PUB_CONTAINER names the drill container pgdt_pub_drill") and out.count("\n") == 1
 
 
-def test_the_folder_and_the_key_file_are_archive_pubs_host_settings(monkeypatch, tmp_path):
+def test_the_folder_and_the_key_file_are_archive_pubs_host_settings(monkeypatch, tmp_path, capsys):
     monkeypatch.delenv("DT_PUB_CONTAINER", raising=False)
     monkeypatch.delenv("DT_PUB_BACKUP_DIR", raising=False)
     monkeypatch.setattr(d.ap, "find_seven_zip", lambda: "7z")
-    with pytest.raises(SystemExit, match="DT_PUB_BACKUP_DIR"):
-        d.main([])
+    assert d.main([]) == 1
+    assert capsys.readouterr().out.startswith("FAIL: DT_PUB_BACKUP_DIR is not set")
     (tmp_path / "pgdt_pub_20261125_024500.7z").write_bytes(b"")
     (tmp_path / "pgdt_pub_20261126_024500.7z").write_bytes(b"")
     (tmp_path / "other.7z").write_bytes(b"")
     assert d.newest_archive(tmp_path).name == "pgdt_pub_20261126_024500.7z"
+
+
+# ---- the drill containers: only its own, labelled, are started or removed ------------------------------------------------------------------
+
+RUNNING = ("pgdt_pub", "pgdt_pub_prd", "pgdt-prd-kcdb", "pgdt-prd-keycloak", "pgdt_pub_drill2", "pgdt-db", "pgdt_kc_drill_old")
+
+
+@pytest.mark.parametrize("name", RUNNING)
+def test_a_container_without_a_drill_name_is_refused_before_docker_is_asked(monkeypatch, name):
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("Docker must not be asked"))
+    assert d.remove_drill(name).startswith(f"refusing to remove {name}: this drill removes only its own containers")
+
+
+def test_a_drill_named_container_without_the_throwaway_label_is_left_alone(monkeypatch):
+    daemon = Daemon({d.DRILL: "", d.KC_DRILL: "false"})
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: daemon.calls.append((list(cmd), None)) or daemon.lifecycle(list(cmd)) or ok())
+    for name in (d.DRILL, d.KC_DRILL):
+        assert "does not carry the label pgdt.throwaway=true" in d.remove_drill(name)
+    assert not [c for c, _ in daemon.calls if c[1] == "rm"] and set(daemon.containers) == {d.DRILL, d.KC_DRILL}
+
+
+def test_a_labelled_drill_container_is_removed_with_its_anonymous_volume_and_an_absent_one_is_nothing_to_do(monkeypatch):
+    daemon = Daemon({d.KC_DRILL: "true"})
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: daemon.calls.append((list(cmd), None)) or daemon.lifecycle(list(cmd)) or ok())
+    assert d.remove_drill(d.KC_DRILL) is None and d.remove_drill(d.DRILL) is None
+    assert [c for c, _ in daemon.calls if c[1] == "rm"] == [["docker", "rm", "-f", "-v", d.KC_DRILL]] and daemon.containers == {}
+
+
+def test_the_drill_stops_on_an_unlabelled_leftover_and_starts_nothing(monkeypatch, tmp_path, capsys):
+    docker = Docker(archived(), containers={d.DRILL: ""})
+    assert drill(monkeypatch, tmp_path, docker) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("FAIL: refusing to remove pgdt_pub_drill: it does not carry the label") and docker.containers == {d.DRILL: ""}
+    assert not [c for c, _ in docker.calls if c[:2] in (["docker", "run"], ["docker", "rm"])]
+
+
+def test_a_drill_container_is_labelled_has_no_network_and_no_port_and_gets_its_password_by_name(monkeypatch, tmp_path):
+    docker = Docker(archived())
+    assert drill(monkeypatch, tmp_path, docker) == 0
+    ((run, env),) = [(c, e) for c, e in docker.calls if c[:2] == ["docker", "run"]]
+    assert run[run.index("--label") + 1] == "pgdt.throwaway=true" and run[run.index("--network") + 1] == "none"
+    assert "-p" not in run and "--publish" not in run and "-v" not in run and "--volume" not in run and "--mount" not in run
+    assert run[run.index("-e") + 1] == "POSTGRES_PASSWORD" and len(env["POSTGRES_PASSWORD"]) == 32 and env["POSTGRES_PASSWORD"] not in " ".join(run)
+    assert docker.containers == {}                                                   # removed at the end, with its volume
+
+
+def test_the_drill_prints_the_archives_age_and_the_time_it_took(monkeypatch, tmp_path, capsys):
+    assert drill(monkeypatch, tmp_path, Docker(archived())) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert re.match(r"archive pgdt_pub_20261126_024500\.7z \(2 bytes, written \d{4}-\d\d-\d\d \d\d:\d\d UTC, 0\.0 h ago\)", out[0])
+    assert re.fullmatch(r"restore drill clean: 5 rows in 1 tables; the whole run took \d+ s \(\d+\.\d min\); the archive was 0\.0 h old", out[-1])
+
+
+def test_the_archives_age_is_from_its_written_time(tmp_path):
+    f = tmp_path / "a.7z"
+    f.write_bytes(b"")
+    import os as _os
+    _os.utime(f, (1_800_000_000, 1_800_000_000))
+    written, age = d.archive_age(f, now=d.datetime.datetime.fromtimestamp(1_800_000_000 + 9 * 3600, d.datetime.UTC))
+    assert written.isoformat() == "2027-01-15T08:00:00+00:00" and age == 9.0
+
+
+# ---- the Keycloak drill (--keycloak prd) ----------------------------------------------------------------------------------------------------
+
+KC_LIVE = "pgdt-prd-kcdb"
+PERSONAL = b"alice@example.test|Alice|Liddell|$2a$10$hashhashhash"          # what a statement that read rows would get: it must never be sent
+
+
+class KcDocker(Daemon):
+    """subprocess.run for the Keycloak drill: docker ps finds the running database by its labels, psql sessions answer the drill's counting statements and
+    nothing else, and every other Docker command is the daemon's."""
+
+    def __init__(self, restored=None, live=None, realm=1, users=3, clients=2, restore_code=0, containers=None):
+        super().__init__(containers)
+        self.restored = dict(restored or {"realm": 2, "client": 14, "user_entity": 4, "credential": 4, "keycloak_role": 30, "user_session": 1})
+        self.live = dict(self.restored if live is None else live)
+        self.realm, self.users, self.clients, self.restore_code = realm, users, clients, restore_code
+        self.statements = []
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        self.calls.append((cmd, env))
+        if cmd[:2] == ["docker", "ps"]:
+            assert "label=com.docker.compose.project=pgdt_prd" in cmd and "label=com.docker.compose.service=keycloak-db" in cmd
+            return ok(KC_LIVE.encode() + b"\n")
+        if cmd[:2] == ["docker", "exec"] and "psql" in cmd:
+            sql = input.decode("utf-8")
+            self.statements.append((container_of(cmd), sql))
+            assert cmd[cmd.index("-U") + 1] == "keycloak" and cmd[cmd.index("-d") + 1] == "keycloak"
+            counts = self.restored if container_of(cmd) == d.KC_DRILL else self.live
+            answers = {d.KC_SQL["tables"]: "".join(f"{t}|{n}\n" for t, n in counts.items()), d.KC_SQL["realm"]: f"{self.realm}\n",
+                       d.KC_SQL["users"]: f"{self.users}\n", d.KC_SQL["clients"]: f"{self.clients}\n"}
+            return ok(answers[sql].encode() if sql in answers else PERSONAL)
+        if cmd[:2] == ["docker", "exec"] and "pg_restore" in cmd:
+            err = b'pg_restore: error: could not execute query: ERROR:  duplicate key value violates unique constraint "uk_ru8tt6t700s9v50bu18ws5ha6"\n' \
+                  b"DETAIL:  Key (realm_id, username)=(pgdt, alice@example.test) already exists.\n"
+            return ok(stderr=err if self.restore_code else b"", code=self.restore_code)
+        return self.lifecycle(cmd) or ok()
+
+
+def kc_drill(monkeypatch, tmp_path, docker, manifest_counts=None, dump=b"PGDMP keycloak", *args):
+    archive = tmp_path / "prd-20261204T164500Z.7z"
+    archive.write_bytes(b"7z")
+    opened = []
+    manifest = {"stack": "prd", "store": "postgres", "counts": manifest_counts or {"users": 3, "groups": 1, "clients": 2},
+                "files": {"keycloak.dump": {"bytes": len(dump), "sha256": hashlib.sha256(b"PGDMP keycloak").hexdigest()}}}
+
+    def open_archive(cmd, timeout, what, secret=False, **kw):
+        assert kw["feed"] == b"key\nkey\n" and not [c for c in cmd if c.startswith("-p")], "the key on 7-Zip's stdin, never its command line"
+        opened.append(cmd)
+        stage = pathlib.Path(next(c for c in cmd if c.startswith("-o"))[2:])
+        (stage / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (stage / "keycloak.dump").write_bytes(dump)
+    monkeypatch.setattr(d.ap, "find_seven_zip", lambda: "7z")
+    monkeypatch.setattr(d.ap, "read_password", lambda env_file: "key")
+    monkeypatch.setattr(d.ap, "run", open_archive)
+    monkeypatch.setattr(d.subprocess, "run", docker)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    code = d.main(["--keycloak", "prd", "--archive", str(archive), "--stage", str(stage), "--env-file", str(tmp_path / "key.env"), *args])
+    return code, opened, stage
+
+
+def test_the_keycloak_drill_restores_the_newest_dump_into_its_own_container_and_counts_against_the_running_database(monkeypatch, tmp_path, capsys):
+    docker = KcDocker()
+    code, opened, stage = kc_drill(monkeypatch, tmp_path, docker)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert opened[0][-2:] == ["manifest.json", "keycloak.dump"]                    # the export's JSON files are never written out
+    assert re.fullmatch(r"Keycloak restore drill of prd clean: 55 rows in 6 tables; the whole run took \d+ s \(\d+\.\d min\); the archive was \d+\.\d h old",
+                        out.splitlines()[-1]), out
+    assert "   realm pgdt: present; 3 users and 2 clients restored, the archive's export recorded 3 and 2" in out
+    assert "   rows restored (running): realm 2 (2), client 14 (14), user_entity 4 (4), credential 4 (4)" in out
+    ((run, env),) = [(c, e) for c, e in docker.calls if c[:2] == ["docker", "run"]]
+    compose = yaml.safe_load((REPO / "conf" / "gateway" / "compose.yaml").read_text(encoding="utf-8"))["services"]["keycloak-db"]
+    assert run[-1] == compose["image"] and run[run.index("--name") + 1] == d.KC_DRILL and run[run.index("--network") + 1] == "none"
+    assert env["POSTGRES_USER"] == env["POSTGRES_DB"] == "keycloak" and env["POSTGRES_PASSWORD"] not in " ".join(run)
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", "-v", d.KC_DRILL] and docker.containers == {} and not stage.exists()
+    assert not [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and any("keycloak/keycloak" in x for x in c)]   # no Keycloak server is started
+
+
+def test_the_keycloak_drill_never_names_the_running_database_but_in_read_only_sessions(monkeypatch, tmp_path):
+    docker = KcDocker()
+    kc_drill(monkeypatch, tmp_path, docker)
+    assert set(docker.docker_targets()) == {d.KC_DRILL, KC_LIVE}
+    for cmd, _ in docker.calls:
+        if cmd[0] == "docker" and KC_LIVE in " ".join(cmd):
+            assert cmd[:5] == ["docker", "exec", "-i", "-e", apply_pub.READ_ONLY_OPTIONS] and container_of(cmd) == KC_LIVE, cmd
+        if cmd[0] == "docker" and "psql" in cmd:
+            assert apply_pub.READ_ONLY_OPTIONS in cmd, cmd                                         # the drill copy too: the drill only counts
+        if cmd[:2] in (["docker", "run"], ["docker", "rm"], ["docker", "cp"]) or (cmd[:2] == ["docker", "exec"] and "pg_restore" in cmd):
+            assert d.KC_DRILL in " ".join(cmd) and KC_LIVE not in " ".join(cmd), cmd
+
+
+def test_the_keycloak_drill_reads_and_prints_counts_only_never_a_column_of_personal_data(monkeypatch, tmp_path, capsys):
+    docker = KcDocker(users=2)                                                     # a failure too: its lines must hold no personal data either
+    code, _, _ = kc_drill(monkeypatch, tmp_path, docker)
+    out = capsys.readouterr().out
+    assert code == 1 and "FAIL: 2 users of the realm pgdt restored, but the archive's export recorded 3" in out
+    assert {sql for _, sql in docker.statements} <= set(d.KC_SQL.values()) and len(docker.statements) == 5
+    assert all(f"name = '{d.akc.REALM}'" in d.KC_SQL[name] for name in ("realm", "users", "clients"))          # the realm the backup exports
+    assert "alice" not in out.lower() and "example.test" not in out and "$2a$" not in out
+    for name, sql in d.KC_SQL.items():
+        selected = re.match(r"SELECT (.*?) FROM (public\.\w+|pg_tables)", sql).group(1)
+        assert selected == "count(*)" or (name == "tables" and selected.startswith("tablename || '|' || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n")), name
+        assert not re.search(r"\b(username|email|first_name|last_name|secret|secret_data|credential_data|value|hash|salt|password)\b", sql, re.I), name
+
+
+def test_a_constraint_error_of_the_restore_is_one_line_without_its_key_values(monkeypatch, tmp_path, capsys):
+    code, _, _ = kc_drill(monkeypatch, tmp_path, KcDocker(restore_code=1))
+    out = capsys.readouterr().out
+    assert code == 1 and out.splitlines()[-1].startswith('FAIL: pg_restore failed: pg_restore: error: could not execute query: ERROR:  duplicate key value')
+    assert "alice" not in out and "DETAIL" not in out
+    assert d.kc_reason("ERROR:  x\nDETAIL:  Key (a)=(b) exists.\n") == "ERROR:  x" and d.kc_reason("ERROR: k (a)=(secret) y") == "ERROR: k (a)=(...) y"
+
+
+@pytest.mark.parametrize("docker, expected", [
+    (dict(realm=0), "the realm pgdt is not in the restored copy"),
+    (dict(clients=1), "1 clients of the realm pgdt restored, but the archive's export recorded 2"),
+    (dict(restored={"realm": 2, "client": 14, "user_entity": 0, "credential": 4}), "user_entity: no rows in the restored copy"),
+    (dict(restored={"realm": 2, "client": 14, "user_entity": 4}), "credential: not in the restored copy"),
+])
+def test_a_restore_that_is_not_whole_is_a_fail_line_and_the_container_is_still_removed(monkeypatch, tmp_path, capsys, docker, expected):
+    docker = KcDocker(**docker)
+    code, _, _ = kc_drill(monkeypatch, tmp_path, docker)
+    out = capsys.readouterr().out
+    assert code == 1 and f"   FAIL: {expected}" in out and "Keycloak restore drill of prd FAILED" in out.splitlines()[-1]
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", "-v", d.KC_DRILL] and docker.containers == {}
+
+
+def test_a_difference_from_the_running_database_is_a_note_not_a_failure():
+    restored = {"realm": 2, "client": 14, "user_entity": 4, "credential": 4, "user_session": 1}
+    failures, notes = d.compare_keycloak(restored, dict(restored, user_entity=5, user_session=0, event_entity=3), 1, 3, 2, {"users": 3, "clients": 2})
+    assert failures == []
+    assert notes == ["event_entity: in the running database, not in the restored copy (Keycloak's schema changed since the archive?)",
+                     "user_entity: 4 rows restored, 5 in the running database", "user_session: 1 rows restored, 0 in the running database"]
+    assert d.compare_keycloak(restored, restored, 1, 3, 2, {})[0] == ["manifest.json records no count of users", "manifest.json records no count of clients"]
+
+
+def test_a_damaged_dump_is_a_fail_and_nothing_is_started(monkeypatch, tmp_path, capsys):
+    docker = KcDocker()
+    code, _, _ = kc_drill(monkeypatch, tmp_path, docker, None, b"PGDMP damaged")
+    out = capsys.readouterr().out
+    assert code == 1 and out.splitlines()[-1] == "FAIL: the sha256 of keycloak.dump does not match manifest.json: the backup is damaged"
+    assert not [c for c, _ in docker.calls if c[:2] == ["docker", "run"]]
+
+
+def test_the_keycloak_drill_restores_a_postgresql_store_only_and_does_not_rehearse(monkeypatch, capsys):
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
+    assert d.main(["--keycloak", "lan"]) == 1                                       # lan keeps Keycloak in the embedded file store
+    assert capsys.readouterr().out.startswith("FAIL: the stack lan keeps Keycloak in the embedded file store (KC_DB dev-file)")
+    with pytest.raises(SystemExit) as e:
+        d.main(["--keycloak", "prd", "--rehearse-pending"])
+    assert e.value.code == 2
+
+
+def test_the_newest_keycloak_archive_is_the_stacks_by_the_stamp_in_its_name(tmp_path):
+    for name in ("prd-20261203T164500Z.7z", "prd-20261204T164500Z.7z", "lan-20261205T164500Z.7z", "prd-20261205T164500Z.7z.partial"):
+        (tmp_path / name).write_bytes(b"")
+    assert d.newest_archive(tmp_path, d.akc.archive_pattern("prd")).name == "prd-20261204T164500Z.7z"
+    with pytest.raises(SystemExit, match="no archive matching"):
+        d.newest_archive(tmp_path / "missing", d.akc.archive_pattern("prd"))

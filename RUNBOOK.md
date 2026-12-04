@@ -562,8 +562,10 @@ migrations and the table privileges with the source) and proves the key numbers;
 the real container's data.
 
 **The drill, and what recovery takes (2026-11-22).** `python db/pub/restore_drill.py` does the restore above
-from the newest archive into a throwaway container (`pgdt_pub_drill`, 127.0.0.1:55499), counts every table
-against the running `pgdt_pub` and removes what it made; it only reads the running database. Measured on this
+from the newest archive into a throwaway container (`pgdt_pub_drill`: labelled `pgdt.throwaway=true`, no network, no
+published port), counts every table against the running `pgdt_pub` and removes what it made, with its anonymous data volume
+(`docker rm -v`); an unlabelled container of that name is left alone and the drill stops. It only reads the running database,
+and it ends with the whole run's time and the archive's age. On ESI's production account: "Restore drills on ESI". Measured on this
 host with the archive of 2026-11-22 (1.74 GB, a 1.76 GB dump, 630,652 rows in 27 tables): opening the archive
 4 to 12 s, the container 17 to 23 s, the restore 126 to 234 s, the count 15 s; **162 s end to end on the run
 that finished, about 4.5 minutes when the restore ran cold**. Recovery time for the publication database is
@@ -620,7 +622,9 @@ judges the WSL account's folder ("The WSL backup folders", above).
 
 **What it does not do yet.** It signs in to the admin API as the bootstrap admin, and `clients.json` keeps each client's
 `secret` field; the service-account version (`keycloak_backup_sa.py` in the state folder) waits for the gateway
-administration steps (G2). Staging and the release stacks are not scheduled. No restore of a Keycloak backup has been
+administration steps (G2). Staging and the release stacks are not scheduled. The restore drill of a PostgreSQL store's
+archive (`db/pub/restore_drill.py --keycloak prd`, "Restore drills on ESI") restores its dump into a throwaway and counts it;
+it starts no Keycloak server. A restore of the `lan` file store's archive, or a restore into service, has not been
 tried; a restore is a separate, reviewed step.
 
 
@@ -1945,6 +1949,38 @@ docker ps --format '{{.Names}} {{.Ports}}'                         # five contai
 curl -s -o /dev/null -w '%{http_code}\n' "$(. ~/pgdt/repo/conf/deploy/host_env.sh; pgdt_setting PGDT_MEMBERS_SITE_ORIGIN)/api/v1/copy"   # 200, with the certificate verified
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_keycloak.py prd --check   # the backup finds both Keycloak containers by their labels
 ```
+
+**Restore drills on ESI (to-do E24).** A backup nobody has restored is not a backup. `db/pub/restore_drill.py` restores the newest
+archive of each of this account's two nightly backups into a throwaway container of its own and counts it against the running database,
+read-only; it removes only its own container (`pgdt_kc_drill`, `pgdt_pub_drill`, and only with the label `pgdt.throwaway=true`), with its
+anonymous volume, and never moves or deletes an archive. The archive folders and the key file are the backups' host settings, 7-Zip is
+`7zz` on PATH; the running databases are the ones the backups read. Run both by hand first, as `pgdt-prd`:
+
+```bash
+sudo -iu pgdt-prd
+export XDG_RUNTIME_DIR=/run/user/$(id -u) && export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+cd ~/pgdt/repo
+.venv/bin/python db/pub/restore_drill.py --keycloak prd                      # last line: Keycloak restore drill of prd clean: ...
+DT_PUB_CONTAINER=pgdt_pub_prd .venv/bin/python db/pub/restore_drill.py       # last line: restore drill clean: ...
+docker ps -a --filter label=pgdt.throwaway=true --format '{{.Names}}'        # nothing: no drill container left
+```
+
+The Keycloak drill opens only `keycloak.dump` and `manifest.json` (the export's JSON files, with names and addresses, stay in the archive),
+restores the dump into `pgdt_kc_drill` from the image of `compose.yaml`'s `keycloak-db`, and fails unless the realm `pgdt` is there, the
+tables `realm`, `client`, `user_entity` and `credential` hold rows, and the realm's users and clients are the counts the archive's export
+recorded; a difference from `pgdt-prd-kcdb` is a note (accounts changed since the archive). It reads and prints table names and counts
+only, and starts no Keycloak server. The publication database's drill is "The publication database backup"'s, against `pgdt_pub_prd`.
+Each prints every step's seconds, the whole run's time (the recovery time) and the archive's age (the recovery point); exit 0 is clean,
+any `FAIL:` line is not. **Record each run** in the table below: the date, the drill, the archive's age, the whole run's time, the result.
+
+| date (JST) | drill | archive age | whole run | result |
+|---|---|---|---|---|
+| not run yet | | | | |
+
+After both have run clean by hand, one pull request sets `enabled: true` on `prd_host_timers` "restore drill" in `conf/deploy/host_tasks.yaml`
+and adds `pgdt-prd-restore-drill.timer` to `ROLE_TIMERS[prd]` of `install_user_env.sh`, whose next run enables it: both drills on the
+first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-prd-restore-drill.service`; a failed run shows in
+`systemctl --user --failed`.
 
 **Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
 its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of

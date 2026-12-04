@@ -1122,7 +1122,8 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
 
 def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_services(monkeypatch, capsys):
     """The production account pgdt-prd (to-do E21b), read by install_user_env.sh --role prd as the other accounts' are: user_host_timers, then
-    prd_host_timers (the Keycloak, publication and off-site backups enabled, the availability ping written disabled), then prd_host_services.
+    prd_host_timers (the Keycloak, publication and off-site backups enabled, the availability ping and the restore drill written disabled), then
+    prd_host_services.
     Every one of its own units is named pgdt-prd-*, so no unit of another account's role is installed or replaced by it."""
     d = ht.load(DECLARED)
     prd = ht.user_host_units(d, "prd")
@@ -1138,7 +1139,7 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
     assert ht.enabled_host_timers(d, "prd") == ht.enabled_host_timers(d, "user") + ["pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
                                                                                    "pgdt-prd-offsite-backup.timer"]
     assert {name: t["enabled"] for name, t in d[ht.PRD_HOST_SECTION].items()} == {
-        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False}
+        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False, "restore drill": False}
     for name, twin in (("Keycloak backup", "Keycloak backup"), ("publication backup", "publication backup"), ("off-site copy", "off-site copy")):
         when = [ln for u, x in d[ht.PRD_HOST_SECTION][name]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
         twin_when = [ln for u, x in d["wsl_timers"][twin]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
@@ -1165,6 +1166,22 @@ def test_the_prd_backups_run_this_repositorys_scripts_against_the_production_con
         assert f'"{name}"' in reader.read_text(encoding="utf-8"), name
     for text in (pub, ping):
         assert set(ht.unit_environment(text)) <= {"DOCKER_HOST", *readers}
+
+
+def test_the_prd_restore_drill_runs_both_drills_against_the_production_containers_monthly_and_is_written_disabled():
+    """To-do E24: the drill of the Keycloak archive, then of the publication database's, against the containers the backups read; declared disabled
+    until the Lead has run it once by hand, as svc's restore drill was declared before its script."""
+    d = ht.load(DECLARED)
+    entry = d[ht.PRD_HOST_SECTION]["restore drill"]
+    assert entry["enabled"] is False and "pgdt-prd-restore-drill.timer" not in ht.enabled_host_timers(d, "prd")
+    units = ht.user_host_units(d, "prd")
+    service, timer = units["pgdt-prd-restore-drill.service"][1], units["pgdt-prd-restore-drill.timer"][1]
+    assert [ln for ln in service.splitlines() if ln.startswith("ExecStart=")] == [
+        "ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --keycloak prd", "ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py"]
+    assert ht.unit_scripts(service) == ["db/pub/restore_drill.py"] and (ROOT / "db" / "pub" / "restore_drill.py").is_file()
+    assert ht.unit_environment(service) == ["DOCKER_HOST", "DT_PUB_CONTAINER"] and "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in service
+    assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service and "Nice=" not in service
+    assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
 
 
 @pytest.mark.parametrize("change, message", [
