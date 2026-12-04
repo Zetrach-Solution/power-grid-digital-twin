@@ -1441,7 +1441,7 @@ label older than 6 hours; it deletes a registered pool runner (name `pgdt-esi-..
 running container of either label; it reads the queued jobs of `Zetrach-Solution/power-grid-digital-twin` that a runner of each label can take
 (labels within `self-hosted`, `linux`, `x64` and the label, and the label among them: a job never matches both), and for each label,
 `esi-db` first, starts min(queued - idle, cap - running) runners, where idle is the label's running containers whose runner has no job
-yet and the cap is 2 for `esi-db`, all within 8 running containers of the two labels together. Each container gets 6 CPUs, 16 GB of
+yet and the cap is 2 for `esi-db`, all within 16 running containers of the two labels together (`--max-runners`). Each container gets 6 CPUs, 16 GB of
 memory and 4096 processes, the agent sandbox's capabilities (NET_ADMIN and NET_RAW, for the egress allowlist; IPv6 off), the labels
 `pgdt.runner-pool=<label>` and `pgdt.runner-pool.started=<Unix seconds>`, no Docker socket, no checkout, and no secret but its own JIT
 configuration, which reaches it in an environment variable, never on a command line. Every runner mounts the scaler's copy of
@@ -1450,6 +1450,18 @@ runner labelled `esi-db` gets besides is below. Each action is one line in the u
 no line carries the key, the JWT, a token, a JIT configuration or anything of the database's files. The flags (`--max-runners`,
 `--max-database-runners`, `--max-age`, `--cpus`, `--memory`, `--label` once per label, `--database-credentials`, `--state`, `--repositories`,
 `--runner-group-id`) change these for one run.
+
+**Warm runners** (`--warm-runners`, 2026-12-04; Actions Runner Controller calls it `minRunners`). Each job waits for a poll (every 15 s)
+and a container start: about 30 s queued at the median of the recent pull requests, paid once for each wave of jobs (the first wave,
+then `unit`, which gathers the unit tests' parts). With `--warm-runners N` the scaler keeps N idle `esi` containers started ahead
+of the queue, so up to N queued jobs start within seconds, and refills them each poll within `--max-runners`; never for `esi-db`.
+The default is 0, the pool as before. It is the host's choice, not the repository's, because it changes fork safety: an idle
+container takes whatever queued job its labels match, so a fork's approved run can reach a warm runner before a poll holds the
+label, and the hold then stops that container after it took the job instead of registering none. Proposed: `--warm-runners 8` (a
+pull request's first wave is about ten `esi` jobs; eight cover the required checks' jobs and the gathering wave), only while the
+repository does not run workflows for fork pull requests (Settings, Actions, General, "Fork pull request workflows"); each idle
+container holds the runner's listener, a few hundred MB, so watch `docker stats` as for `--max-runners`. To set it, add the flag to
+`ExecStart` in `conf/deploy/host_tasks.yaml` (`pgdt-runner-scaler.service`), install the unit as below and restart it.
 
 **GitHub's addresses come from the scaler.** Each container's egress allowlist needs GitHub's `/meta` (its address ranges and the
 names a runner reaches). Read without a token, `/meta` counts against GitHub's limit of 60 requests an hour for one address, which every
@@ -1533,7 +1545,7 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
-At most two run at once (`--max-database-runners`), within the pool's eight, and one is started only for the database job itself: a
+At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
 for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
