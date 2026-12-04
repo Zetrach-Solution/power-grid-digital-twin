@@ -818,6 +818,16 @@ concerns:
       - path: output/vendor/
         why: "MapLibre GL JS and deck.gl, which dt/publish/grid_platform.py embeds in the grid page; contract C16b keeps them tracked while that builder needs them, and NOTICE carries their licences"
     elsewhere: []
+  telemetry:
+    description: how the running services report their request rate, errors and latency over time, and where a person reads it for diagnosis
+    canonical: [{path: docs/decisions/0058-a-metrics-store-for-diagnosis.md, decision: "0058"}]
+    owns: "OpenTelemetry to the one Prometheus store (decision 0058), under conf/observability/ and dt/api/telemetry.py, which arrive in later slices and replace the record as the canonical entries when they land; OTLP over a Unix socket to a gateway collector, an attribute allowlist in each account; Grafana is allowed as the diagnosis surface, and nothing else reads the store for a verdict: the SLO verdict stays a metadata.check_result row and Healthchecks.io the only alert channel"
+    check: manual
+    allow: []
+    elsewhere:
+      - where: "the Windows container pgdt-otel-otelcol-1 (defined outside this repository) and RUNBOOK's hand-run latency measurement"
+        second: untracked
+        why: "decision 0058 retires both when the collectors on the ESI server run (slice 3)"
 
 names:
   # The naming registry (the project lead's enterprise naming ruling of 2026-11-25, widened in the Lead session on 2026-12-01 to
