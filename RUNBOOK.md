@@ -1741,8 +1741,95 @@ bundle folder with it. Never `docker volume prune` on this account.
 
 **Retire condition.** Staging on ESI retires when the members' site and staging move together to another host or when staging on the
 Windows host becomes the only staging again. Then: `systemctl --user disable --now` the three units, and one pull request removes the
-`staging` entry from `user_host_services` and `UNITS` in `install_user_env.sh`, the `bundle`, `rollback` and `show` commands of
-`staging_deploy.py` with their tests, this section and the glossary rows of the served file and the staging deploy log.
+`staging` entry from `user_host_services` and `UNITS` in `install_user_env.sh`, the `staging` profile of `staging_deploy.py` (its
+`bundle`, `rollback` and `show` commands with their tests too, unless production on ESI still uses them), this section and the
+glossary rows of the served file and the staging deploy log.
+
+## Production on ESI (2026-12-04)
+
+The members' site moves to the ESI server as a second copy of "Staging on ESI": the same `staging_deploy.py` commands under the
+production deploy profile (`--environment production`), under its own account `pgdt-prd`, with Keycloak on its own PostgreSQL. This
+section says only what differs. Every step it does not name is staging's, with `pgdt-prd` for `pgdt-stg`, `~/pgdt/production` for
+`~/pgdt/staging`, `production.sops.env` for `staging.sops.env`, `--role prd` on `install_user_env.sh` and `--environment production`
+on every `staging_deploy.py` command. Until the cut-over, the members' site on the Windows host is unchanged.
+
+| | staging (`pgdt-stg`) | production (`pgdt-prd`) |
+|---|---|---|
+| units | `pgdt-stg-pubdb`, `pgdt-stg-api`, `pgdt-stg-web` (`user_host_services`) | `pgdt-prd-pubdb` (its container is `pgdt_pub_prd`, the name the backup admits), `pgdt-prd-api`, `pgdt-prd-web`, and the Keycloak units `pgdt-prd-kcdb` and `pgdt-prd-keycloak` (`prd_host_services`) |
+| listener | 127.0.0.1:18443, Caddy's internal CA | port 8443 on the address of the host setting `PGDT_MEMBERS_SITE_ADDRESS`, which `conf/gateway/preflight.py` must admit; the site's own certificate. Nothing listens on the loopback |
+| origin and probe | https://localhost:18443: `/api/v1/copy` and `/` | https://nedocm.iis.u-tokyo.ac.jp:8443: the same two and the Keycloak sign-in page (`promote.PROBE_PATHS`) |
+| secrets | the four database passwords | those four and `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`; none shared with staging or the Windows host |
+| timers | the housekeeping two | and `prd_host_timers`: the Keycloak backup (01:45), the publication backup (02:50) and the off-site copy (04:00), enabled; the availability ping, written disabled until it has Healthchecks checks of its own |
+
+**Set it up, once, as `pgdt-prd`.** After an administrator has made the account (subordinate ids, linger) and opened TCP 8443 in
+firewalld to the campus and VPN sources (rootless Docker listens in user space, so firewalld filters it): staging's setup with
+`--role prd`, which also installs 7zz and rclone for the backups, and the clone's `.venv` for the backup units
+(`orchestration/wsl/install_linux_env.sh --env`). The secrets file is made by staging's pipe with the seven names:
+
+```bash
+for n in PUB_DB_PASSWORD PUB_API_RO_PASSWORD PUB_API_INTERNAL_PASSWORD PUB_LOG_W_PASSWORD KEYCLOAK_DB_PASSWORD KEYCLOAK_ADMIN KEYCLOAK_ADMIN_PASSWORD; do
+  printf '%s=%s\n' "$n" "$(openssl rand -hex 24)"; done \
+  | SOPS_CONFIG=~/.config/pgdt/.sops.yaml sops encrypt --input-type dotenv --output-type dotenv --filename-override production.sops.env > production.sops.env
+grep -c '=ENC\[AES256_GCM,' production.sops.env                     # 7
+```
+
+The account's host env file `~/.config/pgdt/host.env` (from `conf/deploy/host.env.template`) sets `PGDT_MEMBERS_SITE_ADDRESS`,
+`PGDT_MEMBERS_SITE_CERT`, `PGDT_MEMBERS_SITE_KEY`, the backup folders `DT_PUB_BACKUP_DIR` and `DT_KEYCLOAK_BACKUP_DIR`, the key's
+`PGDT_BACKUP_ENV_FILE`, and the off-site copy's settings with `PGDT_OFFSITE_KINDS=pub,keycloak` and a `PGDT_OFFSITE_FOLDER` of this
+account's own: the WSL host copies the same two kinds until it retires, and two writers in one folder would prune each other.
+
+**The certificate.** The Lead places the site's certificate (the leaf, then its chain) and its key in files of this account, the key
+with mode 0600, and names their absolute paths in `PGDT_MEMBERS_SITE_CERT` and `PGDT_MEMBERS_SITE_KEY`. No agent opens either file.
+`staging_deploy.py --environment production` refuses to deploy or roll back until the address is admitted and both paths are files,
+the key this account's alone; it hands the proxy unit the paths, which mounts the two files read-only. Until a certificate is issued
+for the server's name, production is not deployed.
+
+**Keycloak.** The two images are pulled once, by the digests of the `keycloak-db` and `keycloak` services of
+`conf/gateway/compose.yaml`, which the units take (`--pull never` makes a missing one an error), and the database volume is made once:
+
+```bash
+cd ~/pgdt/repo && sed -n 's/^ *image: \(postgres@sha256:[0-9a-f]*\|quay.io\/keycloak\/keycloak@sha256:[0-9a-f]*\).*/\1/p' conf/gateway/compose.yaml | xargs -n 1 docker pull
+docker volume create pgdt-prd-keycloak-pg
+systemctl --user enable --now pgdt-prd-kcdb.service
+```
+
+The members' accounts come from the Windows Keycloak at the cut-over: its export imported into the empty store before
+`pgdt-prd-keycloak` first starts (started first, it would load the repository's realm file into that store), with the old origin in
+the client `pgdt-web`'s redirect URIs, web origins and post-logout URI rewritten to the new one; its exact command is written here
+after its rehearsal. Then `systemctl --user enable --now pgdt-prd-keycloak.service`, and every account is checked with
+`conf/gateway/keycloak_users.py`. The master realm does not carry over: `admin_setup.py` runs again. Keycloak is administered by
+`docker exec` only, so both gateway scripts take the container by name, from `~/pgdt/repo/conf/gateway`:
+
+```bash
+KEYCLOAK_CONTAINER=pgdt-prd-keycloak python3 admin_setup.py --secret-file <file outside the repository> --admin-user <name>
+KEYCLOAK_CONTAINER=pgdt-prd-keycloak KEYCLOAK_OPS_SECRET_FILE=<that file> ./invite.sh <email> internal <given name> <family name>
+```
+
+**Deploy and roll back a release.** The bundle goes to `~/pgdt/production/releases/<tag>` as staging's does, then
+`staging_deploy.py bundle --environment production --dir ~/pgdt/production/releases/<tag>`, and once
+`systemctl --user enable pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service`. A deploy restarts those three units and
+never the two Keycloak units, so a release never signs anyone out of Keycloak. `rollback --environment production` serves the release
+before, as on staging; the bind address and the certificate's paths are read from the host env file again at each switch, never
+from the deploy log.
+
+**The rollback window.** For 14 days after the cut-over the Windows members' site is kept as it is: no change to it, its volumes kept,
+and no invitation on either host, since an account made on one would be missing on the other. The way back for the move is to point
+the members back to the Windows site. After 14 days with the service levels met ("Service levels"), the Lead retires the Windows
+members' site; removing its volumes is a one-way door.
+
+**Check it.**
+
+```bash
+systemctl --user status pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service
+docker ps --format '{{.Names}} {{.Ports}}'                         # five containers; only pgdt-prd-web publishes, on the site address, port 8443
+curl -s -o /dev/null -w '%{http_code}\n' https://nedocm.iis.u-tokyo.ac.jp:8443/api/v1/copy   # 200, with the certificate verified
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_keycloak.py prd --check   # the backup finds both Keycloak containers by their labels
+```
+
+**Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
+its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of
+`install_user_env.sh` and `governance/host_tasks.py`, the `production` profile of `staging_deploy.py`, `conf/gateway/env/prd.env`,
+`prd` from `check_backup_fresh.KEYCLOAK_STACKS`, this section and the glossary rows of the production account and the rollback window.
 
 ## Development database on ESI (2026-12-03)
 
