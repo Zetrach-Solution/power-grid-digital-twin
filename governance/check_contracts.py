@@ -1405,7 +1405,7 @@ check("C27 the repository's own contract count matches the runner (README, CLAUD
       f"★mismatch {_stale}; the runner has {_n_now}" if _stale
       else ("★no contract count found in the documents" if not _doc_counts
             else f"all {len(_doc_counts)} mentions say {_n_now}"))
-
+# end of contracts: the closing code below (timings, summary, exit status) is in no section, so no cut can blank it (contract_scope.END_MARKER)
 _total = sum(s for _, s in TIMES)
 print(f"\ntimings: {_total:.0f} s in {len(TIMES)} contracts; slowest: " + "; ".join(f"{n.split()[0]} {s:.0f} s" for n, s in sorted(TIMES, key=lambda x: -x[1])[:6]))
 _tp = __import__("os").environ.get("PGDT_CONTRACT_TIMINGS")

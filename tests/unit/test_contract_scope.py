@@ -4,6 +4,8 @@ import json
 import pathlib
 import sys
 
+import pytest
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
 import contract_scope as cs  # noqa: E402
@@ -42,9 +44,9 @@ def test_a_section_that_a_kept_section_reads_from_is_kept_too_so_no_name_is_unde
     kept = [cid for cid, _, _ in secs if cid not in skip]
     assert all(not (deps.get(c, set()) & set(skip)) for c in kept)
     # the property itself: planting a dependency of a kept section on a database one keeps that one
-    src = "x = 1\n# C8 a\nv = q('a')\ncheck('C8', v)\n# C16 b\ncheck('C16', v)\n"
+    src = "x = 1\n# C8 a\nv = q('a')\ncheck('C8', v)\n# C16 b\ncheck('C16', v)\n# end of contracts\n"
     assert cs.plan(src, ["web/a.ts"])[0] == [] and cs.dependencies(src, cs.sections(src))["C16"] == {"C8"}
-    src2 = "x = 1\n# C8 a\nv = q('a')\ncheck('C8', v)\n# C16 b\ncheck('C16', x)\n"
+    src2 = "x = 1\n# C8 a\nv = q('a')\ncheck('C8', v)\n# C16 b\ncheck('C16', x)\n# end of contracts\n"
     assert cs.plan(src2, ["web/a.ts"])[0] == ["C8"]
 
 
@@ -118,7 +120,7 @@ def test_a_new_import_in_a_state_section_widens_the_inputs_without_anyone_editin
     (tmp_path / "governance").mkdir()
     (tmp_path / "governance" / "m1.py").write_text("import m2" + chr(10), encoding="utf-8")
     (tmp_path / "governance" / "m2.py").write_text("x = 1" + chr(10), encoding="utf-8")
-    src = chr(10).join(["# C1 a", "import m1 as _m", "check('C1', True)", "# C16 b", "import other", "check('C16', True)", ""])
+    src = chr(10).join(["# C1 a", "import m1 as _m", "check('C1', True)", "# C16 b", "import other", "check('C16', True)", "# end of contracts", ""])
     assert cs.state_inputs(src, tmp_path) == {"governance/m1.py", "governance/m2.py"}
 
 
@@ -192,3 +194,80 @@ def test_a_change_to_the_lock_or_pyproject_runs_the_database_job_and_every_datab
         assert cs.plan(SRC, [f])[0] == [], f                                                   # the fast tier cuts nothing either
     assert {"requirements_lock.txt", "pyproject.toml"} <= cs.DEPENDENCY_FILES
     assert not cs.DEPENDENCY_FILES & cs.SKIP_DB_FILES
+
+
+# ---------------------------------------------------------------- the closing code: no cut reaches the summary or the exit status
+# Until 2026-12-04 the last section (C27) ran to the end of the file. The database tier cuts C27, so it blanked the summary and `sys.exit(1)` with it, and the
+# required database check of every pull request reported success while it printed FAIL lines.
+
+def _closing_code():
+    """The runner's own closing code: every line after its END_MARKER."""
+    return chr(10).join(SRC.split(chr(10))[cs.end_line(SRC):])
+
+
+def _mini_runner(header_fail=False):
+    """A runner with the real closing code: a header like the runner's, C15 (records a failure), C27 (last), the end marker."""
+    nl = chr(10)
+    return nl.join(["import pathlib as _pl", "import sys", "PASSES, FAILS, TIMES = [], [], []",
+                    "def check(name, ok, detail=''):", "    (PASSES.append(name) if ok else FAILS.append((name, detail)))",
+                    "FAILS.append(('C0 planted', 'recorded before any section'))" if header_fail else "",
+                    "# C15 the published figures", "check('C15 published figures', False, 'a note differs')",
+                    "# C27 the count, last", "check('C27 count', True)",
+                    "# end of contracts: closing code", _closing_code()])
+
+
+def _exit_status(src, capsys):
+    try:
+        exec(compile(src, "check_contracts.py", "exec"), {"__name__": "__main__"})
+    except SystemExit as e:
+        return e.code, capsys.readouterr().out
+    return 0, capsys.readouterr().out
+
+
+def test_a_cut_of_the_last_section_keeps_the_summary_and_a_failure_exits_1(capsys, monkeypatch):
+    monkeypatch.delenv("PGDT_CONTRACT_TIMINGS", raising=False)
+    src = _mini_runner()
+    rc, out = _exit_status(cs.cut(src, ["C27"], state_ids=["C27"], state_label="not run in this job"), capsys)
+    assert rc == 1 and "passed 1 / failed 1" in out and "C15 published figures: a note differs" in out, out
+
+
+def test_a_cut_of_every_section_still_runs_the_summary_and_exits_1_on_a_recorded_failure(capsys, monkeypatch):
+    monkeypatch.delenv("PGDT_CONTRACT_TIMINGS", raising=False)
+    src = _mini_runner(header_fail=True)
+    every = [cid for cid, _, _ in cs.sections(src)]
+    out_src = cs.cut(src, every, state_ids=every, state_label="not run in this job")
+    assert out_src.endswith(_closing_code()) and out_src.count(chr(10)) == src.count(chr(10))
+    rc, out = _exit_status(out_src, capsys)
+    assert rc == 1 and "passed 2 / failed 1" in out and "C0 planted" in out, out
+    rc, out = _exit_status(cs.cut(_mini_runner(), every, state_ids=every, state_label="x"), capsys)
+    assert rc == 0 and "every contract holds" in out                                         # nothing recorded as failed: the cut alone does not fail a run
+
+
+def test_every_cut_the_runner_makes_leaves_its_closing_code_whole():
+    """The database tier (the case that hid the failures), the no-database tier, the state cut, the fast tier and instrument()."""
+    end = cs.end_line(SRC)
+    assert SRC.count(chr(10) + "# end of contracts") == 1 and max(b for _, _, b in cs.sections(SRC)) == end - 1
+    tail = _closing_code()
+    assert 'print(f"\\npassed {len(PASSES)} / failed {len(FAILS)}"' in tail and "sys.exit(1)" in tail and "_total = sum(s for _, s in TIMES)" in tail
+    db_only, _ = cs.plan(SRC, None, fast=False, tier="db-only")
+    assert "C27" in db_only                                                                  # the database tier cuts the last section
+    cuts = [db_only, cs.plan(SRC, None, fast=False, tier="no-db")[0], sorted(cs.STATE_CONTRACTS), cs.plan(SRC, ["web/src/App.tsx"])[0],
+            [cid for cid, _, _ in cs.sections(SRC)]]
+    for skip in cuts:
+        assert cs.cut(SRC, skip, state_ids=skip, state_label="x").endswith(chr(10) + tail), skip
+    assert cs.instrument(SRC).endswith(chr(10) + tail)
+
+
+def test_a_runner_without_one_end_marker_after_its_last_heading_is_refused():
+    nl = chr(10)
+    for src in (nl.join(["# C1 a", "check('C1', True)", "print('summary')", ""]),                   # no marker: the old shape, where the last section reached the summary
+                nl.join(["# C1 a", "# end of contracts", "# C2 b", "check('C2', True)", ""]),     # a heading after the marker
+                nl.join(["# C1 a", "# end of contracts", "x = 1", "# end of contracts", ""])):    # two markers
+        with pytest.raises(ValueError, match="end of contracts"):
+            cs.sections(src)
+    assert cs.sections("x = 1" + nl) == []
+
+
+def test_a_section_the_closing_code_reads_from_is_kept():
+    src = chr(10).join(["x = 1", "# C8 a", "v = q('a')", "# C16 b", "check('C16', x)", "# end of contracts", "print(v)", ""])
+    assert cs.dependencies(src, cs.sections(src))[cs.END] == {"C8"} and cs.plan(src, ["web/a.ts"])[0] == []

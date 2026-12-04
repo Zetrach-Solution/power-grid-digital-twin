@@ -27,6 +27,9 @@ DEPENDENCY_FILES = frozenset({"requirements_lock.txt", "pyproject.toml"})
 # The files that define what the database job checks. A change to one of them runs the database job whatever else it touches (db_job_needed).
 DB_JOB_GATE_FILES = frozenset({".github/workflows/gates.yml", "governance/check_contracts.py", "governance/contract_scope.py", "governance/golden.py"})
 HEADING = re.compile(r"^# (C\d+[a-z]?)(?=[  ])", re.M)
+# The line that closes the last section. What follows it in the runner (timings, summary, the exit status) is in no section, so no cut can blank it. HEADING does not match it.
+END_MARKER = re.compile(r"^# end of contracts\b", re.M)
+END = "end"         # the name dependencies() and instrument() give the closing code after END_MARKER
 
 
 def db_contracts_needed(paths):
@@ -60,12 +63,22 @@ def no_db_ids(src):
     return [cid for cid, _, _ in sections(src) if cid not in DB_CONTRACTS]
 
 
+def end_line(src):
+    """The 1-based line of the runner's END_MARKER, or None when the source has none."""
+    m = END_MARKER.search(src)
+    return src.count("\n", 0, m.start()) + 1 if m else None
+
+
 def sections(src):
     """[(contract id, first line, last line)] (1-based, inclusive) of every contract section, in file order. A section runs from its `# Cn` heading to the line before the
-    next heading; the last one runs to the end of the file."""
-    lines = src.split("\n")
+    next heading; the last one runs to the line before END_MARKER, so the closing code after it is in no section and a cut never blanks it. A source with a heading and
+    no single END_MARKER after the last one is refused (ValueError): when the last section ran to the end of the file, the database tier cut C27, the summary and
+    `sys.exit(1)` went with it, and that job could not fail (2026-12-04)."""
     heads = [(m.group(1), src.count("\n", 0, m.start()) + 1) for m in HEADING.finditer(src)]
-    return [(cid, start, (heads[i + 1][1] - 1) if i + 1 < len(heads) else len(lines)) for i, (cid, start) in enumerate(heads)]
+    end = end_line(src)
+    if heads and (end is None or len(END_MARKER.findall(src)) != 1 or end <= heads[-1][1]):
+        raise ValueError("contract_scope: the runner needs one '# end of contracts' line after its last contract heading, so a cut cannot reach its closing code")
+    return [(cid, start, (heads[i + 1][1] - 1) if i + 1 < len(heads) else end - 1) for i, (cid, start) in enumerate(heads)]
 
 
 def _names(node, ctx):
@@ -80,8 +93,10 @@ def _stored(node, exported=False):
 
 def dependencies(src, secs):
     """{id: the ids of other sections whose variables it reads}. A name counts as read from section B when this section loads it, does not store it itself, no code before
-    the first heading stores it, and B stores it. Conservative: a function body's loads count as the section's own."""
+    the first heading stores it, and B stores it. Conservative: a function body's loads count as the section's own. The closing code after END_MARKER is read the same way,
+    under the name END, so plan() keeps every section it reads from."""
     tree = ast.parse(src)
+    end = end_line(src)
     stores = {"": set()}
     exports = {"": set()}
     loads = {}
@@ -90,6 +105,8 @@ def dependencies(src, secs):
         for cid, a, b in secs:
             if a <= node.lineno <= b:
                 owner = cid
+        if end is not None and node.lineno > end:
+            owner = END
         stores.setdefault(owner, set())
         exports.setdefault(owner, set())
         if owner or not isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):     # code before the first heading counts only when it runs on every path: a name stored inside an `if` there (`_root`, 2026-11-24) is not defined for a run that does not take it
@@ -102,7 +119,7 @@ def dependencies(src, secs):
         loads.setdefault(owner, set()).update(_names(node, ast.Load))
     header = stores.get("", set())
     deps = {}
-    for cid, _, _ in secs:
+    for cid in [c for c, _, _ in secs] + ([END] if end is not None else []):
         need = loads.get(cid, set()) - stores.get(cid, set()) - header
         deps[cid] = {other for other, st in exports.items() if other and other != cid and (need & st)}
     return deps
@@ -281,7 +298,7 @@ def plan(src, paths, state=False, fast=True, root=None, tier=None):
     changed_ = True
     while changed_:
         changed_ = False
-        for cid in [c for c, _, _ in secs if c not in skip]:
+        for cid in [c for c, _, _ in secs if c not in skip] + [END]:
             for d in deps.get(cid, ()):
                 if d in skip:
                     skip.discard(d)
@@ -291,7 +308,8 @@ def plan(src, paths, state=False, fast=True, root=None, tier=None):
 
 def cut(src, skip, label="fast tier", state_ids=(), state_label="database state, not run on a pull request: it runs when the database is written and daily on main"):
     """The source with each skipped section replaced by one check() call that records the contract as passed-by-skip, and blank lines for the rest of its range, so line
-    numbers and the runner's own count of contracts (C27) do not move. A section may hold more than one check() call only in branches, of which one runs."""
+    numbers and the runner's own count of contracts (C27) do not move. A section may hold more than one check() call only in branches, of which one runs. The closing
+    code after END_MARKER is in no section (sections()), so it runs whatever is cut."""
     lines = src.split("\n")
     for cid, a, b in sections(src):
         if cid in skip:
@@ -305,10 +323,14 @@ def cut(src, skip, label="fast tier", state_ids=(), state_label="database state,
 
 
 def instrument(src, hook="_SC_REC.enter"):
-    """The source with a call to `hook(cid)` at each contract heading (the heading stays as a trailing comment), so a recorder knows which section is running. Line numbers do not move."""
+    """The source with a call to `hook(cid)` at each contract heading and `hook(END)` at END_MARKER (each line stays as a trailing comment), so a recorder knows which
+    section is running and that the closing code is in none. Line numbers do not move."""
     lines = src.split("\n")
     for cid, a, _b in sections(src):
         lines[a - 1] = f'{hook}("{cid}")  # ' + lines[a - 1][2:]
+    end = end_line(src)
+    if end is not None:
+        lines[end - 1] = f'{hook}("{END}")  # ' + lines[end - 1][2:]
     return "\n".join(lines)
 
 

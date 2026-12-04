@@ -48,6 +48,7 @@ def test_each_tier_cuts_exactly_the_other_half_and_the_cut_source_is_valid():
         out = cs.cut(SRC, skip, state_ids=skip, state_label="not run in this job")
         compile(out, "check_contracts.py", "exec")
         assert out.count("\n") == SRC.count("\n")                                                  # line numbers and the contract count (C27) do not move
+        assert out.split("\n")[cs.end_line(SRC):] == SRC.split("\n")[cs.end_line(SRC):]           # the summary and the exit status survive the cut (the database tier cuts C27, the last section)
 
 
 def _undefined_names(source):
