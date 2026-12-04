@@ -92,16 +92,21 @@ jobs:
       web: ${{ steps.n.outputs.web }}
       db_job: ${{ steps.n.outputs.db_job }}
     steps:
-      # The BASE's governance/contract_scope.py and nothing else: one commit deep, no file contents but that one (a sparse checkout without blobs), no credentials
-      # kept. The base's copy judges, so a pull request cannot change the rule that decides whether its own database checks run. If this fails, the step below
-      # finds no file and leaves its output empty, so the database job runs.
+      # The BASE's governance/contract_scope.py and the files its front-end rule reads (contract_scope.FRONT_END_SPARSE: the copy loader's entry and the Python it
+      # imports), nothing else: one commit deep, no file contents but those (a sparse checkout without blobs), no credentials kept. With the rule's file alone the
+      # front-end rule could not read the loader's imports and answered "in doubt" for every pull request (2026-12-04). The base's copy judges, so a pull request
+      # cannot change the rule that decides whether its own checks run. If this fails, the step below finds no file and leaves its output empty, so the job runs.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         continue-on-error: true
         with:
           ref: ${{ github.base_ref }}
           fetch-depth: 1
           filter: blob:none
-          sparse-checkout: /governance/contract_scope.py
+          sparse-checkout: |
+            /governance/contract_scope.py
+            /web/scripts/bundle_rows.py
+            /db/pub/*.py
+            /dt/**/*.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Which jobs does the pull request need? The rules are governance/contract_scope.py's, applied to the list of its files (for a pull request paths-filter reads it

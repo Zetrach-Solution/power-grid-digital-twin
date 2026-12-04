@@ -1404,10 +1404,15 @@ checked against that hash; a test holds both equal to the lock's). A pull reques
 there too, from the lock's `node_modules/playwright-core` entry, and the image is rebuilt (below) before it merges: until then the e2e
 jobs stop at their version check.
 
-**The end-to-end specs run in eight shards** (2026-12-03), only when the front end's inputs changed: `e2e.yml`'s `changes` asks the
-base's `governance/contract_scope.py` (`front_end_needed`: `web/`, the product copy and the Python modules its loader imports, found
-from `web/scripts/bundle_rows.py`'s imports, the API description, the files that define the jobs), the rule `gates.yml`'s `changes`
-applies to the `web` job. `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
+**The end-to-end specs run in eight shards** (2026-12-03), only when a change can alter what the browser renders: `e2e.yml`'s `changes`
+asks the base's `governance/contract_scope.py --needs-e2e` (`front_end_needed`, job `e2e`: `web/` with the Playwright config and the
+specs, the product copy and the Python modules its loader imports, found from `web/scripts/bundle_rows.py`'s imports, the API
+description, the setup action, the lock, the rule itself and `e2e.yml`), the rule `gates.yml`'s `changes` applies to the `web` job
+with `gates.yml` in place of `e2e.yml`. Both `changes` jobs check out the base's copy of exactly what the rule reads
+(`contract_scope.FRONT_END_SPARSE`; a test holds the two equal): until 2026-12-04 they checked out the rule's file alone, it could not
+read the loader, answered "in doubt", and every pull request ran the `web` job and all eight shards. A pull request of
+`governance/`, `conf/deploy/`, `orchestration/`, `tests/` or documents alone now runs neither. The full set on demand is a manual
+run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
 success, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to

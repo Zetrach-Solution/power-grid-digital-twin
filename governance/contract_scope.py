@@ -176,12 +176,17 @@ def state_inputs(src, root=None):
     return import_closure(work, root)
 
 
-# What the front end reads beyond web/, for gates.yml's `web` job and its end-to-end shards: the product copy, read by the copy loader's own rule in Python
+# What the front end reads beyond web/, for gates.yml's `web` job and e2e.yml's end-to-end shards: the product copy, read by the copy loader's own rule in Python
 # (web/scripts/publishedCopy.ts runs web/scripts/bundle_rows.py, which puts db/pub and the repository root on sys.path), the API description web/'s types are
-# generated from (dt/api/openapi.yaml), and the files that define those jobs and their environment. The Python modules are found from bundle_rows.py's imports
-# (import_closure), never listed, so a loader that starts to import another module is covered without anyone editing a list.
+# generated from (dt/api/openapi.yaml), the environment both jobs build (the setup action, the lock), this rule, and the workflow file that defines the job asking
+# (FRONT_END_JOB_FILES: a change to gates.yml runs the `web` job, not the end-to-end shards, and a change to e2e.yml the shards, not the `web` job). The Python
+# modules are found from bundle_rows.py's imports (import_closure), never listed, so a loader that starts to import another module is covered without anyone
+# editing a list. The `changes` jobs check out only the base's copy of what this reads (FRONT_END_SPARSE, their sparse-checkout list): with less, the closure
+# cannot be read, the answer is "in doubt", and every pull request ran both jobs (2026-12-04).
 FRONT_END_PREFIXES = ("web/", "docs/product/copy/", "dt/api/")
-FRONT_END_FILES = frozenset({".github/workflows/gates.yml", ".github/actions/setup-pgdt/action.yml", "governance/contract_scope.py", "requirements_lock.txt"})
+FRONT_END_FILES = frozenset({".github/actions/setup-pgdt/action.yml", "governance/contract_scope.py", "requirements_lock.txt"})
+FRONT_END_JOB_FILES = {"web": ".github/workflows/gates.yml", "e2e": ".github/workflows/e2e.yml"}
+FRONT_END_SPARSE = ("/governance/contract_scope.py", "/web/scripts/bundle_rows.py", "/db/pub/*.py", "/dt/**/*.py")
 FRONT_END_ENTRY = "web/scripts/bundle_rows.py"
 FRONT_END_PATH = ("db/pub", "")                 # bundle_rows.py's sys.path, in its order
 
@@ -196,9 +201,10 @@ def front_end_inputs(root=None):
     return {FRONT_END_ENTRY} | import_closure(_imported(tree), root, [root / p if p else root for p in FRONT_END_PATH])
 
 
-def front_end_needed(paths, root=None):
-    """True when the front end's jobs (types, lint, unit tests, end-to-end specs) must run for a pull request that changes these paths: anything under web/, the product
-    copy or the API description, a module the copy loader imports, a file that defines the jobs, or a change that cannot be listed (no paths, or None)."""
+def front_end_needed(paths, root=None, job="web"):
+    """True when a front-end job (`job`: "web", the types, lint and unit tests of gates.yml; "e2e", the end-to-end specs of e2e.yml) must run for a pull request that
+    changes these paths: anything under web/, the product copy or the API description, a module the copy loader imports, the environment, this rule, the workflow file
+    that defines that job, or a change that cannot be listed (no paths, or None)."""
     if not paths:
         return True
     inputs = front_end_inputs(root)
@@ -206,7 +212,7 @@ def front_end_needed(paths, root=None):
         return True
     for p in paths:
         p = str(p).replace(chr(92), "/").removeprefix("./")
-        if p.startswith(FRONT_END_PREFIXES) or p in FRONT_END_FILES or p in inputs:
+        if p.startswith(FRONT_END_PREFIXES) or p in FRONT_END_FILES or p == FRONT_END_JOB_FILES[job] or p in inputs:
             return True
     return False
 
@@ -307,15 +313,16 @@ def instrument(src, hook="_SC_REC.enter"):
 
 
 def main(argv=None):
-    """`contract_scope.py --needs-db-job` (the database job) or `--needs-front-end` (the front end's jobs): prints `true` or `false`, read from the JSON list of changed
-    files in $CHANGED_FILES_JSON (what the gates workflow's `changes` job hands it). Anything it cannot read, and an empty list, answers `true`: when in doubt, the job runs."""
+    """`contract_scope.py --needs-db-job` (the database job), `--needs-front-end` (gates.yml's `web` job) or `--needs-e2e` (e2e.yml's end-to-end shards): prints `true`
+    or `false`, read from the JSON list of changed files in $CHANGED_FILES_JSON (what a workflow's `changes` step hands it). Anything it cannot read, and an empty list,
+    answers `true`: when in doubt, the job runs."""
     import json
     import os
     import sys
     argv = list(sys.argv[1:] if argv is None else argv)
-    rules = {"--needs-db-job": db_job_needed, "--needs-front-end": front_end_needed}
+    rules = {"--needs-db-job": db_job_needed, "--needs-front-end": front_end_needed, "--needs-e2e": lambda files: front_end_needed(files, job="e2e")}
     if len(argv) != 1 or argv[0] not in rules:
-        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end   (changed files as a JSON list in $CHANGED_FILES_JSON)")
+        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end | --needs-e2e   (changed files as a JSON list in $CHANGED_FILES_JSON)")
     try:
         files = json.loads(os.environ.get("CHANGED_FILES_JSON") or "null")
         files = [str(x) for x in files] if isinstance(files, list) else None

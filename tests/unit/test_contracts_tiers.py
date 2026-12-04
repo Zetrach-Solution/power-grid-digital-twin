@@ -189,7 +189,7 @@ def test_the_changes_job_asks_the_bases_contract_scope_and_a_failure_runs_the_da
     checkout = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
     assert len(checkout) == 1 and steps.index(checkout[0]) < steps.index(n)
     w = checkout[0]["with"]
-    assert w["ref"] == "${{ github.base_ref }}" and w["sparse-checkout"] == "/governance/contract_scope.py"   # the BASE's copy judges, and only that file is fetched
+    assert w["ref"] == "${{ github.base_ref }}" and w["sparse-checkout"].split() == list(cs.FRONT_END_SPARSE)   # the BASE's copy judges, and only what it reads is fetched
     assert w["sparse-checkout-cone-mode"] is False and w["filter"] == "blob:none" and w["fetch-depth"] == 1 and w["persist-credentials"] is False
     assert checkout[0]["continue-on-error"] is True
     assert not [s for s in steps if s.get("uses") == "./.github/actions/setup-pgdt"]                # no Python environment: the job is seconds, not 55 s
@@ -220,9 +220,54 @@ def test_front_end_needed_runs_the_front_end_for_what_it_reads_and_in_doubt():
                  "dt/publish/product_text.py", "dt/core/__init__.py", ".github/workflows/gates.yml", ".github/actions/setup-pgdt/action.yml", "requirements_lock.txt",
                  "governance/contract_scope.py"):
         assert cs.front_end_needed(["docs/decisions/0048.md", path]), path
-    for path in ("docs/decisions/0048.md", "tests/unit/test_x.py", "dt/engine/estimate/x.py", "governance/golden.py", "docs/product/notes.md", "orchestration/x.py"):
+    for path in ("docs/decisions/0048.md", "tests/unit/test_x.py", "dt/engine/estimate/x.py", "governance/golden.py", "docs/product/notes.md", "orchestration/x.py",
+                 "governance/runner_labels.py", "conf/deploy/staging_deploy.py", "RUNBOOK.md", ".github/workflows/e2e.yml"):
         assert not cs.front_end_needed([path]), path
     assert cs.front_end_needed([]) and cs.front_end_needed(None)
+
+
+def test_each_front_end_job_runs_for_its_own_workflow_file_and_the_end_to_end_specs_for_what_the_browser_renders():
+    """e2e.yml's shards: the front end's inputs, the environment, the rule and e2e.yml (web/playwright.config.ts and the specs are under web/); gates.yml is the `web`
+    job's file, not theirs. A pull request of governance/, conf/deploy/, orchestration/, tests/ or documents alone runs no shard (two such ran all eight on 2026-12-04)."""
+    for path in ("web/src/a.tsx", "web/e2e/shell.spec.ts", "web/playwright.config.ts", "docs/product/copy/ui.md", "dt/api/openapi.yaml", "dt/publish/product_text.py",
+                 ".github/workflows/e2e.yml", ".github/actions/setup-pgdt/action.yml", "requirements_lock.txt", "governance/contract_scope.py"):
+        assert cs.front_end_needed(["docs/decisions/0048.md", path], job="e2e"), path
+    for paths in ([".github/workflows/gates.yml"], ["RUNBOOK.md", "governance/runner_labels.py", "tests/unit/test_runner_labels.py"],
+                  ["RUNBOOK.md", "conf/deploy/staging_deploy.py", "orchestration/availability_ping.py", "tests/unit/test_staging_deploy.py"]):
+        assert not cs.front_end_needed(paths, job="e2e"), paths
+    assert cs.front_end_needed([".github/workflows/gates.yml"]) and not cs.front_end_needed([".github/workflows/e2e.yml"])
+    assert cs.front_end_needed([], job="e2e") and cs.front_end_needed(None, job="e2e")
+
+
+def _sparse(pattern):
+    """A non-cone sparse-checkout pattern of the forms FRONT_END_SPARSE uses (anchored, `*` within a folder, `**/` any folders) as a regular expression."""
+    import re
+    assert pattern.startswith("/") and "?" not in pattern and "[" not in pattern and "!" not in pattern, pattern
+    out = re.escape(pattern[1:]).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+    return re.compile(out + r"\Z")
+
+
+def test_the_changes_jobs_sparse_checkout_holds_everything_the_front_end_rule_reads(tmp_path):
+    """The `changes` jobs check out only FRONT_END_SPARSE of the base. With the rule's file alone, front_end_inputs could not read the loader and every answer was
+    "in doubt": web and all eight end-to-end shards ran on every pull request. A tree of exactly what the patterns select must give the whole tree's inputs and answers."""
+    tracked = subprocess.run(["git", "ls-files"], cwd=str(REPO), capture_output=True, text=True, check=True).stdout.splitlines()
+    rx = [_sparse(p) for p in cs.FRONT_END_SPARSE]
+    picked = [f for f in tracked if any(r.match(f) for r in rx)]
+    assert "governance/contract_scope.py" in picked and "web/scripts/bundle_rows.py" in picked and not [f for f in picked if f.startswith("web/src/")]
+    for f in picked:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(REPO / f, tmp_path / f)
+    full = cs.front_end_inputs()
+    assert "*unreadable*" not in full and cs.front_end_inputs(tmp_path) == full
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    for question in ("--needs-front-end", "--needs-e2e"):
+        for files, want in ((["RUNBOOK.md", "governance/runner_labels.py"], "false"), (["docs/product/copy/ui.md"], "true"), (sorted(full)[:1], "true")):
+            env["CHANGED_FILES_JSON"] = json.dumps(files)
+            r = subprocess.run([sys.executable, "-I", "-S", str(tmp_path / "governance" / "contract_scope.py"), question], cwd=str(tmp_path), env=env,
+                               capture_output=True, text=True)
+            assert r.stdout.strip() == want, (question, files, r.stdout, r.stderr[-300:])
+    (tmp_path / "web" / "scripts" / "bundle_rows.py").unlink()
+    assert cs.front_end_needed(["RUNBOOK.md"], tmp_path)                                          # what the patterns miss is "in doubt", never a skip
     inputs = cs.front_end_inputs()
     assert {"web/scripts/bundle_rows.py", "db/pub/load_product_text.py", "dt/publish/product_text.py", "dt/core/disclosure_rules.py"} <= inputs
 
@@ -250,6 +295,9 @@ def test_the_needs_front_end_command_answers_true_in_doubt():
         return subprocess.run([sys.executable, "-I", "-S", str(REPO / "governance" / "contract_scope.py"), "--needs-front-end"], env=env, capture_output=True, text=True).stdout.strip()
     assert ask(json.dumps(["docs/a.md"])) == "false" and ask(json.dumps(["web/x.ts"])) == "true"
     assert ask(None) == "true" and ask("not json") == "true" and ask("[]") == "true"
+    e2e = subprocess.run([sys.executable, "-I", "-S", str(REPO / "governance" / "contract_scope.py"), "--needs-e2e"], capture_output=True, text=True,
+                         env={**{k: v for k, v in os.environ.items() if k != "CHANGED_FILES_JSON"}, "CHANGED_FILES_JSON": json.dumps([".github/workflows/gates.yml"])})
+    assert e2e.stdout.strip() == "false"                                                           # gates.yml is the `web` job's file, not the shards'
     r = subprocess.run([sys.executable, str(REPO / "governance" / "contract_scope.py"), "--needs-anything"], capture_output=True, text=True)
     assert r.returncode != 0                                                                       # an unknown question gets no answer, so the job runs
 
@@ -265,7 +313,7 @@ def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are
         assert "changes" in jobs[name]["needs"], name
     assert "github.event_name != 'push'" in JOBS["web"]["if"]
     ask = next(s for s in E2E["changes"]["steps"] if s.get("id") == "n")
-    assert 'python3 -I -S governance/contract_scope.py --needs-front-end' in ask["run"] and 'echo "web=$answer"' in ask["run"]
+    assert 'python3 -I -S governance/contract_scope.py --needs-e2e' in ask["run"] and 'echo "web=$answer"' in ask["run"]
     assert ask["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}" and E2E["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}"}
     base = next(s for s in E2E["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
     assert base["with"] == next(s for s in JOBS["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]   # the base's copy, as gates.yml
