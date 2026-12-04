@@ -61,7 +61,8 @@ POLL_S = 60
 MAX_TURNS = 300
 MAX_PAGES = 20
 MAX_DIFF_BYTES = 5_000_000
-MAX_REPORT_CHARS = 3000
+MAX_REPORT_CHARS = 3000                                      # the model's closing message in the pull request's description
+MAX_COMMENT_CHARS = 6000                                     # the same message on the issue, when the model made no commit
 BUNDLE, WORK_RECORD, MODEL_RESULT, SUMMARY = "work.bundle", "work.json", "claude.json", "summary.json"
 
 # Paths the model may not change, beside the gate files of roles.yaml (`code_owner_review`) and every firewall_widening path of
@@ -78,7 +79,10 @@ TOOLS = ("Read", "Grep", "Glob", "Edit", "Write", "TodoWrite", "Bash")
 ALLOWED_TOOLS = (
     "Read", "Grep", "Glob", "Edit", "Write", "TodoWrite",
     "Bash(git status*)", "Bash(git diff*)", "Bash(git log*)", "Bash(git show *)",
-    "Bash(git add *)", "Bash(git commit *)", "Bash(git rm *)", "Bash(git mv *)", "Bash(git restore *)",
+    "Bash(git add *)", "Bash(git commit *)", "Bash(git rm *)", "Bash(git mv *)",
+    # Restoring a tracked file inside the checkout: `git restore <path>`, `git restore --staged <path>`, `git checkout -- <path>`. Only the
+    # form of checkout with `--`, so it names paths and never a branch or a commit to switch to.
+    "Bash(git restore *)", "Bash(git checkout -- *)",
     "Bash(.venv/bin/python *)", "Bash(npm --prefix web *)", "Bash(ls*)",
 )
 DENIED_TOOLS = (
@@ -248,13 +252,26 @@ def publish_refusals(changed, commits, diff_text, bot_email, rules, secrets=()):
     return out
 
 
-def pr_body(issue, record, model, run_url, labeled):
-    """The pull request's description: what the job did, the model's last message (quoted, mentions defused) and the measurement marker."""
-    text = str((model or {}).get("result") or "(the model left no closing message)").strip()
-    if len(text) > MAX_REPORT_CHARS:
-        text = text[:MAX_REPORT_CHARS] + " [...]"
-    text = text.replace("@", "@​")
-    quoted = "\n".join("> " + line for line in text.splitlines()) or "> (empty)"
+def closing_message(model, limit, secrets=()):
+    """The model's closing message, the `result` of its JSON output (claude.json), as a Markdown quote: the value of every job secret
+    replaced, cut at `limit` characters with a note, mentions defused. It is the model's text: it reaches GitHub only as a field of a JSON
+    request body, never through a shell's command line."""
+    text = str((model or {}).get("result") or "").strip() or "(the model left no closing message)"
+    for secret in secrets:
+        if secret and len(secret) >= 8:
+            text = text.replace(secret, "[a secret's value, removed]")
+    whole = len(text)
+    if whole > limit:
+        text = text[:limit]
+    quoted = "\n".join("> " + line for line in text.replace("@", "@​").splitlines()) or "> (empty)"
+    if whole > limit:
+        quoted += f"\n\n(cut at {limit} of {whole} characters; the whole message is claude.json in the run's artifact)"
+    return quoted
+
+
+def pr_body(issue, record, model, run_url, labeled, secrets=()):
+    """The pull request's description: what the job did, the model's last message (closing_message) and the measurement marker."""
+    quoted = closing_message(model, MAX_REPORT_CHARS, secrets)
     marker = {"issue": issue["number"], "labeled_at": labeled[1] if labeled else None, "labeled_by": labeled[0] if labeled else None,
               "run_id": record.get("run_id"), "admitted_at": record.get("admitted_at"), "model_started_at": record.get("model_started_at"),
               "model_ended_at": record.get("model_ended_at"), "model_exit": record.get("model_exit"),
@@ -408,7 +425,8 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
     art, out = pathlib.Path(_env("ARTIFACT", env)), _out(env)
     repo, base_branch = _env("GITHUB_REPOSITORY", env), _env("DEFAULT_BRANCH", env)
     run_url = f"{env.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{env.get('GITHUB_RUN_ID')}"
-    record, model = _read_json(art / WORK_RECORD) or {}, _read_json(art / MODEL_RESULT) or {}
+    record, model = _read_json(art / WORK_RECORD), _read_json(art / MODEL_RESULT)
+    record, model = (record if isinstance(record, dict) else {}), (model if isinstance(model, dict) else {})
     summary = {"issue": number, "run_id": env.get("GITHUB_RUN_ID"), "model_exit": record.get("model_exit"), "commits": record.get("commits"),
                "admitted_at": record.get("admitted_at"), "model_started_at": record.get("model_started_at"),
                "model_ended_at": record.get("model_ended_at"), "turns": model.get("num_turns"), "outcome": None}
@@ -419,11 +437,19 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
     mint = mint or as_app.mint
     token, _, _, bot_email = mint()
     app = Api(token, repo, getattr(api, "_call", None))
+    secrets = [env.get(k, "") for k in ("CLAUDE_CODE_OAUTH_TOKEN",)]
 
-    def stop(outcome, message):
+    def stop(outcome, message, detail=None):
+        """The outcome into the summary, a comment on the issue as the agents App (a one-line header, then `detail`), and the refusal. A
+        comment that fails is a warning: the run fails with its own reason all the same."""
         summary.update({"outcome": outcome, "finished_at": utc_now()})
         _summary(out, summary)
-        app.request("POST", f"/issues/{number}/comments", {"body": f"Agent job {run_url}: {message}"})
+        body = f"Agent job run {env.get('GITHUB_RUN_ID')} ({run_url}): {message}" + (f"\n\n{detail}" if detail else "")
+        try:
+            app.request("POST", f"/issues/{number}/comments", {"body": body})
+        except (as_app.AppError, OSError, ValueError) as e:
+            why = e.code if isinstance(e, as_app.AppError) and isinstance(e.code, str) else type(e).__name__
+            print(f"::warning::the comment on issue #{number} was not posted ({why}); the run fails with its own reason")
         raise Refused(message)
 
     # Admission again, on the issue as it is now: removing the label while the job runs is how a person stops the push.
@@ -432,7 +458,8 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
         stop("refused", "nothing was pushed, because " + "; ".join(reasons) + ".")
     bundle = art / BUNDLE
     if not bundle.is_file():
-        stop("no_change", f"the model made no commit (it exited {record.get('model_exit')}); nothing was pushed.")
+        stop("no_change", f"the model made no commit (it exited {record.get('model_exit')}); nothing was pushed. Its closing message:",
+             closing_message(model, MAX_COMMENT_CHARS, secrets))
     branch = branch_for(number)
     _git(["bundle", "verify", "--quiet", str(bundle)])
     _git(["fetch", "--no-tags", "--quiet", str(bundle), f"+refs/heads/{branch}:refs/agent/candidate"])
@@ -443,7 +470,6 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
     changed = [p for p in _git(["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only",
                                 f"{main}...{head}"]).splitlines() if p]
     diff = _git(["diff", "--no-ext-diff", "--no-textconv", f"{main}...{head}"])
-    secrets = [env.get(k, "") for k in ("CLAUDE_CODE_OAUTH_TOKEN",)]
     # Every commit between main and the head is checked, so a head built on another branch's commits fails the identity check.
     refusals = publish_refusals(changed, commits, diff, bot_email, protected_rules(), secrets)
     summary.update({"head": head, "files": len(changed)})
@@ -458,7 +484,7 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
     title = _git(["log", "--reverse", "--format=%s", f"{main}..{head}"]).splitlines()[0][:200]
     ready = record.get("model_exit") == 0 and not model.get("is_error")
     pr = app.request("POST", "/pulls", {"title": title, "head": branch, "base": base_branch, "draft": not ready,
-                                        "body": pr_body(issue, record, model, run_url, labeled)})
+                                        "body": pr_body(issue, record, model, run_url, labeled, secrets)})
     summary.update({"outcome": "pr_opened", "pr": pr.get("number"), "pr_url": pr.get("html_url"), "pr_opened_at": pr.get("created_at"),
                     "draft": not ready, "finished_at": utc_now()})
     note = "ready for review; its gates run now" if ready else "a draft, because the model did not finish cleanly; mark it ready to run its gates"

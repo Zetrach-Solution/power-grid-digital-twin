@@ -1722,16 +1722,20 @@ the project lead's or the agents App's (`governance/policies/merge_gate.yaml`, `
 project lead's to change there); the author is one of those or an owner, member or collaborator, since the issue's text becomes the task;
 it is an open issue; no branch `agent/issue-<n>` exists. Anything else stops at the job's first step, with the reason in the log.
 
-**What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, restore),
-`.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, under
+**What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, and restoring
+a tracked file with `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; never another form of checkout or
+switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, under
 `--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
 checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
 `Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/`, `.claude/`, `.devcontainer/`,
 `docs/charter/`, `governance/policies/`, `CLAUDE.md`, the agent job's and the pool's own code, any `.gitattributes`, the gate files of
 `roles.yaml` `code_owner_review`, every `firewall_widening` path), is authored or committed by anyone else, is a merge, holds a private key
 block or the subscription token, or the diff exceeds 5 MB. The pull request is ready for review, so its gates start, when the model exited
-cleanly; a draft otherwise, which runs nothing until someone marks it ready. The database checks are the pull request's own gates
-(`esi-db` serves the gates' database job alone).
+cleanly; a draft otherwise, which runs nothing until someone marks it ready. When the model made no commit, `publish` comments on the
+issue as `pgdt-agents[bot]`, a header line with the run's id and then the model's closing message (the `result` of `claude.json`, quoted,
+cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as a field of the request's JSON, never through a shell),
+and the run fails; a comment GitHub refuses is a warning in the log and the run fails with its own reason. The database checks are the
+pull request's own gates (`esi-db` serves the gates' database job alone).
 
 **The rate limit.** At most `AGENT_JOB_MAX_RUNNING` (2) runs at once across the repository, first come first served: a run waits while
 that many runs started before it are in progress, up to 30 minutes, then stops ("remove the label and add it again later"). One run per
