@@ -1,0 +1,16 @@
+# Commits of the archived history that published runs were made at, each with the root commit of this repository that superseded it.
+#
+# Contract C21 reads this. The repository was re-rooted on 2026-12-04 (decision 0056): the public tree starts at a fresh root, and the
+# history before it is archived read-only (the `history` remote, Zetrach-Solution/power-grid-dt-history). A run made before then records a
+# commit of that history, which this repository does not hold; C21 counts its provenance as present when the commit is listed here and the
+# root it names is this repository's root.
+#
+# Not a debt ledger: the code of these runs exists, in the archive (governance/provenance_debt.txt lists runs whose code exists nowhere).
+# Bounded by the archive: no commit can join it now, so a line may join only for a commit of the archived history, checked on a host
+# that has fetched it (`git cat-file -t <sha>` answers commit, and the commit is not in this repository's history). A line no published run
+# uses is stale and C21 fails on it.
+#
+# Format: <commit of the archived history, 40 hex> <root commit of this repository, 40 hex>
+#
+# The ten runs of record, stage2_pvaware_fy2024_<area> (docs/ACCURACY.md 1.1; artifacts/validation/h0/run_manifest.json).
+1d94c5218dca8cd44b0bc99d4ea331e66db61b04 d160c63e48fce7a1253f6b2ac27a53a5f26d056a

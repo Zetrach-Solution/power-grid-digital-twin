@@ -92,6 +92,7 @@ paths:
   governance/hardcoded_container_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/input_provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/provenance_archive.txt: {owner: platform, tier: full}   # C21's list of archived-history commits: an added line accepts a run's provenance, so it gets a full review
   governance/superuser_literal_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/undeclared_tables_baseline.txt: {owner: platform, tier: full}   # C43's baseline (decision 0049): a ratchet that may only shrink, so a change to it gets a full review
   governance/lint_baseline.json:      {owner: platform, tier: full}   # a ratchet: raising the baseline lets CJK and versioned names through (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
