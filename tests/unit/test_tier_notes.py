@@ -1,5 +1,6 @@
 """tier_notes: the series rule, the language pairs and the shape of a record. No database."""
 import json
+import pathlib
 import re
 
 import pytest
@@ -138,3 +139,131 @@ def test_the_document_does_not_depend_on_the_order_stations_or_counters_were_bui
     one = json.dumps(T.document(st, pa), ensure_ascii=False, indent=1)
     two = json.dumps(T.document(shuffled_st, shuffled_pa), ensure_ascii=False, indent=1)
     assert one == two and '"generated": "2026-11-22 00:00"' in one
+
+
+# ── tier_counts: what contract C15 publishes as tiers.register, from the persist record's bridge instead of load()'s two scans of the estimate's rows ──
+def _estimate_fixture():
+    """The estimate's rows as (run_id, utility, engine id, src), the register bridge, the decision layer and the roster: every path build_records has
+    (a direct tier, a tier through the engine id, no tier, a shared engine id with a Kansai roster, a no-covariate station) and a run outside the published
+    pattern whose stations count for the headline but have no tier row."""
+    from dt.core.naming import norm2
+    kita = norm2("Kita")
+    rows_ = [("stage2_pvaware_fy2024_tepco", "TEPCO", "e1", "z1"), ("stage2_pvaware_fy2024_tepco", "TEPCO", "e2", "z2"),
+             ("stage2_pvaware_fy2024_kansai", "KANSAI", kita, "z2"), ("stage2_pvaware_fy2024_kansai", "KANSAI", "e4", "z1s"),
+             ("stage2_pvaware_fy2024_chubu", "CHUBU", "e5", "z2"), ("stage2_pvaware_fy2024_chubu", "CHUBU", "e6", "z2"),
+             ("trial_other_fy2024_chubu", "CHUBU", "e7", "z2"), ("trial_other_fy2024_chubu", "CHUBU", "e6", "z2")]
+    keymap = {("TEPCO", "e1"): ["r1"], ("TEPCO", "e2"): ["r2"], ("KANSAI", kita): ["r3", "r4"], ("KANSAI", "e4"): ["r5"],
+              ("CHUBU", "e5"): ["r6"], ("CHUBU", "e6"): ["r7"], ("CHUBU", "e7"): ["r8"]}
+    register = {("TEPCO", "r1"): ("A", "59"), ("TEPCO", "r2"): ("B", "30.5"), ("KANSAI", "r3"): ("Kita", "20"), ("KANSAI", "r4"): ("Kita", "10"),
+                ("KANSAI", "r5"): ("C", "5"), ("CHUBU", "r6"): ("D", "7"), ("CHUBU", "r7"): ("E", "8"), ("CHUBU", "r8"): ("F", "0")}
+    tiers = [("TEPCO:r1", "T1_measured"), ("TEPCO:r2", "T3_proxy"), ("KANSAI:r3", "T2_aggregate"), ("CHUBU:n6", "T2_aggregate")]
+    key_node = [("CHUBU", "CHUBU:n6", "e5")]                                         # r6 reaches its tier through its engine id; r7 has none
+    roster = [("Kita", "1", "9", "0"), ("Kita", "2", "0", "12")]
+    return rows_, keymap, register, tiers, key_node, roster
+
+
+def _like(pattern, text):
+    """SQL LIKE without an escape character: _ is one character, % any run."""
+    return re.fullmatch("".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pattern), text, re.S) is not None
+
+
+def _bridged(est, keymap, register):
+    return [(u, e, rid, *register[(u, rid)]) for u, e in est for rid in keymap.get((u, e), ())]
+
+
+def _records(rows_):
+    """persist's record of each run, built from the same rows: the state the full tier's run_record.compare holds the database to."""
+    from dt.registry import run_record as rr
+    return {rid: rr.build([r[2] for r in rows_ if r[0] == rid], [r[3] for r in rows_ if r[0] == rid], 8760, next(r[1] for r in rows_ if r[0] == rid))
+            for rid in sorted({r[0] for r in rows_})}
+
+
+def _bridge_rows(records, keymap, register):
+    """What gen_key_numbers' bridge query answers: DISTINCT (run LIKE the published pattern, utility, engine id) over the records, joined to the register."""
+    est = sorted({(_like(T.RUN_LIKE, rid), u, e) for rid, rec in records.items() for ids in rec["by_src"].values() for u, e in ids})
+    return [["t" if pub else "f", *row] for pub, u, e in est for row in _bridged([(u, e)], keymap, register)]
+
+
+def _fake_rows(seen, rows_, keymap, register, tiers, key_node, roster):
+    """tier_notes.rows for load(): each query answered from the fixture; any other query fails the test."""
+    def fake(db, sql, n):
+        seen.append(sql)
+        if sql is T.NO_COVARIATES_SQL:
+            got = [("TEPCO", "r2"), ("KANSAI", "r5")]
+        elif "WITH est AS (SELECT DISTINCT utility, station_id FROM " in sql and f"LIKE '{T.RUN_LIKE}'" in sql:
+            got = _bridged(sorted({(u, e) for rid, u, e, _ in rows_ if _like(T.RUN_LIKE, rid)}), keymap, register)
+        elif sql == T.TIERS_SQL:
+            got = tiers
+        elif sql == T.KEY_NODE_SQL:
+            got = key_node
+        elif "canonical.haihen_roster" in sql:
+            got = roster
+        else:
+            raise AssertionError(f"a query the fixture does not know: {sql[:80]}")
+        return sorted(tuple(r) for r in got)
+    return fake
+
+
+def _register_block(by_area):
+    """tiers.register of docs/key_numbers.json, as gen_key_numbers.py builds it and json.dumps writes it."""
+    total = {t: sum(a[t] for a in by_area.values()) for t in ("T1", "T2", "T3", "none")}
+    return json.dumps({"total": total, "by_area": by_area}, ensure_ascii=False, indent=2)
+
+
+def test_the_record_bridge_gives_the_headline_and_tier_counts_of_the_row_scans_byte_for_byte(monkeypatch):
+    from dt.registry import run_record as rr
+    rows_, keymap, register, tiers, key_node, roster = fx = _estimate_fixture()
+    seen_full, seen_lean = [], []
+    monkeypatch.setattr(T, "rows", _fake_rows(seen_full, *fx))
+    full_stations, _ = T.load()                                                               # before: tier_notes.load() and its two scans
+    full = T.tier_counts_by_area(full_stations)
+    old_headline = len({f"{u}:{rid}" for u, _e, rid, *_ in _bridged(sorted({(r[1], r[2]) for r in rows_}), keymap, register)})
+
+    n_covered, pairs = rr.register_bridge(_bridge_rows(_records(rows_), keymap, register))   # after: one read of the record
+    monkeypatch.setattr(T, "rows", _fake_rows(seen_lean, *fx))
+    lean = T.tier_counts(pairs, db=object())
+
+    assert full == {"CHUBU": {"T1": 0, "T2": 1, "T3": 0, "none": 1}, "KANSAI": {"T1": 0, "T2": 1, "T3": 0, "none": 2},
+                    "TEPCO": {"T1": 1, "T2": 0, "T3": 1, "none": 0}}, "the fixture walks every path: direct, through the engine id, none, a shared id"
+    assert {s["series"] for s in full_stations.values()} == {"own", "shared", "not_available"}
+    assert any(s["flag"] == T.NO_COVARIATES for s in full_stations.values())
+    assert _register_block(lean) == _register_block(full)                                     # the published block, byte for byte
+    assert n_covered == old_headline == 8                                                     # the trial run's r8 counts for the headline, as before
+    assert not any("estimated_demand" in q for q in seen_lean), "tier_counts scans no row of the estimate"
+    assert seen_lean == [T.TIERS_SQL, T.KEY_NODE_SQL]                                        # no roster, no no-covariate set: they change no tier
+    assert T.NO_COVARIATES_SQL in seen_full                                                   # load(), the card file's reader, is unchanged
+
+
+def test_tier_counts_rests_on_the_record_so_a_record_that_differs_from_the_rows_moves_it(monkeypatch):
+    """The equality holds where the record equals the rows; where it does not, the full tier's C15 (run_record.compare) is red."""
+    from dt.registry import run_record as rr
+    rows_, keymap, register, tiers, key_node, roster = fx = _estimate_fixture()
+    monkeypatch.setattr(T, "rows", _fake_rows([], *fx))
+    full = T.tier_counts_by_area(T.load()[0])
+    recs = _records(rows_)
+    recs["stage2_pvaware_fy2024_tepco"] = rr.build(["e2"], ["z2"], 8760, "TEPCO")             # the record lost station e1
+    assert T.tier_counts(rr.register_bridge(_bridge_rows(recs, keymap, register))[1], db=object())["TEPCO"] != full["TEPCO"]
+
+
+def test_register_bridge_keys_the_headline_as_the_sql_did_and_stops_on_a_published_row_of_another_shape():
+    from dt.registry import run_record as rr
+    rows_ = [["t", "U", "e1", "r1", " N ", "1"], ["f", "U", "e2", "r1", "N", "1"], ["f", "V", "e3", "r1", "a", "b", "2"]]
+    n, pairs = rr.register_bridge(rows_)                                                       # a name split by the separator, outside the published runs
+    assert n == 2 and pairs == [("U", "e1", "r1", "N", "1")]                                  # U:r1 once, V:r1 once; fields stripped as rows() strips
+    with pytest.raises(SystemExit):
+        rr.register_bridge([["t", "U", "e1", "r1", "a", "b", "1"]])
+
+
+def test_c15_takes_the_lean_path_and_its_bridge_selects_what_load_selects():
+    src = (pathlib.Path(__file__).resolve().parents[2] / "dt" / "publish" / "gen_key_numbers.py").read_text(encoding="utf-8")
+    code = "\n".join(line for line in src.splitlines() if not line.strip().startswith("#"))
+    assert "_tn.tier_counts(_published_pairs, _db)" in code and "_tn.load()" not in code
+    tn = (pathlib.Path(__file__).resolve().parents[2] / "dt" / "validate" / "tier_notes.py").read_text(encoding="utf-8")
+    load_sql = tn[tn.index("def load():"):tn.index("def tier_counts_by_area")]
+    bridge = code[code.index("_rr.register_bridge("):code.index("n_decision")]
+    for part in ("e.utility, e.station_id, sm.station_id, coalesce(sm.station_name, sm.station_id), coalesce(sm.opcap_mva, 0)::text",
+                 "JOIN validation.station_key_map k ON k.kind='master' AND k.utility=e.utility AND k.key=e.station_id",
+                 "sm ON sm.utility=e.utility AND sm.station_id=k.src_name AND sm.node_type='haihen'",
+                 f"LIKE '{T.RUN_LIKE}'"):
+        assert part in load_sql and part in bridge, part
+    assert "SELECT DISTINCT e.published, e.utility" in bridge and "estimated_demand" not in bridge

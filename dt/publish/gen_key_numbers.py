@@ -65,13 +65,15 @@ if _no_record:
     print(f"FAIL: {_no_record}")
     sys.exit(1)
 n_estimated, srcs, run_ids, _ = _rr.summarise(_records)  # estimate (the engine's ids)
-# Register coverage: the engine's ids bridged to the register through station_key_map; the number of register stations with an estimate (the published headline)
-n_covered = int(
-    one("""
-    WITH est AS (SELECT DISTINCT p->>0 AS utility, p->>1 AS station_id
+# Register coverage: the engine's ids bridged to the register through station_key_map; the number of register stations with an estimate (the published headline).
+# The same bridge, with each row flagged by whether its run is a published one (the pattern dt/validate/tier_notes.py selects the estimate's rows by),
+# also gives the register-basis tier counts below their stations, so they need no scan of the estimate's rows (run_record.register_bridge).
+n_covered, _published_pairs = _rr.register_bridge(
+    q("""
+    WITH est AS (SELECT DISTINCT e.run_id LIKE 'stage2_pvaware_fy2024_%' AS published, p->>0 AS utility, p->>1 AS station_id
                    FROM lab_data.estimation_run e, jsonb_each(e.persist_record->'by_src') b, jsonb_array_elements(b.value) p
                   WHERE e.persist_record IS NOT NULL AND (e.persist_record->>'fiscal_year')::int = 2024)
-    SELECT count(DISTINCT sm.utility||':'||sm.station_id)
+    SELECT DISTINCT e.published, e.utility, e.station_id, sm.station_id, coalesce(sm.station_name, sm.station_id), coalesce(sm.opcap_mva, 0)::text
     FROM est e
     JOIN validation.station_key_map k ON k.kind='master' AND k.utility=e.utility AND k.key=e.station_id
     JOIN lab_data.substation_master sm ON sm.utility=e.utility AND sm.station_id=k.src_name AND sm.node_type='haihen'""")
@@ -121,8 +123,9 @@ cap_vals = list(capture.values())
 # (valid_tiers, 5,964) stay as they are and are quoted only as "decision layer".
 from dt.validate import tier_notes as _tn  # noqa: E402
 
-_stations, _ = _tn.load()
-_by_area = _tn.tier_counts_by_area(_stations)
+# tier_counts, not tier_counts_by_area(load()[0]): the same counts without load()'s two scans of the estimate's ~54 million rows, which were most of this
+# check's time. Its stations are the published pairs of the bridge above (the persist record, as the headline); the roster and the no-covariate set change no tier.
+_by_area = _tn.tier_counts(_published_pairs, _db)
 _register = {t: sum(a[t] for a in _by_area.values()) for t in ("T1", "T2", "T3", "none")}
 # The tolerance band is read from the model config, not typed here.
 import yaml  # noqa: E402
