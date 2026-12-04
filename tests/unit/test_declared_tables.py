@@ -275,6 +275,15 @@ def test_the_parse_placeholders_are_the_bundle_s():
     assert dtb.PARSE_ENV == bb.PARSE_ENV
 
 
+@pytest.mark.skipif(dtb.dbt_executable(REPO) is None, reason="dbt/.venv holds no dbt here (uv sync --frozen in dbt/)")
+def test_dbt_parse_with_the_placeholders_writes_a_manifest_despite_the_guard(monkeypatch):
+    """The real parse C43 runs, with dbt's locked environment: the on-run-start guard renders in it (2026-12-04: it refused the old placeholder port 5432)."""
+    for name in ("DBT_HOST", "DBT_PORT", "DBT_TARGET"):
+        monkeypatch.delenv(name, raising=False)
+    manifest = dtb.parse_manifest(REPO)
+    assert any(k.startswith("model.") for k in manifest["nodes"])
+
+
 def test_a_missing_dbt_environment_is_an_error_not_an_empty_declaration(tmp_path):
     with pytest.raises(dtb.ManifestError) as err:
         dtb.parse_manifest(tmp_path)

@@ -607,6 +607,27 @@ def test_the_guard_refuses_a_target_writing_another_targets_schema_or_an_unknown
         _render_guard(name="staging", schema="dbt_staging", identity=RECORD_ID)
 
 
+def _parse_env(path):
+    spec = importlib.util.spec_from_file_location("parse_env_" + path.stem, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.PARSE_ENV
+
+
+def test_the_parse_placeholders_meet_the_guard_in_a_parse_and_a_run_against_them_still_proves_the_server():
+    """C43 and the bundle build run `dbt parse`, which renders the on-run-start guard with execute false: its host, port and target checks run, its server check
+    does not. The placeholders were port 5432 when the pin moved to 15432 (2026-12-04), and every parse was refused. The guard itself is not relaxed for a parse."""
+    pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]
+    for path in (REPO / "governance" / "declared_tables.py", REPO / "conf" / "deploy" / "build_bundle.py"):
+        env = _parse_env(path)
+        assert env["DBT_PORT"] == str(pins["pinned_port"]) and env["DBT_HOST"] == "127.0.0.1", path      # read from the pin, not typed
+        _render_guard(port=int(env["DBT_PORT"]), host=env["DBT_HOST"], execute=False)                       # a parse goes through
+        with pytest.raises(_Refused, match="unknown means refuse"):
+            _render_guard(port=int(env["DBT_PORT"]), host=env["DBT_HOST"], execute=True, identity=None)     # a run must still prove the server
+    with pytest.raises(_Refused, match="port 5432 is not the warehouse of record's"):
+        _render_guard(port=5432, execute=False)                                                             # the old placeholder: the parse C43 met
+
+
 def _schema_for(target_name, custom=None, resource_type="model"):
     """Render macros/guards.sql's generate_schema_name() for one node, as dbt calls it when it parses."""
     import jinja2
