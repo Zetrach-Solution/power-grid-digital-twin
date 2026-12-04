@@ -144,7 +144,7 @@ test("H4/L16: the map value, the headline, the duration marker and the export ro
   expect(mapValue).not.toBe("");
   expect(Number(headline)).toBeCloseTo(Number(mapValue), 0);
   expect(marker).toBe(mapValue);
-  // The two points are drawn by the chart (Zetrach-Solution/power-grid-dt-history#1513) and written out for a reader of the page; no drawing of their own lies over the chart.
+  // The two points are drawn by the chart (#321) and written out for a reader of the page; no drawing of their own lies over the chart.
   await expect(page.getByTestId("duration-marker-median")).toHaveText(/^Median: \d/);
   const frame = page.getByTestId("duration-chart").locator("xpath=..");
   await expect(frame.locator(":scope > svg")).toHaveCount(0);
@@ -355,7 +355,7 @@ test("a member build shows no run id on the headroom module, in the download fil
   expect(await page.content()).not.toMatch(NO_RUN);
 });
 
-// The card's run row and the internal caveat are held-back rows, which the build's published copy never carries (issue Zetrach-Solution/power-grid-dt-history#1535), so the card names no run for any audience; the
+// The card's run row and the internal caveat are held-back rows, which the build's published copy never carries (issue #323), so the card names no run for any audience; the
 // download file, which the data side writes, still does for an internal caller.
 test("an internal build may show the run id in the download file; the card names none", async ({ page }) => {
   await open(page, "&audience=internal");
@@ -503,7 +503,7 @@ for (const [lang, rest] of [
   });
 
 // An internal build reads the member's caveat, lead line and all: the internal caveat that named the run is a held-back row, which the build's published copy never carries
-// (issue Zetrach-Solution/power-grid-dt-history#1535).
+// (issue #323).
 test("an internal build's strip shows the member's lead line and, behind its link, the member's full caveat", async ({
   page,
 }) => {

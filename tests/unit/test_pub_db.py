@@ -320,7 +320,7 @@ def test_the_compose_service_is_behind_a_profile_loopback_only_with_its_own_exte
     assert pub["volumes"] == ["pgdt_pub_data:/var/lib/postgresql/data"]
     assert c["volumes"]["pgdt_pub_data"]["external"] is True and c["volumes"]["pgdt-db-data"]["external"] is True
     assert pub["environment"]["POSTGRES_DB"] == "pgdt_pub" and "PGDT_PUB_PASSWORD" in pub["environment"]["POSTGRES_PASSWORD"]
-    assert dev["container_name"].startswith("${PGDT_DB_CONTAINER_NAME:?") and dev["ports"] == ["127.0.0.1:5432:5432"] and "profiles" not in dev       # loopback since Zetrach-Solution/power-grid-dt-history#1136; the publication service did not move it
+    assert dev["container_name"].startswith("${PGDT_DB_CONTAINER_NAME:?") and dev["ports"] == ["127.0.0.1:5432:5432"] and "profiles" not in dev       # loopback since #281; the publication service did not move it
 
 
 def test_004_adds_only_the_primary_voltage_column_and_two_prefix_indexes_to_pub_station_and_changes_no_grant():

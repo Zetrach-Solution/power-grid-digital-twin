@@ -147,7 +147,7 @@ test("a second station is added with shift-click and drawn next to the first", a
   await page.keyboard.up("Shift");
   await expect(map).toHaveAttribute("data-stations", `${first},AREA_B/S06`);
   await expect(map).toHaveAttribute("data-selected", "AREA_B/S06");
-  // Each station has its own colour, the same on its ring, its swatch and its line in the dock (Zetrach-Solution/power-grid-dt-history#1805).
+  // Each station has its own colour, the same on its ring, its swatch and its line in the dock (#349).
   const rings = await map.getAttribute("data-ring-colours");
   expect(rings!.split(",")).toHaveLength(2);
   expect(new Set(rings!.split(",")).size).toBe(2);
@@ -202,7 +202,7 @@ test("the legend scale is fixed: Play does not change its ends, and following th
   await expect(page.getByText("Scale follows the hour")).toBeVisible();
 });
 
-// Only the headroom page has inspector tabs, so only its address names one; the net-flow page's details panel has none (Zetrach-Solution/power-grid-dt-history#1805, slice 3), and its address never carries `tab`.
+// Only the headroom page has inspector tabs, so only its address names one; the net-flow page's details panel has none (#349, slice 3), and its address never carries `tab`.
 test("only the headroom page's address names an inspector tab, and an old net-flow link with one opens and drops it", async ({
   page,
 }) => {
@@ -465,7 +465,7 @@ test("an area chosen after a search pick keeps the map on the area when the shee
   await page.locator('[data-testid="map-search-result"][data-key="AREA_A/S01"]').click();
   await expect(page.getByTestId("map-region")).toHaveAttribute("data-selected", "AREA_A/S01");
   // The area fits the map away from the picked station. Showing the map again changes its height on a phone (the sheet goes back to its peek), and that re-measure must not pull the
-  // camera back to the station picked before the fit (Zetrach-Solution/power-grid-dt-history#1811). Area C's units lie in 137.8 to 138.7 east, 34 to 34.9 north.
+  // camera back to the station picked before the fit (#353). Area C's units lie in 137.8 to 138.7 east, 34 to 34.9 north.
   await show(page, "function");
   await pickArea(page, "AREA_C");
   await show(page, "map");

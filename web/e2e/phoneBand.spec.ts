@@ -117,7 +117,7 @@ test("at full height the panel's first section is on the screen and the time pan
     await page.getByTestId("dock-sheet-handle").click();
   await expect(sheet(page)).toHaveAttribute("data-snap", "full");
   await expect(page.getByTestId("time-region")).toHaveCount(0);
-  // The net-flow panel has no tab row (Zetrach-Solution/power-grid-dt-history#1805, slice 3): its first section, the selected substations, is on the screen.
+  // The net-flow panel has no tab row (#349, slice 3): its first section, the selected substations, is on the screen.
   const first = (await page.getByTestId("compared").boundingBox())!;
   expect(first.y + first.height).toBeLessThanOrEqual(844);
   await page.getByTestId("phone-hour").click();

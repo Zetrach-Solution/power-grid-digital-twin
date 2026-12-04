@@ -2,7 +2,7 @@ import { SERVED_COPY } from "../src/data/strings.served";
 import { expect, test } from "./base";
 import { openNational, show } from "./helpers";
 
-// The net-flow page's details panel holds the selection only (Zetrach-Solution/power-grid-dt-history#1805, slice 3; the Designer's proposal of 2026-11-24, sections 3 and 4). One skeleton in every state: the same sections in
+// The net-flow page's details panel holds the selection only (#349, slice 3; the Designer's proposal of 2026-11-24, sections 3 and 4). One skeleton in every state: the same sections in
 // the same order before and after the first click, no tab row, the properties as one table with a column per substation, and the map's own tools under Display in the map toolbar.
 
 const words = (lang: "en" | "ja", key: string, ns = "workbench-controls") => SERVED_COPY[ns]![lang]![key]!;

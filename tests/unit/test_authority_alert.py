@@ -54,7 +54,7 @@ def _jq():
 
 
 def test_the_jq_expression_has_no_quote_and_no_backslash():
-    """Zetrach-Solution/power-grid-dt-history#1836: a tab written as a double-quoted literal reached jq as a bare backslash-t, jq refused to parse it, and no alert was ever opened."""
+    """#358: a tab written as a double-quoted literal reached jq as a bare backslash-t, jq refused to parse it, and no alert was ever opened."""
     expr = _jq()
     assert '"' not in expr and chr(92) not in expr, expr
     assert expr == ".[] | [.filename, .previous_filename] | @tsv"

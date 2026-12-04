@@ -9,7 +9,7 @@ export interface RailItem {
   path: string;
   label: string;
   /** The rail's own shorter text, where the label clips at the rail's width (served copy too). Where the rail draws its text, it writes this, and the link's accessible name is this
-   * text, so a name spoken from the screen reaches the link (WCAG 2.5.3; the Designer, Zetrach-Solution/power-grid-dt-history#1509). Where the rail draws no text (640 to 1099 px), the name is the label. The label stays the
+   * text, so a name spoken from the screen reaches the link (WCAG 2.5.3; the Designer, #318). Where the rail draws no text (640 to 1099 px), the name is the label. The label stays the
    * title, the More sheet's row and the page title. */
   shortLabel?: string;
   icon: LucideIcon;

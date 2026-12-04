@@ -1,4 +1,4 @@
-"""Which years of the measured flows have been decided (the Validator's ruling of 2026-10-24, section 4; Zetrach-Solution/power-grid-dt-history#792-adjacent platform work).
+"""Which years of the measured flows have been decided (the Validator's ruling of 2026-10-24, section 4; #235-adjacent platform work).
 
 `validation.flow_truth_year` holds one row per (utility, fiscal_year) that someone has decided: the rule that governs the year and its kind
 (derived, explicit_list, empty, held). A year with no row is closed, not open: absence of membership rows never means "no answer key", it means

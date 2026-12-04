@@ -1,5 +1,5 @@
 /**
- * The time dock's derived views (Zetrach-Solution/power-grid-dt-history#1805, slice 2; the Designer's proposal of 2026-11-24, section 3): the day by hour heat map, the duration curve and the daily profile, each computed over the
+ * The time dock's derived views (#349, slice 2; the Designer's proposal of 2026-11-24, section 3): the day by hour heat map, the duration curve and the daily profile, each computed over the
  * time window from a station's hourly year. Pure functions of the hours, read in a test without a page. An hour with no value is never taken as zero: it is left out of a statistic and drawn
  * blank.
  */

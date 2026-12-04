@@ -1,4 +1,4 @@
-"""The contract every estimation engine meets (decision 0034, Zetrach-Solution/power-grid-dt-history#792): a scikit-learn style `fit` / `predict`.
+"""The contract every estimation engine meets (decision 0034, #235): a scikit-learn style `fit` / `predict`.
 
 `Engine` is the Protocol the rest of the repository depends on. `BaseEngine` is a thin scikit-learn estimator that gives an engine the usual machinery
 (`get_params`, `clone`, `check_is_fitted`) and nothing else. Configuration goes in `__init__`; what `fit` learns is stored in attributes that end in an

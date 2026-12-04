@@ -1,4 +1,4 @@
-# The front end's end-to-end specs (web/e2e, Playwright), run by machine (issue Zetrach-Solution/power-grid-dt-history#1771). Before this file they ran only when somebody ran `npm run e2e` by hand.
+# The front end's end-to-end specs (web/e2e, Playwright), run by machine (issue #342). Before this file they ran only when somebody ran `npm run e2e` by hand.
 #
 # What they run against: three Vite development servers that web/playwright.config.ts starts, which serve the synthetic fixtures (web/src/data/fixture.ts). No database,
 # no publication API, nothing off the machine: a spec that needs a basemap tile or a PMTiles file answers it itself. The dev server reads the product copy through the

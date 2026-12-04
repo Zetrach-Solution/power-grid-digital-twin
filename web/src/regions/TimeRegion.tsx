@@ -129,7 +129,7 @@ export function CursorBar({ modes = false }: { modes?: boolean }) {
 }
 
 /**
- * Where the selection's year is drawn (Zetrach-Solution/power-grid-dt-history#1805): in the time dock under the map on a desktop of a normal height. Below 1100 px, and in a short window, the dock is the time bar alone and the
+ * Where the selection's year is drawn (#349): in the time dock under the map on a desktop of a normal height. Below 1100 px, and in a short window, the dock is the time bar alone and the
  * chart stands in the net-flow details panel instead, in the drawer or the sheet, so the map keeps its room.
  */
 export function useDockChartHere(): boolean {
@@ -183,7 +183,7 @@ const METHOD_ROW: Record<Variable, string> = {
 
 /**
  * The dock's header once something is selected: its name, how many substations it draws, the variable it draws (one at a time; the strip marks the same one), and the variable's method behind
- * an info button, followed by the method page's link (Zetrach-Solution/power-grid-dt-history#1805, slice 3: method text goes behind the info button of the view it explains).
+ * an info button, followed by the method page's link (#349, slice 3: method text goes behind the info button of the view it explains).
  */
 function DockHeader({ count }: { count: number }) {
   const { t, i18n } = useTranslation("workbench-controls");
@@ -231,7 +231,7 @@ function DockHeader({ count }: { count: number }) {
 }
 
 /**
- * The time dock under the net-flow map (Zetrach-Solution/power-grid-dt-history#1805, slices 1 and 2): the global cursor (play, the time, the grain, the slider), and the month bar under it, where a drag sets the time window and the
+ * The time dock under the net-flow map (#349, slices 1 and 2): the global cursor (play, the time, the grain, the slider), and the month bar under it, where a drag sets the time window and the
  * handles move its ends; Escape and a double-click on the bar go back to the whole year. Closed while nothing is selected, it is that time bar alone, and its track says where the year will
  * appear. The first selection opens it: a header with the variable, the chart of every selected station over the window, a line of the highlighted station's year in the track, so the
  * window is never set blind, and under the track the derived views over the same window (heat map, duration curve, daily profile). The map reads the cursor, never the window. On a phone the sheet's time row carries the bar, and the full panel opened under it is this time bar.
@@ -279,7 +279,7 @@ export function TimeRegion({ showCursor = true }: { showCursor?: boolean }) {
           months={!(open && whole)}
         />
       )}
-      {/* The derived views over the same window, under the track (Zetrach-Solution/power-grid-dt-history#1805, slice 2). */}
+      {/* The derived views over the same window, under the track (#349, slice 2). */}
       {derived && (
         <div className="px-3 pb-2 pt-1">
           <DerivedViews />

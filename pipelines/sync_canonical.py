@@ -5,7 +5,7 @@
    (2) Derive valid_tier once, from the val jsons and ts_all_b8 (the map's isT1 rule; a contract holds the two equal):
        mq=station && !pt -> T1_measured / every TOHOKU and HOKKAIDO station -> T2_aggregate (checked against the area total) /
        everything else (tie/proxy/pt/unvalidated) -> T3_proxy.
-   (3) (moved out, issue Zetrach-Solution/power-grid-dt-history#1751) estimation_run.t2_capture_pct is written by dt/validate/publish_capture.py, after this script.
+   (3) (moved out, issue #339) estimation_run.t2_capture_pct is written by dt/validate/publish_capture.py, after this script.
    (4) Record every operation in canonical.correction_log (append-only: an audit trail fit for a government client).
    Usage: python sync_canonical.py"""
 import json
@@ -68,7 +68,7 @@ def main():
     #   - confidence comes from the src layer (z1 = measured KCL -> high / z1s = measured shape -> med / z2 = model -> low).
     REP_WEEK = {"HOKKAIDO": "2025-02-03"}          # a summer week by default; a winter week only for the area that peaks in winter.
     REP_DEFAULT = "2024-08-01"
-    # Each area's estimate is its champion run (lab_data.champion, migrate_019), not a literal run id (Zetrach-Solution/power-grid-dt-history#793). Asked before the DELETE: a missing champion stops here, not half way through the rebuild.
+    # Each area's estimate is its champion run (lab_data.champion, migrate_019), not a literal run id (#236). Asked before the DELETE: a missing champion stops here, not half way through the rebuild.
     CHAMP = _runs.champions()
     q("DELETE FROM canonical.demand")
     total = 0
@@ -184,7 +184,7 @@ def main():
     log("canonical.demand.valid_tier", "re-derive from val jsons", "no-LOO/proxy/pt新語義へ単一派生(isT1同一規則)")  # cjk-ok: data
 
     # ── (3) t2_capture_pct is no longer written here ──────────────────────────────
-    # It was computed from coverage_reconcile (EGC sales, an examiner statistic) through a dynamic import that contract C17 could not see (issue Zetrach-Solution/power-grid-dt-history#1751).
+    # It was computed from coverage_reconcile (EGC sales, an examiner statistic) through a dynamic import that contract C17 could not see (issue #339).
     # dt/validate/publish_capture.py writes it now, on the validation side, and runs after this script (RUNBOOK step 2b).
 
     print("tiers:", " ".join(x[0] for x in tiers))

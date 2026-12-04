@@ -30,7 +30,7 @@ export function useSelectedYears() {
 }
 
 /**
- * The time dock's chart (Zetrach-Solution/power-grid-dt-history#1805): every selected station over the time window, one line each in its own colour, the highlighted one at full strength with its daily band. A click on the plot moves
+ * The time dock's chart (#349): every selected station over the time window, one line each in its own colour, the highlighted one at full strength with its daily band. A click on the plot moves
  * the time cursor there (the map follows); a drag across it sets the window, as the year track's brush does; Escape on it returns the whole year. Its caption names what it draws, the band or the hours.
  */
 export function TimeDockChart({ height = 150 }: { height?: number }) {

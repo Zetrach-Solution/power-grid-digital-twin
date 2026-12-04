@@ -20,7 +20,7 @@ The `system` row is not any area's price. The system price and an area price can
 prices are equal (2024-04-01 slot 38: system 15.00, every area 15.99). A consumer that needs an area's price reads
 that area's row.
 
-Named consumer: the estimation seat's battery value prototype (Zetrach-Solution/power-grid-dt-history#897). No engine reads the table.
+Named consumer: the estimation seat's battery value prototype (#251). No engine reads the table.
 """
 
 import datetime as dt

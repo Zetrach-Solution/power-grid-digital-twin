@@ -1,4 +1,4 @@
-"""The product copy as the web build carries it, read from this tree's docs/product/copy by the loader's own rule (issue Zetrach-Solution/power-grid-dt-history#1535).
+"""The product copy as the web build carries it, read from this tree's docs/product/copy by the loader's own rule (issue #323).
 
     python web/scripts/bundle_rows.py              # one JSON on stdout: {"published": [...], "held": [...], "loaderHeld": n}
     python web/scripts/bundle_rows.py --texts      # {name: file text} as JSON on stdin; {name: {"en": {key: text}, "ja": {key: text}}} on stdout
@@ -11,7 +11,7 @@ Wherever the loader stops, this stops with the loader's message and a non-zero e
 bundle (web/scripts/heldBackInBundle.ts). It never enters the bundle. `loaderHeld` is the count rows_of() reports; the two counts must agree, or this stops.
 
 `--texts` reads copy files that are not in this tree, such as the pinned commits web/scripts/strings-from-docs.mjs serves, each through product_text.parse(), the
-reader's own rule (issue Zetrach-Solution/power-grid-dt-history#782; backlog row 38). Every file the reader stops on is named, with the reader's message, and the exit is non-zero.
+reader's own rule (issue #231; backlog row 38). Every file the reader stops on is named, with the reader's message, and the exit is non-zero.
 
 Texts are the files' own: placeholders ({kn:path}, {built}, {run} ...) stay unresolved and are filled at run time.
 """

@@ -1,4 +1,4 @@
-"""The engine interface, the estimate-0.6.5 adapter and the registry (Zetrach-Solution/power-grid-dt-history#792, decision 0034). No data is read: `compute` is a recorder, and the registry tests use a folder of
+"""The engine interface, the estimate-0.6.5 adapter and the registry (#235, decision 0034). No data is read: `compute` is a recorder, and the registry tests use a folder of
 entries made here. The real entry is read once, to prove it loads without touching the engine's data."""
 import json
 import pathlib

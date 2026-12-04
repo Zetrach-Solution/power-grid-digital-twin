@@ -174,7 +174,7 @@ _PGO = "-c max_parallel_workers_per_gather=0 -c default_transaction_read_only=on
 def q(sql, params=None):
     if _NO_DB:
         raise RuntimeError("no-database tier: a contract in the no-database set queried the database; it is not in this tier")
-    # values are bound by dt.db's own binding (psycopg's client-side adaptation), never formatted into the SQL (Zetrach-Solution/power-grid-dt-history#1776); params=None: sql as written
+    # values are bound by dt.db's own binding (psycopg's client-side adaptation), never formatted into the SQL (#345); params=None: sql as written
     if params is not None:
         sql = _dbc._statement(sql, params)
     # PGDT_CONTRACT_PGOPTIONS (unset: nothing changes) lets the gate add session options to the fixed ones (read-only is already one of them)
@@ -531,7 +531,7 @@ _st_bit = sum(1 for l in _st_lines if "bites (as expected)" in l)
 #   their uses, forbidden families named as directories, IWA-108) to 15.
 # ★2026-09-13: tests 15-16 (a listing of a bare root; `or` resolved like an IfExp), from the
 #   review of Zetrach-Solution/power-grid-dt-history#53, raise it to 17.
-# 2026-10-24: tests 17a-e (the entry set follows the engine registry, Zetrach-Solution/power-grid-dt-history#792) raise it to 22.
+# 2026-10-24: tests 17a-e (the entry set follows the engine registry, #235) raise it to 22.
 # 2026-10-27: test 17f (a challenger's adapter and package are both seeded; the Validator's two surviving mutants on Zetrach-Solution/power-grid-dt-history#872) raises it to 23.
 # 2026-11-28: tests 20a-o (a dbt model named as a producer is followed through its sources, refs, views, macros and every schema.table it names,
 #   and each fail-closed branch of that following is undeclared) raise it to 38.

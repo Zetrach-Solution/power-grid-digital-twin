@@ -64,7 +64,7 @@ export function sparkRange(values: ArrayLike<number>): [number, number] | null {
 const NO_TICKS: number[] = [];
 const NO_LABELS = new Map<number, string>();
 
-/** The spark drawn by the chart library (Zetrach-Solution/power-grid-dt-history#1513): a bare curve chart as high as the track, behind the window and its handles, and hidden from assistive technology (the handles carry the window). */
+/** The spark drawn by the chart library (#321): a bare curve chart as high as the track, behind the window and its handles, and hidden from assistive technology (the handles carry the window). */
 function TrackLine({ spark }: { spark: TrackSpark }) {
   const { values, token } = spark;
   const drawn = useMemo(() => {

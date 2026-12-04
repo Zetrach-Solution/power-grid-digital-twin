@@ -1,4 +1,4 @@
-"""The workflows pin every third-party action by commit, and gates.yml's token is read-only unless a job asks for more (issue Zetrach-Solution/power-grid-dt-history#1777).
+"""The workflows pin every third-party action by commit, and gates.yml's token is read-only unless a job asks for more (issue #346).
 
 A tag such as `@v4` moves: the code a run executes is whatever the tag points at that day. A commit does not. Read as text and YAML; nothing runs.
 """

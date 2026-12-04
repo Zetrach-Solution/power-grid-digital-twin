@@ -48,7 +48,7 @@ export function useRailItems(): RailItem[] {
     {
       path: "/monitoring",
       label: tw("Rail, monitoring"),
-      // "Monitoring" clips at the rail's 56 px, so the rail writes the PM's short row (the Designer, Zetrach-Solution/power-grid-dt-history#1542), named by it where it is drawn (Zetrach-Solution/power-grid-dt-history#1509); the full row stays its title, its More sheet row and the page title.
+      // "Monitoring" clips at the rail's 56 px, so the rail writes the PM's short row (the Designer, Zetrach-Solution/power-grid-dt-history#1542), named by it where it is drawn (#318); the full row stays its title, its More sheet row and the page title.
       shortLabel: i18n.exists("Rail, monitoring, short", { ns: "workbench" })
         ? tw("Rail, monitoring, short")
         : undefined,

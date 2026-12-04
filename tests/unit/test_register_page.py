@@ -272,7 +272,7 @@ def test_the_shared_series_mark_is_never_cut_off_and_the_tooltip_carries_it():
 
 def test_the_levels_note_is_the_copy_row_in_both_languages_and_sits_above_the_table_with_the_mean_columns():
     import json
-    """grid-0.5.1 item 6 (Zetrach-Solution/power-grid-dt-history#733): the register says what levels outside Tokyo rest on, beside the mean columns, in the copy file's words."""
+    """grid-0.5.1 item 6 (#213): the register says what levels outside Tokyo rest on, beside the mean columns, in the copy file's words."""
     root = pathlib.Path(__file__).resolve().parents[2]
     copy = rp.load_copy((root / rp.COPY_FILE).read_text(encoding="utf-8"))
     i18n, _ = rp.apply_copy(copy, json.loads((root / "docs" / "key_numbers.json").read_text(encoding="utf-8")))

@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { chartColours, type ChartColours } from "@/lib/chartTheme";
 
 /**
- * A chart drawn by the chart library inside a box of our own (Apache ECharts 6, modular, behind a thin wrapper, Zetrach-Solution/power-grid-dt-history#1513). The library is imported when the box first mounts, so a page that
+ * A chart drawn by the chart library inside a box of our own (Apache ECharts 6, modular, behind a thin wrapper, #321). The library is imported when the box first mounts, so a page that
  * shows no chart never loads it. `build` is given the colours of the theme on screen and returns the option; the box draws again when the inputs of the option change and when the page changes
  * theme. `build` is also given the box, to read a token the colours do not carry. The box is a named image for assistive technology (the label), the same as the SVG charts it replaces.
  */

@@ -25,7 +25,7 @@ function NetFlowLayer() {
       title="Navigation, net-flow analysis"
       scopeBar={scope ? <NetScope /> : undefined}
       map={<MapRegion />}
-      // The details panel holds the selection only (Zetrach-Solution/power-grid-dt-history#1805, slice 3): the map's own tools are under Display in the toolbar.
+      // The details panel holds the selection only (#349, slice 3): the map's own tools are under Display in the toolbar.
       inspector={<InspectorFrame layer="net" onClose={() => select(null)} />}
       time={<TimeRegion showCursor />}
       // The screen is the one screening entry in the toolbar, and Display holds the area filter, the layers and the scale; on a phone both head the sheet's controls, and once a screen is

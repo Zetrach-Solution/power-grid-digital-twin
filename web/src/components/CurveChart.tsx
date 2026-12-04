@@ -31,7 +31,7 @@ interface Props extends Omit<CurveInput, "colours" | "resolve" | "marks"> {
 }
 
 /**
- * A chart of curves drawn by the chart library: the duration curves and, bare, the line of the year track (Zetrach-Solution/power-grid-dt-history#1513). Lines, gridlines, labels and the marked points belong to the chart; the points are also written out in a
+ * A chart of curves drawn by the chart library: the duration curves and, bare, the line of the year track (#321). Lines, gridlines, labels and the marked points belong to the chart; the points are also written out in a
  * list for a reader of the page (each with its test id and value). A reference line and the time cursor are drawn over its plot from the same range and the same inset, as on the hourly
  * chart, so each sits where its value is, and keep a test id of their own.
  */

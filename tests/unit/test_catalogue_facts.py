@@ -111,7 +111,7 @@ def test_a_year_is_never_inferred_it_is_a_recorded_value_or_not_recorded(reg_fre
 
 
 def test_each_utility_list_year_is_a_date_with_its_evidence(reg_fresh):
-    """Zetrach-Solution/power-grid-dt-history#1646: every one of the ten areas has an entry; a shown date is a month and a year in words; the evidence names its file."""
+    """#329: every one of the ten areas has an entry; a shown date is a month and a year in words; the evidence names its file."""
     reg, _ = reg_fresh
     years = reg["utility_list_years"]
     assert set(years) == set(reg["utilities"])
@@ -264,7 +264,7 @@ def test_the_check_bites_when_the_name_is_served_again(reg_fresh):
     assert BRIDGE in leaked and "validation." in leaked.lower()                                     # what the register would write without the label
 
 
-# ---- the readable inputs (Zetrach-Solution/power-grid-dt-history#902): each table's description ends with a doc block that shows the same facts as a table --------------------------------
+# ---- the readable inputs (#252): each table's description ends with a doc block that shows the same facts as a table --------------------------------
 
 def _doc_rows(docs, relation):
     block = docs.split("{% docs " + cf.doc_name(relation) + " %}")[1].split("{% enddocs %}")[0]
@@ -285,7 +285,7 @@ def test_every_description_ends_with_the_call_to_its_doc_block(reg_fresh):
 def test_each_table_has_one_row_per_input_with_the_same_facts_as_meta_and_no_json(reg_fresh):
     reg, fresh = reg_fresh
     docs = cf.DOCS.read_text(encoding="utf-8")
-    assert '{"' not in docs and "[{" not in docs                                                    # the point of Zetrach-Solution/power-grid-dt-history#902: no raw JSON
+    assert '{"' not in docs and "[{" not in docs                                                    # the point of #252: no raw JSON
     declared = _declared()
     for relation in reg["tables"]:
         facts = cf.inputs_of(reg, fresh, relation)
@@ -335,7 +335,7 @@ def test_the_check_bites_a_stale_doc_file_and_a_description_without_its_call(reg
     assert "does not end with" in capsys.readouterr().err
 
 
-# ---- the year of each utility's flow files (Zetrach-Solution/power-grid-dt-history#902) ----------------------------------------------------------------------------------------------
+# ---- the year of each utility's flow files (#252) ----------------------------------------------------------------------------------------------
 
 def test_the_flow_year_is_what_the_years_file_records_with_its_date_else_not_recorded(reg_fresh):
     reg, fresh = reg_fresh

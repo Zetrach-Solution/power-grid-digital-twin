@@ -180,7 +180,7 @@ def test_a_frozen_bundle_refuses_to_guess(recorded, monkeypatch, tmp_path):
     assert recorded == []
 
 
-# IWA-84 and Zetrach-Solution/power-grid-dt-history#1776: on the DSN route, text(), rows() and frame() go through the driver, with no subprocess, and still
+# IWA-84 and #345: on the DSN route, text(), rows() and frame() go through the driver, with no subprocess, and still
 # print what psql prints: every value is the server's own text (libpq's result, no type loader), so a boolean is `t`
 # and json is the server's json, never a Python value. psycopg's Python values once leaked through: True for t.
 
@@ -367,7 +367,7 @@ def test_a_result_with_rows_but_no_columns_prints_nothing():
     assert client._render(FakeConn([r])) == (0, b"", b"")
 
 
-# Values enter SQL only through the driver's binding (Zetrach-Solution/power-grid-dt-history#1776): psycopg.sql.Literal, the same text on both routes.
+# Values enter SQL only through the driver's binding (#345): psycopg.sql.Literal, the same text on both routes.
 
 def test_params_are_bound_by_the_driver_on_the_docker_route(recorded, monkeypatch):
     monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")
@@ -465,7 +465,7 @@ def test_copy_from_csv_takes_a_composed_target_or_the_callers_own_text(recorded,
     assert recorded[1][0][-2:] == ["-c", 'COPY "s"."t" ("a", "b") FROM STDIN WITH CSV']
 
 
-# The psql() escape hatch is the psql client on both routes (Zetrach-Solution/power-grid-dt-history#1776 lists its callers). On the DSN route a non-ASCII -c
+# The psql() escape hatch is the psql client on both routes (#345 lists its callers). On the DSN route a non-ASCII -c
 # command goes on stdin as UTF-8 (IWA-84); ASCII commands and the docker route are unchanged.
 
 def _dsn_session(monkeypatch, stdout=b""):

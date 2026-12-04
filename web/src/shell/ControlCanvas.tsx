@@ -18,7 +18,7 @@ import { useShellTheme } from "./theme";
 
 /**
  * A map page inside the Control frame (docs/design/spec-shell-control.md): top bar, rail, status bar, and between them the map beside the inspector dock. The net-flow page's function
- * controls are under Display in the map toolbar (section 5; Zetrach-Solution/power-grid-dt-history#1805, slice 3), and the headroom page's at the head of its inspector's Data tab; the time panel, where a page has one, stays
+ * controls are under Display in the map toolbar (section 5; #349, slice 3), and the headroom page's at the head of its inspector's Data tab; the time panel, where a page has one, stays
  * under the map.
  */
 export function ControlCanvas({
@@ -87,7 +87,7 @@ export function ControlCanvas({
   };
   // The time panel: its own height, so the map keeps the rest. On a desktop it sits under the map only (the inspector beside it spans the whole height); on a tablet, under the whole canvas.
   // On a desktop of a normal height the time card floats over the map's foot while nothing is selected, and the map takes the whole height between the bars; the first selection opens it as
-  // the time dock with the selection's year, docked under the map (Zetrach-Solution/power-grid-dt-history#1805). In a short window and on a tablet it is a panel of its own.
+  // the time dock with the selection's year, docked under the map (#349). In a short window and on a tablet it is a panel of its own.
   const docked = useGrid((s) => s.stations.length > 0);
   const floating = band === "desktop" && !short && !docked;
   const timePanel =

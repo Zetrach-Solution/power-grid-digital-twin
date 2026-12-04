@@ -48,7 +48,7 @@ jobs:
             git /repo --config /repo/.github/gitleaks.toml --no-banner --redact "${range[@]}" \
             --report-format json --report-path /out/findings.json
       - name: the findings, rule, file and commit only (never a value)
-        # The log above names no finding, so a red weekly run could not be read (Zetrach-Solution/power-grid-dt-history#2074). gitleaks redacts the values; this keeps only
+        # The log above names no finding, so a red weekly run could not be read (#392). gitleaks redacts the values; this keeps only
         # where each finding is, so the artifact carries nothing a value could be read back from.
         if: ${{ failure() && hashFiles('out/findings.json') != '' }}
         run: |

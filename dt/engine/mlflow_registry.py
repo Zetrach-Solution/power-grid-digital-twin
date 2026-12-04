@@ -1,4 +1,4 @@
-"""Register the engine registry's entries in an MLflow model registry (decision 0034, Zetrach-Solution/power-grid-dt-history#792).
+"""Register the engine registry's entries in an MLflow model registry (decision 0034, #235).
 
 The YAML under conf/model/engines/ stays the source of truth: it is in git and inside the firewall's reach. MLflow is the index the experiment tracking reads: one registered
 model per engine, the alias `champion` or `challenger` on its newest version, and the tags `engine_class` and `entry_sha256` (the sha256 of the YAML entry). Registering is an

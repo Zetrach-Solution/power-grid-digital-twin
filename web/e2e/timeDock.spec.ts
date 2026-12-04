@@ -3,7 +3,7 @@ import { SERVED_COPY } from "../src/data/strings.served";
 import { expect, test } from "./base";
 import { open, openNational, setSlider, show } from "./helpers";
 
-// The time dock with the selection's year (Zetrach-Solution/power-grid-dt-history#1805, slice 1; the Designer's proposal of 2026-11-24): one click on a station shows its whole year under the map, above the year track with the
+// The time dock with the selection's year (#349, slice 1; the Designer's proposal of 2026-11-24): one click on a station shows its whole year under the map, above the year track with the
 // window and the cursor; a shift-click adds a line in the station's own colour, the colour of its ring on the map; a click in the chart moves the cursor and the map follows; a brush on the track
 // changes the chart's span and Escape returns the whole year. The inspector's series controls and charts are gone, so the series are drawn once.
 
@@ -49,7 +49,7 @@ test("one click on a station shows its whole year in the dock, and the strip's v
   const spark = page.getByTestId("window-track-spark");
   await expect(spark).toHaveCount(1);
   await expect(page.getByTestId("window-cursor")).toHaveCount(1);
-  // The line is drawn by the chart library (Zetrach-Solution/power-grid-dt-history#1513), as wide and as high as the track, so each day stands over its own stretch of the track; it is hidden from assistive technology,
+  // The line is drawn by the chart library (#321), as wide and as high as the track, so each day stands over its own stretch of the track; it is hidden from assistive technology,
   // where the handles carry the window.
   await expect(spark).toHaveAttribute("data-drawn", "true");
   await expect(spark.locator("path").first()).toBeAttached();

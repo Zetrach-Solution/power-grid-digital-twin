@@ -420,7 +420,7 @@ def test_the_fy2025_order_line_states_a_rule_with_no_date_and_no_count():
     assert re.findall(r"[0-9]+", line) == ["2025"]                  # the fiscal year, nothing else: no date, no count
 
 
-# ---- the fiscal years loaded per utility (Zetrach-Solution/power-grid-dt-history#902): derived from the rows the page counts, never typed ----------------------------------------------
+# ---- the fiscal years loaded per utility (#252): derived from the rows the page counts, never typed ----------------------------------------------
 
 def _row(u, fy, lo, hi):
     return {"utility": u, "fiscal_year": fy, "n_rows": 10, "n_devices": 1, "min_ts": lo, "max_ts": hi, "loaded_at": "2026-10-01 00:00:00"}

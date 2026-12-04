@@ -12,7 +12,7 @@ The rules are the ones that name a defect rather than a style: an undefined name
 assigned and never used (F841), a bare except (E722), a mutable or call default (B006, B008), a closure over a loop variable (B023), a
 raise inside an except that loses its cause (B904), an unused import (F401).
 
-The families the repository is already clean for are held the same way (Zetrach-Solution/power-grid-dt-history#1942): import order (I), bugbear (B), syntax upgrades
+The families the repository is already clean for are held the same way (#371): import order (I), bugbear (B), syntax upgrades
 (UP) and the banned imports of pyproject.toml (TID251). UP040 and UP047 stay off, as in pyproject.toml. The files Zetrach-Solution/power-grid-dt-history#1943 left as they
 were keep exact per-file ignores in pyproject.toml, which this check honours. Other style rules (E701/E702 and the rest) are not here;
 they belong to the formatting steps, one package at a time. FORMATTED is the one list of what ruff format has reached, packages and

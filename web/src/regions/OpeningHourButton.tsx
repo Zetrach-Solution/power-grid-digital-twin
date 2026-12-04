@@ -9,7 +9,7 @@ import { TimeInSheet } from "./timeInSheet";
 import { useGrid } from "@/state/store";
 
 /**
- * The opening hour, on the time card (docs/design/spec-one-fact-one-place.md, the Designer's spec on Zetrach-Solution/power-grid-dt-history#1588): one icon button after the hour label. It is marked current while the cursor
+ * The opening hour, on the time card (docs/design/spec-one-fact-one-place.md, the Designer's spec on #328): one icon button after the hour label. It is marked current while the cursor
  * is at the opening hour; away from it a press moves the cursor back there and leaves any time window as it is. Its tooltip opens by hover, focus and tap, and closes on Escape with the focus on the button.
  * No row for the button's name, no button.
  */

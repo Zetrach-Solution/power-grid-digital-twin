@@ -13,7 +13,7 @@ import { useGrid } from "@/state/store";
 const pick = (y: Year, v: Variable) => (v === "demand" ? y.gross : y[v]);
 
 /**
- * The time dock's derived views (Zetrach-Solution/power-grid-dt-history#1805, slice 2; the Designer's proposal of 2026-11-24, section 3): every analysis of the registry, side by side, all over the time window and the dock's
+ * The time dock's derived views (#349, slice 2; the Designer's proposal of 2026-11-24, section 3): every analysis of the registry, side by side, all over the time window and the dock's
  * variable, so a brush changes the span of all of them together. Each view has its title (with the statistic it draws, where it draws one), an info button with its method, and a caption that
  * names the window. There is no switch between them. In the dock they stand in a row; where the dock has no room for them (below 1100 px, or a short window)
  * they stand one under another in the net-flow details panel instead, so each is drawn once.

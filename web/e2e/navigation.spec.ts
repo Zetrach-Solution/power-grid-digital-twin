@@ -33,7 +33,7 @@ const MOVED: [string, RegExp][] = [
   ],
   ["/canvas/headroom?lang=en", /^\/map\?.*layer=headroom/],
   ["/canvas/map?lang=en", /^\/map\?.*layer=net/],
-  // The net-flow map draws one variable at a time (Zetrach-Solution/power-grid-dt-history#1805), so the old balance page opens it on net flow.
+  // The net-flow map draws one variable at a time (#349), so the old balance page opens it on net flow.
   ["/balance?lang=en", /^\/map\?.*layer=net/],
   ["/register?lang=en", /^\/data\/stations\?lang=en$/],
   ["/about?lang=en", /^\/docs\/about\?lang=en$/],

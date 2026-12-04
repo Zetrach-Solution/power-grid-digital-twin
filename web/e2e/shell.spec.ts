@@ -148,13 +148,13 @@ test("the duration curve is one of the derived views with no switch beside it, d
 }) => {
   await open(page);
   await show(page, "display");
-  // The dock draws the derived views on a desktop of a normal height; below 1100 px the Profile does (Zetrach-Solution/power-grid-dt-history#1805, slice 2).
+  // The dock draws the derived views on a desktop of a normal height; below 1100 px the Profile does (#349, slice 2).
   await expect(page.getByTestId("analysis-duration-curve")).toBeVisible();
   await expect(page.getByTestId("analysis-duration-curve").getByTestId("analysis-title")).toContainText(
     "Duration curve",
   );
   await expect(page.getByTestId("analysis-duration-curve")).toHaveCount(1);
-  // The typical day and the switch between the two are gone (Zetrach-Solution/power-grid-dt-history#1805).
+  // The typical day and the switch between the two are gone (#349).
   await expect(page.getByTestId("analysis-typical-day")).toHaveCount(0);
   await expect(page.getByTestId("drawn-controls")).toHaveCount(0);
   await expect(page.getByTestId("display-region").locator("[aria-pressed]")).toHaveCount(0);

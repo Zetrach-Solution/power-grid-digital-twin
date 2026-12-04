@@ -1,4 +1,4 @@
-// The screen (docs/design/spec-screening.md, Zetrach-Solution/power-grid-dt-history#1508): a condition the member types about each station's own value, and the map shows which stations meet it. It is a line drawn on an
+// The screen (docs/design/spec-screening.md, #317): a condition the member types about each station's own value, and the map shows which stations meet it. It is a line drawn on an
 // estimate, never an order: nothing here sorts, ranks or compares one station with another, and every value it reads is a served one.
 
 /** The quantities this build can screen on: the ones the API serves per station. The order is the scope bar's. */

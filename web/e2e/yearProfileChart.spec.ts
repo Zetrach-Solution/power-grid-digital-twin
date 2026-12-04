@@ -1,7 +1,7 @@
 import { expect, test } from "./base";
 import { openingStation } from "./helpers";
 
-// The year profile is drawn by the chart library (Zetrach-Solution/power-grid-dt-history#1513): it is a named image with the chart inside it, the same axis labels as before, and the library is fetched only when the card first
+// The year profile is drawn by the chart library (#321): it is a named image with the chart inside it, the same axis labels as before, and the library is fetched only when the card first
 // shows, so the headroom map of the national opening loads none of it.
 
 test("the year profile is drawn by the chart library, named, with its axis, and the library is not fetched before the card shows", async ({

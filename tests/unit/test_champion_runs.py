@@ -1,7 +1,7 @@
-"""Consumers select an area's estimate by champion (lab_data.champion), not by a literal run id (Zetrach-Solution/power-grid-dt-history#793).
+"""Consumers select an area's estimate by champion (lab_data.champion), not by a literal run id (#236).
 
 What is tested here is what can be tested without the database: the helper stops on a missing or doubled champion instead of returning nothing, and the two consumers carry no
-literal slot name in the statements that select an area's estimate. That a contract fails on a literal run id anywhere is a follow-up after the demo (Zetrach-Solution/power-grid-dt-history#793).
+literal slot name in the statements that select an area's estimate. That a contract fails on a literal run id anywhere is a follow-up after the demo (#236).
 """
 import json
 import pathlib

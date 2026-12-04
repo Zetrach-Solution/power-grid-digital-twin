@@ -69,7 +69,7 @@ def test_with_a_dsn_q_goes_through_dt_db_with_the_same_session_options(monkeypat
 
 
 def test_params_are_bound_by_dt_db_and_without_them_the_sql_is_as_written(monkeypatch):
-    """q(sql, params): the values go through dt.db's own binding (Zetrach-Solution/power-grid-dt-history#1776) and psql receives the bound statement; no params, no parsing."""
+    """q(sql, params): the values go through dt.db's own binding (#345) and psql receives the bound statement; no params, no parsing."""
     import sys
     sys.path.insert(0, str(REPO))
     from dt.db import client

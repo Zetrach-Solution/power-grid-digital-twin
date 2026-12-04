@@ -1,4 +1,4 @@
-"""A pull request that changes the lock gets the database job, the whole unit suite and the python dependency audit (Zetrach-Solution/power-grid-dt-history#1859), and each rule that says so is load-bearing.
+"""A pull request that changes the lock gets the database job, the whole unit suite and the python dependency audit (#364), and each rule that says so is load-bearing.
 
 Two rules decide it: DEPENDENCY_FILES in governance/contract_scope.py (the database job) and the `changes` filter with the `python` job's condition in
 .github/workflows/supply_chain.yml (the audit). Each test of a rule runs the rule's check on the real file, then on a mutant of that file with the lock dropped from the
@@ -97,7 +97,7 @@ def test_dropping_the_lock_from_the_audit_rule_is_caught():
 
 
 def test_the_condition_that_skipped_the_audit_on_a_lock_only_pull_request_is_caught():
-    """Before Zetrach-Solution/power-grid-dt-history#1859 the job's condition was `github.event_name != 'pull_request'`: no pull request ran it, whatever it changed."""
+    """Before #364 the job's condition was `github.event_name != 'pull_request'`: no pull request ran it, whatever it changed."""
     text = _text(SUPPLY)
     old = re.sub(r"(\n    name: dependency audit \(python\)\n(?:    #.*\n|    needs:.*\n)*)    if: .*\n", r"\1    if: ${{ github.event_name != 'pull_request' }}\n", text)
     assert old != text

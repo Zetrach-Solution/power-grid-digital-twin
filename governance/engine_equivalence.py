@@ -521,7 +521,7 @@ def dump(tree, out, areas):
     wanted = [u for u in regions if u in areas] if areas else regions
     if wanted and wanted[0] != "TEPCO":
         wanted = ["TEPCO"] + [u for u in wanted if u != "TEPCO"]
-    # A tree that has the engine seam (Zetrach-Solution/power-grid-dt-history#792) is run through the interface, as persist runs it: the registry's champion, fit (the TEPCO calibration), then predict per area.
+    # A tree that has the engine seam (#235) is run through the interface, as persist runs it: the registry's champion, fit (the TEPCO calibration), then predict per area.
     # A tree without it is run directly. So base (direct) against head (interface) compares the seam with what it replaced, and two seam trees compare like with like.
     via = None
     if (tree / "dt" / "engine" / "registry.py").exists():

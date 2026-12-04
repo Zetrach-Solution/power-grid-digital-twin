@@ -26,7 +26,7 @@ const openInspector = async (page: Page, band: (typeof WIDTHS)[number]["band"]) 
     await page.getByTestId("dock-sheet-handle").click();
   }
   await expect(dock).toBeVisible();
-  // The headroom page's function controls are the first block of its Data tab; the net-flow page's are under Display, in the map toolbar or the phone sheet's controls (Zetrach-Solution/power-grid-dt-history#1805, slice 3).
+  // The headroom page's function controls are the first block of its Data tab; the net-flow page's are under Display, in the map toolbar or the phone sheet's controls (#349, slice 3).
   if (new URL(page.url()).searchParams.get("layer") === "headroom")
     await page.getByTestId("inspector-tab-data").click();
   else await page.getByTestId("display-button").click();
@@ -62,7 +62,7 @@ for (const { width, height, band } of WIDTHS)
         const [download] = await Promise.all([page.waitForEvent("download"), (await reach("export")).click()]);
         expect(download.suggestedFilename()).toMatch(/\.csv$/);
       } else {
-        // With nothing selected the panel opens on what to click (Zetrach-Solution/power-grid-dt-history#1805); the series are the time dock's, not the inspector's. Escape closes Display and leaves the panel open.
+        // With nothing selected the panel opens on what to click (#349); the series are the time dock's, not the inspector's. Escape closes Display and leaves the panel open.
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("display-panel")).toHaveCount(0);
         await expect(page.getByTestId("dock-inspector")).toBeVisible();
@@ -280,7 +280,7 @@ for (const [layer, name] of [
     const opening = await page.evaluate(() => window.__pgdtMap!.bounds());
     await page.getByTestId("dock-sheet-handle").click();
     await page.getByTestId("dock-sheet-handle").click();
-    // The area filter is the headroom page's Data tab, and the net-flow page's Display (Zetrach-Solution/power-grid-dt-history#1805, slice 3): pickArea opens whichever this page has.
+    // The area filter is the headroom page's Data tab, and the net-flow page's Display (#349, slice 3): pickArea opens whichever this page has.
     await pickArea(page, "AREA_C");
     const bundle = await createFixtureData("member").getBundle();
     const cs = bundle.units.filter((u) => u.area === "AREA_C" && u.centre).map((u) => u.centre!);

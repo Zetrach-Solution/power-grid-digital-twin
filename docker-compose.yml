@@ -44,7 +44,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     ports:
-      # Loopback only (Zetrach-Solution/power-grid-dt-history#1136, leak prevention): "5432:5432" published the superuser-capable development database on every address of the host, IPv4 and IPv6.
+      # Loopback only (#281, leak prevention): "5432:5432" published the superuser-capable development database on every address of the host, IPv4 and IPv6.
       # Containers on other networks still reach it through host.docker.internal, and WSL through 127.0.0.1 (both tested 2026-11-06 on a probe); WSL's NAT
       # gateway address no longer reaches it. A change here takes effect only when the container is recreated (RUNBOOK, "Published ports").
       - "127.0.0.1:5432:5432"

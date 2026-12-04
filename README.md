@@ -17,7 +17,7 @@ only to score the published (class R) result.
 
 The published engine is **not** a forecast, and not yet a scenario engine. There is
 no `simulate` here. Forecast and scenario engines are planned (decision 0036, issue
-[Zetrach-Solution/power-grid-dt-history#863](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/863)). They will register as their own classes (F and W) with their own confidence
+[#249](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/249)). They will register as their own classes (F and W) with their own confidence
 story, because inferring the present from observations and projecting a consequence
 from an assumption are different kinds of claim. Their answer key is a registered
 hold-out, not the rule above, and every figure says which class produced it.

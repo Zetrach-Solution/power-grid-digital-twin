@@ -6,7 +6,7 @@ import { captureMap, MAX_INK_SHARE, measure } from "./ink";
 // The national threshold: RING_FROM_ZOOM in src/lib/markDraw.ts (NATIONAL_BELOW_ZOOM), read here as its value because that module reads the build's environment, which Node does not have.
 const RING_FROM_ZOOM = 6;
 
-// The screen (docs/design/spec-screening.md, Zetrach-Solution/power-grid-dt-history#1508): the member types a condition, the map marks who meets it, and the tag counts them on the decided stations. The counts here are
+// The screen (docs/design/spec-screening.md, #317): the member types a condition, the map marks who meets it, and the tag counts them on the decided stations. The counts here are
 // recomputed from the synthetic fixture's served values, never typed.
 const data = createFixtureData("member");
 const W = SERVED_COPY["workbench"]!.en;

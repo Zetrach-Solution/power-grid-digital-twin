@@ -7,7 +7,7 @@
 
 Method (the professor's voronoi.R, 2026-07-11): geometric Voronoi cells of the station points, clipped to canonical.japan_land, so that
 neighbouring areas share straight bisectors rather than the mesh grid's staircase. Until 2026-11-10 it drew one national diagram, so
-Kikai's cell reached the Daito islands, 300 km away in Okinawa's area, and its label point fell there (Zetrach-Solution/power-grid-dt-history#1232).
+Kikai's cell reached the Daito islands, 300 km away in Okinawa's area, and its label point fell there (#289).
 
 Since Zetrach-Solution/power-grid-dt-history#1240 the diagram is drawn per region and holds the allocation's rule (dt/foundation/area_allocation.py):
   * a region is the land of the allocated meshes that share a land-grid component and a prefecture set (the utilities serving the

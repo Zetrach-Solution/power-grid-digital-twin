@@ -1,7 +1,7 @@
 """Reading the utilities' PDF files: text and embedded images, through pypdf (BSD-3-Clause, already in requirements_lock.txt).
 
 One module for the concern, so a script never imports a PDF library of its own. Not pymupdf: its AGPL-3.0 cannot be combined with the
-repository's licence (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067). Three views of a file, each a plain Python value:
+repository's licence (decision 0057, issue #389). Three views of a file, each a plain Python value:
 
   page_cells(path)   per page, the text pieces in drawing order, one per text run, stripped and without empty ones. A table cell that the
                      file draws as its own run is its own piece, so a parser can walk a table cell by cell (the Kansai roster).

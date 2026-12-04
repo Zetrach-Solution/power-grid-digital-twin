@@ -187,7 +187,7 @@ def test_the_loader_refuses_without_the_write_opt_in_and_never_reaches_the_datab
         loader.read_rows([str(g)])
 
 
-# ---- what is expected: the checks each producer writes and the interval its declared schedule gives (Zetrach-Solution/power-grid-dt-history#1808) ---------------------------------------------------------------
+# ---- what is expected: the checks each producer writes and the interval its declared schedule gives (#352) ---------------------------------------------------------------
 @pytest.mark.parametrize(
     "trigger, interval",
     [

@@ -1,6 +1,6 @@
 """No tracked compose file publishes a port on every address of the host (2026-11-22).
 
-`5432:5432` in a compose file is a door on every address, IPv4 and IPv6 (Zetrach-Solution/power-grid-dt-history#1136 closed it for the development database). A published port must name its host
+`5432:5432` in a compose file is a door on every address, IPv4 and IPv6 (#281 closed it for the development database). A published port must name its host
 address: a literal other than 0.0.0.0 and ::, or an interpolation with a default that is one (`${GATEWAY_BIND:-127.0.0.1}`; an interpolation without a default
 can come out empty, which Docker reads as every address). The running containers are checked by governance/check_exposure.py.
 """

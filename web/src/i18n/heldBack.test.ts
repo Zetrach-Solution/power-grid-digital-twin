@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // No page reads what the disclosure rules hold back (dt/core/disclosure_rules.py), for any audience: a held-back stem whole, and a held-back row by name. The build's
-// published copy leaves them out (issue Zetrach-Solution/power-grid-dt-history#1535), so a page that read one would show "[missing copy: ...]". The lists are read from that file, so this follows it.
+// published copy leaves them out (issue #323), so a page that read one would show "[missing copy: ...]". The lists are read from that file, so this follows it.
 const rules = readFileSync(join(__dirname, "../../../dt/core/disclosure_rules.py"), "utf8");
 const listOf = (name: string): string[] => {
   const start = rules.indexOf(`${name} = (`);

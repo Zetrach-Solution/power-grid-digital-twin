@@ -1,4 +1,4 @@
-"""conf/deploy/promote.py and .github/workflows/promote.yml (Zetrach-Solution/power-grid-dt-history#1772): the checks before a release tag, the rollback target, the finish record. No network: GitHub and the probe are injected."""
+"""conf/deploy/promote.py and .github/workflows/promote.yml (#343): the checks before a release tag, the rollback target, the finish record. No network: GitHub and the probe are injected."""
 import base64
 import importlib.util
 import io

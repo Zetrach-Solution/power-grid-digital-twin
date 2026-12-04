@@ -171,7 +171,7 @@ TIER_NOTES = {"version": 1, "areas": {}, "stations": {
 
 
 def test_the_served_payload_carries_no_tier_unless_asked_and_then_one_per_register_station_on_the_register_basis():
-    """grid-0.5.1 item 7 (Zetrach-Solution/power-grid-dt-history#735): the tier is a build option for internal-preview pages; every register station gets its own, and a station with none says so."""
+    """grid-0.5.1 item 7 (#215): the tier is a build option for internal-preview pages; every register station gets its own, and a station with none says so."""
     assert not any("vt" in s for s in sc.served_payload(TIER_NOTES, labels=LABELS)["stations"].values())
     got = {k: s["vt"] for k, s in sc.served_payload(TIER_NOTES, labels=LABELS, with_tier=True)["stations"].items()}
     assert got == {"TEPCO/a": "measured", "TEPCO/b": "aggregate", "KANSAI/c": "notyet", "KANSAI/d": "none"}      # not-yet-validated (a tier) and no tier (none) stay apart

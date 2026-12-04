@@ -86,7 +86,7 @@ function Gate() {
   const kn = useKeyNumbers();
   const { search, pathname } = useLocation();
   const lang = langFromSearch(search);
-  // The page's words are the published copy the build carries (issue Zetrach-Solution/power-grid-dt-history#1535). The served copy (GET /v1/copy) neither removes, adds nor overrides a row: an override needs a copy
+  // The page's words are the published copy the build carries (issue #323). The served copy (GET /v1/copy) neither removes, adds nor overrides a row: an override needs a copy
   // stamp that the served load does not record yet (the Validator's ruling of 2026-11-17), so a served row can never hide an element or bring back an older wording.
   const i18n = useMemo(
     () => (kn.data !== undefined ? createI18n(PUBLISHED_COPY, kn.data, lang) : null),

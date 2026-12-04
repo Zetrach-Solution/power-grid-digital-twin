@@ -1,4 +1,4 @@
-"""Persist calls the engine interface and imports no engine (decision 0034, Zetrach-Solution/power-grid-dt-history#792). What the engine module used to supply to persist is now read from conf/ and the registry;
+"""Persist calls the engine interface and imports no engine (decision 0034, #235). What the engine module used to supply to persist is now read from conf/ and the registry;
 these tests hold the two equal, and hold the sequence of calls to what persist has always made."""
 import ast
 import importlib.util

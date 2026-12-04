@@ -1,4 +1,4 @@
-"""Registration of the engine registry in MLflow (Zetrach-Solution/power-grid-dt-history#792): a temporary SQLite store, nothing else. The entries are made here; the committed one is read once."""
+"""Registration of the engine registry in MLflow (#235): a temporary SQLite store, nothing else. The entries are made here; the committed one is read once."""
 import pathlib
 import sys
 

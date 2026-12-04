@@ -79,7 +79,7 @@ export interface ViewState {
   direction: HeadroomKind;
   /** What the visitor wants to connect; it chooses the direction (a data centre and battery charging read the load map, PV and battery discharging the reverse-flow map). */
   technology: Technology;
-  /** The headroom page's inspector tab: kept when the scope changes and in that page's address (`tab`). The net-flow page's details panel has no tabs (Zetrach-Solution/power-grid-dt-history#1805, slice 3). */
+  /** The headroom page's inspector tab: kept when the scope changes and in that page's address (`tab`). The net-flow page's details panel has no tabs (#349, slice 3). */
   tab: InspectorTab;
   /** Whether the headroom map draws the long-feeder corner notch: off by default (the flag is a claim about one station and lives on its card). A view toggle, not part of the shared address. */
   showLongFeeder: boolean;

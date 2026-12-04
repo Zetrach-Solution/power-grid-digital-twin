@@ -1,4 +1,4 @@
-"""The PDF reader (dt/core/pdf_read.py, issue Zetrach-Solution/power-grid-dt-history#2067) and the two table parsers that read through it, on small PDFs built here.
+"""The PDF reader (dt/core/pdf_read.py, issue #389) and the two table parsers that read through it, on small PDFs built here.
 
 The utilities' own files are not in the repository, and no name or number of theirs is used here: the stations, lines and values are made
 up. The comparison of the port with pymupdf on the real files (every page of the Kansai roster, the fourteen TEPCO forecast flow tables

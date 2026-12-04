@@ -75,7 +75,7 @@ test("at 280 px the nearby substations' names are whole", async ({ page }, info)
   }
 });
 
-// The net station's two figures (spec-one-fact-one-place.md section 3), now rows of its properties (Zetrach-Solution/power-grid-dt-history#1805, slice 3): the lowest net flow of the year with its hour, in the long form that
+// The net station's two figures (spec-one-fact-one-place.md section 3), now rows of its properties (#349, slice 3): the lowest net flow of the year with its hour, in the long form that
 // names the year, and the operating capacity. The hour row never reads without the year, so a station seen under another date cannot show a label that ends up wrong. The hour stands
 // beside the value where the column has room, and under it at the 280 px panel.
 for (const [width, height] of [

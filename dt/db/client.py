@@ -25,7 +25,7 @@ prints it. The DSN route once built its output from psycopg's Python values, and
 they differed: a boolean came back as `True` rather than `t`, and json as a Python
 repr that `json.loads` rejects. A check such as `text(...) == "t"` then went quietly
 false depending on how the session connected (IWA-84). The route then ran the local
-psql client; it is on the driver again (Zetrach-Solution/power-grid-dt-history#1776), and what keeps the routes in step is
+psql client; it is on the driver again (#345), and what keeps the routes in step is
 that no value is converted: every cell is the bytes the server sent (libpq's text
 result, NULL as empty), joined with `|`, and a command prints its tag where psql
 prints one (`_render`). frame() reads `COPY ... TO STDOUT WITH CSV`, the server's
@@ -34,7 +34,7 @@ own CSV, on both routes.
 The docker route still runs psql inside the container: the login roles of migrate_018
 have no password, so nothing outside the container can connect as them, and giving
 them one is a credential decision for the project lead. With `psql()` below it is
-what is left of Zetrach-Solution/power-grid-dt-history#1776 in this package.
+what is left of #345 in this package.
 
 Values never enter SQL as hand-quoted text. Every shape takes `params`, a sequence
 for `%s` placeholders or a mapping for `%(name)s`, bound by psycopg's client-side
@@ -731,7 +731,7 @@ def psql(
     DSN; see `_argv`. There a non-ASCII -c command goes on stdin, so a call that
     also brings its own stdin cannot be served and stops, saying why.
 
-    This is a shell-out to psql on both routes, kept for its existing callers (Zetrach-Solution/power-grid-dt-history#1776):
+    This is a shell-out to psql on both routes, kept for its existing callers (#345):
     a new caller uses text, rows, frame or copy_from_csv, and governance/lint_ratchet.py
     stops a file from adding a call.
     """

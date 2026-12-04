@@ -180,7 +180,7 @@ def test_the_same_verb_through_as_app_and_the_read_form_are_allowed(verb):
     assert _run({"tool_name": "Bash", "tool_input": {"command": read}}).returncode == 0
 
 
-# --- the guard is installed for every agent session of this repository (2026-11-24, the project lead's yes; card Zetrach-Solution/power-grid-dt-history#466) ---------------------------------
+# --- the guard is installed for every agent session of this repository (2026-11-24, the project lead's yes; card #3) ---------------------------------
 def test_the_checked_in_settings_install_the_guard_for_both_shell_tools_and_nothing_else():
     doc = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))
     assert set(doc) == {"hooks"}, "this file carries the guard only: no permissions, no env"

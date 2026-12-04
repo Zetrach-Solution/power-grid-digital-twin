@@ -14,7 +14,7 @@ What the file holds, and why:
     so the worst case is fixed (a list of ranges would reach 15 KB, over what the server reads in a request line and headers). The `build` hash is the one the bundle carries;
     a different one is a stale page and is refused, so a shifted index can never name the wrong station.
   * An empty headroom cell is explained by the grid's own member-safe sentence (`headroom_note`: no series of its own, or total demand below zero), and by nothing else; the
-    held-back designation is shown nowhere (the Validator's ruling on Zetrach-Solution/power-grid-dt-history#1136, 2026-11-11).
+    held-back designation is shown nowhere (the Validator's ruling on #281, 2026-11-11).
 
 This is a byte route: the middleware does not run member disclosure over a body that is not JSON, so what the file holds is decided here and in `PubStore.station_list_*`,
 and tests/unit/test_api_station_list_export.py reads the file against the hidden names.

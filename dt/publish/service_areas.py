@@ -333,7 +333,7 @@ def build(geo, units, tolerance, expected_units=None, simplify_m=SIMPLIFY_PARAME
             "polygons",
         ),
     }
-    # The hash of the body the API serves for these rows is recorded with the build, so the unversioned address can name it without rebuilding (issue Zetrach-Solution/power-grid-dt-history#819).
+    # The hash of the body the API serves for these rows is recorded with the build, so the unversioned address can name it without rebuilding (issue #241).
     definitions["service_area_content_hash"] = (
         content_hash(collection(rows, {k: v[0] for k, v in definitions.items()})),
         "hash",

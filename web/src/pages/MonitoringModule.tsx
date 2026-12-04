@@ -21,7 +21,7 @@ const VIEWS = [
 type ViewId = (typeof VIEWS)[number]["id"];
 
 /**
- * Monitoring (docs/design/spec-monitoring.md, Zetrach-Solution/power-grid-dt-history#1509): a platform function with its own rail entry. Its views are tabs whose routes are URL segments, so a link opens on its view; on a
+ * Monitoring (docs/design/spec-monitoring.md, #318): a platform function with its own rail entry. Its views are tabs whose routes are URL segments, so a link opens on its view; on a
  * phone the tabs are one segmented row under the page's name that scrolls sideways when the labels do not fit. A route Monitoring does not draw goes to the Status view.
  */
 export default function MonitoringModule() {

@@ -1,4 +1,4 @@
-"""conf/deploy/dora.py (Zetrach-Solution/power-grid-dt-history#1772): the four DORA metrics from recorded production deployments and release tags, on a fixture whose answers are worked by hand."""
+"""conf/deploy/dora.py (#343): the four DORA metrics from recorded production deployments and release tags, on a fixture whose answers are worked by hand."""
 import importlib.util
 import json
 import pathlib

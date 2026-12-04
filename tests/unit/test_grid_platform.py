@@ -717,7 +717,7 @@ def test_a_missing_control_label_or_failure_row_stops_the_build():
             g.page_copy(_drop_ja(text, name), {"stations": {"headline": 5968}}, sources, "d", vint)
 
 
-# grid-0.5.1 Zetrach-Solution/power-grid-dt-history#727: the zoom control sits below the banner, so it never lies under the language switch, at any width.
+# grid-0.5.1 #207: the zoom control sits below the banner, so it never lies under the language switch, at any width.
 def test_the_zoom_control_starts_below_the_banner_which_holds_the_language_switch():
     rule = re.search(r"\.maplibregl-ctrl-top-right\{([^}]*)\}", TEMPLATE)
     assert rule and "top:var(--bh,33px)" in rule.group(1)                               # the banner's own height, measured, with the one-line default
@@ -726,7 +726,7 @@ def test_the_zoom_control_starts_below_the_banner_which_holds_the_language_switc
 
 
 def test_the_figure_note_is_the_copy_row_in_both_languages_and_names_no_file():
-    """grid-0.5.1 item 3 (Zetrach-Solution/power-grid-dt-history#730, audit N5): the note is the copy file's "Figure note" row, EN and JA; the template holds no wording of it and no path."""
+    """grid-0.5.1 item 3 (#210, audit N5): the note is the copy file's "Figure note" row, EN and JA; the template holds no wording of it and no path."""
     from dt.publish import register_sources as rs
     sources_text = (REPO / g.SOURCES_FILE).read_text(encoding="utf-8")
     text = (REPO / "docs" / "product" / "copy" / "grid-page.md").read_text(encoding="utf-8")

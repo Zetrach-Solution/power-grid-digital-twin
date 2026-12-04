@@ -1,4 +1,4 @@
-"""estimate-0.6.5 behind the engine interface (Zetrach-Solution/power-grid-dt-history#792). An adapter, not a copy: it owns no estimation logic.
+"""estimate-0.6.5 behind the engine interface (#235). An adapter, not a copy: it owns no estimation logic.
 
 `fit` is the TEPCO calibration, which is what persist has always done first ("the fallback basis for every other area"): `compute_region("TEPCO")` fills the module's
 TEPCO shape cache that every other area reads. `predict(area)` is the national allocation for one area, `compute_region(area, blend=True)`. For the calibration area itself

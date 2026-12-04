@@ -3,7 +3,7 @@ import { expect, test } from "./base";
 import { SERVED_COPY } from "../src/data/strings.served";
 import { open, openNational, setSlider, show, timeOnPhone, monthBarBox } from "./helpers";
 
-// The time control (docs/design/spec-time-mode.md, Zetrach-Solution/power-grid-dt-history#1512): Hour is the time mode; a drag across the month bar sets the time window, the slider runs over it,
+// The time control (docs/design/spec-time-mode.md, #320): Hour is the time mode; a drag across the month bar sets the time window, the slider runs over it,
 // playback loops inside it, and Escape, a double-click or "Show the whole year" go back. The map reads the cursor only, never the window, and nothing is averaged.
 
 const HOURS = 8760;
@@ -296,7 +296,7 @@ for (const vp of WIDTHS)
           const panel = (await page.getByTestId("time-region").boundingBox())!;
           const grain = (await page.getByTestId("time-grain").boundingBox())!;
           const label = (await page.getByTestId("window-label").boundingBox())!;
-          // On the grain caption's line, within the first 60 px of the time bar (on a desktop the open time dock's header stands above it, Zetrach-Solution/power-grid-dt-history#1805), and inside the panel's visible box with
+          // On the grain caption's line, within the first 60 px of the time bar (on a desktop the open time dock's header stands above it, #349), and inside the panel's visible box with
           // the panel not scrolled.
           const head = (await page.getByTestId("cursor-bar").boundingBox())!;
           expect(Math.abs(label.y + label.height / 2 - (grain.y + grain.height / 2))).toBeLessThanOrEqual(4);

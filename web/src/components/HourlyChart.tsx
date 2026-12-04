@@ -21,7 +21,7 @@ interface Props {
 }
 
 /**
- * The hourly series chart of a station over a window of the year (the detail window of the Trend tab and the day chart of the headroom card), drawn by the chart library (Zetrach-Solution/power-grid-dt-history#1513). The
+ * The hourly series chart of a station over a window of the year (the detail window of the Trend tab and the day chart of the headroom card), drawn by the chart library (#321). The
  * lines, the zero line and the axes belong to the chart; the cursor and the reference line are drawn over its plot from the same range and the same plot inset, so each sits where its value is.
  */
 export function HourlyChart({
