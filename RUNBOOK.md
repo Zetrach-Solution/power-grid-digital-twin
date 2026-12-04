@@ -1757,7 +1757,7 @@ on every `staging_deploy.py` command. Until the cut-over, the members' site on t
 |---|---|---|
 | units | `pgdt-stg-pubdb`, `pgdt-stg-api`, `pgdt-stg-web` (`user_host_services`) | `pgdt-prd-pubdb` (its container is `pgdt_pub_prd`, the name the backup admits), `pgdt-prd-api`, `pgdt-prd-web`, and the Keycloak units `pgdt-prd-kcdb` and `pgdt-prd-keycloak` (`prd_host_services`) |
 | listener | 127.0.0.1:18443, Caddy's internal CA | port 8443 on the address of the host setting `PGDT_MEMBERS_SITE_ADDRESS`, which `conf/gateway/preflight.py` must admit; the site's own certificate. Nothing listens on the loopback |
-| origin and probe | https://localhost:18443: `/api/v1/copy` and `/` | the host setting `PGDT_MEMBERS_SITE_ORIGIN` (https://<members-site-host>:8443, never written in the repository): the same two and the Keycloak sign-in page (`promote.PROBE_PATHS`) |
+| origin and probe | https://localhost:18443: `/api/v1/copy` and `/` | the host setting `PGDT_MEMBERS_SITE_ORIGIN` (https://<members-site-host>:8443, never written in the repository): the same two and the Keycloak sign-in page (`promote.PROBE_PATHS`), connected to `PGDT_MEMBERS_SITE_ADDRESS` with the origin's host name for TLS and `Host` (as `curl --resolve`) |
 | secrets | the four database passwords | those four and `KEYCLOAK_DB_PASSWORD`, `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`; none shared with staging or the Windows host |
 | timers | the housekeeping two | and `prd_host_timers`: the Keycloak backup (01:45), the publication backup (02:50) and the off-site copy (04:00), enabled; the availability ping, written disabled until it has Healthchecks checks of its own |
 

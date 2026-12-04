@@ -219,10 +219,10 @@ class Host:
         return subprocess.run([bash, str(GW / "release_up.sh"), ENVIRONMENT, "up"], env=full).returncode
 
 
-def probe(urls=PROBE, attempts=12, wait=10, check=None, sleep=time.sleep):
+def probe(urls=PROBE, attempts=12, wait=10, check=None, sleep=time.sleep, connect=None):
     """RUNBOOK's availability probe through the probe module's probe_urls, with the members' site's timeout and User-Agent, retried while the proxy
-    makes its certificate: (ok, detail)."""
-    check = check or (lambda: probes.probe_urls(urls, promote.PROBE_TIMEOUT, promote.PROBE_AGENT))
+    makes its certificate: (ok, detail). connect ({host: address}, Profile.probe_connect) is probe_urls' own."""
+    check = check or (lambda: probes.probe_urls(urls, promote.PROBE_TIMEOUT, promote.PROBE_AGENT, connect=connect))
     ok, detail = False, "not run"
     for i in range(attempts):
         ok, detail = check()
@@ -344,6 +344,12 @@ class Profile(NamedTuple):
 
     def probe_urls(self, values) -> tuple:
         return tuple(self.origin_in(values) + p for p in self.probe_paths)
+
+    def probe_connect(self, values) -> dict | None:
+        """{origin host: bind address} when the profile serves on a host's bind address: the probe reaches the listener the units publish, whatever
+        the host name resolves to on the host (curl --resolve). None otherwise."""
+        by_kind = {kind: values[s] for s, _, kind in self.host_values}
+        return {by_kind["origin_host"]: by_kind["bind"]} if "bind" in by_kind else None
 
 
 STAGING = Profile(name=ENVIRONMENT, stage_dir=STAGE_DIR, secrets=SECRETS_FILE, units=USER_UNITS, secret_names=SECRET_NAMES, served_vars=SERVED_VARS,
@@ -682,7 +688,7 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
     if not pathlib.Path(host.sops).is_file():
         raise Stop(f"no sops at {host.sops}: run orchestration/host/install_user_env.sh")
     values = host_served(profile) if values is None else values
-    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18))
+    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18, connect=profile.probe_connect(values)))
     entries = read_log(stage / DEPLOY_LOG)
     now_served = served_entry(entries)
     bad = bundle_problems(bundle)
@@ -718,7 +724,7 @@ def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=No
     entries = read_log(stage / DEPLOY_LOG)
     target = rollback_target(entries)
     values = host_served(profile) if values is None else values
-    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18))
+    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18, connect=profile.probe_connect(values)))
     current = served_entry(entries)
     for ref in target["images"].values():
         if host.image_id(ref) != ref.split("@", 1)[1]:

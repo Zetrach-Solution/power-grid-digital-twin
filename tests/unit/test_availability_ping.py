@@ -244,3 +244,54 @@ def test_probe_urls_does_not_verify_the_lan_certificate_by_default(monkeypatch):
     monkeypatch.setattr(ap.urllib.request, "urlopen", urlopen)
     assert ap.probe_urls((ORIGIN + "/a",), 15, "pgdt-x") == (True, "answered 200")
     assert seen == [(ssl.CERT_NONE, False, 15)]
+
+
+def test_probe_urls_connects_to_the_given_address_with_the_urls_host_for_tls_and_the_host_header(tmp_path, monkeypatch):
+    """curl --resolve: a loopback TLS listener stands in for the proxy's bind address; members.example.test resolves nowhere, so only `connect`
+    reaches it, and the listener sees the URL's host as the TLS server name and the Host header."""
+    import datetime
+    import http.server
+    import threading
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "members.example.test")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key()).serial_number(1)
+            .not_valid_before(now - datetime.timedelta(minutes=1)).not_valid_after(now + datetime.timedelta(hours=1)).sign(key, hashes.SHA256()))
+    (tmp_path / "site.crt").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "site.key").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    seen = {"sni": [], "host": []}
+    server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    server_ctx.load_cert_chain(tmp_path / "site.crt", tmp_path / "site.key")
+    server_ctx.sni_callback = lambda sock, server_name, ctx: seen["sni"].append(server_name)
+
+    class Site(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen["host"].append(self.headers["Host"])
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Site)
+    server.socket = server_ctx.wrap_socket(server.socket, server_side=True)
+    port = server.server_address[1]
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for proxy in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(proxy, raising=False)
+    try:
+        url = f"https://members.example.test:{port}/api/v1/copy"
+        assert ap.probe_urls((url,), 5, "pgdt-x", connect={"members.example.test": "127.0.0.1"}) == (True, "answered 200")
+        assert seen == {"sni": ["members.example.test"], "host": [f"members.example.test:{port}"]}
+        other = ap.probe_urls((f"https://127.0.0.1:{port}/",), 5, "pgdt-x", connect={"members.example.test": "192.0.2.10"})
+        assert other == (True, "answered 200")                                        # a host the mapping does not name connects as before
+    finally:
+        server.shutdown()
+        server.server_close()

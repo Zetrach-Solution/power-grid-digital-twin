@@ -132,12 +132,12 @@ def test_the_probe_is_retried_while_the_proxy_starts():
 def test_the_probe_is_the_probe_modules_with_the_members_sites_timeout_and_user_agent(monkeypatch):
     seen = []
 
-    def probe_urls(urls, timeout, user_agent, fetch=None):
-        seen.append((urls, timeout, user_agent, fetch))
+    def probe_urls(urls, timeout, user_agent, fetch=None, connect=None):
+        seen.append((urls, timeout, user_agent, fetch, connect))
         return True, "answered 200 200"
     monkeypatch.setattr(sd.probes, "probe_urls", probe_urls)
     assert sd.probe(sleep=lambda s: None) == (True, "answered 200 200")
-    assert seen == [(sd.PROBE, 15, "pgdt-promote", None)]
+    assert seen == [(sd.PROBE, 15, "pgdt-promote", None, None)]
 
 
 # ---- the deploy ----
@@ -621,6 +621,23 @@ def test_a_production_deploy_serves_its_own_names_restarts_its_three_units_and_k
     shown = sd.user_show(stage, host, sd.PRODUCTION)
     assert shown[-1].startswith("other production volumes (neither served nor the rollback target): ")
 
+
+
+def test_the_production_probe_connects_to_the_bind_address_with_the_origins_host_name_and_staging_as_before(tmp_path, monkeypatch):
+    """The host's own name may resolve to another interface (/etc/hosts): the probe reaches the listener on PGDT_PRD_BIND, as curl --resolve does."""
+    seen = []
+
+    def probe_urls(urls, timeout, user_agent, fetch=None, connect=None):
+        seen.append((urls, connect))
+        return True, "answered 200 200 200"
+    monkeypatch.setattr(sd.probes, "probe_urls", probe_urls)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), tmp_path / "prd", production_host(tmp_path), profile=sd.PRODUCTION, values=PRD_VALUES)
+    assert seen == [(sd.PRODUCTION.probe_urls(PRD_VALUES), {"members.example.test": "192.0.2.10"})]
+    assert sd.STAGING.probe_connect({}) is None
+    seen.clear()
+    (tmp_path / "stg-host").mkdir()
+    sd.user_deploy(make_bundle(tmp_path / "releases-stg", TAG1), tmp_path / "stg", FakeUserHost(tmp_path / "stg-host"))
+    assert seen == [(sd.USER_PROBE, None)]
 
 def test_a_production_secrets_file_without_the_keycloak_names_is_refused_before_anything_is_loaded(tmp_path):
     stage, host = tmp_path / "stage", FakeUserHost(tmp_path)                                           # staging's four names only
