@@ -204,3 +204,21 @@ def test_the_argument_check_bites(tmp_path):
 def test_the_real_container_runner_uses_docker_compose_exec_without_a_tty():
     src = (GW / "admin_setup.py").read_text(encoding="utf-8")
     assert '["docker", "compose", "-f", "compose.yaml", "exec", "-T", "keycloak"' in src and "timeout=" in src
+
+
+def test_the_container_runner_takes_a_named_container_by_docker_exec_and_defaults_to_the_compose_service(monkeypatch):
+    """KEYCLOAK_CONTAINER (production on ESI: pgdt-prd-keycloak, a unit and not a compose service) is reached by `docker exec -i`; unset, the
+    stack's compose service keycloak, as before. Neither form allocates a TTY, and the password still goes on standard input."""
+    seen = []
+
+    def run(argv, **kw):
+        seen.append((argv, kw))
+        return admin_setup.subprocess.CompletedProcess(argv, 0, "ok\n", "")
+    monkeypatch.setattr(admin_setup.subprocess, "run", run)
+    monkeypatch.delenv(admin_setup.CONTAINER_SETTING, raising=False)
+    admin_setup.Container(".").run(["true"], stdin="pw")
+    monkeypatch.setenv(admin_setup.CONTAINER_SETTING, "pgdt-prd-keycloak")
+    admin_setup.Container(".").run(["true"], stdin="pw")
+    assert seen[0][0] == ["docker", "compose", "-f", "compose.yaml", "exec", "-T", "keycloak", "true"]
+    assert seen[1][0] == ["docker", "exec", "-i", "pgdt-prd-keycloak", "true"]
+    assert all(kw["input"] == "pw" and kw["timeout"] > 0 and "-t" not in argv for argv, kw in seen)

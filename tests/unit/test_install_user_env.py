@@ -745,3 +745,149 @@ def test_7zz_and_rclone_are_put_in_place_only_with_their_pinned_checksums_and_th
     r = _backup_tools(home, payloads, pins["7z"], pins["rclone"])
     assert r.returncode == 0 and "ok: 7zz 26.06" in r.stdout and "ok: rclone 1.75.2" in r.stdout and "+ download" not in r.stdout
     assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 4                 # in place: nothing fetched again
+
+
+# ---- the production account pgdt-prd (to-do E21b, RUNBOOK "Production on ESI"): prd_host_timers and prd_host_services, installed by --role prd
+
+PRD_UNITS = {unit: text for unit, (_, text) in ht.user_host_units(DECLARED, "prd").items()}
+PRODUCTION = ("pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service")
+KEYCLOAK_UNITS = ("pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service")
+GATEWAY_COMPOSE = yaml.safe_load((REPO / "conf" / "gateway" / "compose.yaml").read_text(encoding="utf-8"))["services"]
+PRD_ORIGIN = "https://members.example.test:8443"      # a made-up host: the real origin is a host setting, never in the tree
+KEYCLOAK_SECRETS = ("KEYCLOAK_DB_PASSWORD", "KEYCLOAK_ADMIN", "KEYCLOAK_ADMIN_PASSWORD")
+
+
+def _prd_exec(unit):
+    return next(v for k, v in _sections(PRD_UNITS[unit])["Service"] if k == "ExecStart")
+
+
+def test_the_production_units_are_stagings_under_the_production_profile_and_publish_on_the_site_address_only():
+    assert list(DECLARED[ht.PRD_HOST_SERVICES]["production"]["units"]) == list(PRODUCTION)
+    assert list(DECLARED[ht.PRD_HOST_SERVICES]["Keycloak"]["units"]) == list(KEYCLOAK_UNITS)
+    for unit, twin in zip(PRODUCTION, STAGING, strict=True):
+        text, service = PRD_UNITS[unit], _sections(PRD_UNITS[unit])["Service"]
+        assert ("EnvironmentFile", "%h/pgdt/production/current.env") in service and ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in service
+        assert text.count("docker run ") == text.count("docker run --pull never ") == 1, unit
+        assert " --network pgdt-prd " in _prd_exec(unit) and "pgdt-stg" not in text and "staging" not in text, unit
+        assert _prd_exec(unit).split()[-1] == _exec_start(twin).split()[-1], unit                         # the same pin of the served file
+        assert not re.search(r"\bpgdt-(api|web|pubdb):", text), unit
+        assert "0.0.0.0" not in text and "127.0.0.1" not in text and "--network host" not in text and "--privileged" not in text, unit
+        published = re.findall(r"(?:--publish|-p)[ =](\S+)", text)
+        assert published == (['"$$PGDT_PRD_BIND":8443:8443'] if unit == "pgdt-prd-web.service" else []), unit
+    for unit in KEYCLOAK_UNITS:
+        assert not re.findall(r"(?:--publish|-p)[ =](\S+)", PRD_UNITS[unit]) and "127.0.0.1" not in PRD_UNITS[unit], unit   # administration by docker exec
+    pubdb, web = PRD_UNITS["pgdt-prd-pubdb.service"], PRD_UNITS["pgdt-prd-web.service"]
+    assert " --name pgdt_pub_prd " in pubdb and "ExecStop=%h/bin/docker stop --time 90 pgdt_pub_prd\n" in pubdb      # the pgdt_pub* name the backup admits
+    assert "ExecStartPre=%h/bin/docker volume inspect $PGDT_PRD_PUB_VOLUME\n" in pubdb and "ExecStartPre=%h/bin/docker volume inspect $PGDT_PRD_BASEMAP_VOLUME\n" in web
+    assert 'type=bind,source="$$PGDT_PRD_TLS_CERT",target=/certs/site.crt,readonly' in web
+    assert 'type=bind,source="$$PGDT_PRD_TLS_KEY",target=/certs/site.key,readonly' in web and '"GATEWAY_TLS=/certs/site.crt /certs/site.key"' in web
+    assert '--env GATEWAY_HOST="$$PGDT_PRD_HOST" ' in web and "sops" not in web                          # the served file's, from the host setting
+    api = _prd_exec("pgdt-prd-api.service")
+    assert '--env PGDT_ISSUER="$$PGDT_PRD_ORIGIN"/auth/realms/pgdt ' in api
+    for unit in (*PRODUCTION, *KEYCLOAK_UNITS):
+        assert not re.search(r"https?://[A-Za-z0-9]", PRD_UNITS[unit].replace("http://keycloak:8080", "")), unit   # no origin of a host in a unit's text
+    assert "--env PGDT_JWKS_URL=http://keycloak:8080/auth/realms/pgdt/protocol/openid-connect/certs " in api
+    compose_api = GATEWAY_COMPOSE["api"]["environment"]
+    assert compose_api["PGDT_EXPORT_DIR"] == "/exports" and f"--env PGDT_EXPORT_DIR={compose_api['PGDT_EXPORT_DIR']} " in api
+    assert "--env PGDT_AUDIT_PATH=/audit/series_export.jsonl " in api and "/audit/series_export.jsonl" in compose_api["PGDT_AUDIT_PATH"]
+
+
+def test_a_deploy_restarts_no_keycloak_unit_and_no_production_unit_pulls_one_in():
+    for unit in PRODUCTION:
+        unit_section = dict(_sections(PRD_UNITS[unit])["Unit"])
+        for key in ("Wants", "Requires", "BindsTo", "PartOf", "Requisite"):
+            assert "keycloak" not in unit_section.get(key, "") and "kcdb" not in unit_section.get(key, ""), (unit, key)
+    for unit in KEYCLOAK_UNITS:
+        assert "current.env" not in PRD_UNITS[unit], unit                                          # a release never changes what Keycloak runs
+
+
+def test_the_keycloak_units_are_compose_yamls_services_with_its_digests_and_settings():
+    kc, db = GATEWAY_COMPOSE["keycloak"], GATEWAY_COMPOSE["keycloak-db"]
+    kc_run, db_run = _prd_exec("pgdt-prd-keycloak.service"), _prd_exec("pgdt-prd-kcdb.service")
+    assert f" {kc['image']} start --import-realm'" in kc_run and kc["command"] == ["start", "--import-realm"]
+    assert db_run.endswith(f" {db['image']}'")
+    ident = dict(line.split("=", 1) for line in (REPO / "conf" / "gateway" / "env" / "prd.env").read_text(encoding="utf-8").splitlines()
+                 if line and not line.startswith("#"))
+    origin = {"GATEWAY_ORIGIN": '"$$PGDT_PRD_ORIGIN"', "KC_HOSTNAME": '"$$PGDT_PRD_ORIGIN"/auth'}          # the host setting, through %t
+    for name, value in kc["environment"].items():
+        if name in ("KC_HOSTNAME_ADMIN",):
+            assert name not in kc_run                                                             # no console port: administration by docker exec
+        elif "${" in str(value) and name not in origin:
+            assert f" --env {name} " in kc_run, name                                              # a secret: by name, from sops
+        else:
+            assert f" --env {name}={origin.get(name, value)} " in kc_run, name
+    assert f"--network-alias {kc['environment']['KC_DB_URL_HOST']} " in db_run and "--network-alias keycloak " in kc_run
+    for name, value in db["environment"].items():
+        assert (f" --env {name} " if "${" in str(value) else f" --env {name}={value} ") in db_run, name
+    project = ident["GATEWAY_PROJECT"]
+    assert f"--label com.docker.compose.project={project} --label com.docker.compose.service=keycloak " in kc_run
+    assert f"--label com.docker.compose.project={project} --label com.docker.compose.service={kc['environment']['KC_DB_URL_HOST']} " in db_run
+    assert f"--volume {ident['KEYCLOAK_VOLUME']}:/var/lib/postgresql/data " in db_run
+    assert f"ExecStartPre=%h/bin/docker volume inspect {ident['KEYCLOAK_VOLUME']}\n" in PRD_UNITS["pgdt-prd-kcdb.service"]
+    assert "source=%h/pgdt/repo/conf/gateway/realm-pgdt.json,target=/opt/keycloak/data/import/realm-pgdt.json,readonly" in kc_run
+    for unit in ("pgdt-prd-pubdb.service", "pgdt-prd-api.service", *KEYCLOAK_UNITS):
+        assert _prd_exec(unit).startswith("%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/production.sops.env '"), unit
+        text = PRD_UNITS[unit]
+        for name in (*SECRETS, *KEYCLOAK_SECRETS):
+            for m in re.finditer(rf"\b{name}\b", text):
+                assert text[max(0, m.start() - 2):m.start()] == "$$", (unit, name)                 # a reference the shell expands, never a value
+        assert not re.search(r"(?m)^Environment=\w*(PASSWORD|DSN|SECRET|TOKEN)", text), unit
+
+
+@needs_bash
+def test_the_keycloak_shell_hands_docker_names_and_keeps_the_values_in_its_environment(tmp_path):
+    _stub(tmp_path / "home" / "bin", "docker", 'printf "%s\\n" "$@" > "$HOME/argv"; env > "$HOME/env"\n')
+    values = {name: f"value-{i}-{name.lower()}" for i, name in enumerate(KEYCLOAK_SECRETS)}
+    env = dict(os.environ, HOME=(tmp_path / "home").as_posix(), PGDT_PRD_ORIGIN=PRD_ORIGIN, **values)
+    for unit in KEYCLOAK_UNITS:
+        command = shlex.split(_prd_exec(unit))[-1].replace("$$", "$").replace("%h", (tmp_path / "home").as_posix())
+        r = subprocess.run([BASH, "-c", command], capture_output=True, text=True, env=env, timeout=30)
+        assert r.returncode == 0, r.stderr
+        argv = (tmp_path / "home" / "argv").read_text(encoding="utf-8").splitlines()
+        seen = (tmp_path / "home" / "env").read_text(encoding="utf-8")
+        assert not [v for v in values.values() if any(v in a for a in argv)], unit
+        assert argv[1:3] == ["--pull", "never"], unit
+        if unit == "pgdt-prd-kcdb.service":
+            assert f"POSTGRES_PASSWORD={values['KEYCLOAK_DB_PASSWORD']}" in seen
+        else:
+            assert f"KC_BOOTSTRAP_ADMIN_PASSWORD={values['KEYCLOAK_ADMIN_PASSWORD']}" in seen and f"KC_DB_PASSWORD={values['KEYCLOAK_DB_PASSWORD']}" in seen
+            assert argv[-2:] == ["start", "--import-realm"] and f"KC_HOSTNAME={PRD_ORIGIN}/auth" in argv
+
+
+@needs_bash
+def test_check_of_the_role_prd_plans_its_units_and_the_backup_tools_and_enables_only_the_backup_timers(tmp_path):
+    env, _ = _stand_in(tmp_path, modules=())
+    home = tmp_path / "home"
+    before = _tree(home)
+    r = _run(env, "--role", "prd", "--check")
+    out = r.stdout
+    assert r.returncode == 1 and "was called" not in r.stderr and _tree(home) == before, out + r.stderr
+    assert "summary (check, role prd):" in out
+    assert "/7z2606-linux-x64.tar.xz, then check its sha256" in out and "/rclone-v1.75.2-linux-amd64.deb, then check its sha256" in out   # backup_tools
+    assert "devcontainers/cli" not in out and "modprobe" not in out                                  # the role user's alone
+    for unit in PRD_UNITS:
+        assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
+    enabled = set(re.findall(r"^\+ systemctl --user enable --now (\S+)$", out, re.M))
+    assert enabled == {"pgdt-docker-hygiene.timer", "pgdt-disk-budget.timer", "pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
+                       "pgdt-prd-offsite-backup.timer", "systemd-tmpfiles-clean.timer"}                  # the ping and every service: written only
+
+
+@needs_bash
+def test_keycloak_takes_its_origin_from_the_host_env_file_and_refuses_to_start_without_one(tmp_path):
+    pre = [v for k, v in _sections(PRD_UNITS["pgdt-prd-keycloak.service"])["Service"] if k == "ExecStartPre" and "host_env.sh" in v]
+    assert len(pre) == 1 and ("EnvironmentFile", "-%t/pgdt-prd-keycloak.env") in _sections(PRD_UNITS["pgdt-prd-keycloak.service"])["Service"]
+    home, run = tmp_path / "home", tmp_path / "run"
+    (home / "pgdt").mkdir(parents=True)
+    run.mkdir()
+    script = shlex.split(pre[0][len("/bin/bash -c "):])[0].replace("$$", "$").replace("%t", run.as_posix())
+    script = script.replace("%h/pgdt/repo", REPO.as_posix())
+    host_env = tmp_path / "host.env"
+    env = {k: v for k, v in os.environ.items() if k != "PGDT_MEMBERS_SITE_ORIGIN"}
+    env.update(HOME=home.as_posix(), PGDT_HOST_ENV=host_env.as_posix())
+    host_env.write_text("PGDT_MEMBERS_SITE_ORIGIN=\n", encoding="utf-8", newline="\n")
+    r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 1 and "PGDT_MEMBERS_SITE_ORIGIN" in r.stderr and not (run / "pgdt-prd-keycloak.env").exists()
+    host_env.write_text(f"PGDT_MEMBERS_SITE_ORIGIN={PRD_ORIGIN}   # the made-up host\n", encoding="utf-8", newline="\n")
+    r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=env, timeout=30)
+    assert r.returncode == 0, r.stderr
+    assert (run / "pgdt-prd-keycloak.env").read_text(encoding="utf-8") == f"PGDT_PRD_ORIGIN={PRD_ORIGIN}\n"

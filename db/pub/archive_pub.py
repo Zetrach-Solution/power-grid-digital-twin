@@ -29,7 +29,6 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import subprocess
 import sys
 
@@ -44,6 +43,7 @@ from dt import paths  # noqa: E402  (standard library only)
 
 sys.path.insert(0, str(HERE.parent))
 from archive_warehouse import Failure, encrypt, judge, key_stdin, private_staging  # noqa: E402, F401  (plain files only there; the encryption; the judge; key_stdin for restore_drill)
+from archive_warehouse import find_seven_zip as warehouse_seven_zip  # noqa: E402  (the backups' one 7-Zip lookup)
 
 DIR_SETTING = "DT_PUB_BACKUP_DIR"        # the host setting of the backup folder
 KEY_FILE_SETTING = "PGDT_BACKUP_ENV_FILE"  # the host setting of the lab_database .env that holds the key
@@ -92,11 +92,13 @@ def read_password(env_file):
 
 
 def find_seven_zip():
-    candidates = [shutil.which("7z"), os.path.join(os.environ.get("ProgramFiles", ""), "7-Zip", "7z.exe"), os.path.join(os.environ.get("ProgramFiles(x86)", ""), "7-Zip", "7z.exe")]
-    for c in candidates:
-        if c and os.path.isfile(c):
-            return c
-    stop("7-Zip was not found (winget install 7zip.7zip)")
+    """7-Zip as every backup finds it (archive_warehouse.find_seven_zip): PGDT_SEVEN_ZIP, then 7z, 7zz (7-Zip's own Linux build, which
+    orchestration/host/install_user_env.sh puts in ~/.local/bin for the accounts that take backups) or 7za on PATH, then the 7-Zip folder under
+    ProgramFiles. None found stops the backup: there is no unencrypted fallback."""
+    try:
+        return warehouse_seven_zip()
+    except Failure as e:
+        stop(str(e))
 
 
 def roles_sql(grants_path=HERE / "grants.yml"):

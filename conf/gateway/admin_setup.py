@@ -2,7 +2,9 @@
 
     python admin_setup.py --secret-file <path outside the repository> --admin-user <name>
 
-Run from this directory, with the same host environment compose.yaml was started with. It signs in as the bootstrap admin, which Keycloak documents as temporary, and leaves
+Run from this directory, with the same host environment compose.yaml was started with; for a Keycloak that compose does not run (production on ESI, RUNBOOK "Production
+on ESI"), set KEYCLOAK_CONTAINER to its container's name (pgdt-prd-keycloak) and it is reached by `docker exec` instead. It signs in as the bootstrap admin, which
+Keycloak documents as temporary, and leaves
 three things behind so that the bootstrap admin can then be deleted without breaking anything:
 
 1. a service account, the client `pgdt-ops` in the master realm, that can do only what invite.sh and the backup need on the `pgdt` realm (ROLES below). It lives in master on
@@ -30,6 +32,7 @@ ROLES = ("manage-users", "view-users", "query-users", "query-groups", "view-real
 SERVER = "http://localhost:8080/auth"
 KCADM = "/opt/keycloak/bin/kcadm.sh"
 MIN_PASSWORD = 14
+CONTAINER_SETTING = "KEYCLOAK_CONTAINER"   # a Keycloak container compose does not run (pgdt-prd-keycloak); unset, the compose service keycloak
 
 
 class Failed(Exception):
@@ -37,13 +40,18 @@ class Failed(Exception):
 
 
 class Container:
-    """Runs a command in the Keycloak container (`docker compose exec -T keycloak ...`) and returns its output. Injected in the tests."""
+    """Runs a command in the Keycloak container (`docker compose exec -T keycloak ...`, or `docker exec -i <name>` when KEYCLOAK_CONTAINER names one) and returns
+    its output. Injected in the tests."""
 
-    def __init__(self, cwd):
+    def __init__(self, cwd, name=None):
         self.cwd = cwd
+        self.name = name if name is not None else (os.environ.get(CONTAINER_SETTING) or "").strip()
+
+    def prefix(self):
+        return ["docker", "exec", "-i", self.name] if self.name else ["docker", "compose", "-f", "compose.yaml", "exec", "-T", "keycloak"]
 
     def run(self, argv, stdin=None):
-        r = subprocess.run(["docker", "compose", "-f", "compose.yaml", "exec", "-T", "keycloak", *argv], input=stdin, capture_output=True, text=True, cwd=self.cwd, timeout=120)
+        r = subprocess.run([*self.prefix(), *argv], input=stdin, capture_output=True, text=True, cwd=self.cwd, timeout=120)
         if r.returncode != 0:
             raise Failed(f"`{' '.join(argv[:4])}` failed (exit {r.returncode}): {r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else 'no message'}")
         return r.stdout.replace("\r", "")

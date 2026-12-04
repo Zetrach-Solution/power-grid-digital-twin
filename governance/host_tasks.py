@@ -58,9 +58,10 @@ render      Prints, for one declared task or all of them, the PowerShell that sa
             a .timer is unchanged. Each installed unit is saved first as <unit>.before_<stamp>, systemd reloads, and the script prints its own
             rollback. It enables, starts and stops nothing. Its placeholders come from the service account's host env file
             (/var/lib/pgdt/.config/pgdt/host.env, readable by the group pgdt) or --set, never from the account that runs render.
-            For a unit's file name of user_host_timers, user_host_services, svc_host_timers or svc_host_services (the user-space host: a
-            Linux account with no sudo, RUNBOOK "A user-space host (no sudo)"; the svc_ sections are the units of the service account
-            pgdt-svc there, to-do E13) it prints that unit's text as declared; such a unit holds no placeholder.
+            For a unit's file name of user_host_timers, user_host_services, svc_host_timers, svc_host_services, prd_host_timers or
+            prd_host_services (the user-space host: a Linux account with no sudo, RUNBOOK "A user-space host (no sudo)"; the svc_ sections are
+            the units of the service account pgdt-svc there, to-do E13, the prd_ ones those of the production account pgdt-prd) it prints
+            that unit's text as declared; such a unit holds no placeholder.
             orchestration/host/install_user_env.sh reads it so and installs the units of its role (HOST_ROLES), and enables each timer
             declared enabled; a long-running service is enabled by hand (RUNBOOK names the step); compare does not read that host.
 checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the code every task of the file runs, apart from the main checkout,
@@ -142,14 +143,18 @@ UNIT_END = "PGDT_UNIT_END"                                                      
 USER_HOST_SECTION = "user_host_timers"
 USER_HOST_SERVICES = "user_host_services"
 # The same kind of units for the data platform account pgdt-svc of that host (to-do E13: the warehouse, Airflow and the nightly backups), by the
-# same rules. A unit's file name is one text on that host whichever account installs it, so the names of all four sections are distinct.
+# same rules. A unit's file name is one text on that host whichever account installs it, so the names of all its sections are distinct.
 SVC_HOST_SECTION = "svc_host_timers"
 SVC_HOST_SERVICES = "svc_host_services"
+# And for the production account pgdt-prd (to-do E21b, RUNBOOK "Production on ESI"): the members' site, by the same rules.
+PRD_HOST_SECTION = "prd_host_timers"
+PRD_HOST_SERVICES = "prd_host_services"
 # install_user_env.sh --role <role>: the sections whose units the account of that role installs, in order. user_host_timers is the
-# housekeeping of every such account (Docker hygiene, the disk budget), so both roles have it.
-HOST_ROLES = {"user": (USER_HOST_SECTION, USER_HOST_SERVICES), "svc": (USER_HOST_SECTION, SVC_HOST_SECTION, SVC_HOST_SERVICES)}
-HOST_TIMER_SECTIONS = (USER_HOST_SECTION, SVC_HOST_SECTION)
-HOST_SERVICE_SECTIONS = (USER_HOST_SERVICES, SVC_HOST_SERVICES)
+# housekeeping of every such account (Docker hygiene, the disk budget), so every role has it.
+HOST_ROLES = {"user": (USER_HOST_SECTION, USER_HOST_SERVICES), "svc": (USER_HOST_SECTION, SVC_HOST_SECTION, SVC_HOST_SERVICES),
+              "prd": (USER_HOST_SECTION, PRD_HOST_SECTION, PRD_HOST_SERVICES)}
+HOST_TIMER_SECTIONS = (USER_HOST_SECTION, SVC_HOST_SECTION, PRD_HOST_SECTION)
+HOST_SERVICE_SECTIONS = (USER_HOST_SERVICES, SVC_HOST_SERVICES, PRD_HOST_SERVICES)
 
 # The system form of the same units and of wsl_services (render --system-units): the runtime's own account (migration step A4).
 SERVICE_ACCOUNT = "pgdt"
@@ -239,7 +244,7 @@ def check_names():
 
 def load(path=DECLARED):
     """The declared file, checked for shape: {accounts, scope, not_pgdt, tasks, pending_checks, wsl_timers, wsl_services, user_host_timers,
-    user_host_services, svc_host_timers, svc_host_services}. Raises ValueError naming the first fault."""
+    user_host_services, svc_host_timers, svc_host_services, prd_host_timers, prd_host_services}. Raises ValueError naming the first fault."""
     doc = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
     accounts = doc.get("accounts") or {}
     scope = doc.get("scope") or []
@@ -288,7 +293,7 @@ def load(path=DECLARED):
     for name in doc.get("not_pgdt") or {}:
         if name in tasks:
             raise ValueError(f"{path}: {name} is both a task and not PGDT's")
-    # One set of unit names per host: the WSL account's (wsl_timers, wsl_services) and the user-space host's (its four sections). Within
+    # One set of unit names per host: the WSL account's (wsl_timers, wsl_services) and the user-space host's (its six sections). Within
     # a host a name is one text; the two hosts may each have a unit of one name (pgdt-airflow.service), which render tells apart by section.
     seen_units = {"wsl": set(), "user-space": set()}
 
@@ -304,7 +309,8 @@ def load(path=DECLARED):
         if foreign:
             raise ValueError(f"{where}: {unit} names {sorted(foreign)}, which are not host settings (a unit's placeholder is one of the WSL account)")
 
-    for section, what in (("wsl_timers", "WSL timer"), (USER_HOST_SECTION, "user-space host timer"), (SVC_HOST_SECTION, "data platform account timer")):
+    for section, what in (("wsl_timers", "WSL timer"), (USER_HOST_SECTION, "user-space host timer"), (SVC_HOST_SECTION, "data platform account timer"),
+                          (PRD_HOST_SECTION, "production account timer")):
         for name, timer in (doc.get(section) or {}).items():
             where = f"{path}: {what} {name}"
             if not isinstance(timer, dict) or not timer.get("schedule") or not timer.get("command") or not isinstance(timer.get("healthchecks", []), list):
@@ -321,7 +327,7 @@ def load(path=DECLARED):
                 if section in HOST_TIMER_SECTIONS and PLACEHOLDER.search(text):
                     raise ValueError(f"{where}: {unit} names a placeholder; the user-space host's units are installed as declared, so they name none")
     for section, what in (("wsl_services", "WSL service"), (USER_HOST_SERVICES, "user-space host service"),
-                          (SVC_HOST_SERVICES, "data platform account service")):
+                          (SVC_HOST_SERVICES, "data platform account service"), (PRD_HOST_SERVICES, "production account service")):
         for name, service in (doc.get(section) or {}).items():
             where = f"{path}: {what} {name}"
             if not isinstance(service, dict) or set(service) != SERVICE_FIELDS:
@@ -414,7 +420,7 @@ def units(declared):
 
 def user_host_units(declared, role="user"):
     """{unit file name: (entry name, declared text)} of the user-space host: the units the account of `role` installs (HOST_ROLES: for
-    "user", user_host_timers then user_host_services), section by section in the file's order; role None, every unit of the four sections."""
+    "user", user_host_timers then user_host_services), section by section in the file's order; role None, every unit of the host's sections."""
     sections = HOST_ROLES[role] if role else (*HOST_TIMER_SECTIONS, *HOST_SERVICE_SECTIONS)
     return {u: (name, text) for section in sections
             for name, entry in (declared.get(section) or {}).items() for u, text in entry["units"].items()}

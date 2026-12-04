@@ -11,14 +11,16 @@
 
 The scheduled run is the systemd user timer pgdt-keycloak-backup-wsl of conf/deploy/host_tasks.yaml (wsl_timers): `lan --log
 <DT_KEYCLOAK_BACKUP_DIR>/archive_keycloak.log --healthcheck keycloak-backup-wsl`, nightly at 01:45 from the WSL clone into the Ubuntu
-account's own DT_KEYCLOAK_BACKUP_DIR. A backup by hand before a gateway change
+account's own DT_KEYCLOAK_BACKUP_DIR; on ESI, the production account's timer pgdt-prd-keycloak-backup (prd_host_timers) runs `prd` the
+same way into its own folder. A backup by hand before a gateway change
 is the same command without the last two options, into the same folder, encrypted the same way and counted by the same retention
 (decision 0053, which amends 0052 point 6).
 
-<stack> is a committed identity of conf/gateway/env/ (drill, lan, members, staging). Its file names the compose project, the Keycloak
+<stack> is a committed identity of conf/gateway/env/ (drill, lan, members, prd, staging). Its file names the compose project, the Keycloak
 volume and the compose file; the compose file's Keycloak service says which store it uses (KC_DB: dev-file or postgres) and, for
 Postgres, the database service, the database and the user. Nothing about a stack is written here, so a new identity needs no change.
-The containers are found by their compose labels (project and service), never by a name built in code.
+The containers are found by their compose labels (project and service), never by a name built in code; the production units of ESI,
+which compose does not start, carry the labels of their identity prd for this reason.
 
 What it reads (it changes no running configuration and stops nothing):
   * a logical export through the admin API, by `docker exec` of kcadm.sh in the Keycloak container, signed in with the container's own

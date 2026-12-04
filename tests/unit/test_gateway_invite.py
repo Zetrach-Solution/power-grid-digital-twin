@@ -128,9 +128,9 @@ def test_the_preflight_exits_2_on_a_wildcard_for_real():
 SENTINEL = "ADMIN-PW-SENTINEL-0000"
 
 FAKE_DOCKER = r'''#!/usr/bin/env bash
-# docker compose -f compose.yaml exec -T keycloak <command...>
+# docker compose -f compose.yaml exec -T keycloak <command...>, or docker exec -i <container> <command...> (KEYCLOAK_CONTAINER)
 if [ "${1-}" = --pgdt-fake-probe ]; then echo "FAKE-DOCKER kcadm=${FAKE_KCADM-unset} logs=${LOG_DIR-unset}"; exit 0; fi
-shift 6
+if [ "$1" = exec ]; then printf '%s %s\n' "$2" "$3" >> "$LOG_DIR/containers"; shift 3; else printf 'compose %s\n' "$6" >> "$LOG_DIR/containers"; shift 6; fi
 if [ "$1" = bash ] && [ "$2" = -c ]; then
   script="${3//\/opt\/keycloak\/bin\/kcadm.sh/$FAKE_KCADM}"
   case "$script" in *"rm -rf"*) exit 0;; esac
@@ -301,3 +301,22 @@ def test_the_one_time_password_is_24_url_safe_characters_and_differs_between_run
         shown.append(re.search(r"one-time password \(shown once\): (\S+)", r.stdout).group(1))
     assert all(re.fullmatch(r"[A-Za-z0-9_-]{24}", s) for s in shown), shown
     assert shown[0] != shown[1]
+
+
+@pytest.mark.skipif(not BASH, reason="no bash")
+def test_a_named_container_is_reached_by_docker_exec_and_the_default_stays_the_compose_service(tmp_path):
+    """Production on ESI runs Keycloak as a unit, not a compose service: KEYCLOAK_CONTAINER names its container, and every call to Keycloak
+    (the sign-in, kcadm, the clean-up) is `docker exec -i` of it. Unset, it is the stack's compose service, as before."""
+    env, logs = _fake_env(tmp_path)
+    _prove_only_the_fakes_are_reachable(env)
+    r = subprocess.run([BASH, "invite.sh", "someone@members.example", "internal", "Given", "Family"], capture_output=True, text=True, cwd=GW,
+                       env={**env, "KEYCLOAK_CONTAINER": "pgdt-prd-keycloak"}, timeout=60)
+    assert r.returncode == 0, r.stderr
+    seen = set((logs / "containers").read_text(encoding="utf-8").splitlines())
+    assert seen == {"-i pgdt-prd-keycloak"}
+    envpw = "".join(p.read_text(encoding="utf-8") for p in logs.glob("envpw.*"))
+    assert SENTINEL in envpw and SENTINEL not in (logs / "argv").read_text(encoding="utf-8")       # the secret still on standard input only
+    (logs / "containers").unlink()
+    r = subprocess.run([BASH, "invite.sh", "other@members.example", "internal", "Given", "Family"], capture_output=True, text=True, cwd=GW, env=env, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert set((logs / "containers").read_text(encoding="utf-8").splitlines()) == {"compose keycloak"}
