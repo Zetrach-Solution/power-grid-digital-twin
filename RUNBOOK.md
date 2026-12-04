@@ -1457,11 +1457,13 @@ then `unit`, which gathers the unit tests' parts). With `--warm-runners N` the s
 of the queue, so up to N queued jobs start within seconds, and refills them each poll within `--max-runners`; never for `esi-db`.
 The default is 0, the pool as before. It is the host's choice, not the repository's, because it changes fork safety: an idle
 container takes whatever queued job its labels match, so a fork's approved run can reach a warm runner before a poll holds the
-label, and the hold then stops that container after it took the job instead of registering none. Proposed: `--warm-runners 8` (a
-pull request's first wave is about ten `esi` jobs; eight cover the required checks' jobs and the gathering wave), only while the
-repository does not run workflows for fork pull requests (Settings, Actions, General, "Fork pull request workflows"); each idle
-container holds the runner's listener, a few hundred MB, so watch `docker stats` as for `--max-runners`. To set it, add the flag to
-`ExecStart` in `conf/deploy/host_tasks.yaml` (`pgdt-runner-scaler.service`), install the unit as below and restart it.
+label, and the hold then stops that container after it took the job instead of registering none. The host runs `--warm-runners 8`
+(the project lead, 2026-12-04): a pull request's first wave is about ten `esi` jobs, and eight cover the required checks' jobs and
+the gathering wave. The repository is public, and a fork's workflows run only after approval for every external contributor. Every
+self-hosted job's condition also skips a pull request from a fork (`fork_findings`, governance/runner_labels.py), so an approved
+fork run queues no job a warm runner can take. Each idle container holds the runner's listener, a few hundred MB, so watch
+`docker stats` as for `--max-runners`. The flag sits on `ExecStart` in `conf/deploy/host_tasks.yaml` (`pgdt-runner-scaler.service`);
+after a change, install the unit as below and restart it.
 
 **GitHub's addresses come from the scaler.** Each container's egress allowlist needs GitHub's `/meta` (its address ranges and the
 names a runner reaches). Read without a token, `/meta` counts against GitHub's limit of 60 requests an hour for one address, which every
