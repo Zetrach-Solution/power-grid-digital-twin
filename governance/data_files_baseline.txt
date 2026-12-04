@@ -1,0 +1,51 @@
+# The tracked data files: every file Git tracks under data/, artifacts/ and output/ (contract C16b, governance/data_files.py).
+#
+# The public repository is built from a cleaned HEAD of this one (the plan of 2026-12-02, B4 to B6), and per-station estimates, truth and
+# scores must not reach it. This list may shrink and never grow. C16b fails on a newly tracked file under the three folders that is not
+# listed, and on a listed file that is no longer tracked, so the change that untracks a file deletes its line here. A line that the list's
+# first committed version did not hold fails too, read from git, so a new file cannot be let in by adding it here.
+#
+# The mark per-station: the header sniff found a station key column beside a numeric one (governance/data_files.py, KEY_COLUMNS). The
+# marked files are the known set; a per-station file anywhere in the repository that carries no mark here fails, and so does a mark on a
+# file the sniff no longer finds, or a mark the first committed version did not carry.
+#
+# as of 2026-12-03: 37 files, 1 marked per-station (134 and 31 at origin/main 952a8314; B5 untracked 59 third-party files, 7 of them
+# marked; pull request 2 moved 11 to the private data root, 8 of them marked; pull request 3 moved 24, 15 of them marked; pull request 8
+# removed the 2 Leaflet files, which nothing read; P12 deleted output/_scratch/.gitkeep, which nothing read).
+artifacts/calibration/v6_5.json
+artifacts/fit/fit_device_regional_2024.csv
+artifacts/fit/fit_jika_kensu_2024.csv
+artifacts/fit/fit_regional_capacity_202409.csv
+artifacts/flow_fy2024_manifest.csv
+artifacts/golden/README.md
+artifacts/golden/fy2024.json
+artifacts/out/MANIFEST.md
+artifacts/out/examiner_harmonized_fy2024.csv
+artifacts/out/gpn_caliber_diag.csv
+artifacts/out/hourshape_factor_tepco.json
+artifacts/out/monthly_factor_tepco.json
+artifacts/out/national_verdict_v5.csv
+artifacts/out/national_verdict_v6.csv
+artifacts/out/persist_stage2_summary.csv
+artifacts/out/seasonal_factor_tepco.json
+artifacts/out/stage2_blend_validation.csv
+artifacts/out/stage2_monthly_blind.csv
+artifacts/out/tepco_edges_raw.csv
+artifacts/runs/stage2_pvaware_fy2024_tepco.reproduce.json
+artifacts/validation/accuracy_panel/manifest.json
+artifacts/validation/h0/diff_counts.csv
+artifacts/validation/h0/diff_harmonized.csv
+artifacts/validation/h0/diff_monthly_blind.csv
+artifacts/validation/h0/diff_station.csv
+artifacts/validation/h0/examiner_harmonized_fy2024.csv
+artifacts/validation/h0/monthly_blind.csv
+artifacts/validation/h0/registry_superseded_2026-09-11.csv  per-station   # its key column names a metric, not a station; the sniff cannot tell
+artifacts/validation/h0/run_manifest.json
+artifacts/validation/h0/strata.csv
+data/MANIFEST.yaml
+data/flow_fy2024_manifest.csv
+data/flow_retrievals.csv
+data/flow_sources.yaml
+output/vendor/deckgl.min.js
+output/vendor/maplibre.css
+output/vendor/maplibre.js

@@ -1,0 +1,29 @@
+# Run parameters for fiscal year 2024. What to compute, not how.
+
+fiscal_year: 2024
+period:
+  start: "2024-04-01"
+  hours: 8760            # 366 days would be 8784; FY2024 spans 2024-04 to 2025-03
+
+run_id_prefix: "stage2_pvaware_fy2024_"
+
+# TEPCO must come first: it is the calibration area, and every other region's
+# fallback basis is computed from it. Running a single non-TEPCO region fails for
+# this reason, which costs everyone who tries it about ten minutes.
+regions:
+  - TEPCO
+  - KANSAI
+  - CHUBU
+  - TOHOKU
+  - KYUSHU
+  - CHUGOKU
+  - HOKKAIDO
+  - HOKURIKU
+  - SHIKOKU
+  - OKINAWA
+
+# Representative week per region, used by the seasonal and validation paths.
+# Hokkaido is a winter-peaking system, so its representative week is in February.
+representative_week:
+  default: "2024-08-01"
+  HOKKAIDO: "2025-02-03"

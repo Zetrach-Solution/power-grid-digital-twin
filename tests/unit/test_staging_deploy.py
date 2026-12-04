@@ -1,0 +1,540 @@
+"""conf/deploy/staging_deploy.py and the `deploy` job of .github/workflows/build_images.yml (decision 0051, slice 3): staging runs the digests recorded for the merged
+commit, on the members' site's compose file, and records a staging deployment with both digests.
+
+No docker, no git, no network: the host, GitHub and the probe are injected. What runs on the runner is the same code with the real docker and release_up.sh.
+Staging on a user-space host (bundle, rollback, show) is tested the same way: rootless Docker, systemd and sops are a stand-in, the bundle a folder of small files.
+"""
+import hashlib
+import importlib.util
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+
+import pytest
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+_spec = importlib.util.spec_from_file_location("staging_deploy", ROOT / "conf" / "deploy" / "staging_deploy.py")
+sd = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sd)
+
+A, B = "a" * 40, "b" * 40
+
+
+def digest_of(text):
+    return "sha256:" + hashlib.sha256(text.encode()).hexdigest()
+
+
+def record(sha):
+    images = {n: {"digest": digest_of(n + sha), "tag": f"{n}:{sha}", "repo_digests": [], "built_by": sha} for n in ("pgdt-api", "pgdt-web", "pgdt-pubdb")}
+    images["pgdt-pubdb"]["dockerfile_blob"] = "1" * 40
+    return {"schema": 1, "commit": sha, "source": "https://github.com/o/r", "run": "https://run/1", "built_at": "2026-11-25T00:00:00Z", "images": images}
+
+
+class FakeHost:
+    def __init__(self, head=A, images=None, holders=(), volume=True, code=0):
+        self._head, self.holders, self.volume, self.code = head, list(holders), volume, code
+        self.images = set(images if images is not None else [digest_of(n + A) for n in ("pgdt-api", "pgdt-web")])
+        self.calls = []
+
+    def head(self):
+        return self._head
+
+    def image_id(self, ref):
+        d = ref.split("@", 1)[1] if "@" in ref else None
+        return d if d in self.images else None
+
+    def port_projects(self, port):
+        self.calls.append(("ps", port))
+        return self.holders
+
+    def volume_exists(self, name):
+        self.calls.append(("volume", name))
+        return self.volume
+
+    def release_up(self, env):
+        self.calls.append(("up", dict(env)))
+        return self.code
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.calls = []
+
+    def call(self, method, path, body=None, ok_missing=False):
+        self.calls.append((method, path, body))
+        return {"id": 42} if path == "/deployments" else {}
+
+    def states(self):
+        return [b["state"] for m, p, b in self.calls if p.endswith("/statuses")]
+
+
+@pytest.fixture
+def folder(tmp_path):
+    sd.digests.write(tmp_path, record(A))
+    return tmp_path
+
+
+def run(folder, host=None, gh=None, probe=(True, "answered 200 200")):
+    return sd.deploy(A, folder, host or FakeHost(), gh, "https://run/2", prober=lambda: probe)
+
+
+# ---- the rules ----
+
+def test_the_committed_staging_identity_is_prods_stack_definition_on_the_loopback():
+    staging, lan = sd.identity("staging"), sd.identity("lan")
+    assert sd.identity_problems(staging, lan) == []
+    assert "compose file" in " ".join(sd.identity_problems({**staging, "GATEWAY_COMPOSE_FILE": "compose.yaml"}, lan))
+    assert "bind" in " ".join(sd.identity_problems({**staging, "GATEWAY_BIND": "0.0.0.0"}, lan))
+    assert "18443" in " ".join(sd.identity_problems({**staging, "GATEWAY_PORT": "8443"}, lan))
+    assert "shares" in " ".join(sd.identity_problems({**staging, "KEYCLOAK_VOLUME": lan["KEYCLOAK_VOLUME"]}, lan))
+
+
+def test_the_deploy_hands_compose_the_two_pins_and_the_commit_as_the_tag():
+    rec = record(A)
+    assert sd.release_env(rec) == {"PGDT_API_IMAGE": "pgdt-api@" + rec["images"]["pgdt-api"]["digest"],
+                                   "PGDT_WEB_IMAGE": "pgdt-web@" + rec["images"]["pgdt-web"]["digest"], "PGDT_IMAGE_TAG": A}
+    assert "PGDT_PUBDB_IMAGE" not in sd.release_env(rec)                     # compose.lan.yaml has no publication database
+
+
+def test_the_staging_deployment_record_carries_both_digests():
+    rec = record(A)
+    body = sd.deployment_body(rec, "https://run/2")
+    assert (body["environment"], body["task"], body["ref"], body["production_environment"], body["required_contexts"]) == ("staging", "deploy:images", A, False, [])
+    assert body["payload"]["images"] == {n: rec["images"][n]["digest"] for n in ("pgdt-api", "pgdt-web")} and body["payload"]["commit"] == A
+    assert len(body["description"]) <= 140 and rec["images"]["pgdt-web"]["digest"][:19] in body["description"]
+    assert sd.TASK == sd.promote.STAGING_TASK and sd.ENVIRONMENT == sd.promote.STAGING_ENVIRONMENT       # what promote.py looks for
+
+
+def test_only_another_project_on_the_port_is_a_holder():
+    assert sd.foreign_holders(["pgdt_staging", "pgdt_staging"], "pgdt_staging") == []
+    assert sd.foreign_holders(["pgdt_gateway_dryrun", "pgdt_staging", ""], "pgdt_staging") == ["(no project)", "pgdt_gateway_dryrun"]
+
+
+def test_git_bash_is_found_and_the_wsl_launcher_is_never_used():
+    env = {"ProgramFiles": "C:\\Program Files"}
+    assert sd.git_bash(which=lambda n: "C:\\Windows\\System32\\bash.exe", environ=env, windows=True, exists=lambda p: p.endswith("Git\\bin\\bash.exe")).endswith("Git\\bin\\bash.exe")
+    assert sd.git_bash(which=lambda n: "C:\\Windows\\System32\\bash.exe", environ=env, windows=True, exists=lambda p: False) is None
+    assert sd.git_bash(which=lambda n: "/usr/bin/bash", environ={}, windows=False) == "/usr/bin/bash"
+
+
+def test_the_probe_is_retried_while_the_proxy_starts():
+    answers = iter([(False, "URLError"), (False, "answered 502 200"), (True, "answered 200 200")])
+    slept = []
+    assert sd.probe(check=lambda: next(answers), sleep=slept.append, wait=3) == (True, "answered 200 200") and slept == [3, 3]
+    assert sd.probe(attempts=2, check=lambda: (False, "answered 502 502"), sleep=lambda s: None) == (False, "answered 502 502")
+    assert sd.PROBE[0] == "https://localhost:18443/api/v1/copy" and "openid-connect/auth?client_id=pgdt-web" in sd.PROBE[1]
+
+
+def test_the_probe_is_the_probe_modules_with_the_members_sites_timeout_and_user_agent(monkeypatch):
+    seen = []
+
+    def probe_urls(urls, timeout, user_agent, fetch=None):
+        seen.append((urls, timeout, user_agent, fetch))
+        return True, "answered 200 200"
+    monkeypatch.setattr(sd.probes, "probe_urls", probe_urls)
+    assert sd.probe(sleep=lambda s: None) == (True, "answered 200 200")
+    assert seen == [(sd.PROBE, 15, "pgdt-promote", None)]
+
+
+# ---- the deploy ----
+
+def test_a_deploy_starts_the_recorded_digests_probes_and_records_success(folder):
+    host, gh = FakeHost(), FakeGitHub()
+    assert run(folder, host, gh)["commit"] == A
+    up = [c for c in host.calls if c[0] == "up"]
+    assert len(up) == 1 and up[0][1] == sd.release_env(record(A))
+    assert [c[0] for c in host.calls] == ["ps", "volume", "up"]                                  # every check before the stack is touched
+    assert gh.calls[0][1] == "/deployments" and gh.calls[0][2]["payload"]["images"]["pgdt-api"] == digest_of("pgdt-api" + A)
+    assert gh.states() == ["in_progress", "success"]
+    assert all(b["environment"] == "staging" and b["environment_url"] == "https://localhost:18443" for m, p, b in gh.calls if p.endswith("/statuses"))
+
+
+def test_without_a_record_flag_nothing_is_recorded(folder):
+    host = FakeHost()
+    run(folder, host, None)
+    assert [c[0] for c in host.calls] == ["ps", "volume", "up"]
+
+
+@pytest.mark.parametrize("case,want", [
+    ("another checkout", "this checkout"),
+    ("no record", "no image record"),
+    ("image gone", "not in the local image store"),
+    ("dryrun holds the port", "pgdt_gateway_dryrun"),
+    ("no keycloak volume", "does not exist"),
+])
+def test_a_refusal_starts_nothing_and_records_nothing(folder, tmp_path, case, want):
+    host, gh = FakeHost(), FakeGitHub()
+    target = folder
+    if case == "another checkout":
+        host._head = B
+    elif case == "no record":
+        target = tmp_path / "empty"
+    elif case == "image gone":
+        host.images.discard(digest_of("pgdt-web" + A))
+    elif case == "dryrun holds the port":
+        host.holders = ["pgdt_gateway_dryrun"]
+    elif case == "no keycloak volume":
+        host.volume = False
+    with pytest.raises(sd.Stop, match=want) as e:
+        sd.deploy(A, target, host, gh, "", prober=lambda: (True, "ok"))
+    assert not [c for c in host.calls if c[0] == "up"] and gh.calls == []
+    if case in ("dryrun holds the port", "no keycloak volume"):
+        assert "Retire the dryrun staging stack" in str(e.value)                                  # the message names the Operator's step
+
+
+@pytest.mark.parametrize("code,probe,want", [(1, (True, "answered 200 200"), "exited 1"), (0, (False, "answered 502 200"), "did not answer 200")])
+def test_a_failed_start_or_probe_is_recorded_as_failure(folder, code, probe, want):
+    host, gh = FakeHost(code=code), FakeGitHub()
+    with pytest.raises(sd.Stop, match=want):
+        run(folder, host, gh, probe)
+    assert gh.states() == ["in_progress", "failure"]
+
+
+def test_the_deploy_never_swaps_a_folder_and_names_no_host_path():
+    text = (ROOT / "conf" / "deploy" / "staging_deploy.py").read_text(encoding="utf-8")
+    assert "def sync" not in text and "/srv/web" not in text and "staging_web.py deploy" not in text
+    assert not any(s in text for s in ("C:\\", "C:/", "D:/", "/c/Users", "pgdt_scratch"))
+
+
+# ---- the workflow ----
+
+def test_the_deploy_job_follows_the_build_on_its_runner_in_its_group_and_may_write_only_deployments():
+    text = (ROOT / ".github" / "workflows" / "build_images.yml").read_text(encoding="utf-8")
+    wf = yaml.safe_load(text)
+    assert wf["concurrency"] == {"group": "build-images", "cancel-in-progress": False}             # one build and deploy at a time, in merge order
+    assert wf["permissions"] == {"contents": "read"}
+    job = wf["jobs"]["deploy"]
+    assert job["needs"] == "build" and job["if"].startswith("${{ (github.ref == 'refs/heads/main') && ")
+    assert job["runs-on"] == wf["jobs"]["build"]["runs-on"] == ["self-hosted", "deploy-staging"]  # the image store the build wrote
+    assert job["permissions"] == {"contents": "read", "deployments": "write"} and "environment" not in job
+    step = job["steps"][-1]
+    assert step["env"]["DEPLOY_SHA"] == "${{ github.sha }}" and step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert "staging_deploy.py deploy --sha $env:DEPLOY_SHA --record" in step["run"] and "${{" not in step["run"]
+    assert "secrets." not in text and "staging_web.py" not in text and "docker push" not in text and "workflow_run" not in (wf.get("on") or wf.get(True))
+    assert re.search(r"actions/checkout@[0-9a-f]{40}", text)
+
+
+# ---- staging on a user-space host (RUNBOOK, "Staging on ESI"): bundle, rollback, show ----
+
+TAG1, TAG2 = "grid-0.7.0", "grid-0.8.0"
+SECRET_VALUES = {"PUB_DB_PASSWORD": "pw-db-1", "PUB_API_RO_PASSWORD": "pw-ro-2", "PUB_API_INTERNAL_PASSWORD": "pw-in-3", "PUB_LOG_W_PASSWORD": "pw-log-4"}
+
+
+def make_bundle(root, tag, commit=A, run_id="fill3.2026-11-16"):
+    """A release bundle in build_bundle.py's layout, with stand-in image archives and a MANIFEST.sha256 that holds."""
+    b = root / tag
+    (b / "images").mkdir(parents=True)
+    (b / "snapshot").mkdir()
+    for n in sd.OWN:
+        (b / "images" / f"{n}.tar").write_bytes(f"{n} {tag}".encode())
+    (b / "snapshot" / "manifest.json").write_text(json.dumps({"run_id": run_id}), encoding="utf-8")
+    (b / "snapshot" / "pub-restore.sh").write_text("#!/bin/sh\n", encoding="utf-8")
+    images = {n: digest_of(n + tag) for n in sd.OWN}
+    images["postgres@sha256:" + "f" * 64] = "sha256:" + "e" * 64
+    (b / "RELEASE.txt").write_text(json.dumps({"tag": tag, "commit": commit, "run_id": run_id, "images": images}), encoding="utf-8")
+    lines = []
+    for p in sorted(p for p in b.rglob("*") if p.is_file()):
+        lines.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(b).as_posix()}")
+    (b / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    private(b)
+    return b
+
+
+def private(folder):
+    """chmod -R go-rwx, as RUNBOOK's copy step does (a no-op for the deploy's check off POSIX)."""
+    for p in [folder, *folder.rglob("*")]:
+        p.chmod(0o700 if p.is_dir() else 0o600)
+
+
+def encrypted_secrets(path, names=sd.SECRET_NAMES, clear=()):
+    lines = [f"{n}=ENC[AES256_GCM,data:abc,iv:def,tag:ghi,type:str]" if n not in clear else f"{n}=in-clear" for n in names]
+    lines += ["sops_age__list_0__map_recipient=age1pq1example", "sops_mac=ENC[AES256_GCM,data:x,iv:y,tag:z,type:str]", "sops_version=3.13.3"]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+class Done:
+    def __init__(self, returncode=0, stdout="", stderr=""):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+class FakeUserHost:
+    """Rootless Docker, systemd and sops as the deploy sees them: images that a load makes resolvable, volumes, the restore's answer, restarts."""
+
+    def __init__(self, tmp, restore_ok=True, resolves_after_load=True):
+        self.secrets = str(encrypted_secrets(tmp / "staging.sops.env"))
+        (tmp / "keys.txt").write_text("a key the tests never read\n", encoding="utf-8")
+        self.key = str(tmp / "keys.txt")
+        for f in (self.secrets, self.key):
+            pathlib.Path(f).chmod(0o600)                                   # as the Lead makes them; secrets_problems refuses anything wider on POSIX
+        (tmp / "sops").write_text("", encoding="utf-8")
+        self.sops, self.docker_bin = str(tmp / "sops"), "docker"
+        self.images, self.vols = set(), set()
+        self.restore_ok, self.resolves_after_load = restore_ok, resolves_after_load
+        self.calls, self.restarts, self.stops, self.secret_commands = [], 0, 0, []
+
+    def image_id(self, ref):
+        d = ref.split("@", 1)[1]
+        return d if d in self.images else None
+
+    def load(self, archive):
+        self.calls.append(("load", pathlib.Path(archive).name))
+        tag = pathlib.Path(archive).parent.parent.name
+        if self.resolves_after_load:
+            self.images.add(digest_of(pathlib.Path(archive).name[:-len(".tar")] + tag))
+        return True
+
+    def volume_exists(self, name):
+        return name in self.vols
+
+    def volumes(self, prefix):
+        return sorted(v for v in self.vols if v.startswith(prefix))
+
+    def docker(self, *args):
+        self.calls.append(("docker", *args))
+        if args[:2] == ("volume", "create"):
+            self.vols.add(args[-1])
+        if args[:2] == ("volume", "rm"):
+            self.vols.discard(args[-1])
+        return Done(0 if args[:2] != ("network", "inspect") else 1)
+
+    def with_secrets(self, command):
+        self.secret_commands.append(command)
+        if "pub-restore.sh" in command:
+            return Done(0, "[pub-restore] done: run x restored and verified") if self.restore_ok else Done(1, "", "[pub-restore] FAIL: a difference")
+        return Done(0, "container id")
+
+    def restart(self, units):
+        self.restarts += 1
+        self.calls.append(("restart", tuple(units)))
+        return 0
+
+    def stop(self, units):
+        self.stops += 1
+        self.calls.append(("stop", tuple(units)))
+        return 0
+
+
+def served(stage):
+    return dict(line.split("=", 1) for line in (stage / sd.SERVED_FILE).read_text(encoding="utf-8").splitlines() if not line.startswith("#"))
+
+
+def test_a_bundle_is_checked_against_its_manifest_and_its_release_file(tmp_path):
+    b = make_bundle(tmp_path, TAG1)
+    assert sd.manifest_problems(b) == []
+    rel = sd.read_release(b)
+    assert rel == {"tag": TAG1, "commit": A, "run_id": "fill3.2026-11-16", "images": {n: digest_of(n + TAG1) for n in sd.OWN}}
+    (b / "images" / "pgdt-web.tar").write_bytes(b"another image")
+    (b / "stray.txt").write_text("x", encoding="utf-8")
+    bad = " ".join(sd.manifest_problems(b))
+    assert "images/pgdt-web.tar does not have the sha256" in bad and "stray.txt is in the bundle and not in MANIFEST.sha256" in bad
+    data = json.loads((b / "RELEASE.txt").read_text(encoding="utf-8"))
+    data["images"]["pgdt-pubdb"] = "pgdt-pubdb:latest"
+    (b / "RELEASE.txt").write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(sd.Stop, match="no sha256 digest for pgdt-pubdb"):
+        sd.read_release(b)
+    (b / "snapshot" / "manifest.json").write_text(json.dumps({"run_id": "another"}), encoding="utf-8")
+    with pytest.raises(sd.Stop, match="the snapshot holds the run 'another'"):
+        sd.read_release(b)
+
+
+def test_the_secrets_file_is_refused_with_a_value_in_clear_and_read_without_decrypting(tmp_path):
+    key = tmp_path / "keys.txt"
+    key.write_text("x", encoding="utf-8")
+    good = encrypted_secrets(tmp_path / "good.sops.env")
+    assert sd.secrets_problems(good, key, posix=False) == []
+    bad = encrypted_secrets(tmp_path / "bad.sops.env", names=sd.SECRET_NAMES[:3], clear=("PUB_API_RO_PASSWORD",))
+    out = " ".join(sd.secrets_problems(bad, key, posix=False))
+    assert "holds PUB_API_RO_PASSWORD in clear" in out and "names no PUB_LOG_W_PASSWORD" in out
+    plain = tmp_path / "plain.env"
+    plain.write_text("".join(f"{n}=x\n" for n in sd.SECRET_NAMES), encoding="utf-8")
+    assert "is not a sops file encrypted to an age key" in " ".join(sd.secrets_problems(plain, key, posix=False))
+    assert "is not there" in " ".join(sd.secrets_problems(tmp_path / "none", key, posix=False))
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX's")
+def test_a_key_or_secrets_file_another_account_may_read_is_refused(tmp_path):
+    key = tmp_path / "keys.txt"
+    key.write_text("x", encoding="utf-8")
+    secrets = encrypted_secrets(tmp_path / "s.sops.env")
+    key.chmod(0o600)
+    secrets.chmod(0o644)
+    assert "chmod 600" in " ".join(sd.secrets_problems(secrets, key))
+    secrets.chmod(0o600)
+    assert sd.secrets_problems(secrets, key) == []
+
+
+def test_the_database_commands_name_every_secret_and_hold_none():
+    pin = "pgdt-pubdb@" + digest_of("x")
+    start = sd.load_db_command("/home/u/bin/docker", pin, "pgdt-stg-pub-grid-0.7.0")
+    restore = sd.restore_command("/home/u/bin/docker", pin, "/home/u/pgdt/staging/releases/grid-0.7.0/snapshot", "pgdt-stg-basemap-grid-0.7.0")
+    assert start.startswith('export POSTGRES_PASSWORD="$PUB_DB_PASSWORD"; exec /home/u/bin/docker run --pull never --detach --rm --name pgdt-stg-load-db '
+                            '--network pgdt-stg-load ')
+    assert restore.startswith("exec /home/u/bin/docker run --pull never --rm ") and " --volume pgdt-stg-basemap-grid-0.7.0:/basemap " in restore
+    assert " --env POSTGRES_PASSWORD " in start and start.endswith(" " + pin)
+    assert all(f" --env {n} " in restore for n in sd.SECRET_NAMES) and "/snapshot:ro " in restore and restore.endswith(f" {pin} /snapshot/pub-restore.sh")
+    assert not re.search(r"PASSWORD=[^$\"]", start + restore)                                      # a name, never a value
+    assert "--publish" not in start + restore and " -p " not in start + restore
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="no POSIX sh")
+def test_the_restore_commands_hand_docker_names_and_keep_the_values_in_its_environment(tmp_path):
+    fake = tmp_path / "docker"
+    fake.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$0.argv"\nenv > "$0.env"\n', encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    env = dict(os.environ, **SECRET_VALUES)
+    for cmd in (sd.load_db_command(fake.as_posix(), "pgdt-pubdb@" + digest_of("x"), "v1"),
+                sd.restore_command(fake.as_posix(), "pgdt-pubdb@" + digest_of("x"), "/snap", "pgdt-stg-basemap-x")):
+        r = subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, env=env)
+        assert r.returncode == 0, r.stderr
+        argv = (tmp_path / "docker.argv").read_text(encoding="utf-8")
+        assert not [v for v in SECRET_VALUES.values() if v in argv]                               # no value on docker's command line
+        assert SECRET_VALUES["PUB_DB_PASSWORD"] in (tmp_path / "docker.env").read_text(encoding="utf-8")
+
+
+def test_a_deploy_switches_the_served_file_to_the_bundles_digests_and_logs_it(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    b1 = make_bundle(tmp_path / "releases", TAG1)
+    entry = sd.user_deploy(b1, stage, host, prober=lambda: (True, "answered 200 200"), now=lambda: "2026-12-03T00:00:00Z")
+    assert served(stage) == {"PGDT_STG_TAG": TAG1, "PGDT_API_IMAGE": "pgdt-api@" + digest_of("pgdt-api" + TAG1),
+                             "PGDT_WEB_IMAGE": "pgdt-web@" + digest_of("pgdt-web" + TAG1), "PGDT_PUBDB_IMAGE": "pgdt-pubdb@" + digest_of("pgdt-pubdb" + TAG1),
+                             "PGDT_STG_PUB_VOLUME": "pgdt-stg-pub-" + TAG1, "PGDT_STG_BASEMAP_VOLUME": "pgdt-stg-basemap-" + TAG1}
+    assert list(served(stage)) == list(sd.SERVED_VARS)
+    assert [c[1] for c in host.calls if c[0] == "load"] == ["pgdt-api.tar", "pgdt-web.tar", "pgdt-pubdb.tar"]
+    assert ("restart", sd.USER_UNITS) in host.calls and host.restarts == 1
+    assert host.vols == {"pgdt-stg-pub-" + TAG1, "pgdt-stg-basemap-" + TAG1}
+    log = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert log == [entry] and entry["outcome"] == "served" and entry["previous"] is None and entry["id"] == 1 and entry["action"] == "deploy"
+    assert any("pub-restore.sh" in c and "pgdt-pubdb@" + digest_of("pgdt-pubdb" + TAG1) in c for c in host.secret_commands)
+    assert not [c for c in host.secret_commands if any(v in c for v in SECRET_VALUES.values())]
+    with pytest.raises(sd.Stop, match="already served"):
+        sd.user_deploy(b1, stage, host, prober=lambda: (True, "ok"))
+
+
+def test_a_rollback_serves_the_recorded_previous_digests_and_a_second_one_goes_further_back(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    ok = lambda: (True, "answered 200 200")  # noqa: E731
+    first = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=ok)
+    second = sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok)
+    assert second["previous"] == first["id"] and served(stage)["PGDT_STG_TAG"] == TAG2
+    assert sd.user_show(stage, host)[-2:] == [f"rollback would serve: {TAG1} ({A[:10]}), volumes pgdt-stg-pub-{TAG1} and pgdt-stg-basemap-{TAG1}",
+                                              "other staging volumes (neither served nor the rollback target): none"]
+    loads = len([c for c in host.calls if c[0] == "load"])
+    back = sd.user_rollback(stage, host, prober=ok)
+    assert served(stage) == sd.served_values(first) and back["images"] == first["images"] and back["volume"] == first["volume"]
+    assert back["basemap"] == first["basemap"] == "pgdt-stg-basemap-" + TAG1 and served(stage)["PGDT_STG_BASEMAP_VOLUME"] == back["basemap"]
+    assert back["action"] == "rollback" and back["rolled_back_from"] == TAG2 and back["previous"] is None
+    assert len([c for c in host.calls if c[0] == "load"]) == loads                               # nothing loaded, restored or built
+    with pytest.raises(sd.Stop, match="no earlier one to roll back to"):
+        sd.user_rollback(stage, host, prober=ok)
+    assert [e["action"] for e in sd.read_log(stage / sd.DEPLOY_LOG)] == ["deploy", "deploy", "rollback"]
+
+
+def test_a_rollback_whose_image_or_volume_is_gone_is_refused(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    ok = lambda: (True, "ok")  # noqa: E731
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=ok)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok)
+    host.vols.discard("pgdt-stg-basemap-" + TAG1)
+    with pytest.raises(sd.Stop, match=f"the volume pgdt-stg-basemap-{TAG1} of {TAG1} is gone: deploy its bundle again"):
+        sd.user_rollback(stage, host, prober=ok)
+    host.vols.add("pgdt-stg-basemap-" + TAG1)
+    host.vols.discard("pgdt-stg-pub-" + TAG1)
+    with pytest.raises(sd.Stop, match="is gone: deploy its bundle again"):
+        sd.user_rollback(stage, host, prober=ok)
+    host.images.discard(digest_of("pgdt-web" + TAG1))
+    with pytest.raises(sd.Stop, match="no longer in the local image store"):
+        sd.user_rollback(stage, host, prober=ok)
+    assert served(stage)["PGDT_STG_TAG"] == TAG2
+
+
+def test_a_failed_probe_serves_the_previous_release_again_and_logs_the_failure(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    first = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    with pytest.raises(sd.Stop, match=f"deploy of {TAG2} failed: answered 502 200; {TAG1} is served again"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=lambda: (False, "answered 502 200"))
+    assert served(stage) == sd.served_values(first) and host.restarts == 3
+    log = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert [e["outcome"] for e in log] == ["served", "failed"] and sd.served_entry(log)["tag"] == TAG1
+
+
+def test_a_failed_restore_serves_nothing_new_and_removes_the_volume_it_made(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path, restore_ok=False)
+    with pytest.raises(sd.Stop, match=r"did not end in 'restored and verified'; the volume\(s\) this run made were removed"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    assert not host.vols and host.restarts == 0 and not (stage / sd.SERVED_FILE).exists()
+    assert ("docker", "stop", "--time", "60", sd.LOAD_DB) in host.calls                        # the throwaway database is stopped either way
+
+
+@pytest.mark.parametrize("case,want", [
+    ("pin does not resolve", "containerd"),
+    ("secret in clear", "holds PUB_DB_PASSWORD in clear"),
+    ("bundle altered", "does not hold its manifest"),
+])
+def test_a_refused_deploy_restarts_nothing_and_writes_no_served_file(tmp_path, case, want):
+    stage = tmp_path / "stage"
+    host = FakeUserHost(tmp_path, resolves_after_load=case != "pin does not resolve")
+    b = make_bundle(tmp_path / "releases", TAG1)
+    if case == "secret in clear":
+        encrypted_secrets(pathlib.Path(host.secrets), clear=("PUB_DB_PASSWORD",))
+    elif case == "bundle altered":
+        (b / "snapshot" / "pub-restore.sh").write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
+        private(b)
+    with pytest.raises(sd.Stop, match=want):
+        sd.user_deploy(b, stage, host, prober=lambda: (True, "ok"))
+    assert host.restarts == 0 and not (stage / sd.SERVED_FILE).exists() and not host.secret_commands
+
+
+def test_the_served_file_takes_only_plain_values():
+    entry = {"tag": TAG1, "images": {n: f"{n}@{digest_of(n)}" for n in sd.OWN}, "volume": "pgdt-stg-pub-grid-0.7.0", "basemap": "pgdt-stg-basemap-grid-0.7.0"}
+    assert sd.served_text(entry).splitlines()[1:] == [f"{k}={v}" for k, v in sd.served_values(entry).items()]
+    with pytest.raises(sd.Stop, match="not a plain value"):
+        sd.served_text(dict(entry, volume="v; rm -rf ~"))
+    with pytest.raises(sd.Stop, match="not a release tag"):
+        sd.pub_volume("../x")
+
+
+def test_the_user_host_commands_are_the_units_names_and_the_probe_asks_no_keycloak():
+    declared = sd.load("host_tasks_for_test", ROOT / "governance" / "host_tasks.py")
+    units = declared.user_host_units(declared.load(declared.DECLARED))
+    assert all(u in units and units[u][0] == "staging" for u in sd.USER_UNITS)
+    text = "".join(units[u][1] for u in sd.USER_UNITS)
+    for name in sd.SERVED_VARS[1:]:
+        assert name in text, name                                                                  # every pin and the volume is read by a unit
+    assert "%h/pgdt/staging/current.env" in text and sd.STAGE_DIR == "~/pgdt/staging" and sd.SERVED_FILE == "current.env"
+    assert "%h/.config/pgdt/staging.sops.env" in text and sd.SECRETS_FILE == "~/.config/pgdt/staging.sops.env"
+    assert "SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt" in text and sd.AGE_KEY == "~/.config/sops/age/keys.txt"
+    assert '"$$PGDT_STG_BASEMAP_VOLUME":/srv/basemap:ro' in text and sd.basemap_volume(TAG1) == "pgdt-stg-basemap-" + TAG1
+    assert text.count("docker run ") == text.count("docker run --pull never ") == 3
+    assert sd.USER_PROBE == ("https://localhost:18443/api/v1/copy", "https://localhost:18443/")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX's")
+def test_a_bundle_another_account_may_read_is_refused_before_anything_is_loaded(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    b = make_bundle(tmp_path / "releases", TAG1)
+    (b / "snapshot").chmod(0o755)
+    with pytest.raises(sd.Stop, match="may be read by another account.*chmod -R go-rwx"):
+        sd.user_deploy(b, stage, host, prober=lambda: (True, "ok"))
+    assert not [c for c in host.calls if c[0] == "load"] and not host.secret_commands and host.restarts == 0
+    private(b)
+    assert sd.bundle_problems(b) == []
+
+
+def test_the_bundle_check_reads_modes_on_posix_only(tmp_path):
+    assert sd.bundle_problems(tmp_path, posix=False) == []
+
+
+def test_a_failed_first_deploy_stops_the_units_and_show_says_so(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    with pytest.raises(sd.Stop, match="there was no release before it, so the staging units are stopped"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (False, "answered 502 502"))
+    assert ("stop", sd.USER_UNITS) in host.calls and host.stops == 1 and host.restarts == 1
+    shown = sd.user_show(stage, host)
+    assert shown[0] == "served: nothing; the staging units were stopped, as there was no release before the one that failed"
+    assert shown[1].startswith(f"last deploy: {TAG1} failed at ") and shown[1].endswith("answered 502 502")
+    assert sd.served_entry(sd.read_log(stage / sd.DEPLOY_LOG)) is None

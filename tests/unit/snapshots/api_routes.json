@@ -1,0 +1,2678 @@
+{
+ "openapi": {
+  "components": {
+   "schemas": {
+    "HTTPValidationError": {
+     "properties": {
+      "detail": {
+       "items": {
+        "$ref": "#/components/schemas/ValidationError"
+       },
+       "title": "Detail",
+       "type": "array"
+      }
+     },
+     "title": "HTTPValidationError",
+     "type": "object"
+    },
+    "ValidationError": {
+     "properties": {
+      "ctx": {
+       "title": "Context",
+       "type": "object"
+      },
+      "input": {
+       "title": "Input"
+      },
+      "loc": {
+       "items": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "integer"
+         }
+        ]
+       },
+       "title": "Location",
+       "type": "array"
+      },
+      "msg": {
+       "title": "Message",
+       "type": "string"
+      },
+      "type": {
+       "title": "Error Type",
+       "type": "string"
+      }
+     },
+     "required": [
+      "loc",
+      "msg",
+      "type"
+     ],
+     "title": "ValidationError",
+     "type": "object"
+    }
+   }
+  },
+  "info": {
+   "title": "PGDT publication API",
+   "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+   "/healthz": {
+    "get": {
+     "operationId": "healthz_healthz_get",
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      }
+     },
+     "summary": "Healthz"
+    }
+   },
+   "/v1/aggregate": {
+    "get": {
+     "operationId": "aggregate_v1_aggregate_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      },
+      {
+       "in": "query",
+       "name": "areas",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Areas"
+       }
+      },
+      {
+       "in": "query",
+       "name": "eligibleOnly",
+       "required": false,
+       "schema": {
+        "default": "false",
+        "title": "Eligibleonly",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "from",
+       "required": false,
+       "schema": {
+        "title": "From",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "to",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "To"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Aggregate",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.station_series",
+      "pub.area",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/areas/frame": {
+    "get": {
+     "operationId": "areas_frame_v1_areas_frame_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "hour",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Hour"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Areas Frame",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.station_series",
+      "pub.area",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/bundle": {
+    "get": {
+     "operationId": "bundle_v1_bundle_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Bundle",
+     "x-grain": "station_summary",
+     "x-reads": [
+      "pub.station",
+      "pub.station_series",
+      "pub.headroom_load",
+      "pub.service_area",
+      "pub.headroom_flags",
+      "pub.area",
+      "pub.finding",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ],
+     "x-reads-internal": [
+      "pub_internal.station_internal",
+      "pub_internal.finding"
+     ]
+    }
+   },
+   "/v1/checks": {
+    "get": {
+     "description": "The last `history` results (default 1: the latest) of each check on each subject and scope, ordered by subject, check id and scope, newest first within each;\n`limit` counts checks, not rows. `expected` lists the checks a producer writes, with the interval its schedule declares. A member sees member rows and only the\nmember fields.",
+     "operationId": "checks_v1_checks_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "subject",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Subject"
+       }
+      },
+      {
+       "in": "query",
+       "name": "check_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Check Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "limit",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Limit"
+       }
+      },
+      {
+       "in": "query",
+       "name": "history",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "History"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Checks",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "metadata.check_result"
+     ]
+    }
+   },
+   "/v1/copy": {
+    "get": {
+     "operationId": "product_copy_v1_copy_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "lang",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Lang"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Product Copy",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.product_copy"
+     ]
+    }
+   },
+   "/v1/datasets": {
+    "get": {
+     "description": "The published datasets whose whole-year files are ready, in the page's order: each with its group, its copy key, unit, grain, the period, areas and\nsubstations counted from its file, its columns, and its two files (format, size, rows, sha256, download path). A dataset whose files are not built\nyet is left out and its build is started; a dataset the manifest does not mark published is never listed. No run id and no version: the dataset\nversion of decision 0049 cannot be computed yet, so none is given.",
+     "operationId": "dataset_catalogue_v1_datasets_get",
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      }
+     },
+     "summary": "Dataset Catalogue",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.area",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/export/dataset": {
+    "get": {
+     "description": "The whole-year file of one published dataset, as the catalogue (`/v1/datasets`) lists it: `format` is parquet or csv. The file is an export of the\nlatest sealed run (dt/api/dataset_export.py), built once and then served as stored; it is checked against its recorded sha256 before it is sent, and\neach delivery is recorded with dt.disclosure.release, with the run id and the sha256, by the token's pseudonymous subject. The route's grain is the\nfinest a dataset has (station_hourly); the release records the dataset's own. Signed-in members and the lab; no run id in the file, its name or a header.\nAt most `dataset_export.max_concurrent` files are sent at once (governance/policies/disclosure.yaml); above it the answer is 503 busy. HEAD answers the\nheaders from the file's record, its Content-Length included, and builds, reads, hashes and records nothing.",
+     "operationId": "dataset_file_v1_export_dataset_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "dataset",
+       "required": true,
+       "schema": {
+        "title": "Dataset",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "format",
+       "required": true,
+       "schema": {
+        "title": "Format",
+        "type": "string"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Dataset File",
+     "x-grain": "station_hourly",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.station",
+      "pub.area",
+      "pub.station_series",
+      "pub.station_headroom",
+      "pub.headroom_load",
+      "pub.headroom_flags",
+      "pub.product_copy",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/export/series": {
+    "get": {
+     "description": "The estimated net flow, total demand and PV of one substation or of every substation of one area, as one CSV file (dt/api/series_export.py). The grain is\nstation_hourly: every station with a series goes in, and each request is recorded with dt.disclosure.release\n(the audit location is a setting, PGDT_AUDIT_PATH). Until that location is fit and a size limit is defined, the route answers 503: switching it on is a decision.",
+     "operationId": "series_export_route_v1_export_series_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "scope",
+       "required": true,
+       "schema": {
+        "title": "Scope",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "key",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Key"
+       }
+      },
+      {
+       "in": "query",
+       "name": "area",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Area"
+       }
+      },
+      {
+       "in": "query",
+       "name": "vars",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Vars"
+       }
+      },
+      {
+       "in": "query",
+       "name": "lang",
+       "required": false,
+       "schema": {
+        "default": "en",
+        "title": "Lang",
+        "type": "string"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Series Export Route",
+     "x-grain": "station_hourly",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.station",
+      "pub.station_series",
+      "pub.headroom_flags",
+      "pub.product_copy",
+      "metadata.build_info"
+     ]
+    }
+   },
+   "/v1/export/stations": {
+    "get": {
+     "description": "The substation grid's rows as one CSV or GeoJSON file (dt/api/station_list_export.py). Grain station_summary: a per-station summary, never an hourly value. Each\nrequest that makes a file is recorded with dt.disclosure.release once the file exists, by the token's pseudonymous subject (the audit location is PGDT_AUDIT_PATH).",
+     "operationId": "station_list_file_v1_export_stations_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "scope",
+       "required": true,
+       "schema": {
+        "title": "Scope",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "format",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Format"
+       }
+      },
+      {
+       "in": "query",
+       "name": "lang",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Lang"
+       }
+      },
+      {
+       "in": "query",
+       "name": "units",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Units"
+       }
+      },
+      {
+       "in": "query",
+       "name": "build",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Build"
+       }
+      },
+      {
+       "in": "query",
+       "name": "filters",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Filters"
+       }
+      },
+      {
+       "in": "query",
+       "name": "area",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Area"
+       }
+      },
+      {
+       "in": "query",
+       "name": "key",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Key"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station List File",
+     "x-grain": "station_summary",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.station",
+      "pub.area",
+      "pub.service_area",
+      "pub.headroom_load",
+      "pub.station_headroom",
+      "pub.headroom_flags",
+      "pub.product_copy",
+      "pub.key_number",
+      "metadata.build_info"
+     ]
+    }
+   },
+   "/v1/export/stations/count": {
+    "get": {
+     "description": "How many stations the station-list file will hold, for the panel to say before the click: the same checks as the file, no rows built, nothing recorded.",
+     "operationId": "station_list_count_v1_export_stations_count_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "scope",
+       "required": true,
+       "schema": {
+        "title": "Scope",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "lang",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Lang"
+       }
+      },
+      {
+       "in": "query",
+       "name": "units",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Units"
+       }
+      },
+      {
+       "in": "query",
+       "name": "build",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Build"
+       }
+      },
+      {
+       "in": "query",
+       "name": "filters",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Filters"
+       }
+      },
+      {
+       "in": "query",
+       "name": "area",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Area"
+       }
+      },
+      {
+       "in": "query",
+       "name": "key",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Key"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station List Count",
+     "x-grain": "station_summary",
+     "x-reads": [
+      "pub.station",
+      "pub.area",
+      "metadata.build_info"
+     ]
+    }
+   },
+   "/v1/files": {
+    "get": {
+     "description": "The catalogue of downloadable data files: codes and measures, never wording (the product copy names each file by its id).",
+     "operationId": "data_files_v1_files_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Data Files",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.frames",
+      "pub.lens_frame",
+      "pub.lens_unit",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/findings/opening": {
+    "get": {
+     "operationId": "findings_opening_v1_findings_opening_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Findings Opening",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.finding",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ],
+     "x-reads-internal": [
+      "pub_internal.finding"
+     ]
+    }
+   },
+   "/v1/frames": {
+    "get": {
+     "operationId": "frames_json_v1_frames_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "hour",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Hour"
+       }
+      },
+      {
+       "in": "query",
+       "name": "from",
+       "required": false,
+       "schema": {
+        "title": "From",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "to",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "To"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Frames Json",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.frames",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/frames/columns": {
+    "get": {
+     "operationId": "frames_columns_v1_frames_columns_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Frames Columns",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.frames",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/frames/file": {
+    "get": {
+     "operationId": "frames_file_v1_frames_file_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Frames File",
+     "x-grain": "station_hourly",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.frames",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/headroom/export": {
+    "get": {
+     "description": "The map's stations that show a value, as one CSV file. A summary per station and no hourly value, so the grain is station_summary; the file is built from the\nmember-readable tables and these columns only (dt/api/export.py), because a byte route is not run through member disclosure.",
+     "operationId": "headroom_export_v1_headroom_export_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "kind",
+       "required": true,
+       "schema": {
+        "title": "Kind",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "lang",
+       "required": false,
+       "schema": {
+        "default": "en",
+        "title": "Lang",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Headroom Export",
+     "x-grain": "station_summary",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.station",
+      "pub.station_headroom",
+      "pub.headroom_load",
+      "pub.headroom_flags",
+      "pub.product_copy",
+      "metadata.build_info"
+     ]
+    }
+   },
+   "/v1/headroom/map": {
+    "get": {
+     "operationId": "headroom_map_v1_headroom_map_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "kind",
+       "required": true,
+       "schema": {
+        "title": "Kind",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Headroom Map",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.station_headroom",
+      "pub.headroom_load",
+      "pub.headroom_flags",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/key-numbers": {
+    "get": {
+     "operationId": "key_numbers_v1_key_numbers_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Key Numbers",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.key_number"
+     ]
+    }
+   },
+   "/v1/lens/{lens}": {
+    "get": {
+     "operationId": "lens_units_v1_lens__lens__get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "lens",
+       "required": true,
+       "schema": {
+        "title": "Lens",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Lens Units",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.lens_unit",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/lens/{lens}/frame": {
+    "get": {
+     "operationId": "lens_frame_file_v1_lens__lens__frame_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "lens",
+       "required": true,
+       "schema": {
+        "title": "Lens",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Variable"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Lens Frame File",
+     "x-grain": "area_hourly",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.lens_frame",
+      "pub.lens_unit",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/lens/{lens}/geometry": {
+    "get": {
+     "operationId": "lens_geometry_route_v1_lens__lens__geometry_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "lens",
+       "required": true,
+       "schema": {
+        "title": "Lens",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Lens Geometry Route",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.lens_unit"
+     ]
+    }
+   },
+   "/v1/register-sources": {
+    "get": {
+     "operationId": "register_sources_v1_register_sources_get",
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      }
+     },
+     "summary": "Register Sources",
+     "x-grain": "area_hourly",
+     "x-reads": [],
+     "x-reads-files": [
+      "dt/api/register_sources.json"
+     ]
+    }
+   },
+   "/v1/service-areas": {
+    "get": {
+     "description": "The geometry changes with a rebuild, so an immutable copy may only live at an address that carries the build's content hash. This path is never\ncached (the middleware's no-store) and sends the caller to the current address.",
+     "operationId": "service_areas_current_v1_service_areas_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Service Areas Current",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.service_area",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/service-areas/{buildHash}": {
+    "get": {
+     "description": "Immutable: the address is the content hash, so the same address always holds the same bytes. A hash that is not the run's current one is a 404\n(never the new body under an old address), and the ETag answers If-None-Match with 304. Caching headers are the middleware's (private, immutable,\nVary Authorization); the route sets only the ETag.",
+     "operationId": "service_areas_v1_service_areas__buildHash__get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "buildHash",
+       "required": true,
+       "schema": {
+        "title": "Buildhash",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Service Areas",
+     "x-cache": "immutable",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.service_area",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/station-statistics": {
+    "get": {
+     "operationId": "station_statistics_v1_station_statistics_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "variable",
+       "required": true,
+       "schema": {
+        "title": "Variable",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "stat",
+       "required": true,
+       "schema": {
+        "title": "Stat",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "p",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "P"
+       }
+      },
+      {
+       "in": "query",
+       "name": "x",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "X"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station Statistics",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.service_area",
+      "pub.station_series"
+     ]
+    }
+   },
+   "/v1/stations": {
+    "get": {
+     "description": "Find a station by the start of its name or register key. The answer names stations (key, name, area, primary voltage, a point) and carries no value; the\nanswer is capped at 20, which keeps it a search box and its payload small (the bundle already lists the units). An unknown parameter, a missing or over-long q, or a bad limit is the one fixed 400.",
+     "operationId": "stations_search_v1_stations_get",
+     "parameters": [
+      {
+       "in": "query",
+       "name": "q",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Q"
+       }
+      },
+      {
+       "in": "query",
+       "name": "limit",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Limit"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Stations Search",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "pub.station",
+      "pub.service_area",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/stations/{key}/duration": {
+    "get": {
+     "operationId": "station_duration_v1_stations__key__duration_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "variable",
+       "required": true,
+       "schema": {
+        "title": "Variable",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station Duration",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station_series",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/stations/{key}/headroom": {
+    "get": {
+     "operationId": "headroom_v1_stations__key__headroom_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "kind",
+       "required": true,
+       "schema": {
+        "title": "Kind",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Headroom",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station_headroom",
+      "pub.headroom_load",
+      "pub.station",
+      "pub.headroom_flags",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ],
+     "x-reads-internal": [
+      "pub_internal.station_internal"
+     ]
+    }
+   },
+   "/v1/stations/{key}/headroom/series": {
+    "get": {
+     "operationId": "headroom_series_v1_stations__key__headroom_series_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "kind",
+       "required": true,
+       "schema": {
+        "title": "Kind",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Headroom Series",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station_headroom",
+      "pub.headroom_load",
+      "pub.station_series",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/stations/{key}/series": {
+    "get": {
+     "operationId": "station_series_v1_stations__key__series_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station Series",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station_series",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/stations/{key}/series.bin": {
+    "get": {
+     "operationId": "station_series_bin_v1_stations__key__series_bin_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station Series Bin",
+     "x-grain": "station_hourly",
+     "x-media": "bytes",
+     "x-reads": [
+      "pub.station_series",
+      "pub.station"
+     ]
+    }
+   },
+   "/v1/stations/{key}/typical": {
+    "get": {
+     "operationId": "station_typical_v1_stations__key__typical_get",
+     "parameters": [
+      {
+       "in": "path",
+       "name": "key",
+       "required": true,
+       "schema": {
+        "title": "Key",
+        "type": "string"
+       }
+      },
+      {
+       "in": "query",
+       "name": "run_id",
+       "required": false,
+       "schema": {
+        "anyOf": [
+         {
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ],
+        "title": "Run Id"
+       }
+      }
+     ],
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      },
+      "422": {
+       "content": {
+        "application/json": {
+         "schema": {
+          "$ref": "#/components/schemas/HTTPValidationError"
+         }
+        }
+       },
+       "description": "Validation Error"
+      }
+     },
+     "summary": "Station Typical",
+     "x-grain": "station_hourly",
+     "x-reads": [
+      "pub.station_typical",
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   },
+   "/v1/version": {
+    "get": {
+     "operationId": "version_v1_version_get",
+     "responses": {
+      "200": {
+       "content": {
+        "application/json": {
+         "schema": {}
+        }
+       },
+       "description": "Successful Response"
+      }
+     },
+     "summary": "Version",
+     "x-grain": "area_hourly",
+     "x-reads": [
+      "metadata.build_info",
+      "metadata.build_definition"
+     ]
+    }
+   }
+  }
+ },
+ "routes": [
+  [
+   "/v1/openapi.json",
+   [
+    "GET",
+    "HEAD"
+   ],
+   "openapi"
+  ],
+  [
+   "/healthz",
+   [
+    "GET"
+   ],
+   "healthz"
+  ],
+  [
+   "/v1/copy",
+   [
+    "GET"
+   ],
+   "product_copy"
+  ],
+  [
+   "/v1/key-numbers",
+   [
+    "GET"
+   ],
+   "key_numbers"
+  ],
+  [
+   "/v1/version",
+   [
+    "GET"
+   ],
+   "version"
+  ],
+  [
+   "/v1/files",
+   [
+    "GET"
+   ],
+   "data_files"
+  ],
+  [
+   "/v1/register-sources",
+   [
+    "GET"
+   ],
+   "register_sources"
+  ],
+  [
+   "/v1/stations/{key:path}/headroom/series",
+   [
+    "GET"
+   ],
+   "headroom_series"
+  ],
+  [
+   "/v1/station-statistics",
+   [
+    "GET"
+   ],
+   "station_statistics"
+  ],
+  [
+   "/v1/stations/{key:path}/series.bin",
+   [
+    "GET"
+   ],
+   "station_series_bin"
+  ],
+  [
+   "/v1/stations/{key:path}/series",
+   [
+    "GET"
+   ],
+   "station_series"
+  ],
+  [
+   "/v1/stations/{key:path}/typical",
+   [
+    "GET"
+   ],
+   "station_typical"
+  ],
+  [
+   "/v1/stations/{key:path}/duration",
+   [
+    "GET"
+   ],
+   "station_duration"
+  ],
+  [
+   "/v1/frames",
+   [
+    "GET"
+   ],
+   "frames_json"
+  ],
+  [
+   "/v1/stations/{key:path}/headroom",
+   [
+    "GET"
+   ],
+   "headroom"
+  ],
+  [
+   "/v1/datasets",
+   [
+    "GET"
+   ],
+   "dataset_catalogue"
+  ],
+  [
+   "/v1/stations",
+   [
+    "GET"
+   ],
+   "stations_search"
+  ],
+  [
+   "/v1/bundle",
+   [
+    "GET"
+   ],
+   "bundle"
+  ],
+  [
+   "/v1/findings/opening",
+   [
+    "GET"
+   ],
+   "findings_opening"
+  ],
+  [
+   "/v1/headroom/map",
+   [
+    "GET"
+   ],
+   "headroom_map"
+  ],
+  [
+   "/v1/headroom/export",
+   [
+    "GET"
+   ],
+   "headroom_export"
+  ],
+  [
+   "/v1/export/dataset",
+   [
+    "GET"
+   ],
+   "dataset_file"
+  ],
+  [
+   "/v1/export/series",
+   [
+    "GET"
+   ],
+   "series_export_route"
+  ],
+  [
+   "/v1/export/stations/count",
+   [
+    "GET"
+   ],
+   "station_list_count"
+  ],
+  [
+   "/v1/export/stations",
+   [
+    "GET"
+   ],
+   "station_list_file"
+  ],
+  [
+   "/v1/service-areas",
+   [
+    "GET"
+   ],
+   "service_areas_current"
+  ],
+  [
+   "/v1/service-areas/{buildHash}",
+   [
+    "GET"
+   ],
+   "service_areas"
+  ],
+  [
+   "/v1/frames/columns",
+   [
+    "GET"
+   ],
+   "frames_columns"
+  ],
+  [
+   "/v1/frames/file",
+   [
+    "GET"
+   ],
+   "frames_file"
+  ],
+  [
+   "/v1/lens/{lens}",
+   [
+    "GET"
+   ],
+   "lens_units"
+  ],
+  [
+   "/v1/lens/{lens}/geometry",
+   [
+    "GET"
+   ],
+   "lens_geometry_route"
+  ],
+  [
+   "/v1/lens/{lens}/frame",
+   [
+    "GET"
+   ],
+   "lens_frame_file"
+  ],
+  [
+   "/v1/areas/frame",
+   [
+    "GET"
+   ],
+   "areas_frame"
+  ],
+  [
+   "/v1/aggregate",
+   [
+    "GET"
+   ],
+   "aggregate"
+  ],
+  [
+   "/v1/checks",
+   [
+    "GET"
+   ],
+   "checks"
+  ]
+ ]
+}

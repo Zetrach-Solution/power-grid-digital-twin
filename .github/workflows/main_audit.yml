@@ -1,0 +1,93 @@
+# The detective control (decision 0015 §4, decision 0046): every commit on main is a merge the
+# ruleset allowed, or the project lead's own. The ruleset has a bypass actor, so this notices
+# what it cannot prevent and lists each bypass. A failing run is the alarm. It reads only: git
+# history, pull requests and check runs.
+#
+# `ref:` pins the audit's code to a commit whose governance/main_audit.py is the ruleset audit (advanced 2026-11-23 to the version with decision 0047 and the known-exceptions file), so a later change to the audit cannot
+# widen what it accepts without a pull request that moves this pin. Advance it only in a pull request that changes the audit on purpose.
+
+name: main audit
+
+# Every merge is audited by the run that follows it: a push to main starts one (2026-11-24). GitHub drops and delays scheduled runs on this repository (two a day instead of
+# four), so the schedule alone left a merge unaudited for hours; the three-day window below means a run that is replaced while it waits (one running and one pending per
+# concurrency group) loses nothing, because the newest run covers every commit the replaced one would have. The cause of the 23 cancelled runs of 2026-11-11 to 11-21 was
+# the 15-minute limit of the old full walk (about 1,300 commits), fixed by the window of 2026-11-22.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 */6 * * *"        # every 6 hours (cost rule of 2026-10-09): the last three days
+    - cron: "43 2 * * 0"          # Sundays: every commit since live_since, so a gap older than three days is caught without anyone dispatching it
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Audit every commit since live_since (about 1,300 commits, three GitHub calls each: over an hour). Off: the last three days."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+  statuses: read
+  actions: read
+  issues: read
+
+concurrency:
+  group: main-audit
+  cancel-in-progress: false
+
+jobs:
+  audit:
+    name: every commit on main came through the ruleset
+    runs-on: ubuntu-latest
+    timeout-minutes: 120      # a full audit is long; the scheduled window takes a minute or two
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: 2dc26db592016064ae4ac99df500d95d71fcfbdb
+
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4   # v10.1.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: requirements_lock.txt
+
+      - name: the environment from the lock file
+        run: |
+          uv venv .venv --python 3.12
+          uv pip install -p .venv/bin/python -r requirements_lock.txt
+          uv pip install -p .venv/bin/python -e . --no-deps --no-build-isolation
+
+      - name: audit main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PYTHONUTF8: "1"
+          FULL: ${{ inputs.full || github.event.schedule == '43 2 * * 0' }}
+        run: |
+          # A commit on main never changes once it is there, so the scheduled run audits the last three days (a run missed for a day or two is still covered);
+          # the whole history from live_since is audited when asked (workflow_dispatch, full). Before this window the scheduled run walked about 1,300 commits and
+          # was cancelled at its 15-minute limit every time.
+          git fetch -q origin main
+          since=""
+          if [ "$FULL" != "true" ]; then since=$(git rev-list --first-parent -1 --before="3 days ago" origin/main); fi
+          if [ -n "$since" ]; then
+            echo "auditing main after $since (three days)"
+            args="--since $since"; base="$since"
+          else
+            echo "auditing main from live_since (full)"
+            args=""; base=$(git show origin/main:governance/policies/merge_gate.yaml | grep -E '^live_since:' | grep -oE '[0-9a-f]{40}')
+          fi
+          total=$(git rev-list --first-parent --count "$base..origin/main")
+          # a timeout is a failure with its own line, not a cancelled run: stop the audit before the job's limit
+          set +e
+          timeout 105m .venv/bin/python governance/main_audit.py $args | tee audit.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" = "124" ]; then
+            done=$(grep -cE '^  (ok   |ALARM) ' audit.log || true)
+            echo "ALARM main audit timed out at $done of $total commits: the audit is incomplete, so it is red"
+            exit 1
+          fi
+          exit $rc

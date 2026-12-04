@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dt-explorer",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "8787", "--bind", "127.0.0.1", "--directory", "output"],
+      "port": 8787,
+      "url": "http://localhost:8787"
+    }
+  ]
+}

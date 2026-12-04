@@ -1,0 +1,32 @@
+version: 2
+
+seeds:
+  - name: source_catalog
+    description: "The documents the register's values rest on, one row per source id: the id each src_* column of canonical.haihen_roster holds (T1, K1, ...), with its kind, title, publisher, document date, page address and the path of the copy held. canonical.source_catalog is a view over this relation as the prod target builds it, dbt_prod.source_catalog (migrate_071). The CSV beside this file is the one home of these rows; the roster build no longer writes them."
+    # Loaded by a manual run of the Airflow DAG pgdt_dbt (dbt build loads every seed). Never rebuilt by --full-refresh: canonical.source_catalog depends on this
+    # relation, and a full refresh of a seed drops the table with CASCADE, which would drop that view. Without it dbt truncates the table and inserts the rows
+    # again, so the view and its readers' grants stay. A change of columns therefore takes a migration; tests/unit/test_migrate_071.py holds both settings.
+    config:
+      full_refresh: false
+      column_types: {source_id: text, kind: text, title: text, publisher: text, doc_date: date, url: text, local_path: text, note: text}
+    columns:
+      - name: source_id
+        description: The id a src_* column of the register holds.
+        data_tests: [not_null, unique]
+      - name: kind
+        description: "Where the document comes from: official (the utility's own publication), internal, thirdparty or geocode."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [official, internal, thirdparty, geocode]}}
+      - name: title
+        description: The document's name, in the publisher's language; in English where we describe a document that has no publisher of its own.
+      - name: publisher
+        description: Who publishes it, in the publisher's language.
+      - name: doc_date
+        description: The date the document states; empty where it states none.
+      - name: url
+        description: The page it is published on; empty for a source with no public page.
+      - name: local_path
+        description: Where the copy that was read is held, under the repository; empty where none is held.
+      - name: note
+        description: "What the register reads from it, in the roster build's words, except that a source with no redistribution right opens with \"Not redistributed\" and the reason; Git holds no copy of it (tests/unit/test_third_party_files.py)."

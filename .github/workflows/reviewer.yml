@@ -1,0 +1,280 @@
+# The Reviewer as a CI job (pilot). Its role files are in .github/onloop/. This file and that folder are reserved
+# paths, because changing them changes what an agent may do.
+#
+# Decision (the project lead, 2026-11-03): roles run as GitHub Actions jobs, not on onloop's Temporal supervisor. This
+# job runs one governed step, `onloop step`, for one pull request. CI gives the event, the timeout, the concurrency
+# group and the run history. onloop gives:
+#   - the due test from the role table: head green on the ruleset's required checks; in live mode, not yet answered by
+#     pgdt-reviewer[bot];
+#   - the governed `claude -p` command: read-only tools under dontAsk, --setting-sources user, --strict-mcp-config,
+#     --json-schema, the prompt on stdin;
+#   - the silence kill;
+#   - the result file.
+# Mainstream equivalent: anthropics/claude-code-action. Why not that: it brings its own prompt and tool handling, it
+# installs Bun and Claude Code on each run, and on Windows it runs through bash steps with open bugs (see
+# runner_card.md). It would replace the governed command, which is the one part kept.
+#
+# Automatic runs: the repository variable REVIEWER_AUTO. Unless it is `true`, only a manual run (workflow_dispatch)
+# starts a review. Each review uses the project's one subscription, which the desktop sessions share, so the pilot
+# starts by hand and turns the events on once a few shadow runs have been compared.
+#
+# Mode: the repository variable REVIEWER_MODE, `shadow` (default) or `live`.
+#   shadow: the verdict is a run artifact only. Heads the desktop Reviewer answered are reviewed too, for comparison.
+#   live:   a later step posts the verdict through governance/as_app.py --identity reviewer. The key reaches only that
+#           step. Retire the desktop Reviewer the same day: one writer per role.
+#
+# Why these triggers, and why `pull_request_target`, not `pull_request`:
+#   - `pull_request` runs the head's copy of this file. On a self-hosted runner that holds a Claude login, a pull
+#     request could then change its own reviewer, or run code as the runner account.
+#   - `pull_request_target`, `workflow_run` and `workflow_dispatch` all run the default branch's copy. The job checks
+#     out main only. It fetches the head's commits as objects and writes the head's tree, the diff and the log as plain
+#     files under .review/, and never checks the head out or executes it. The model gets no shell beyond
+#     `gh pr view/diff/checks`: no git, because prefix rules cannot make a git subcommand read-only (`git grep -O<cmd>`
+#     runs a program; `git diff/show/log` take --output, --ext-diff and --textconv). This is GitHub's own guidance
+#     for untrusted pull requests: never execute their content, and give the agent a file view, not a shell.
+#   - opened, synchronize and ready_for_review usually arrive while the checks are still running. `onloop step` then
+#     says "not due: the required checks at the head are pending" and exits 0, after one read.
+#   - The review itself starts when `gates` completes. That workflow carries both required checks: "unit tests (no
+#     database)" and "contracts, golden, imports (needs the database)".
+
+name: reviewer
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, ready_for_review]
+  workflow_run:
+    workflows: [gates]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: the pull request's number
+        required: true
+        type: number
+      selftest:
+        description: first run tests/unit/test_reviewer_tools.py on this runner, with onloop's own argv layer
+        required: false
+        type: boolean
+        default: false
+
+# The job's own token: reading only. The App token that posts in live mode is minted by as_app.py from its key.
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read        # onloop lists open pull requests through the issues endpoint; without it the step answers 403
+  checks: read
+  statuses: read
+  actions: read
+
+defaults:
+  run:
+    # As in gates.yml: Windows PowerShell 5.1 only, and the runner's generated .ps1 needs the policy bypass.
+    shell: powershell -NoProfile -ExecutionPolicy Bypass -Command ". '{0}'"
+
+concurrency:
+  # One review at a time per pull request. A running review is not cancelled: an event during it waits, and replaces
+  # any older waiting one. When it runs, the head is answered, or it has moved on, so a second step starts only for a
+  # new head. Parallelism across pull requests is the number of pgdt-ai runners.
+  group: reviewer-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    name: reviewer (${{ vars.REVIEWER_MODE || 'shadow' }})
+    # Events start a review only when REVIEWER_AUTO is `true`. A gates run that failed, or that ran for no pull request
+    # of this repository, starts nothing. A draft's own events start nothing either. The due test repeats both checks on a fresh read.
+    # A fork's events start nothing: a pull request whose head is another repository, and a gates run whose head repository is
+    # another one. The pull request list of a workflow_run is not that test: GitHub fills it by matching the head branch's name, so a
+    # fork's branch named like a branch of this repository can list this repository's pull request (tests/unit/test_runner_labels.py).
+    if: >-
+      (github.event_name == 'workflow_dispatch' ||
+      (vars.REVIEWER_AUTO == 'true' && github.event_name == 'pull_request_target' && !github.event.pull_request.draft) ||
+      (vars.REVIEWER_AUTO == 'true' && github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.pull_requests[0] != null)) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: [self-hosted, pgdt-ai]
+    # The role's wall budget is 30 minutes. onloop stops the step by its pid on that, or after 10 minutes with no
+    # output. This bounds the whole job above both.
+    timeout-minutes: 40
+    env:
+      PR: ${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number || inputs.pr }}
+      MODE: ${{ vars.REVIEWER_MODE || 'shadow' }}
+      ONLOOP_PYTHON: ${{ vars.ONLOOP_PYTHON }}      # the runner's venv with onloop installed (runner_card.md)
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: check out main, never the pull request's head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: true      # for the one fetch below; removed before the model step
+
+      # The checkout folder is owned by BUILTIN\Administrators since the runner folder's ACL was fixed (2026-11-24), and the runner runs as pgdt-ai: git then refuses
+      # the repository ("detected dubious ownership"). actions/checkout passes because it sets its own temporary safe.directory; the git steps below do not. Trust
+      # exactly this one path, for the rest of the job, through git's command-scope config (GIT_CONFIG_COUNT, never a file and never '*'). The folder is writable only by
+      # Administrators, SYSTEM and pgdt-ai, which is what the ownership check exists to guarantee.
+      - name: trust this job's checkout folder (and only it) for git
+        run: |
+          $ws = $env:GITHUB_WORKSPACE -replace '\\', '/'
+          if (-not $ws -or $ws -match '[*?]' ) { throw "the workspace path is empty or has a wildcard: $ws" }
+          Add-Content -Path $env:GITHUB_ENV -Value "GIT_CONFIG_COUNT=1`nGIT_CONFIG_KEY_0=safe.directory`nGIT_CONFIG_VALUE_0=$ws" -Encoding ascii
+          "git trusts $ws for this job"
+
+      - name: fetch the head's commits as objects, then drop the credential
+        run: |
+          if ($env:MODE -notin @('shadow', 'live')) { throw "REVIEWER_MODE is shadow or live, not '$env:MODE'" }
+          git fetch --no-tags origin "+refs/pull/$($env:PR)/head:refs/remotes/pr/$($env:PR)"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The model step must not find the job token in .git/config.
+          git config --local --unset-all "http.https://github.com/.extraheader"
+          "fetched pull request $env:PR; credential removed from the checkout"
+
+      # The model reads the head through these files, with Read, Grep and Glob. They are under the checkout, its
+      # working directory, and the next run's checkout cleans them (untracked). git runs here, in main's copy of this
+      # step, never at the model's choice. The tree is extracted by Python's tarfile with the 'data' filter, which
+      # refuses absolute paths, links that leave the folder and device files. The long-path prefix lets it write paths
+      # longer than 260 characters, which a deep tree under the runner's work folder reaches.
+      - name: write the head's tree, diff and log as files for the model
+        run: |
+          $ref = "refs/remotes/pr/$($env:PR)"
+          $head = (git rev-parse --verify "$ref^{commit}").Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $base = (git merge-base HEAD $head).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dir = Join-Path $env:GITHUB_WORKSPACE '.review'
+          if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+          New-Item -ItemType Directory -Path (Join-Path $dir 'head') | Out-Null
+          $tar = Join-Path $env:RUNNER_TEMP "reviewer-head-$($env:PR).tar"
+          try {
+            git archive --format=tar -o $tar $head
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $env:ONLOOP_PYTHON -I -c "import os, sys, tarfile; tarfile.open(sys.argv[1]).extractall('\\\\?\\' + os.path.abspath(sys.argv[2]), filter='data')" $tar (Join-Path $dir 'head')
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item $tar -Force -ErrorAction SilentlyContinue
+          }
+          # git writes these itself: a PowerShell redirect would re-encode them as UTF-16.
+          git -c core.quotepath=false diff --no-ext-diff --no-textconv "--output=$(Join-Path $dir 'diff.patch')" "$base...$head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c core.quotepath=false diff --no-ext-diff --no-textconv --name-status "--output=$(Join-Path $dir 'files.txt')" "$base...$head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git log --oneline --no-decorate "--output=$(Join-Path $dir 'log.txt')" "$base..$head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          [IO.File]::WriteAllText((Join-Path $dir 'head_sha.txt'), "$head`n")
+          [IO.File]::WriteAllText((Join-Path $dir 'base_sha.txt'), "$base`n")
+          "wrote .review/ for pull request $env:PR at $head (merge base $base)"
+
+      # The route: the authoring role, the tier the paths need, the paths another role owns and the reserved paths, by
+      # main's policy (governance/review_route.py). Main's
+      # code reads the head's title, commit messages and paths as data and runs nothing from the head. The comments are
+      # not read. git writes its own files: a PowerShell redirect would re-encode them as UTF-16.
+      - name: write the route for the model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE '.review'
+          $head = ([IO.File]::ReadAllText((Join-Path $dir 'head_sha.txt'))).Trim()
+          $base = ([IO.File]::ReadAllText((Join-Path $dir 'base_sha.txt'))).Trim()
+          $main = (git rev-parse --verify 'HEAD^{commit}').Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tmp = Join-Path $env:RUNNER_TEMP "reviewer-route-$($env:PR)"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          git log --format='%B%x1e' "--output=$(Join-Path $tmp 'commits.txt')" "$base..$head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -c core.quotepath=false diff --no-ext-diff --no-textconv --no-renames --numstat "--output=$(Join-Path $tmp 'numstat.txt')" "$base...$head"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:ONLOOP_PYTHON -I governance/review_route.py --pr $env:PR --commits (Join-Path $tmp 'commits.txt') `
+              --numstat (Join-Path $tmp 'numstat.txt') --main $main --out (Join-Path $dir 'route.txt')
+          exit $LASTEXITCODE
+
+      # CI's own result for the head's unit tests, gates.yml's "unit tests (no database)" job, as a file for the model:
+      # the conclusion, the pytest summary and the end of the log (governance/review_tests.py, `gh api` GETs only).
+      # This job runs no test: it holds a Claude login, so the head never runs here.
+      - name: write the head's CI test result for the model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:GITHUB_WORKSPACE '.review'
+          $head = ([IO.File]::ReadAllText((Join-Path $dir 'head_sha.txt'))).Trim()
+          & $env:ONLOOP_PYTHON -I governance/review_tests.py --repo $env:GITHUB_REPOSITORY --head $head `
+              --out (Join-Path $dir 'tests.txt')
+          exit $LASTEXITCODE
+
+      # A manual run with `selftest` checks the tool set on the runner itself before the model step: the argv layer of
+      # the test runs only where ONLOOP_PYTHON has onloop, which CI's unit job does not. pytest goes into a throwaway
+      # venv, at the versions of requirements_lock.txt, binary wheels only, so the runner's onloop venv is unchanged.
+      # --noconftest: the unit conftest imports the project's own packages, which this checkout does not install, and
+      # this test needs none of its fixtures. No secret is in this step's environment. A failure stops the job here.
+      - name: selftest (the reviewer's tools, on this runner)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.selftest }}
+        run: |
+          if (-not (Test-Path $env:ONLOOP_PYTHON)) { throw "ONLOOP_PYTHON does not name an interpreter: '$env:ONLOOP_PYTHON'" }
+          $out = Join-Path $env:RUNNER_TEMP 'reviewer'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $venv = Join-Path $env:RUNNER_TEMP 'reviewer-selftest-venv'
+          if (Test-Path $venv) { Remove-Item $venv -Recurse -Force }
+          try {
+            & $env:ONLOOP_PYTHON -I -m venv $venv
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $py = Join-Path $venv 'Scripts\python.exe'
+            & $py -I -m pip install --quiet --disable-pip-version-check --no-deps --only-binary=:all: `
+                pytest==9.1.1 pluggy==1.6.0 iniconfig==2.3.0 packaging==26.2 Pygments==2.20.0 colorama==0.4.6 PyYAML==6.0.3
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            & $py -I -m pytest tests/unit/test_reviewer_tools.py --noconftest -p no:cacheprovider -v -rs `
+                "--junitxml=$(Join-Path $out 'selftest.xml')"
+            $code = $LASTEXITCODE
+          } finally {
+            Remove-Item $venv -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          exit $code
+
+      - name: review (onloop step)
+        id: review
+        env:
+          # For `gh pr view/diff/checks` and the due test's GETs: the job token, read-only, ends with the job.
+          GH_TOKEN: ${{ github.token }}
+          # The subscription token from `claude setup-token`, if the runner account has no login of its own.
+          # Empty is removed below, so the CLI falls back to the account's /login.
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          # The CLI prefers these to the subscription: whatever the runner's environment holds, the step has none.
+          # onloop refuses to start if one is still set.
+          Remove-Item Env:ANTHROPIC_API_KEY, Env:ANTHROPIC_AUTH_TOKEN, Env:ANTHROPIC_BASE_URL -ErrorAction SilentlyContinue
+          if (-not $env:CLAUDE_CODE_OAUTH_TOKEN) { Remove-Item Env:CLAUDE_CODE_OAUTH_TOKEN -ErrorAction SilentlyContinue }
+          $dir = Join-Path $env:RUNNER_TEMP 'reviewer'
+          & $env:ONLOOP_PYTHON -m onloop.cli step --config ".github/onloop/reviewer.$($env:MODE).yaml" `
+              --role reviewer --pr $env:PR --live --state "$dir\state" --out "$dir\out"
+          exit $LASTEXITCODE
+
+      - name: keep the result as a run artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: reviewer-${{ env.PR }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/reviewer
+          if-no-files-found: ignore
+          retention-days: 30
+
+      # Live mode only. The key is a repository secret, written to a file under RUNNER_TEMP for as_app.py, which takes
+      # a path, and removed in the same step. Nothing earlier in the job has it.
+      - name: post the verdict as pgdt-reviewer
+        if: ${{ env.MODE == 'live' && steps.review.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEWER_KEY_PEM: ${{ secrets.PGDT_REVIEWER_KEY_PEM }}
+        run: |
+          $last = Get-Content -Raw (Join-Path $env:RUNNER_TEMP 'reviewer\state\last-step.json') | ConvertFrom-Json
+          if (-not $last.due) { "not due ($($last.reason)): nothing to post"; exit 0 }
+          $key = Join-Path $env:RUNNER_TEMP 'reviewer-app.pem'
+          try {
+            [IO.File]::WriteAllText($key, $env:REVIEWER_KEY_PEM)
+            Remove-Item Env:REVIEWER_KEY_PEM
+            $env:PGDT_REVIEWER_KEY = $key
+            & $env:ONLOOP_PYTHON .github/onloop/post_review.py $last.result_json
+            $code = $LASTEXITCODE
+          } finally {
+            Remove-Item $key -Force -ErrorAction SilentlyContinue
+          }
+          exit $code

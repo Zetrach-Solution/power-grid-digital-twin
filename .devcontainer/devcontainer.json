@@ -1,0 +1,37 @@
+{
+  "name": "pgdt-agent-sandbox",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": "..",
+    "target": "sandbox",
+    "args": {
+      "CLAUDE_CODE_VERSION": "2.1.334"
+    }
+  },
+  "runArgs": [
+    "--cap-add=NET_ADMIN",
+    "--cap-add=NET_RAW",
+    "--sysctl=net.ipv6.conf.all.disable_ipv6=1"
+  ],
+  "remoteUser": "dev",
+  "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+  "workspaceFolder": "/workspace",
+  "mounts": [
+    "source=pgdt-agent-sandbox-claude-${devcontainerId},target=/home/dev/.claude,type=volume"
+  ],
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "sudo /usr/local/bin/egress-allowlist.sh",
+  "waitFor": "postStartCommand",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "anthropic.claude-code",
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ],
+      "settings": {
+        "python.defaultInterpreterPath": "/opt/venv/bin/python"
+      }
+    }
+  }
+}

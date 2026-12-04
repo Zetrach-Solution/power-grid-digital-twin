@@ -1,0 +1,14 @@
+{
+  "node_id": "TEPCO:西東京",
+  "ts": "2024-08-01T14:00:00+09:00",
+  "value_mw": 92.4,
+  "gross_mw": 101.7,
+  "pv_mw": 9.3,
+  "evidence_class": "estimated",
+  "tier": "T1_measured",
+  "confidence": {"low_mw": 84.1, "high_mw": 101.9, "level": 0.8},
+  "as_of": "FY2024",
+  "method": "v6_5",
+  "release_id": null,
+  "contract_version": "1.0.0"
+}

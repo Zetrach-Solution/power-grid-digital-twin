@@ -1,0 +1,369 @@
+version: 2
+
+models:
+  - name: substation_pv
+    description: Certified PV capacity (kW) behind each distribution substation.
+    # The engine's PV input: canonical.substation_pv is a view over this relation as the prod target builds it, dbt_prod.substation_pv (migrate_070).
+    # A materialized view, never a table, and never rebuilt by --full-refresh: canonical.substation_pv depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the allocation and the PV meshes, not the flow input): a manual run refreshes it, after a load of any of them.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: utility
+        description: The utility area the station belongs to, as the register names it.
+        data_tests: [not_null]
+      - name: station_id
+        description: The station's identifier within its utility, as the register uses it. Together with the utility it is the key.
+        data_tests: [not_null]
+      - name: pv_res_kw
+        description: Certified residential PV capacity behind the substation, in kW, rounded to 0.1 kW, allocated from the 1 km mesh by the substation's estimated service area.
+        data_tests: [not_null]
+      - name: pv_com_kw
+        description: Certified commercial PV capacity behind the substation, in kW, rounded to 0.1 kW, allocated from the 1 km mesh by the substation's estimated service area.
+        data_tests: [not_null]
+      - name: pv_total_kw
+        description: Certified residential plus commercial PV capacity behind the substation, in kW, rounded to 0.1 kW. Summed before rounding, so it can differ from the two rounded columns by 0.1 kW.
+        data_tests: [not_null]
+      - name: n_com_mesh
+        description: Number of commercial-PV 1 km meshes allocated to the station (count of the joined commercial mesh rows). No test beside it, because zero is a valid count.
+  - name: station_features
+    description: "A summary of each station's hourly estimate for the fiscal year, one row per station and product: mean, peak and lowest net flow, seasonal peaks, the hour and month of the peak, PV and the hours of net flow below zero. The rows readers get: canonical.station_features is a view over this relation as the prod target builds it, dbt_prod.station_features (migrate_063), read by the headroom calculation, the map, the station tier notes and the contracts on the station counts. Computed from the estimate, the register and the master rows of the register-key bridge: no measured value, no answer key, no held device."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: canonical.station_features depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it does not read the flow input): a manual run refreshes it, after each persist of the estimate.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: node_id
+        description: "The station's node identifier: its utility and the station's identifier in the register, joined by a colon. With the product it is the key."
+        data_tests: [not_null]
+      - name: utility
+        description: "The utility area the station belongs to, as the register names it."
+        data_tests: [not_null]
+      - name: station_key
+        description: "The station's identifier in the engine, which is the key the estimate carries."
+        data_tests: [not_null]
+      - name: fiscal_year
+        description: "The fiscal year the summary covers."
+        data_tests: [not_null]
+      - name: product
+        description: "Which estimate the row summarises: v5_blind, the blind estimate, or v5r_reconciled, the reconciled one, which is not a validation claim."
+        data_tests: [not_null]
+      - name: run_id
+        description: "The estimation run the row was computed from."
+        data_tests: [not_null]
+      - name: mean_mw
+        description: "Mean net flow over the year, in MW."
+      - name: peak_mw
+        description: "Highest net flow in the year, in MW."
+      - name: peak_ts
+        description: "The hour of the highest net flow. Where two or more hours share the maximum, the earliest of them."
+      - name: min_mw
+        description: "Lowest net flow in the year, in MW. Negative when net flow is below zero."
+      - name: load_factor
+        description: "Mean net flow divided by the highest net flow, empty where the highest is not above zero."
+      - name: summer_peak_mw
+        description: "Highest net flow in July, August and September, in MW."
+      - name: winter_peak_mw
+        description: "Highest net flow in December, January and February, in MW."
+      - name: peak_month
+        description: "The calendar month of the highest net flow."
+      - name: min_day_load_mw
+        description: "Lowest net flow between 09:00 and 15:59, in MW."
+      - name: gross_peak_mw
+        description: "Highest total demand in the year, before PV is taken off, in MW."
+      - name: pv_mean_mw
+        description: "Mean PV generation over the year, in MW."
+      - name: pv_peak_mw
+        description: "Highest PV generation in the year, in MW."
+      - name: reverse_hours
+        description: "Number of hours in which net flow is below zero."
+      - name: reverse_max_mw
+        description: "How far net flow falls below zero at its lowest, in MW; zero where net flow is never below zero."
+      - name: src
+        description: "Which method produced the station's series, as the estimate records it."
+      - name: confidence
+        description: "How far the method can be relied on for this station: high, med or low, from the method."
+      - name: n_hours
+        description: "Number of hourly values the summary rests on."
+      - name: computed_at
+        description: "When dbt last built these rows: now() at the creation or refresh of the materialized view, the time of the build and not of the data."
+  - name: pv_capacity_cell
+    description: "Certified PV capacity on the 500 m grid, in kW: each 1 km mesh's capacity divided equally among its 500 m children in the registry. Residential from the public residential FIT mesh table, commercial from the commercial one. The rows readers get: grid.pv_capacity_cell is a view over this relation as the prod target builds it, dbt_prod.pv_capacity_cell (migrate_067)."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.pv_capacity_cell depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the residential and commercial PV meshes and the grid registry, not the flow input): a manual run refreshes it, after a load of one of them.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: mesh_code
+        description: "The 500 m cell's JIS half-mesh code; the key."
+        data_tests: [not_null, unique]
+      - name: pv_res_kw
+        description: "Certified residential PV capacity placed on the cell, in kW."
+        data_tests: [not_null]
+      - name: pv_com_kw
+        description: "Certified commercial PV capacity placed on the cell, in kW."
+        data_tests: [not_null]
+  - name: substation_pv_area_weighted
+    description: "Certified PV capacity behind each substation, in kW, rolled up from the 500 m cells to the substation's estimated service area by overlap area and normalised by each cell's covered share, so a cell's value is conserved. The headroom calculation's PV input. The rows readers get: grid.substation_pv_area_weighted is a view over this relation as the prod target builds it, dbt_prod.substation_pv_area_weighted (migrate_067)."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.substation_pv_area_weighted depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the cells and the substation crosswalk, not the flow input): a manual run refreshes it, after a load of either.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: utility
+        description: "The utility area the station belongs to, as the register names it."
+        data_tests: [not_null]
+      - name: station_id
+        description: "The station's identifier within its utility, as the register uses it. Together with the utility it is the key."
+        data_tests: [not_null]
+      - name: station_key
+        description: "The station's key in the crosswalk; empty where the crosswalk has none. No test beside it, because empty is a valid value."
+      - name: pv_res_kw
+        description: "Certified residential PV capacity rolled up to the station, in kW."
+        data_tests: [not_null]
+      - name: pv_com_kw
+        description: "Certified commercial PV capacity rolled up to the station, in kW."
+        data_tests: [not_null]
+      - name: pv_total_kw
+        description: "Certified residential plus commercial PV capacity rolled up to the station, in kW."
+        data_tests: [not_null]
+  - name: substation_mesh
+    description: "Each distribution substation's JIS regional mesh code, 1 km (8 digits) and 500 m (9 digits), computed from the station's latitude and longitude. Stations without coordinates have no row. The rows readers get: canonical.substation_mesh is a view over this relation as the prod target builds it, dbt_prod.substation_mesh (migrate_064). Computed from the register alone: no measured value, no answer key, no held device."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: canonical.substation_mesh depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the register, not the flow input): a manual run refreshes it, after each write to the register.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: utility
+        description: "The utility area the station belongs to, as the register names it."
+        data_tests: [not_null]
+      - name: station_id
+        description: "The station's identifier within its utility, as the register uses it. Together with the utility it is the key."
+        data_tests: [not_null]
+      - name: mesh_1km
+        description: "The 1 km (third-order) mesh code, 8 digits: the first eight digits of the 500 m code."
+        data_tests: [not_null]
+      - name: mesh_500m
+        description: "The 500 m (quarter) mesh code, 9 digits: the 1 km code plus one digit, 1 south-west, 2 south-east, 3 north-west, 4 north-east."
+        data_tests: [not_null]
+  - name: mesh_city_map
+    description: "The city each 1 km mesh cell of the national grid belongs to: the city whose boundary contains the cell's centre, or for a coastal cell the nearest city. The rows readers get: canonical.mesh_city_map is a view over this relation as the prod target builds it, dbt_prod.mesh_city_map (migrate_066). Public geography only: no measured value, no answer key, no held device."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: canonical.mesh_city_map depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it does not read the flow input): a manual run refreshes it, after a load of the national grid or the administrative boundaries.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: mesh_1km
+        description: "The cell's 1 km (third-order) mesh code, 8 digits. The key."
+        data_tests: [not_null]
+      - name: city_code
+        description: "The administrative code of the city the cell belongs to."
+        data_tests: [not_null]
+      - name: city_key
+        description: "The prefecture name followed by the city name; a designated city's wards share the city's key."
+        data_tests: [not_null]
+      - name: method
+        description: "How the cell was assigned: contains (its centre is inside the city) or nearest (a coastal cell: the nearest city)."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [contains, nearest]}}
+  - name: fit_pv_city_solar
+    description: "The feed-in-tariff solar totals of each city for the latest data month: certified capacity and number of certifications, below 10 kW (residential) and from 10 kW (commercial). Rows that are breakdowns of a parent row are left out, so nothing is counted twice. The rows readers get: staging.fit_pv_city_solar is a view over this relation as the prod target builds it, dbt_prod.fit_pv_city_solar (migrate_066). Public feed-in-tariff figures only."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: staging.fit_pv_city_solar depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it does not read the flow input): a manual run refreshes it, after a load of the feed-in-tariff municipal sheet (public_data.fit_b_city).
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: city_key
+        description: "The prefecture name followed by the city name. The key."
+        data_tests: [not_null]
+      - name: res_kw
+        description: "Certified capacity below 10 kW, in kW."
+        data_tests: [not_null]
+      - name: com_kw
+        description: "Certified capacity from 10 kW, in kW."
+        data_tests: [not_null]
+      - name: res_cnt
+        description: "Number of certifications below 10 kW."
+        data_tests: [not_null]
+      - name: com_cnt
+        description: "Number of certifications from 10 kW."
+        data_tests: [not_null]
+  - name: pv_mesh_1km
+    description: "Residential PV capacity (certified under 10 kW) of each 1 km mesh cell: each city's total spread over its cells in proportion to the cell's detached houses, falling back to households in a city with no detached houses. A cell with no PV has no row. The rows readers get: public_data.pv_mesh_1km is a view over this relation as the prod target builds it, dbt_prod.pv_mesh_1km (migrate_066). Public feed-in-tariff figures and census counts only."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: public_data.pv_mesh_1km depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it does not read the flow input): a manual run refreshes it, after a load of a model it refs, the census counts or the feed-in-tariff municipal sheet.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: mesh_1km
+        description: "The cell's 1 km (third-order) mesh code. The key."
+        data_tests: [not_null]
+      - name: pv_res_kw
+        description: "Residential PV capacity allocated to the cell, in kW, rounded to 0.01."
+        data_tests: [not_null]
+      - name: city_key
+        description: "The city the cell belongs to: the prefecture name followed by the city name."
+        data_tests: [not_null]
+      - name: method
+        description: "How the value was made, as text: the same text on every row (macros/fit_labels.sql, pv_mesh_1km_method), the one the table this model replaced carried."
+        data_tests: [not_null]
+  - name: pv_cell_weight
+    description: "Each 500 m cell's share of the certified PV capacity of its utility area: the cell's certified capacity (residential plus commercial), split among the utility areas that overlap the cell in proportion to their overlap, over the area's total. Public feed-in-tariff data only. The rows readers get: grid.pv_cell_weight is a view over this relation as the prod target builds it, dbt_prod.pv_cell_weight (migrate_069). A comparison table: nothing reads it to estimate."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.pv_cell_weight depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the cells and the substation crosswalk, not the flow input): a manual run refreshes it, after a load of either.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: utility_area
+        description: "The utility area the share is within, as the register names it. With the cell it is the key."
+        data_tests: [not_null]
+      - name: mesh_code
+        description: "The 500 m cell's JIS half-mesh code. With the utility area it is the key."
+        data_tests: [not_null]
+      - name: cap_kw
+        description: "Certified PV capacity of the part of the cell inside the utility area, in kW."
+        data_tests: [not_null]
+      - name: w_cell
+        description: "The cell's share of the utility area's certified PV capacity, from 0 to 1. Empty where the area has no capacity, so no share is defined. No test beside it, because empty is a valid value."
+      - name: native_resolution
+        description: "The resolution of the public table the capacity rests on: 1km, since the cells divide the 1 km feed-in-tariff mesh equally."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: ['1km']}}
+      - name: derivation
+        description: "How the cell's value was derived: equal_split (an equal split of the 1 km mesh) or undefined_zero_weight (an area with no capacity, so no share)."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [equal_split, undefined_zero_weight]}}
+      - name: basis_source
+        description: "The public source the capacity rests on, as text."
+        data_tests: [not_null]
+  - name: crosswalk_utility_area
+    description: "Each 500 m cell's utility area: the utility whose stations' estimated service areas cover the largest share of the cell, a tie going to the lower name. Derived from the cell-to-substation crosswalk alone, which is valid because the service-area polygons do not overlap. The rows readers get: grid.crosswalk_utility_area is a view over this relation as the prod target builds it, dbt_prod.crosswalk_utility_area (migrate_069). A comparison table: nothing reads it to estimate."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.crosswalk_utility_area depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the substation crosswalk, not the flow input): a manual run refreshes it, after a load of the crosswalk.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: mesh_code
+        description: "The 500 m cell's JIS half-mesh code. The key: one row per cell of the grid."
+        data_tests: [not_null]
+      - name: utility_area
+        description: "The utility area of the cell, as the register names it: the utility whose stations cover the largest share of the cell."
+        data_tests: [not_null]
+  - name: pv_rollup_report
+    description: "The totals behind the area-weighted PV roll-up, one row per named total: the certified capacity put in, the part on 1 km meshes with no 500 m cell, the part placed on the cells, the part on cells no service area touches, the part rolled up to the substations, the raw-area variant (overlap over the cell's own area), and what that variant loses at border cells. Public feed-in-tariff data and the grid only. The rows readers get: grid.pv_rollup_report is a view over this relation as the prod target builds it, dbt_prod.pv_rollup_report (migrate_067). A comparison table: nothing reads it to estimate."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.pv_rollup_report depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the PV meshes, the cells, the roll-up and the grid, not the flow input): a manual run refreshes it, after a load of one of them.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: item
+        description: "The name of the total the row records. The key: one row per total."
+        data_tests:
+          - not_null
+          - accepted_values: {arguments: {values: [mesh_1km_total, no_registry_child, on_cells, uncovered_cells, normalised_rollup, raw_area_rollup, raw_area_border_loss]}}
+      - name: pv_res_kw
+        description: "The certified residential PV capacity of that total, in kW. For the last total, the normalised roll-up less the raw-area variant."
+        data_tests: [not_null]
+      - name: pv_com_kw
+        description: "The certified commercial PV capacity of that total, in kW, worked out in the same way."
+        data_tests: [not_null]
+      - name: note
+        description: "A short text on what the row is, the migration's own words."
+        data_tests: [not_null]
+  - name: pv_rollup_movement
+    description: "How much certified PV capacity the area-weighted roll-up puts on a different substation than the register allocation (one mesh, one substation) did, one row per class of 1 km mesh: straddling (its 500 m children have different main substations); not straddling, in three kinds (the substation the register allocation chose is not the children's main substation; a child cell is shared with another station; every child cell lies wholly in the substation the register allocation chose, which moves nothing); or not in the register allocation. The classes sum to the whole. Public feed-in-tariff data, the grid and the register allocation only. The rows readers get: grid.pv_rollup_movement is a view over this relation as the prod target builds it, dbt_prod.pv_rollup_movement (migrate_067). A comparison table: nothing reads it to estimate."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: grid.pv_rollup_movement depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    # A scheduled run of the DAG pgdt_dbt does not select it (it reads the PV meshes, the grid, the substation crosswalk and the register allocation, not the flow input): a manual run refreshes it, after a load of one of them.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: class
+        description: "The class of 1 km mesh the row describes, in the migration's own words, where \"old allocation\" is the register allocation, \"old station\" the substation it chose and \"main station\" the children's main substation. The key: one row per class that has a mesh. tests/pv_rollup_movement_class_is_named.sql keeps it one of the five."
+        data_tests: [not_null]
+      - name: meshes
+        description: "The number of 1 km meshes in the class."
+        data_tests: [not_null]
+      - name: pv_res_kw
+        description: "The certified residential PV capacity of the meshes in the class, in kW."
+        data_tests: [not_null]
+      - name: pv_res_moved
+        description: "The part of that residential capacity the area-weighted roll-up puts on a station other than the one the register allocation chose, in kW."
+        data_tests: [not_null]
+      - name: pv_com_kw
+        description: "The certified commercial PV capacity of the meshes in the class, in kW."
+        data_tests: [not_null]
+      - name: pv_com_moved
+        description: "The part of that commercial capacity the roll-up moves, worked out in the same way, in kW."
+        data_tests: [not_null]
+  - name: input_coverage
+    description: "What the estimation input holds, one row per utility and fiscal year: how many rows and distinct devices, the first and last hour, the load time of the newest row, and when the rows were computed. The rows readers get: public_data.input_coverage is a view over this relation as the prod target builds it, dbt_prod.input_coverage (migrate_058, migrate_062), read by the data freshness page and by the key `freshness` of docs/key_numbers.json (contract C15). Counts and times of the estimating side's input view only: no measured value, no answer key, no held device. Nothing reads it to estimate."
+    # A materialized view, never a table, and never rebuilt by --full-refresh: public_data.input_coverage depends on this relation, and every way dbt-postgres
+    # replaces a relation ends in DROP ... CASCADE, which would drop that view with it. A refresh keeps the relation, so the view and its readers' grants stay.
+    # Changing the SQL therefore takes a migration (drop the view, let dbt rebuild, create the view again); tests/unit/test_dbt_project.py holds both settings.
+    config:
+      materialized: materialized_view
+      full_refresh: false
+    columns:
+      - name: utility
+        description: "The utility area the records were published by. With the fiscal year it is the key."
+        data_tests: [not_null]
+      - name: fiscal_year
+        description: "The fiscal year, April to March."
+        data_tests: [not_null]
+      - name: n_rows
+        description: "How many rows of the estimation input the utility and year hold."
+        data_tests: [not_null]
+      - name: n_devices
+        description: "How many distinct equipment identifiers they hold."
+        data_tests: [not_null]
+      - name: min_ts
+        description: "The first hour held."
+        data_tests: [not_null]
+      - name: max_ts
+        description: "The last hour held."
+        data_tests: [not_null]
+      - name: loaded_at
+        description: "The load time of the newest row (max of ingested_at), not a claim about the published file."
+        data_tests: [not_null]
+      - name: refreshed_at
+        description: "When dbt last built these rows: now() at the creation or refresh of the materialized view, the time of the build and not of the data. Contract C15 reads it: the rows are stale when a successful flow load is newer."
+        data_tests: [not_null]

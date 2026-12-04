@@ -1,0 +1,164 @@
+# The warehouse database and its neighbours, as code (2026-07-20).
+#
+# The warehouse container was first made by hand with `docker run`, and nothing kept its definition: it could not be rebuilt, and
+# the default 64 MB of shared memory made parallel queries fail with "No space left on device". This file is that definition.
+#
+# The data is on the named volume below, so recreating the container loses nothing. To apply (the database stops for some seconds):
+#   docker build --no-cache -t pgdt-postgis-h3:16-3.4-h3.4.2.2 db/ && docker stop "$PGDT_DB" && docker rm "$PGDT_DB" && docker compose up -d
+# Check: docker exec -i "$PGDT_DB" psql -U postgres -d lab_database -c "show shared_buffers"
+# ($PGDT_DB is the warehouse container's name on this host: RUNBOOK.md, "Host settings".)
+#
+# Names. The container, its database and its volume keep the names they carry on the host until the cut-over (to-do row B6), when
+# the warehouse is restored as pgdt-db, pgdt_db and pgdt-db-data; code and conf/deploy already name them so, and dt/db/retired_names.py
+# maps each pgdt name to the name the host gives it. The container's and the volume's names on the host are not written here: .env
+# gives them (PGDT_DB_CONTAINER_NAME, PGDT_DB_VOLUME_NAME, the values of the host settings of the same names), and compose refuses to
+# start without them. A name that differs from the one the host carries would create a new, empty container or volume.
+#
+# The image tag has no `build:` key, so the apply command above builds it (PORTABILITY.md); an image that is not built makes compose
+# refuse to start, which is better than starting without h3 (2026-09-24, phase 1, IWA-154).
+#
+# The passwords are in .env (git-ignored): copy .env.example and fill it in.
+
+services:
+  db:
+    # h3-pg layered on top of postgis/postgis:16-3.4 (decision 0019 §1, phase 1,
+    # IWA-154): db/Dockerfile pins both the base image (by digest) and the h3
+    # package (by exact version). Build it once, explicitly, before `docker compose
+    # up` — this image is deliberately NOT declared with a `build:` key here, so a
+    # missing image makes `docker compose up` refuse to start rather than silently
+    # falling back to a base postgis without h3 (a failure that would otherwise look
+    # like a broken extension, not a missing image). See PORTABILITY.md for the
+    # build command.
+    image: pgdt-postgis-h3:16-3.4-h3.4.2.2
+    container_name: ${PGDT_DB_CONTAINER_NAME:?set in .env to the warehouse container's name on this host}
+    restart: unless-stopped
+    # Docker's default stop timeout is 10 s and the live container was created with 1 s: a stop
+    # SIGKILLs Postgres one second into its shutdown checkpoint (five crash recoveries in the logs
+    # since 2026-09-08, all recovered). 15 minutes lets a shutdown checkpoint of 16 GB of buffers
+    # finish; `docker stop` honours it (a Docker Desktop restart is believed to, not yet checked).
+    stop_grace_period: 15m
+    shm_size: 1gb                    # 64 MB -> 1 GB: ends the shortage of shared memory for parallel queries for good
+    environment:
+      POSTGRES_DB: lab_database
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      # Loopback only (Zetrach-Solution/power-grid-dt-history#1136, leak prevention): "5432:5432" published the superuser-capable development database on every address of the host, IPv4 and IPv6.
+      # Containers on other networks still reach it through host.docker.internal, and WSL through 127.0.0.1 (both tested 2026-11-06 on a probe); WSL's NAT
+      # gateway address no longer reaches it. A change here takes effect only when the container is recreated (RUNBOOK, "Published ports").
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdt-db-data:/var/lib/postgresql/data
+      # 2026-07-30: brought into the repository (before, C:/srv/lab_database/init sat outside it without version control,
+      #   and another host could not rebuild the database structure). Runs only when the data directory is empty.
+      - ./db/init:/docker-entrypoint-initdb.d
+    command:
+      - postgres
+      # Memory and parallelism settings do not go here.
+      #   The source of truth is postgresql.auto.conf in the data volume (written by ALTER SYSTEM).
+      #   A command-line argument overrides auto.conf, so a setting written in both places would
+      #   silently ignore a later ALTER SYSTEM. auto.conf stays the single source of these settings.
+      #   Current values (for reference): shared_buffers=16GB / effective_cache_size=40GB / work_mem=64MB /
+      #                 maintenance_work_mem=2GB / max_parallel_workers_per_gather=4
+      #   To change one: ALTER SYSTEM SET ... ; SELECT pg_reload_conf();
+      #
+      # The settings below improve on the defaults and are not in auto.conf, so they are declared here.
+      - -c
+      - autovacuum_analyze_scale_factor=0.05   # with the default 0.1, large tables' statistics went stale (109 of 146 tables never analyzed)
+      - -c
+      - autovacuum_naptime=30s
+      - -c
+      - timezone=Asia/Tokyo                    # the same as the current container's Cmd (also the database default: set twice on purpose)
+      - -c
+      - datestyle=ISO,YMD
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d lab_database"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # The publication database (decision 0033, Phase 1): its own container, its own volume, its own port, bound to loopback.
+  # Behind the `pub` profile, so a plain `docker compose up -d` never starts it and it has a lifecycle apart from the development database.
+  # Create the volume once on a new host: `docker volume create pgdt_pub_data`. Set PGDT_PUB_PASSWORD in .env. Then:
+  #   docker compose --profile pub up -d pgdt_pub && python db/pub/apply_pub.py --apply
+  # It holds the schemas pub, metadata and tenancy only; nothing of proprietary, validation or lab_data ever goes in (db/pub/).
+  pgdt_pub:
+    profiles: ["pub"]
+    image: pgdt-postgis-h3:16-3.4-h3.4.2.2
+    container_name: pgdt_pub
+    restart: unless-stopped
+    stop_grace_period: 2m
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: pgdt_pub
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGDT_PUB_PASSWORD:?set in .env}
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    ports:
+      - "127.0.0.1:55433:5432"
+    volumes:
+      - pgdt_pub_data:/var/lib/postgresql/data
+    command: ["postgres", "-c", "timezone=Asia/Tokyo"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pgdt_pub"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # Airflow's metadata database (backlog row 22): its own container, volume and port, bound to loopback, behind the `airflow` profile like
+  # pgdt_pub, so a plain `docker compose up -d` never starts it. It holds Airflow's own state only (DAGs, runs, task instances), no PGDT data.
+  # Airflow runs in WSL and reaches it on 127.0.0.1:55434 as the role airflow; orchestration/airflow_conf/pgdt_airflow_db.py holds the same
+  # host, port, database and role (tests/unit/test_airflow_metadata_db.py). The role owns this cluster and nothing else lives in it.
+  # The password is the first line of the file PGDT_AIRFLOW_DB_PASSWORD_FILE names in .env, the same file the host setting of that name
+  # names for Airflow (conf/deploy/host.env.template): only the path is in .env, never the password. It is read when the volume is empty;
+  # the file stays where it is afterwards, because the container mounts it at every start.
+  # Create the volume once on a new host: `docker volume create pgdt_airflow_data`. Then:
+  #   docker compose --profile airflow up -d airflow_db
+  # Backed up nightly by db/archive_warehouse.py (the WSL timer pgdt-airflow-db-backup-wsl); the steps: docs/runbook/airflow_wsl.md, "The metadata database".
+  airflow_db:
+    profiles: ["airflow"]
+    image: pgdt-postgis-h3:16-3.4-h3.4.2.2
+    container_name: pgdt_airflow_db
+    restart: unless-stopped
+    stop_grace_period: 2m
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD_FILE: /run/secrets/airflow_db_password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+    secrets: [airflow_db_password]
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - pgdt_airflow_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+secrets:
+  airflow_db_password:
+    file: ${PGDT_AIRFLOW_DB_PASSWORD_FILE:?set in .env to the path of the Airflow metadata database's password file}
+
+volumes:
+  pgdt-db-data:
+    # External since 2026-10-08. Compose never creates an external volume and never removes one, so `docker compose down -v`,
+    # from this project or any other, cannot delete the 76 GB database. (A volume Compose manages is deleted by `down -v`;
+    # lab_database/manage.ps1 `reset` ran exactly that in the project that first labelled this volume, with a typed "yes" as
+    # the only guard.) The price is one step on a NEW host: create the volume once, `docker volume create pgdt-db-data`
+    # (db/BOOTSTRAP.md, PORTABILITY.md). On the existing host the volume is already there and nothing changes.
+    # 2026-07-30 had removed `external: true` because a new host failed before it started; that is the step above, now written.
+    external: true
+    name: ${PGDT_DB_VOLUME_NAME:?set in .env to the warehouse volume's name on this host}
+
+  pgdt_pub_data:
+    # External, like pgdt-db-data: `docker compose down -v` cannot delete it. Create it once: docker volume create pgdt_pub_data
+    external: true
+    name: pgdt_pub_data
+
+  pgdt_airflow_data:
+    # External, like the two above: `docker compose down -v` cannot delete it. Create it once: docker volume create pgdt_airflow_data
+    external: true
+    name: pgdt_airflow_data

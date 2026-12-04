@@ -1,0 +1,946 @@
+# The PGDT architecture model: the one place that states the C4 facts the views draw.
+#
+# Every person, system, container, component, deployment instance, bind, relation and host job class of the views in
+# docs/architecture/diagrams/ is written here once. diagrams/make_diagrams.py reads this file for every view; it holds only the
+# layout (coordinates and line routes) and the house style. tests/unit/test_architecture_model.py holds the model to the code:
+# the containers and published ports of the compose files that define the running stacks, the host jobs that carry a
+# Healthchecks check, the decision statuses, the views listed in diagrams/README.md, and the committed .drawio and .svg files,
+# which must equal a fresh render of this file. Owner: Platform (governance/policies/roles.yaml gives docs/architecture/).
+# The last section, `concerns`, is the concern registry: the one canonical mechanism of each concern, held to the tree by contract C44.
+#
+# Element fields: name; type (person, system, container, component, infrastructure); scope (internal or external, systems);
+# technology (the [Container: ...] or [Component: ...] text) or tag (the whole bracket text, for elements that are not a C4
+# type); shape (cylinder for a store); status (running, the default; planned: not built yet; parked: built, not running);
+# description (one short line); in_view (a shorter or different line for one view); to_be (the fields that change under
+# decision 0049, with the slices that change them); caption (a small last line, the physical name).
+# Relation fields: from, to, verb, protocol, status (planned or parked: drawn dashed), kind (rollback: drawn red), to_be.
+
+decisions:
+  # status: what the record's Status line says. A record that reads "accepted when the pull request that carries it merges"
+  # is accepted once it is on main; the test reads each record and checks this.
+  "0033": {status: accepted}
+  "0038": {status: accepted}
+  "0039": {status: accepted}
+  "0041": {status: accepted}
+  "0049":
+    status: accepted
+    slices:
+      - "0  contract: every warehouse and publish table is declared in dbt"
+      - "1  check-result table, /v1/checks and a loader"
+      - "2  dbt contracts enforced; meta carries the dataset id"
+      - "3  dbt run_results loaded into the check-result table"
+      - "4  each contract writes its check result"
+      - "5  the service probes write check results"
+      - "6  dbt lineage into Marquez through openlineage-dbt"
+      - "7  Airflow assets and asset-aware scheduling, per DAG"
+      - "8  DAG files import no data code; the hand lineage list retires"
+      - "9  catalogue generated from the dbt manifest"
+  "0051":
+    status: accepted
+    # slice 1: the prod compose file and identity from Git; 2: build once; 3: staging runs the recorded digests (cut over on
+    # 2026-11-25, the dryrun stack and api_demo retired); 5: rollback by digest. 4, 6, 7 and 8 are open.
+    slices_done: [1, 2, 3, 5]
+  "SO-10": {status: in force, standing_order: true}
+
+people:
+  member: {name: Member, description: "DER developer, signed in"}
+  stakeholders:
+    name: "Internal stakeholders (manager, analysts)"
+    description: read results and the method
+    in_view: {c4_l2_containers_as_is: on the LAN, c4_l2_containers_to_be: on the LAN,
+              c4_environments_and_promotion: walk each build}
+  agents: {name: Agent team, technology: AI agents, description: "role sessions: build, review, operate"}
+
+systems:
+  pgdt:
+    name: PGDT
+    scope: internal
+    description: Hourly net flow, demand and PV for every distribution substation, from public data only
+  utilities: {name: Utility disclosures, scope: external, description: power-flow data}
+  estat_meti: {name: e-Stat and METI, scope: external, description: national statistics}
+  mlit: {name: MLIT, scope: external, description: land and transport data}
+  fit: {name: FIT portal, scope: external, description: feed-in tariff register}
+  jma_jepx: {name: JMA and JEPX, scope: external, description: weather and market prices}
+  public_sources: {name: Public data sources, scope: external,
+                   description: "utilities, e-Stat, METI, MLIT, FIT, JMA, JEPX"}
+  github: {name: GitHub, scope: external, description: "repository, pull requests, Actions"}
+  healthchecks:
+    name: Healthchecks.io
+    scope: external
+    description: dead-man switch; emails the project lead
+    in_view: {c4_l2_containers_as_is: dead-man switch, c4_l2_containers_to_be: dead-man switch}
+  linear: {name: Linear, scope: external, description: issues and summaries}
+
+containers:
+  ingest:
+    name: Ingest
+    technology: Python 3.12
+    description: downloads and loads
+    to_be: {technology: "Python 3.12 \u00b7 Airflow task", slices: "7"}
+  engine:
+    name: Estimation engine
+    technology: Python 3.12
+    description: hourly, per area
+    to_be: {technology: "Python 3.12 \u00b7 Airflow task", slices: "7"}
+  publish:
+    name: Publish
+    technology: Python 3.12
+    description: loads, seals a run
+    to_be: {technology: "Python 3.12 \u00b7 Airflow task", slices: "7"}
+  web:
+    name: Web app
+    technology: React 18 SPA, Vite
+    description: maps, series, data
+    in_view: {c4_l3_api_components: "sends the member's bearer token"}
+  warehouse_db:
+    name: Warehouse database
+    technology: PostgreSQL 16, PostGIS
+    shape: cylinder
+    description: inputs and estimates
+    caption: "(pgdt-db)"
+    in_view: {c4_environments_and_promotion: dev and the pipelines write here}
+    to_be: {description: catalogue generated, slices: "0 \u00b7 9"}
+  pub_db:
+    name: pgdt_pub
+    technology: PostgreSQL 16
+    shape: cylinder
+    description: sealed runs only
+    in_view:
+      c4_l3_api_components: "schemas pub, pub_internal, metadata; sealed runs only"
+      c4_environments_and_promotion: sealed runs; staging and prod read it
+    to_be: {description: + check-result table, slices: "1"}
+  api:
+    name: API
+    technology: FastAPI
+    description: GET only, disclosure
+    to_be: {description: + /v1/checks, slices: "1"}
+  gateway:
+    name: Gateway
+    technology: Caddy
+    description: one HTTPS origin
+    in_view: {c4_l3_api_components: one HTTPS origin; strips /api, c4_l3_web_components: serves /basemap from one PMTiles file}
+  keycloak:
+    name: Keycloak
+    technology: Keycloak 26.6
+    description: sign-in, realm pgdt
+    in_view: {c4_l3_api_components: realm pgdt; signs access tokens, c4_l3_web_components: realm pgdt; code + PKCE}
+  keycloak_store:
+    name: Keycloak store
+    technology: dev-file
+    shape: cylinder
+    description: volume per stack
+  dbt:
+    name: dbt project
+    technology: dbt-postgres
+    description: models beside tables
+    to_be: {description: contract = catalogue, slices: "0 \u00b7 2 \u00b7 3"}
+  checks:
+    name: Governance checks
+    technology: Python 3.12
+    description: contracts, golden
+    to_be: {description: contracts; loads run_results, slices: "4"}
+  frozen_db:
+    name: Paper A baseline
+    technology: PostgreSQL
+    shape: cylinder
+    description: frozen, never written
+  marquez:
+    name: Marquez
+    technology: OpenLineage
+    description: lineage view
+    to_be: {description: DAG and dbt lineage, slices: "6 \u00b7 8"}
+  airflow:
+    name: Airflow
+    technology: Airflow 3.3.1
+    description: schedules jobs
+    to_be: {description: the only scheduler; assets, slices: "7 \u00b7 8"}
+  mlflow:
+    name: MLflow
+    technology: tracking server
+    description: research experiments
+    to_be: {description: experiments only, slices: rule}
+  host_jobs:
+    name: Host jobs
+    technology: Task Scheduler
+    description: backups, pings, keep-alives
+  watchdog:
+    name: Watchdog
+    technology: Python 3.12
+    description: every 10 minutes, four checks
+  probes:
+    name: Service probes
+    technology: Python 3.12
+    status: planned
+    description: service levels
+    to_be: {status: running, slices: "NEW \u00b7 5"}
+
+components:
+  # The API container (dt/api and dt/disclosure), C4 level 3.
+  api_middleware:
+    name: Disclosure middleware
+    technology: app.py, disclose.py
+    description: GET and HEAD only; removes member-hidden fields at every depth; logs every request
+  api_tokens:
+    name: Token verifier
+    technology: tokens.py, audience.py
+    description: RS256, issuer, aud, expiry; one audience claim
+  api_checks:
+    name: Check routes
+    tag: "Component: not built"
+    status: planned
+    description: /v1/checks, slice 1 of decision 0049
+  api_meta:
+    name: Meta and copy
+    technology: routes/meta.py
+    description: /v1/copy, /v1/key-numbers need no token
+  api_catalogue:
+    name: Catalogue
+    technology: catalogue.py, datasets.py
+    description: search, bundle; datasets from dbt
+  api_stations:
+    name: Stations and series
+    technology: stations, frames, headroom
+    description: one station's year, frames
+  api_areas:
+    name: Areas and lenses
+    technology: areas, lens, service_areas
+    description: aggregates, lenses, geometry
+  api_exports:
+    name: Exports
+    technology: routes/exports.py
+    description: series, substation list, datasets
+  api_store:
+    name: Publication store
+    technology: store.py
+    description: the API's only SQL; checks the role on every connection
+  api_builders:
+    name: Export builders
+    technology: "*_export.py"
+    description: CSV, GeoJSON, Parquet
+  api_policy:
+    name: Disclosure policy
+    technology: dt/disclosure
+    description: "disclosure.yaml: grains, export limits"
+  # The web application (web/src), C4 level 3; docs/architecture/frontend.md names the files of each.
+  web_boot:
+    name: Bootstrap and sign-in
+    technology: main.tsx, auth/session.ts
+    description: "OIDC client: oidc-client-ts, code + PKCE"
+  web_gate:
+    name: Gate and router
+    technology: App.tsx
+    description: React Router; waits for the key numbers
+  web_i18n:
+    name: i18n
+    technology: i18n/index.ts, kn.ts
+    description: "i18next; ja by default, en"
+  web_nav:
+    name: Navigation
+    technology: shell/Rail.tsx, modules.ts
+    description: the module rail; old routes redirect
+  web_shell:
+    name: App shell
+    technology: shell/ControlPage, registry.ts
+    description: the frame, its slots, pluggable views
+  web_pages:
+    name: Pages
+    technology: pages/
+    description: Overview, Map (lazy), Data, Monitoring, Docs
+  web_regions:
+    name: Regions
+    technology: regions/
+    description: map, time dock, panel; ECharts
+  web_map:
+    name: Map view
+    technology: components/MapView.tsx
+    description: MapLibre GL, a deck.gl overlay, PMTiles
+  web_state:
+    name: State stores
+    technology: state/store.ts, url.ts
+    description: zustand; the shareable part in the URL
+  web_hooks:
+    name: Data hooks
+    technology: data/hooks.ts
+    description: TanStack Query; the server data
+  web_client:
+    name: Generated client
+    technology: data/api.ts, schema.d.ts
+    description: openapi-fetch; fixtures without VITE_API_URL
+
+infrastructure:
+  export_dir: {name: Export folder, technology: PGDT_EXPORT_DIR, shape: cylinder, description: one folder per sealed run}
+  audit_record: {name: Disclosure audit record, technology: "JSONL, PGDT_AUDIT_PATH", shape: cylinder,
+                 description: one line per file delivered}
+  openapi_contract: {name: OpenAPI contract, technology: dt/api/openapi.yaml, description: the API's contract}
+  product_copy: {name: Product copy, technology: docs/product/copy/*.md, description: the words on the page}
+  task_scheduler: {name: Task Scheduler, technology: Windows}
+  ci_runners: {name: Self-hosted CI runners, technology: Actions runner,
+               description: "services: ai, deploy"}
+  backup_warehouse: {name: warehouse database, technology: file archive, shape: cylinder,
+                     description: "$DT_BACKUP_DIR \u00b7 encrypted", caption: "(today: lab_database)"}
+  backup_sealed: {name: sealed copy, technology: file archive, shape: cylinder, description: "$DT_SEALED_DIR \u00b7 read-only"}
+  backup_pub: {name: pgdt_pub, technology: file archive, shape: cylinder, description: "$DT_PUB_BACKUP_DIR \u00b7 newest 14"}
+  release_bundles: {name: release bundles, technology: file archive, shape: cylinder, description: "$PGDT_RELEASE_DIR/TAG"}
+
+# The environments and promotion view (decision 0051). slice: the slice that builds or built the element.
+environments:
+  worktree: {name: Developer worktree, tag: "git worktree, host .venv", description: one branch per change}
+  ci_gates: {name: CI gates, tag: "GitHub Actions: self-hosted runners", description: three required checks per pull request}
+  main_branch: {name: main, tag: "Git: protected branch", description: merged on green checks}
+  registry: {name: Container registry, tag: "GHCR, private", shape: cylinder, status: planned, slice: 7,
+             description: "images by digest, no data; an off-host copy"}
+  image_store: {name: Host image store, tag: "Docker: containerd store", shape: cylinder, slice: 2,
+                description: pgdt-api and pgdt-web by digest; one record per commit}
+  build_job: {name: Build job, tag: "GitHub Actions: build_images.yml, Docker", slice: 2,
+              description: builds pgdt-api and pgdt-web once per merge; records the digests}
+  staging_stack: {name: pgdt_staging, tag: "Container: pgdt-web by digest, Keycloak", slice: 3,
+                  description: "compose.lan.yaml, env/staging.env"}
+  staging_record: {name: Staging deployment record, tag: "GitHub Deployment: staging", description: both digests; promote checks it}
+  staging_api: {name: Staging API, tag: "Container: pgdt-api by digest", slice: 3, description: the read roles prod uses}
+  approval: {name: Manual approval, tag: "GitHub environment: production", description: after the walk on 18443 (SO-10 B)}
+  prod_stack: {name: pgdt_gateway_lan, tag: "Container: Caddy, API, Keycloak", description: images by tag (grid-0.6.0)}
+  prod_config: {name: Compose and identity from Git, tag: conf/gateway at the release tag, slice: 1,
+                description: "release_up.sh lan up: compose.lan.yaml, env/lan.env"}
+  prod_release: {name: Release images by digest, tag: "Container: pgdt-web, pgdt-api", status: planned, slice: 4,
+                 description: "the digest staging served, never rebuilt"}
+  migration_step: {name: Migration step, tag: "apply_migrations.py, apply_pub.py", status: planned, slice: 6,
+                   description: versioned; expand only; ledger with sha256}
+  prod_pub: {name: "Prod's own pgdt_pub", tag: restored from the sealed snapshot, shape: cylinder, status: planned, slice: 8,
+             description: "cost: a second copy, a restore per release"}
+
+relations:
+  # system context
+  fetch_utilities: {from: pgdt, to: utilities, verb: Fetches power-flow data, protocol: HTTPS}
+  fetch_statistics: {from: pgdt, to: estat_meti, verb: Fetches statistics, protocol: HTTPS}
+  fetch_mlit: {from: pgdt, to: mlit, verb: Fetches public files, protocol: HTTPS}
+  fetch_fit: {from: pgdt, to: fit, verb: Fetches PV installations, protocol: HTTPS}
+  fetch_weather: {from: pgdt, to: jma_jepx, verb: Fetches weather and prices, protocol: HTTPS}
+  member_uses: {from: member, to: pgdt, verb: "Views maps, series and headroom; downloads exports", protocol: "HTTPS, after login"}
+  stakeholders_read: {from: stakeholders, to: pgdt, verb: Reads results and the method, protocol: "HTTPS, LAN"}
+  agents_operate: {from: agents, to: pgdt, verb: "Runs pipelines, checks and deploys", protocol: shell on the on-prem host}
+  agents_push: {from: agents, to: github, verb: "Pushes branches, merges pull requests", protocol: "HTTPS, GitHub App"}
+  github_ci: {from: github, to: pgdt, verb: Sends CI jobs and staging deploys, protocol: "HTTPS, self-hosted runners"}
+  pgdt_pings: {from: pgdt, to: healthchecks, verb: Pings each host job and probe, protocol: HTTPS}
+  pgdt_posts: {from: pgdt, to: linear, verb: Posts summaries, protocol: HTTPS}
+  # containers
+  ingest_downloads: {from: ingest, to: public_sources, verb: Downloads public files, protocol: HTTPS}
+  ingest_writes: {from: ingest, to: warehouse_db, verb: Writes raw tables, protocol: SQL}
+  engine_rw: {from: engine, to: warehouse_db, verb: "Reads inputs, writes estimates", protocol: SQL}
+  publish_reads: {from: publish, to: warehouse_db, verb: Reads the champion run, protocol: SQL}
+  publish_seals: {from: publish, to: pub_db, verb: Loads and seals a run, protocol: SQL}
+  api_reads_pub: {from: api, to: pub_db, verb: Reads the sealed run, protocol: "SQL, read-only"}
+  gateway_api: {from: gateway, to: api, verb: Forwards /api/*, protocol: HTTP}
+  web_gateway: {from: web, to: gateway, verb: Calls /api and /auth, protocol: "HTTPS, JSON"}
+  gateway_keycloak: {from: gateway, to: keycloak, verb: Forwards /auth, protocol: HTTP}
+  api_jwks: {from: api, to: keycloak, verb: Gets signing keys in the stack, protocol: "HTTP, JWKS"}
+  keycloak_store_rw: {from: keycloak, to: keycloak_store, verb: Keeps accounts, protocol: file}
+  member_web: {from: member, to: web, verb: Views maps and series, protocol: HTTPS}
+  stakeholders_web: {from: stakeholders, to: web, verb: Reads results, protocol: HTTPS}
+  dbt_builds: {from: dbt, to: warehouse_db, verb: Builds models, protocol: SQL}
+  airflow_lineage: {from: airflow, to: marquez, verb: Sends run events, protocol: OpenLineage}
+  checks_warehouse: {from: checks, to: warehouse_db, verb: "Checks contracts, goldens", protocol: "SQL, read-only"}
+  checks_frozen: {from: checks, to: frozen_db, verb: Compares with Paper A, protocol: "SQL, read-only"}
+  airflow_dbt: {from: airflow, to: dbt, verb: Runs dbt build, protocol: CLI, to_be: {protocol: "CLI, dbt-ol"}}
+  airflow_checks: {from: airflow, to: checks, verb: Runs verify daily, protocol: process,
+                   to_be: {verb: Runs the contracts daily}}
+  airflow_mlflow: {from: airflow, to: mlflow, verb: Logs weekly research scores, protocol: HTTP}
+  host_jobs_ping: {from: host_jobs, to: healthchecks, verb: Pings, protocol: HTTPS}
+  host_jobs_probe: {from: host_jobs, to: gateway, verb: "Probes /healthz on 8443 every 5 minutes", protocol: HTTPS}
+  watchdog_pings: {from: watchdog, to: healthchecks, verb: Pings a check per finding, protocol: HTTPS}
+  dbt_run_results: {from: dbt, to: checks, verb: Leaves run_results, protocol: JSON file, status: planned}
+  checks_write_results: {from: checks, to: pub_db, verb: Writes check results, protocol: SQL, status: planned}
+  probes_write_results: {from: probes, to: pub_db, verb: Writes probe results, protocol: SQL, status: planned}
+  probes_api: {from: probes, to: api, verb: Probes, protocol: HTTPS, status: planned}
+  dbt_lineage: {from: dbt, to: marquez, verb: Sends lineage, protocol: OpenLineage, status: planned}
+  # API components
+  web_calls_api: {from: web, to: gateway, verb: Calls /api/v1/*, protocol: "HTTPS, bearer token"}
+  gateway_mw: {from: gateway, to: api_middleware, verb: Forwards /v1/*, protocol: HTTP}
+  mw_tokens: {from: api_middleware, to: api_tokens, verb: Verifies the token, protocol: call}
+  tokens_keycloak: {from: api_tokens, to: keycloak, verb: Gets signing keys, protocol: "HTTP, JWKS"}
+  mw_routes: {from: api_middleware, to: [api_checks, api_meta, api_catalogue, api_stations, api_areas, api_exports],
+              verb: Runs, protocol: ASGI}
+  routes_store: {from: [api_meta, api_catalogue, api_stations, api_areas, api_exports], to: api_store,
+                 verb: Reads, protocol: call}
+  exports_policy: {from: api_exports, to: api_policy, verb: "Checks limits, records each file", protocol: call}
+  store_builders: {from: api_store, to: api_builders, verb: Renders export rows, protocol: call}
+  store_member_view: {from: api_store, to: pub_db, verb: Reads the member view, protocol: SQL as pub_api_ro}
+  store_internal_view: {from: api_store, to: pub_db, verb: Reads the internal view, protocol: SQL as pub_api_internal}
+  store_access_log: {from: api_store, to: pub_db, verb: Inserts access log rows, protocol: SQL as pub_log_w}
+  builders_files: {from: api_builders, to: export_dir, verb: Writes the dataset files, protocol: file}
+  policy_audit: {from: api_policy, to: audit_record, verb: Appends the audit line, protocol: JSONL}
+  # web components
+  member_opens: {from: member, to: web_boot, verb: Opens the site, protocol: HTTPS}
+  boot_signs_in: {from: web_boot, to: keycloak, verb: "Signs in", protocol: "OIDC, /auth"}
+  boot_renders: {from: web_boot, to: web_gate, verb: Renders, protocol: React}
+  boot_token: {from: web_boot, to: web_client, verb: Hands over the token, protocol: setTokenProvider}
+  gate_i18n: {from: web_gate, to: web_i18n, verb: Builds, protocol: i18next}
+  copy_i18n: {from: product_copy, to: web_i18n, verb: Read at build time, protocol: "virtual:published-copy"}
+  gate_pages: {from: web_gate, to: web_pages, verb: Routes to, protocol: React Router}
+  pages_shell: {from: web_pages, to: web_shell, verb: Draw in, protocol: React}
+  shell_nav: {from: web_shell, to: web_nav, verb: Draws, protocol: React}
+  pages_regions: {from: web_pages, to: web_regions, verb: Place, protocol: React}
+  regions_map: {from: web_regions, to: web_map, verb: Draw, protocol: deck.gl}
+  regions_state: {from: web_regions, to: web_state, verb: "Read, set", protocol: zustand}
+  pages_hooks: {from: web_pages, to: web_hooks, verb: Query, protocol: TanStack Query}
+  hooks_client: {from: web_hooks, to: web_client, verb: Calls, protocol: GridData}
+  client_api: {from: web_client, to: api, verb: Calls /api/v1/*, protocol: "HTTPS, bearer"}
+  contract_client: {from: openapi_contract, to: web_client, verb: Generates, protocol: npm run gen:api}
+  map_basemap: {from: web_map, to: gateway, verb: Reads tiles by range, protocol: "HTTPS, /basemap"}
+  # deployment
+  lan_browser_site: {from: lan_browser, to: gateway_lan, verb: "Opens the members' site", protocol: "HTTPS :8443"}
+  lan_rollback_api: {from: gateway_lan, to: api_lan, verb: "On rollback only: forwards /api",
+                     protocol: "HTTP, host.docker.internal:8001", status: parked}
+  airflow_marquez_deploy: {from: airflow_wsl, to: lineage, verb: Lineage, protocol: HTTP}
+  scheduler_archives: {from: task_scheduler, to: backup_warehouse, verb: Archives, protocol: pg_dump}
+  scheduler_pings: {from: task_scheduler, to: healthchecks, verb: Pings, protocol: HTTPS}
+  runners_poll: {from: ci_runners, to: github, verb: Polls, protocol: HTTPS}
+  # environments and promotion
+  wt_ci: {from: worktree, to: ci_gates, verb: Opens a pull request, protocol: git push}
+  ci_main: {from: ci_gates, to: main_branch, verb: Merges on green, protocol: ruleset}
+  main_build: {from: main_branch, to: build_job, verb: Triggers, protocol: push}
+  build_store: {from: build_job, to: image_store, verb: "Stores, records", protocol: by digest}
+  store_registry: {from: image_store, to: registry, verb: Pushes the digest, protocol: OCI, status: planned}
+  stakeholders_walk: {from: stakeholders, to: staging_stack, verb: Walks the build, protocol: HTTPS}
+  staging_api_route: {from: staging_stack, to: staging_api, verb: /api, protocol: ""}
+  store_staging: {from: image_store, to: staging_stack, verb: Auto-deploys, protocol: by digest}
+  staging_promote: {from: staging_stack, to: approval, verb: Promotes, protocol: dispatch}
+  prod_config_stack: {from: prod_config, to: prod_stack, verb: "", protocol: ""}
+  member_site: {from: member, to: prod_stack, verb: Uses the site, protocol: "HTTPS, after login"}
+  approval_deploys: {from: approval, to: prod_release, verb: Deploys after approval, protocol: gated job, status: planned}
+  rollback: {from: registry, to: prod_release, verb: "Rollback: the previous digest", protocol: promote.yml rollback,
+             kind: rollback, slice: 5}
+  wt_warehouse: {from: worktree, to: warehouse_db, verb: "Reads, writes", protocol: SQL}
+  migration_warehouse: {from: migration_step, to: warehouse_db, verb: Applies, protocol: "", status: planned}
+  migration_pub: {from: migration_step, to: pub_db, verb: Applies, protocol: "", status: planned}
+  staging_api_pub: {from: staging_api, to: pub_db, verb: Reads, protocol: "SQL, read-only roles"}
+  prod_pub_read: {from: prod_stack, to: pub_db, verb: Reads the sealed run, protocol: "SQL, read-only"}
+
+# Where each container runs: deployment nodes, and the container instances on them with their binds.
+deployment:
+  # The label a view draws for an address the repository does not write, by the host setting that gives it (a bind ${NAME}:port).
+  bind_labels:
+    PGDT_MEMBERS_SITE_ADDRESS: LAN address
+  nodes:
+    host: {name: On-prem host, technology: Windows 11, badge: WIN}
+    host_processes: {name: Host processes, technology: "host .venv, services", badge: PY}
+    wsl_vm: {name: WSL2 VM, technology: "48 GB, 16 CPUs"}
+    docker: {name: Docker Desktop, technology: Docker Engine, badge: DK}
+    ubuntu: {name: Ubuntu-24.04, technology: WSL2 distro, badge: UB}
+    d_drive: {name: "D: drive", technology: "local disk, same machine"}
+    lan_browser: {name: LAN browser}
+    host_browser: {name: Host browser}
+    github_com: {name: github.com}
+  # binds: every published listener, address:port. defined_by: the compose file, the identity env file and the services that
+  # define the instance (the test compares them), or `outside`: where it is defined when no compose file in this repository does.
+  # bind_set_outside_git: the address comes from a file outside the repository, so the test compares the port only. An address the
+  # repository does not write is written as ${NAME}, the host setting that gives it (conf/deploy/host.env.template), and drawn by
+  # its label in bind_labels.
+  instances:
+    gateway_lan:
+      name: pgdt_gateway_lan
+      node: docker
+      containers: [gateway, keycloak, api]
+      technology: "Caddy, Keycloak, API"
+      binds: ["${PGDT_MEMBERS_SITE_ADDRESS}:8443"]
+      note: "grid-0.6.0 images \u00b7 Keycloak dev-file store"
+      defined_by: {compose: conf/gateway/compose.lan.yaml, env: conf/gateway/env/lan.env, services: [api, keycloak, caddy]}
+      bind_set_outside_git: the operator's secrets file lan.secrets.env sets GATEWAY_BIND to the members' site address, the host setting the placeholder names
+    staging:
+      name: pgdt_staging
+      node: docker
+      containers: [gateway, keycloak, api]
+      technology: "Caddy, Keycloak, API"
+      binds: ["127.0.0.1:18443"]
+      note: "each merge's digests"
+      defined_by: {compose: conf/gateway/compose.lan.yaml, env: conf/gateway/env/staging.env, services: [api, keycloak, caddy]}
+    api_lan:
+      name: api_lan
+      node: host_processes
+      containers: [api]
+      technology: "FastAPI, uvicorn"
+      binds: ["127.0.0.1:8001"]
+      note: kept for rollback
+      defined_by: {outside: "the scheduled task PGDT_Svc_ApiLan (RUNBOOK, The long-lived services)"}
+    admin_tools:
+      name: Admin tools
+      node: docker
+      technology: "pgAdmin, Metabase, Grafana"
+      binds: ["127.0.0.1:5050", "127.0.0.1:3000", "127.0.0.1:4000"]
+      defined_by: {outside: "lab_database/docker-compose.tools.yml, outside this repository"}
+    warehouse_db:
+      node: docker
+      containers: [warehouse_db]
+      binds: ["127.0.0.1:5432"]
+      note: "size: RUNBOOK"
+      defined_by: {compose: docker-compose.yml, services: [db]}
+    pub_db:
+      node: docker
+      containers: [pub_db]
+      binds: ["127.0.0.1:55433"]
+      defined_by: {compose: docker-compose.yml, services: [pgdt_pub]}
+    airflow_db:
+      name: pgdt_airflow_db
+      node: docker
+      technology: PostgreSQL 16
+      shape: cylinder
+      binds: ["127.0.0.1:55434"]
+      note: Airflow metadata
+      defined_by: {compose: docker-compose.yml, services: [airflow_db]}
+    lineage:
+      name: pgdt_lineage
+      node: docker
+      containers: [marquez]
+      technology: Marquez
+      binds: ["127.0.0.1:13000", "127.0.0.1:15000", "127.0.0.1:15001"]
+      defined_by: {compose: orchestration/lineage/docker-compose.yml, services: [db, api, web]}
+    otel:
+      name: OTel collector
+      node: docker
+      technology: OpenTelemetry
+      binds: ["127.0.0.1:4317", "127.0.0.1:4318"]
+      defined_by: {outside: "outside this repository (ARCHITECTURE.md section 5)"}
+    frozen_db:
+      name: Frozen baseline
+      node: docker
+      containers: [frozen_db]
+      binds: ["127.0.0.1:55432"]
+      note: read-only
+      defined_by: {outside: "the freeze bundle ..\\202607_PowerGridDT_freeze_v65"}
+    airflow_wsl:
+      name: Airflow
+      node: ubuntu
+      containers: [airflow]
+      binds: ["127.0.0.1:8080"]
+      note: metadata in pgdt_airflow_db
+      defined_by: {outside: "orchestration/wsl/airflow_env.sh (a WSL2 service)"}
+    mlflow_wsl:
+      name: MLflow
+      node: ubuntu
+      containers: [mlflow]
+      binds: ["127.0.0.1:5500"]
+      defined_by: {outside: "orchestration/wsl/mlflow_env.sh (a WSL2 service)"}
+    web_lan:
+      node: lan_browser
+      containers: [web]
+      technology: React 18
+    web_host:
+      node: host_browser
+      containers: [web]
+      technology: React 18
+  # Compose files and identities in this repository that define no instance drawn above, each with the reason.
+  not_drawn:
+    - compose: conf/gateway/compose.yaml
+      envs: [conf/gateway/env/members.env, conf/gateway/env/drill.env]
+      reason: the release stack of the identities members and drill; defined, started on no host yet
+
+# Scheduled host jobs, by class (the deployment view draws the classes, not every task). checks: the Healthchecks checks of
+# orchestration/healthchecks_sync.py (CHECKS) that each class pings; the test fails on a check no class names, or the reverse.
+# scheduler: Task Scheduler (the default; the deployment view lists the class in its box) or Airflow (a DAG in Ubuntu; listed under
+# the Airflow instance), so a class is drawn where it runs.
+host_jobs:
+  backups:
+    line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
+    tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
+            off-site copy WSL timer]
+    checks: [keycloak-backup-wsl, warehouse-backup-wsl, seal-backups, pub-backup-wsl, airflow-db-backup-wsl, offsite-backup-wsl]
+  housekeeping:
+    line: "retention 03:40; frozen exposure 07:30"
+    tasks: [PGDT_Retention, PGDT_FrozenExposureCheck]
+    checks: [retention, frozen-exposure]
+  liveness:
+    line: liveness and availability, every 5 min
+    tasks: [PGDT_LivenessPing (the availability probe), liveness ping WSL timer (t0)]
+    checks: [t0, members-site, members-api, docker-engine, pub-database]
+  keep_alives:
+    line: "keep-alives: PGDT_Svc_*, every 5 min"
+    tasks: [PGDT_Svc_ApiLan]
+    checks: []
+  watchdog:
+    line: "watchdog, every 10 min"
+    tasks: [PGDT_DatabaseWatchdog]
+    checks: [watchdog-databases, watchdog-exposure]
+  nightly_checks:
+    line: "pgdt_verify 05:00: contracts, golden, verify; pings when green"
+    scheduler: Airflow
+    tasks: [pgdt_verify (its last task ping_alive)]
+    checks: [verify]
+  check_results:
+    line: "pgdt_check_results 04:00: check results"
+    scheduler: Airflow
+    tasks: [pgdt_check_results (its last task ping_alive)]
+    checks: [check-results]
+
+# The views, in the order of diagrams/README.md. version and date are the title block's; decisions are the ids it cites.
+views:
+  c4_l1_system_context: {version: "1.2", date: "2026-11-26", decisions: ["0033", "0049"]}
+  c4_l2_containers_as_is: {version: "1.3", date: "2026-11-27", decisions: ["0033", "0039"]}
+  c4_l2_containers_to_be: {version: "1.2", date: "2026-11-26", decisions: ["0049", "0033"]}
+  c4_l3_api_components: {version: "1.1", date: "2026-11-26", decisions: ["0033", "0038", "0049"], owner: PGDT Lead}
+  c4_l3_web_components: {version: "1.0", date: "2026-11-26", decisions: ["0033", "0041"]}
+  c4_deployment: {version: "1.6", date: "2026-11-27", decisions: ["0033", "0041"]}
+  data_flow_and_classification: {version: "1.1", date: "2026-11-26", decisions: ["0039", "0049"]}
+  well_architected_scorecard: {version: "1.3", date: "2026-11-27", decisions: ["0041", "0049"]}
+  c4_environments_and_promotion: {version: "1.4", date: "2026-11-26", decisions: ["0051", "SO-10"]}
+
+# The concern registry (the paved road; the architecture review of 2026-11-26, section B; the project lead's ask A4). Each concern the
+# project already handles names its one canonical mechanism: a change extends that mechanism and never adds a second one beside it. A
+# change that truly needs a new mechanism updates its concern here and carries a decision record (docs/ARCHITECTURE.md, "Adding a
+# mechanism"). The Lead's subagent briefs take their "extend, never add" list from this section. No view draws it.
+#
+# Contract C44 (governance/concern_registry.py) holds the tree to it and reads no database:
+#   check: auto     C44 scans the tracked files for the concern's signature (SIGNATURES in the helper) and fails on a file outside
+#                   canonical and allow. A concern with `checked_by` is held by that contract instead, with its own allow-list or ledger.
+#   check: manual   no signature is reliable enough to scan for; C44 checks only that every path named here is tracked.
+# Fields: description (one line); canonical (the files, or folders ending in /, of the one mechanism); owns (what it decides); check;
+# checked_by (a contract id); allow (other files that may carry the signature, each with `why`; one with `second` is a known second
+# mechanism, with its issue or "untracked"); elsewhere (second mechanisms no scan here lists: outside this repository, or too many
+# reads to enumerate, each with its issue or "untracked").
+# The ratchet: an entry of canonical or allow that the concern's first committed version did not hold names the decision record that
+# admits it (`decision: "NNNN"`) or the entry of that version it is part of (`extends`); a new entry with `second` always fails; a
+# registered concern is never removed. So the known second mechanisms only shrink.
+concerns:
+  host_settings:
+    description: a folder or file outside the repository that code reads or writes, asked for by the name of its setting
+    canonical: [dt/paths.py, conf/deploy/host.env.template, conf/deploy/host_env.sh]
+    owns: "the one list of host settings and their meanings (names only, no value); the environment wins, then the host env file"
+    check: auto
+    checked_by: C16a
+    allow: []
+    elsewhere:
+      - where: "environment variables of the PGDT_ and DT_ families read directly with os.environ beside dt/paths.py (46 names in the review)"
+        second: untracked
+        why: "C16a catches a host path literal, not a setting read around dt/paths.py; the review proposes that ratchet"
+      - where: "user variables set with setx (PGDT_MEMBERS_ORIGIN, PGDT_STATE_DIR; RUNBOOK)"
+        second: untracked
+        why: "account state outside the template's list"
+  secrets:
+    description: where each secret value is kept on a host, and how code finds it
+    canonical: [conf/deploy/host.env.template]
+    owns: "each secret file is named by a host setting or lives under the state folder's secrets/; values never enter Git (gitleaks)"
+    check: manual
+    allow: []
+    elsewhere:
+      - where: "the lab_database .env (the key of the backups), the state folder's secrets/ (Healthchecks URLs and API key, the App key path), the gateway's PGDT_ENV_DIR/*.secrets.env, the lineage .env, the Keycloak ops secrets, the runners' environment variables, on the ESI staging account the SOPS file ~/.config/pgdt/staging.sops.env (age key ~/.config/sops/age/keys.txt; RUNBOOK, Staging on ESI), and on the ESI account the development database's ~/.config/pgdt/dev-db (0700; its runner/ folder mounted read-only into the esi-db runners alone; RUNBOOK, Development database on ESI)"
+        second: untracked
+        why: "eight places and no inventory; a secret store is future work (docs/ARCHITECTURE.md section 7), and SOPS with age on ESI is its first use, for staging there only"
+  scheduling:
+    description: what runs on the host on a schedule, when and as whom
+    canonical: [conf/deploy/host_tasks.yaml, governance/host_tasks.py]
+    owns: "the Windows host's scheduled tasks and the WSL timers, compared with the live host and rendered for the Lead, the user-space host's timers and services (rendered for its installer, orchestration/host/install_user_env.sh), and the jobs checkout and the ops checkout (a clone of pgdt-ops) they run code from, each moved by `host_tasks.py checkout`; data jobs are Airflow DAGs and code checks are GitHub Actions schedules (decision 0049)"
+    check: auto
+    allow: []
+    elsewhere:
+      - where: "the ping wrapper layer in the state folder (operator/pingwrap/apply_pingwrap.ps1 rewrites task actions) and the exported task XML kept there"
+        second: untracked
+        why: "re-registering a task from host_tasks.yaml drops the wrapper; host_tasks.yaml records each target"
+  backups:
+    description: taking, encrypting, keeping and restoring a backup of each store
+    canonical:
+      - db/archive_warehouse.py
+      - db/pub/archive_pub.py
+      - db/pub/restore_drill.py
+      - {path: db/archive_keycloak.py, decision: "0052"}
+      - {path: db/archive_offsite.py, extends: db/archive_warehouse.py}
+      - {path: db/dev_database.py, extends: db/archive_warehouse.py}
+      - {path: db/dev_database_init/, extends: db/archive_warehouse.py}
+      - {path: db/e13_freeze.py, extends: db/archive_warehouse.py}
+    owns: "one encrypted, verified archive per store per night, its off-site copy (db/archive_offsite.py: the newest encrypted archive of each store to the project lead's OneDrive with rclone, the ruling of 2026-12-01, decision 0054), the development database on ESI (db/dev_database.py with its init files db/dev_database_init/, reached only as `archive_warehouse.py devdb`: the warehouse's allowed schemas dumped by archive_warehouse.py's own dump, restored into a checked container on the ESI server), the Windows warehouse's freeze at T0 when the warehouse of record moves to ESI (db/e13_freeze.py, reached only as `archive_warehouse.py freeze`, to-do E13: read-only by default, dbt_runner NOLOGIN, undone exactly), and the drill that restores it (db/archive_warehouse.py also takes Airflow's metadata database, the container pgdt_airflow_db); governance/check_backup_fresh.py judges freshness; the gateway Keycloak's backup (db/archive_keycloak.py, admitted by decision 0052), encrypted with the backups' key, nightly for the members' site by the WSL timer pgdt-keycloak-backup-wsl and by hand before a gateway change, both under one retention (decision 0053, amending 0052 point 6)"
+    check: auto
+    allow:
+      - path: db/pub/make_snapshot.py
+        why: "a schema-only snapshot of pgdt_pub for the release bundle (Zetrach-Solution/power-grid-dt-history#1649), not a backup"
+      - path: db/pub/restore_check.py
+        why: "restores a fresh dump of the live pgdt_pub into a throwaway to prove the grants and migrations survive; the drill restores the archive"
+      - path: db/rehearsal/lib.sh
+        why: "the rehearsal route: the live database is read only by the dump programs, into a labelled throwaway (its rule 5)"
+      - path: db/rehearsal/grid_rehearsal.sh
+        why: "copies the live database into a throwaway through lib.sh for a rehearsal; not a backup"
+      - path: db/rehearsal/migration_rehearsal.sh
+        why: "copies the live database into a throwaway through lib.sh for a rehearsal; not a backup"
+      - path: db/rehearsal/window_copy.sh
+        why: "copies the live database into a throwaway through lib.sh for a rehearsal; not a backup"
+      - path: governance/check_contracts.py
+        why: "names the database programs only to refuse them in the no-database tier (its audit hook)"
+      - path: db/rehearsal/restore_rehearsal.sh
+        second: untracked
+        why: "a warehouse restore measurement beside RUNBOOK's restore drill; db/archive_warehouse.py has no drill entry point yet"
+    elsewhere:
+      - where: "lab_database's backup/backup.ps1 and restore.ps1 (another repository), which no task runs nightly since the database stack's own backup task was disabled on 2026-12-01"
+        second: untracked
+        why: "db/archive_warehouse.py, run by the WSL timer pgdt-warehouse-backup-wsl, is the nightly backup (RUNBOOK, The nightly backup); restore.ps1 goes when the drill has an entry point"
+      - where: "keycloak_backup_sa.py in the state folder, the version of the Keycloak backup that signs in as the service account pgdt-ops, run by hand and not scheduled"
+        second: untracked
+        why: "waits for the gateway administration steps (G2), which are on hold; it then replaces the sign-in of db/archive_keycloak.py, and this entry goes"
+      - where: "the state folder's drill_wsl.ps1, a warehouse restore drill"
+        second: untracked
+        why: "a third warehouse drill beside RUNBOOK's and restore_rehearsal.sh"
+  alerting:
+    description: how a failure or a silence reaches a person
+    canonical: [orchestration/healthchecks_sync.py, orchestration/liveness_ping.py]
+    owns: "the Healthchecks checks as code and the one ping function each job and probe calls; a missing ping or a /fail ping is the alarm, and where an alert goes is set on Healthchecks, not in code. The host check t0 also judges the disks' capacity (80% warns, 90% fails)"
+    check: auto
+    allow:
+      - path: governance/guardrails/pw_seal_backups.ps1
+        second: untracked
+        why: "the seal job's ping wrapper, installed under Program Files from here for PGDT_SealBackups (host_tasks.py compare holds the installed copy to it); it retires when the job pings through liveness_ping.py (review B3)"
+    elsewhere:
+      - where: "the ping wrappers in the state folder (operator/pingwrap/*.cmd), which ping for jobs that do not ping themselves"
+        second: untracked
+        why: "each job calls liveness_ping.py itself, as pgdt_verify does (review, D1 and D4)"
+  service_probes:
+    description: whether a running service answers
+    canonical: [orchestration/availability_ping.py]
+    owns: "the five-minute probe of the members' site, its API (at promote.py's API path), the Docker engine and pgdt_pub (pg_isready), sent to Healthchecks; decision 0049 slice 5 makes the probes write check results (the service levels of Zetrach-Solution/power-grid-dt-history#1782)"
+    check: manual
+    allow:
+      - path: conf/deploy/promote.py
+        second: untracked
+        why: "probe_members, a probe of the members' site of its own after a promotion"
+      - path: conf/deploy/staging_deploy.py
+        second: untracked
+        why: "probe, a probe of staging of its own after a deploy"
+      - path: conf/gateway/check_gateway.py
+        second: untracked
+        why: "checks of a gateway stack of its own"
+      - path: governance/watchdog.py
+        second: untracked
+        why: "probes the engine, the warehouse, the frozen baseline, the backup and the exposure itself"
+    elsewhere: []
+  status_surfaces:
+    description: where a person reads whether the system is all right
+    canonical: [web/src/pages/MonitoringModule.tsx]
+    owns: "the web Monitoring module, fed by /v1/checks from pgdt_pub metadata.check_result once decision 0049 slice 1 lands (Zetrach-Solution/power-grid-dt-history#1817)"
+    check: manual
+    allow:
+      - path: orchestration/freshness.py
+        second: untracked
+        why: "writes a static freshness.html into the state folder"
+    elsewhere:
+      - where: "the status ledger renderer in the state folder"
+        second: untracked
+        why: "decision 0049: no new status surface before slice 1"
+  stack_definitions:
+    description: the compose files that define a stack of containers
+    canonical: [conf/gateway/compose.lan.yaml, docker-compose.yml]
+    owns: "the members' site and staging (compose.lan.yaml with one identity file each, decision 0051) and the databases (docker-compose.yml)"
+    check: auto
+    allow:
+      - path: conf/gateway/compose.yaml
+        why: "the release stack of the identities members and drill, defined in Git and started on no host yet"
+      - path: orchestration/lineage/docker-compose.yml
+        why: "the lineage view (Marquez) on loopback"
+    elsewhere:
+      - where: "lab_database's docker-compose.yml (a second definition of the warehouse container) and docker-compose.tools.yml (pgAdmin, Metabase and Grafana on :latest), another repository"
+        second: untracked
+        why: "docker-compose.yml here is the warehouse's definition"
+      - where: "the staging units of the ESI user-space host (conf/deploy/host_tasks.yaml user_host_services, staging): one docker run --pull never per container of a release bundle, no compose file (RUNBOOK, Staging on ESI)"
+        second: untracked
+        why: "to-do row E11 asked for user units with linger there; the containers are the release stack's (compose.yaml) without Keycloak"
+  python_envs:
+    description: the locked Python environments and their lock files
+    canonical: [requirements_lock.txt]
+    owns: "the host and image environment, hashed; the only dependency truth (CLAUDE.md)"
+    check: auto
+    allow:
+      - path: dbt/uv.lock
+        why: "dbt's own locked environment, dbt/.venv (CLAUDE.md; C43 parses the dbt project with it)"
+      - path: orchestration/wsl/airflow_lineage_requirements.txt
+        second: untracked
+        why: "an unhashed requirements list for Airflow's lineage provider"
+    elsewhere:
+      - where: "Airflow's own virtual environment from the upstream constraints file (orchestration/wsl/install_airflow.sh), and the Linux clone's .venv for Airflow tasks"
+        second: untracked
+        why: "five environments and their locks, stated in no one table (review B10)"
+  governance_code:
+    description: the governance programs the agents run, such as the GitHub App writer and the review router
+    canonical: [governance/as_app.py, governance/review_route.py, governance/review_tests.py]
+    owns: "GitHub writes as the App, and how a pull request is routed for review"
+    check: manual
+    allow: []
+    elsewhere:
+      - where: "copies of as_app.py, review_route.py and review_tests.py in the private repository pgdt-ops, governance/ (4, 101 and 0 lines differ)"
+        second: untracked
+        why: "one owner repository; the other imports, or vendors with a hash check"
+  decision_records:
+    description: the records of the decisions that bind the project
+    canonical: [docs/decisions/]
+    owns: "one numbered file per decision, indexed in docs/decisions/README.md"
+    check: auto
+    allow: []
+    elsewhere:
+      - where: "pgdt-ops docs/decisions/, which holds 21 records the index here links to (moved in 8a3a1d09), 0023 and 0028 among them"
+        second: untracked
+        why: "the links are dead here; keep every record here, or mark each moved row with its new home"
+  api_process:
+    description: how the API process runs
+    canonical: [conf/deploy/api.Dockerfile]
+    owns: "the API as a container from the release image, deployed by digest (decision 0051)"
+    check: manual
+    allow: []
+    elsewhere:
+      - where: "PGDT_Svc_ApiLan (127.0.0.1:8001, the members' site rollback upstream), a host process from the host .venv started by the state folder's svc_run.ps1 and declared in conf/deploy/host_tasks.yaml"
+        second: untracked
+        why: "retires when a rollback of the members' site is a rollback by digest (decision 0051, slice 5)"
+  dataset_catalogue:
+    description: the definition and catalogue of each warehouse and publish table
+    canonical: [dbt/models/]
+    owns: "dbt sources and models, with meta carrying the dataset id (decision 0049)"
+    check: auto
+    checked_by: C43
+    allow: []
+    elsewhere:
+      - where: "catalogue rows written by hand INSERTs in migrations (lab metadata.*_catalog, canonical.metric_catalog) and pgdt_pub metadata.table_catalog"
+        second: untracked
+        why: "decision 0049 slice 9 generates the catalogue from the dbt manifest"
+  sql_access:
+    description: how code reaches a database
+    canonical: [dt/db/]
+    owns: "target resolution that fails closed, the DSN or docker exec route, the reading role, and the write lock"
+    check: auto
+    checked_by: C20
+    allow: []
+    elsewhere:
+      - where: "scripts in db/, governance/ and conf/ that start psql through docker exec themselves; C20 reads dt/ and pipelines/ only, so no check covers them"
+        second: untracked
+        why: "pgdt_pub has no dt/db route yet, so the db/pub tools reach it themselves"
+  map_front_end:
+    description: the map a person opens to see the stations, their series and the views derived from them
+    canonical: [web/]
+    owns: "the national station map: the web application in web/ (MapView and the modules over /api/v1), built to web/dist and served by the gateway; a page builder that draws its own map beside it is a second mechanism"
+    check: auto
+    allow:
+      - path: dt/publish/grid_platform.template.html
+        second: untracked
+        why: "the grid-0.1.0 static grid page; served nowhere, kept because dt/publish/grid_platform.py, which fills it, is still imported for fit_vintage"
+      - path: output/vendor/
+        why: "MapLibre GL JS and deck.gl, which dt/publish/grid_platform.py embeds in the grid page; contract C16b keeps them tracked while that builder needs them, and NOTICE carries their licences"
+    elsewhere: []
+
+names:
+  # The naming registry (the project lead's enterprise naming ruling of 2026-11-25, widened in the Lead session on 2026-12-01 to
+  # every person or lab-style name in the system, the deployment and both repositories; migration step A11). No name in PGDT carries a person or an
+  # academic setting, and a new name enters this section before code or a document uses it. `retired` holds each name in use today that the
+  # ruling retires, with its target and the stage that renames it; `unchanged` holds what is never renamed. Until its stage lands, code and
+  # documents keep naming the real object, because a document states what is true now: the role name in prose, the physical name as a
+  # caption, as in "the warehouse database (today: lab_database)". governance/lint_ratchet.py counts the retired names in each file (the `naming`
+  # section of governance/lint_baseline.json) and a count may only fall; tests/unit/test_lint_ratchet.py holds this section and that scan to
+  # each other. These lines are the one place the retired names are written on purpose, so the scan does not count them; the other is the
+  # alias map of stage 2, dt/db/retired_names.py, which maps each pgdt name to the retired name its object carries until the cut-over and is
+  # held to the `target` given here (the scan skips its marked block, and the block may hold the map's strings only).
+  #
+  # Stages. 1: text only (prose, comments, docstrings, test and local names), no behaviour change. 2: configuration and host objects, old and
+  # new name both accepted for one release, every guard and deny-list learning the new name before any object carries it. 3: stateful, on the
+  # cut-over day: the move to WSL restores the warehouse, which is born with its new names; each step keeps its undo, and the old objects
+  # leave only through retention. Fields: name; kind; target (a name, `retire`, or `open` with `decide`); stage; note. `ratchet: false`
+  # marks a name outside the scan's pattern.
+  #
+  # A name that carries a person's name is not written here or anywhere in the tree (the project lead's ruling of 2026-12-03). Its entry
+  # describes the object by its role, `host_setting` names the host setting (conf/deploy/host.env.template) that gives the name the object
+  # carries on a host until its stage, and `ratchet: false` because the counting scan cannot see it: `forbidden` below refuses the name in
+  # every file instead.
+  separator:
+    docker: >-
+      Live Docker objects (containers, volumes, compose projects) are `pgdt-<thing>`, with hyphens: `pgdt-db`, `pgdt-db-data`. `pgdt_`
+      followed by lowercase letters, digits and underscores is the throwaway grammar (THROWAWAY_NAME in dt/grid/features.py; reh_name_ok,
+      reh_leftovers and the compose reader in db/rehearsal/lib.sh), whose tools may write to, create and remove what matches it.
+    postgres: >-
+      Databases, schemas and roles take underscores (`pgdt_db`): a hyphen needs quoting in SQL, and the throwaway grammar names Docker
+      objects, not Postgres ones.
+    host: Windows scheduled tasks are `PGDT_<Thing>`; WSL units, timers and Healthchecks slugs are `pgdt-<thing>` (the families in use).
+    open: >-
+      `pgdt_pub` and `pgdt_airflow_db` are live and already match the throwaway grammar, so the writer screen of dt/grid/features.py accepts
+      them as throwaway targets. The fix is a throwaway prefix of its own (for example `pgdt_tmp_`) or a label-only rule (decide: project lead,
+      in stage 2).
+  layers:
+    # The medallion layers the warehouse schemas take (the ruling, answered 2026-11-25), as the data flow view draws them today
+    # (docs/architecture/diagrams/README.md). The physical schema rename is stage 3.
+    bronze: [public_data]
+    silver: [canonical]
+    gold: ["lab_data (the estimates)", "pgdt_pub (the sealed release)"]
+    open: >-
+      Whether the register (lab_data.substation_master) and the run registry belong in silver rather than gold, and the layer of every other
+      warehouse schema (decide: project lead, before stage 3).
+  retired:
+    # the warehouse database and its schemas
+    - {name: lab_database, kind: database, target: pgdt_db, stage: 3,
+       note: "stage 2: code and conf/deploy name pgdt_db, mapped to lab_database by dt/db/retired_names.py; dt/db names the frozen baseline's database apart (FROZEN_DB), because it is lab_database too and keeps it"}
+    - {name: lab_data, kind: schema, target: open, decide: "project lead: its medallion layer (see layers)", stage: 3,
+       note: "ALTER SCHEMA ... RENAME keeps OIDs, grants and policies; a compatibility schema of pass-through views serves readers for one release; until then code that must name the schema takes dt/db's ESTIMATES_SCHEMA (db/dev_database.py's allowlist), as dt/db names the frozen baseline's database once (FROZEN_DB)"}
+    - {name: "'lab' (metadata.table_catalog.sensitivity)", kind: stored value, target: internal, stage: 3,
+       note: "a new migration on each side (warehouse and pgdt_pub), the CHECK accepting both for the release; the pgdt_pub side is publication"}
+    - {name: "student_ro, researcher_rw, pi_admin", kind: database role, target: open, ratchet: false, stage: 3,
+       decide: "project lead: retire if no login role is a member, else pgdt_public_ro, pgdt_internal_rw, pgdt_admin"}
+    - {name: "metadata.table_catalog rows naming lab_data", kind: stored value, target: "the schema's new name", stage: 3}
+    # Docker objects
+    - {name: "the warehouse container's name on the host", kind: container, target: pgdt-db, stage: 3, host_setting: PGDT_DB_CONTAINER_NAME, ratchet: false,
+       note: "stage 2: dt/db's default and conf/deploy name pgdt-db, which dt/db/retired_names.py maps to the host setting's value (DT_DB_CONTAINER takes either); docker-compose.yml reads it from .env; the writer screen of dt/grid/features.py, db/pub/apply_pub.py and the database lock (named after it) know both names; the destructive-command hook of pgdt-ops keys on the physical name"}
+    - {name: "the warehouse data volume's name on the host", kind: volume, target: pgdt-db-data, stage: 3, host_setting: PGDT_DB_VOLUME_NAME, ratchet: false,
+       note: "Docker has no volume rename: the new volume is born at the WSL restore; the old one stays external and untouched as the undo; docker-compose.yml reads its name from .env"}
+    - {name: "the pgAdmin, Metabase and Grafana containers of the tools stack (and their _data volumes)", kind: container, target: open, stage: 3, ratchet: false,
+       decide: "project lead: retire, or pgdt-pgadmin, pgdt-metabase, pgdt-grafana", note: "defined only outside this repository, named there; their volumes are not external"}
+    - {name: lab_database_default, kind: network, target: open, stage: 3,
+       decide: "project lead, after a read-only docker inspect: which compose project owns the warehouse container today"}
+    # host objects
+    - {name: PGDT_StartLabStack, kind: scheduled task, target: PGDT_StartDbStack, stage: 2}
+    - {name: governance/start_lab_stack.ps1, kind: script, target: governance/start_db_stack.ps1, stage: 2,
+       note: "its installed copy beside the data must match byte for byte, so even its comments change only in stage 2"}
+    - {name: tests/unit/test_start_lab_stack.py, kind: file, target: tests/unit/test_start_db_stack.py, stage: 2}
+    - {name: PGDT_LAB_DATABASE_DIR, kind: host setting, target: PGDT_DB_STACK_DIR, stage: 2,
+       note: "stage 2: the template and host_tasks.yaml name the new one; dt/paths.py reads the old name when the new one is unset, until the cut-over"}
+    - {name: "the database stack's backup task", kind: scheduled task, target: retire, stage: 2, host_setting: PGDT_LEGACY_TASK_PREFIX, ratchet: false,
+       note: "disabled on 2026-12-01; pgdt-warehouse-backup-wsl replaced it; conf/deploy/host_tasks.yaml declares it as ${PGDT_LEGACY_TASK_PREFIX}Backup"}
+    - {name: "the database stack's start task", kind: scheduled task, target: retire, stage: 2, host_setting: PGDT_LEGACY_TASK_PREFIX, ratchet: false,
+       decide: project lead, note: "conf/deploy/host_tasks.yaml lists it as not PGDT's, ${PGDT_LEGACY_TASK_PREFIX}AutoStart"}
+    - {name: lab-db, kind: Windows account, target: retire, stage: 3, decide: "project lead (deleting an account is a one-way door)",
+       note: "owns the tools stack's folder on C:"}
+    - {name: "the CI runner of the logged-on session", kind: CI runner, target: retire, stage: 2, host_setting: PGDT_SESSION_RUNNER_2, ratchet: false,
+       note: "the first session runner was retired in E8; pgdt-deploy exists and deploy-staging moves to it first; .github/runners.yaml declares it by placeholder"}
+    - {name: "the LAN demo's inbound firewall rule, by its first name", kind: firewall rule, target: "PGDT demo (LAN only)", stage: 2, ratchet: false,
+       note: "conf/gateway/lan_firewall.ps1 adds the new name; the Operator passes the first name with -Name to remove that rule"}
+    - {name: "the database lock file", kind: lock file, target: pgdt-db.lock, stage: 2, host_setting: PGDT_DB_CONTAINER_NAME, ratchet: false,
+       note: "dt/db/lock.py names it after the warehouse container's name on the host (<name>.lock), so every checkout on a host takes the same file; pgdt-db.lock where the setting is unset"}
+    - {name: "lab_database_<stamp>.7z", kind: backup archive, target: "pgdt_db_<stamp>.7z", stage: 2,
+       note: "the freshness check, the seal and the retention denials accept both prefixes for the whole retention horizon, strictly before stage 3 renames the database"}
+    - {name: "lab_database (a folder under the Windows backup root)", kind: folder, target: "pgdt_db (same root)", stage: 3, note: "the retention denials list the new folder in stage 2"}
+    - {name: 'C:\srv\lab_database', kind: folder, target: retire, stage: 3, decide: "project lead, with the tools stack and the Windows account"}
+    - {name: power-grid-dt, kind: repository, target: power-grid-digital-twin, stage: 3, ratchet: false,
+       note: "the private product repository until the cut-over to one root commit (the project lead's rulings of 2026-12-03): the new repository Zetrach-Solution/power-grid-digital-twin takes main's tree as its root, and the old one is renamed power-grid-dt-history and archived (unchanged, below); governance/as_app.py names the new one, and the history before the root stays in the archive"}
+    - {name: "the Workspace lab_database repository (local, no remote)", kind: repository, target: open, stage: 2,
+       decide: "project lead: a pgdt-db-stack folder, or the jobs checkout; the compose file of this repository is the source of truth"}
+    - {name: db/init/06_tables_lab_data.sql, kind: file, target: "follows the schema", stage: 3, note: "init runs only on an empty volume"}
+    # code, text and outbound identity
+    - {name: "LAB in governance/declared_tables.py", kind: identifier, target: WAREHOUSE, stage: 1, note: "the name in stage 1; its value lab_database in stage 3"}
+    - {name: "lab (a local variable meaning label)", kind: identifier, target: label, stage: 1}
+    - {name: "the User-Agent strings naming the laboratory (dt/ingest)", kind: outbound identity, ratchet: false,
+       target: "PGDT-data-engineer/1.0 with a contact address", stage: 2,
+       note: "stage 2: the three fetchers send USER_AGENT of dt/ingest/polite_http.py, which names the project and its repository"}
+    - {name: "lab_database in VENDOR_REFUSE (dt/publish/grid_platform.py)", kind: deny-list, target: "keep, and add the new names",
+       stage: 2, note: "a deny-list, not a name: the old names stay in it, beside pgdt-db and pgdt_db; the names a host gives the warehouse and the frozen baseline join it at run time (vendor_refuse)"}
+    - {name: "the warehouse container's name in the Healthchecks description of watchdog-databases (orchestration/healthchecks_sync.py)", kind: text,
+       target: "the warehouse database", stage: 2, ratchet: false, note: "the description is synced to Healthchecks: it now names pgdt-db and the frozen baseline"}
+    - {name: '"Lab list", "The laboratory", "Signed-in members and the lab"', kind: member-facing copy, target: open, stage: 1,
+       decide: "a glossary term first, then its own copy pull request (served text; the pinned copy counts move)"}
+    - {name: "the lab, the lab database, lab schemas, lab stack (prose)", kind: prose, target: "the warehouse database, the warehouse schemas, the database stack", stage: 1}
+  unchanged:
+    names:
+      - {name: "the frozen baseline's container", kind: container, host_setting: PGDT_FROZEN_CONTAINER_NAME,
+         why: "Paper A's frozen baseline (port 55432, its database lab_database, its volume): never written and never renamed (the ruling); its name on the host comes from the host setting, and every guard that refuses it by name reads it there"}
+      - {name: "the host's Windows account domain", kind: host, why: "not PGDT's (the ruling)"}
+      - {name: IWA-NNN, kind: issue key, why: "Linear keys in history; renamed only by changing the Linear team key"}
+      - {name: "lab_database_history, _pre_migrate_069, _pre_migrate_070, _wsl (folders under the Windows backup root)", kind: folder,
+         why: "historical archives that retention retires; a renamed folder would fall out of its retention denial"}
+      - {name: power-grid-dt-history, kind: repository,
+         why: "the private repository's history before the product repository's root commit, archived read-only with its pull requests and the issues that stayed; old links and references (Zetrach-Solution/power-grid-dt-history#N) resolve there, so it is never renamed again"}
+    readers: >-
+      Material for the professor is composed in Japanese (decision 0025): the professor is a reader, not a name in the system.
+    # Records never rewritten for a name; the scan does not count them (NAMING_EXEMPT in governance/lint_ratchet.py, with any archive folder).
+    paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "contracts/CHANGELOG.md",
+            "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
+  forbidden:
+    # Names that appear nowhere in the tree, in any case: not in a file, not in a path, not here (the project lead's ruling of 2026-12-03, before
+    # the publication freeze). Each is held as its length in characters and the sha256 of its lowercase UTF-8 text; governance/lint_ratchet.py
+    # (FORBIDDEN_NAMES) holds the same pairs and refuses any word that contains one, and tests/unit/test_lint_ratchet.py holds the two equal.
+    # A host that still carries the name on an object sets it in its host settings, outside the tree.
+    - {what: "the professor's surname, in Latin letters", length: 7, sha256: e925f18c750f324da52c8c586d718147359121abafbf46330fb532b337aa7ca3}
+    - {what: "the professor's surname, in kanji", length: 2, sha256: 51a52fb060853a06649581b16db033ac31ad1e87bd6f3673dadbcc51a6a108db}
+    - {what: "the professor's surname, in kanji, a second spelling", length: 2, sha256: b11c4c945e46a5dbde14f3b066b995f9ce10a0d50937c49a4001de10c6cbb577}

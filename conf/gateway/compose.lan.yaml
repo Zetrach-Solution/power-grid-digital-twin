@@ -1,0 +1,91 @@
+# The LAN stack, the members' site on 8443 (decision of 2026-11-24): the proxy and the API from the release images, and Keycloak exactly as it runs today. Used instead of
+# compose.yaml by release_up.sh for an identity that names it (env/lan.env and env/staging.env: GATEWAY_COMPOSE_FILE). Same compose project and same service names as the running stack
+# (pgdt_gateway_lan: caddy, keycloak), so `up -d --no-deps caddy api` replaces only the proxy and adds the API, and bringing the old proxy back (the Operator's rollback)
+# replaces the new one on the same port. `keycloak` keeps the dev-file store on the external volume pgdt_keycloak_data and is never recreated by the two names above.
+# There is no publication database here: the API reads the host's pgdt_pub, through the DSNs of the operator's secrets file. keycloak is compose.yaml's apart from its store,
+# and caddy is compose.yaml's apart from its depends_on and its basemap mount (a folder the operator names); tests (tests/unit/test_release_up.py) fail if they drift.
+name: ${GATEWAY_PROJECT:?set GATEWAY_PROJECT (one name for each stack on a host) in the env file}
+
+services:
+  api:
+    # By digest when the env file pins it (PGDT_API_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_API_IMAGE:-pgdt-api:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG in the env file}}
+    environment:
+      PGDT_ISSUER: ${PGDT_ISSUER:?set PGDT_ISSUER (<GATEWAY_ORIGIN>/auth/realms/pgdt, exactly) in the env file}
+      PGDT_PUB_DSN_RO: ${PGDT_PUB_DSN_RO:?set PGDT_PUB_DSN_RO (role pub_api_ro on pub-db:5432/pgdt_pub) in the env file}
+      PGDT_PUB_DSN_INTERNAL: ${PGDT_PUB_DSN_INTERNAL:?set PGDT_PUB_DSN_INTERNAL (role pub_api_internal) in the env file}
+      PGDT_PUB_DSN_LOG: ${PGDT_PUB_DSN_LOG:?set PGDT_PUB_DSN_LOG (role pub_log_w, the access log) in the env file}
+      PGDT_JWKS_URL: ${PGDT_JWKS_URL:-http://keycloak:8080/auth/realms/pgdt/protocol/openid-connect/certs}   # the Keycloak of this stack, inside its network: the origin's own address is not reachable from a container
+      PGDT_JWKS_CA: ${PGDT_JWKS_CA:-}                # a path inside the container: /jwks-ca.crt when the LAN CA file is mounted
+      PGDT_AUDIT_PATH: ${PGDT_AUDIT_PATH:-}      # empty is off: the member exports answer 503 until the project lead decides to serve them here (env_check refuses a value for this stack)
+      PGDT_EXPORT_DIR: ""                        # empty is off: the dataset downloads answer 503 here until the project lead decides to serve them (compose.yaml mounts /exports)
+    volumes:
+      - audit:/audit
+      - ${PGDT_JWKS_CA_FILE:?set PGDT_JWKS_CA_FILE (the LAN CA's certificate file on the host) in the env file}:/jwks-ca.crt:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"      # the publication database is the host's, outside this project
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    restart: unless-stopped
+    expose: ["8000"]                             # reached by the proxy on the stack's network, published nowhere
+
+
+  keycloak:
+    image: quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4   # 26.6
+    command: ["start", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?set KEYCLOAK_ADMIN in the host environment}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in the host environment}
+      KC_HTTP_ENABLED: "true"                    # TLS ends at the proxy, inside the compose network
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: ${GATEWAY_ORIGIN:?set GATEWAY_ORIGIN (https://host[:port]) in the host environment}/auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      KC_DB: dev-file                            # see README.md, "Open"
+      KC_DB_URL_PROPERTIES: ";FILE_LOCK=NO"
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN}          # the realm file's ${GATEWAY_ORIGIN} placeholders
+    volumes:
+      - ./realm-pgdt.json:/opt/keycloak/data/import/realm-pgdt.json:ro
+      - keycloak_data:/opt/keycloak/data
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /auth/health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    restart: unless-stopped
+    expose: ["8080"]                             # reachable from the proxy only; there is no `ports:` on this service
+
+
+  caddy:
+    # The web image: Caddy with the built web application and the Caddyfile inside.
+    # By digest when the env file pins it (PGDT_WEB_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_WEB_IMAGE:-pgdt-web:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG in the env file}}
+    environment:
+      GATEWAY_HOST: ${GATEWAY_HOST:?set GATEWAY_HOST (the name the origin is served under) in the env file}
+      GATEWAY_TLS: ${GATEWAY_TLS:?set GATEWAY_TLS ("internal", or "/certs/<name>.crt /certs/<name>.key") in the env file}
+      GATEWAY_API_UPSTREAM: ${GATEWAY_API_UPSTREAM:-api:8000}
+    ports:
+      # The bind address defaults to the loopback: a listener on any other address is a decision the env file makes, never a fallback.
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8443}:8443"
+    volumes:
+      - ${GATEWAY_BASEMAP_DIR:-basemap}:/srv/basemap:ro     # a plain word is the empty named volume below, a path is a folder of the host (the operator's secrets file names it)
+      - ${GATEWAY_CERT_DIR:-./certs.empty}:/certs:ro
+      - caddy_data:/data
+    depends_on:
+      api: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    restart: unless-stopped
+
+volumes:
+  # External, like the other stacks' volumes: `docker compose down -v` cannot delete the realm's users. Already exists (the running LAN stack's store).
+  keycloak_data:
+    external: true
+    name: ${KEYCLOAK_VOLUME:?set KEYCLOAK_VOLUME (one name for each stack) in the env file}
+  basemap: {}                                     # the default of GATEWAY_BASEMAP_DIR; the LAN stack names its folder
+  audit: {}                                       # the series export's delivery record
+  caddy_data: {}                                  # certificates Caddy made itself; safe to lose

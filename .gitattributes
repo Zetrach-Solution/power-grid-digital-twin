@@ -1,0 +1,35 @@
+# 改行コードを環境任せにしない(2026-07-31)
+#
+# 既定では core.autocrlf の各自の設定に委ねられる。現在 index は LF で揃っており
+# 実害は出ていないが、**保証が無い**。誰かが autocrlf=false の Windows で shell を
+# 追加すれば index に CRLF が入り、Linux で `bad interpreter: /bin/bash^M` になる。
+# 移設と再現性を掲げる工程で、環境依存の非決定性を残さない。
+
+*.sh   text eol=lf
+*.py   text
+*.md   text
+*.sql  text
+*.yml  text
+*.json text
+*.toml text
+
+# 変換してはならないもの(既定でも検出されるが明示する)
+*.parquet binary
+*.pptx    binary
+*.docx    binary
+*.xlsx    binary
+*.pdf     binary
+*.png     binary
+*.jpg     binary
+*.kml     binary
+
+# data/ is pinned by data/MANIFEST.yaml, which hashes the bytes of each file, so those bytes must be
+# the same on every host: no end-of-line conversion at checkout (a Windows checkout with
+# core.autocrlf=true wrote data/flow_sources.yaml as CRLF while the manifest pins its LF form, and
+# data_manifest.py --check then reported drift; found in the review of #149). The index holds LF for
+# every text file here, and -text means the working tree gets exactly that.
+data/** -text
+
+# the two files this repository writes itself, and pins, are LF everywhere
+data/MANIFEST.yaml text eol=lf
+data/flow_sources.yaml text eol=lf

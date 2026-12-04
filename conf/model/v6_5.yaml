@@ -1,0 +1,43 @@
+# Scientific parameters of estimation method v6.5.
+#
+# THESE ENTER THE RUN FINGERPRINT. Changing a value here produces a different
+# numeric result, so a change must be argued, re-run, and re-frozen against the
+# golden reference — it is not configuration in the ordinary sense.
+#
+# What must never appear in this file: quantities the pipeline DERIVES from data.
+# LF_REAL (0.4058) and PLOAD_SCALE (1.0383) are computed each run from the truth
+# and capacity sums. In July 2026 PLOAD_SCALE existed only as prose in a commit
+# message, was lost in a migration, and shifted every level by 3.8% for eleven
+# days without anyone noticing. Writing a derived value into a config file is the
+# same mistake wearing a better suit: it becomes a number somebody once typed.
+# Derived quantities are computed, printed, and recorded in the run registry.
+
+version: v6_5
+
+level:
+  # Measured-flow adoption gate. The ratio of observed to modelled level must fall
+  # inside this range for a station to be treated as measured (z1). A wider gate of
+  # [0.5, 2.0] was tried and rejected: it admitted bundled k=2 lines and made the
+  # result worse.
+  z1_gate: [0.6, 1.4]
+
+pv:
+  # Concentration damping exponent. 1.0 = no damping, calibrated on TEPCO truth.
+  gamma: 1.0
+
+purification:
+  # A roster row is in scope only within this capacity range. Below is noise,
+  # above is transmission plant.
+  capacity_mw: [0.1, 150.0]
+  # Secondary winding at any of these voltages means the row belongs to the
+  # upstream system, not to distribution.
+  upper_kv: ["500", "275", "220", "187", "154", "110", "77", "66"]
+
+validation:
+  # Estimated distribution demand over published distribution sales should land
+  # slightly above 100%: what a substation sends out exceeds what is billed, by the
+  # distribution losses between them. Used as an acceptance test, never as an input.
+  physical_band_pct: [102.0, 108.0]
+  # The weaker public claim. Deliberately separate — being within 10% is a weaker
+  # statement than being inside the physical band, and merging them overstates it.
+  tolerance_band_pct: [90.0, 110.0]

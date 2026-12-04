@@ -1,0 +1,244 @@
+# Who owns each tracked path, how much review a change to it needs, and which reserved
+# class it carries (reserved_approver says who approves that class). Charter §5 as data (decision 0015 §3), read by
+# governance/policy.py: contract C29, the guard diff, the CI Reviewer's route, and the
+# generated .github/CODEOWNERS.
+#
+# A rule is a file, or a directory ending in `/`. The longest matching rule wins, so each
+# path has exactly one; there is no catch-all, and a path no rule reaches fails C29.
+# Tests follow the code under test: tests/unit/test_<name>.py resolves as the tracked
+# module <name>.py, unless a rule below names the test.
+#
+#   owner      a role of charter §5, or `project_lead`
+#   tier       the review decision 0010 §1 asks for: full (the strongest model), routine,
+#              or light (CI, the author's proof and the lead reading the diff)
+#   reserved   a class of decision 0010 §2, as reviewer.md §6 names them: lead_assistant_pr, project_lead_approval, decisions, authority
+#              (claims and firewall_widening are in guarded_paths.yaml).
+#              Unconditional unless `conditional`
+#   conditional  true when only some changes are reserved (a widening, a moved estimate):
+#              the reviewer decides, and CODEOWNERS does not name the path
+#   decide     an ownership the charter does not settle; provisional until ruled
+#
+# .github/CODEOWNERS names every unconditional path of a class the project lead approves, and every
+# path the project lead owns (governance/policy.py --codeowners). Since 2026-11-22 (decision 0047) the
+# reviewer approves every class and the project lead owns no path; it names the project lead only for the files in code_owner_review below (decision 0048).
+
+owners: [platform, control_plane, estimation, validator, product, designer, data_engineer, writer, pm, lead, project_lead]
+tiers: [full, routine, light]
+reserved_classes: [lead_assistant_pr, project_lead_approval, decisions, authority, new_role]
+# Who approves each class (decision 0024, amended by 0035, 0046 and 0047). The reviewer approves every class: claims and
+# firewall widening (0047: with the Validator's READY at the head where the route asks for one, and behind the contracts
+# job's golden, key-numbers and C17 checks), decision records, a new role (0035; `new_role`) and authority (who may do what: the agent definitions, the merge checks and their tests, charter
+# §3 and §6, this file). A class missing here, or any value other than `reviewer`, is read as project_lead.
+reserved_approver:
+  decisions: reviewer
+  authority: reviewer
+  new_role: reviewer
+  lead_assistant_pr: reviewer
+  project_lead_approval: reviewer
+# project_lead_approval: a path the charter itself says needs the project lead's approval
+# whoever changes it (docs/DATA_CONTRACT.md).
+# `lead` is the lead assistant (decision 0019 §4): it merges its own pull requests (SO-11)
+# after an independent review.
+project_lead_account: "@Zhihua-Zhong"
+# The gate files and the guard code the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
+# .github/CODEOWNERS (generated from this list by governance/policy.py --codeowners), and the repository ruleset's require_code_owner_review makes GitHub ask for
+# that review. Each entry is one tracked file, or a directory ending in / that holds one; C29 fails on one that is not. CLAUDE.md and docs/charter/** are not here: a merge that changes them opens an
+# alert issue (.github/workflows/authority_alert.yml). The list includes everything the guard job executes or reads to decide (its input closure: tests/unit/test_guard_input_closure.py
+# derives it and fails when it drifts); requirements_lock.txt is left out on purpose (the dependency audit covers it), and so is this file: the guard classifies by
+# guarded_paths.yaml alone and reads this one only at a base from before the split.
+code_owner_review:
+  - .github/workflows/gates.yml
+  - .github/workflows/guard_diff.yml
+  - .github/CODEOWNERS
+  - governance/guard_diff.py
+  - governance/firewall_scope.py
+  - governance/guarded_paths.py
+  - governance/policy.py
+  - .github/actions/setup-pgdt/action.yml
+  - orchestration/setup_pgdt_env.ps1
+  - .github/workflows/authority_alert.yml
+  - dt/__init__.py
+  - dt/engine/__init__.py
+  - dt/engine/registry.py
+  - dt/engine/interface.py
+  - dt/engine/estimate/__init__.py
+  - dt/engine/estimate/national_estimate.py
+  - conf/model/engines/
+  - '**/.gitattributes'
+  - '*.pyc'
+  - '*.pyo'
+  - '*.pyd'
+  - '*.so'
+  - __pycache__/
+  - governance/policies/guarded_paths.yaml
+defaults: {tier: routine}
+# The guard of the result lives in governance/policies/guarded_paths.yaml: the classes claims and firewall_widening, their approver, and which paths carry them.
+# policy.load() merges that file into this one, so a reader of the policy sees one dict. A rule named there needs a
+# rule here too (its owner and tier).
+
+paths:
+  # ── platform engineer (charter §5) ─────────────────────────────────────────
+  dt/db/:            {owner: platform}
+  dt/core/:          {owner: platform}
+  dt/registry/:      {owner: platform}
+  dt/grid/:          {owner: platform}          # phase 1, decision 0019 §5.2: the grid registry and crosswalks
+  dt/publish/:       {owner: platform, tier: full}          # writes published figures
+  dt/disclosure/:    {owner: platform}
+  dt/api/:           {owner: platform, tier: full}          # decision 0033: the read-only API over the publication database
+  db/:               {owner: platform, tier: full}          # migrations and grants
+  governance/:       {owner: platform}
+  governance/check_contracts.py:       {owner: platform, tier: full}
+  governance/db_migration_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/hardcoded_container_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/input_provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/superuser_literal_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
+  governance/undeclared_tables_baseline.txt: {owner: platform, tier: full}   # C43's baseline (decision 0049): a ratchet that may only shrink, so a change to it gets a full review
+  governance/lint_baseline.json:      {owner: platform, tier: full}   # a ratchet: raising the baseline lets CJK and versioned names through (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
+  governance/licence_exceptions.txt: {owner: platform, tier: full}   # a ratchet ledger: an exception lets a copyleft or unknown licence through
+  governance/licence_declarations.txt: {owner: platform, tier: full}   # a line stands in for a package's licence metadata where it is not installed, so a wrong line lets a licence through
+  governance/lint_ratchet.py:         {owner: platform, tier: full}   # the ratchet's checker; a weakened check lets CJK through silently (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
+  tests/unit/test_lint_ratchet.py:    {owner: platform, tier: full}   # carries the base-branch comparison; weakening it lets the baseline rise unseen (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
+  governance/host_paths.py:           {owner: platform, tier: full}   # a ratchet: an allow-list entry lets a host path literal through (Zetrach-Solution/power-grid-dt-history#1841)
+  governance/concern_registry.py:     {owner: platform, tier: full}   # C44's checker: a weakened signature lets a second mechanism through unseen
+  governance/firewall_scope.py:        {owner: platform, tier: full}
+  governance/firewall_scope_selftest.py: {owner: platform, tier: full}
+  governance/policies/roles.yaml:      {owner: lead, tier: full, reserved: lead_assistant_pr}   # charter §5 as data; a change that moves who approves is authority, which the reviewer approves
+  # The merge checks and their audit (decisions 0015 and 0046). Tier full. A review counts only
+  # from the reviewer identity or the project lead (decision 0019 §4); the configuration
+  # (governance/policies/) is reserved.
+  governance/policies/:  {owner: platform, tier: full, reserved: project_lead_approval}
+  # The control-plane engineer owns the merge checks' code and the orchestration layer
+  # (docs/charter/roles/control-plane.md, 2026-10-06). The configuration stays reserved.
+  # Decision 0024: the code that decides who may merge is authority. Conditional: the reviewer judges whether a change
+  # moves who approves (class authority, the reviewer's since 2026-11-22) or only how it is done.
+  governance/policy.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
+  governance/main_audit.py: {owner: control_plane, tier: full, reserved: authority, conditional: true}
+  governance/as_app.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
+  governance/guard_diff.py: {owner: control_plane, tier: full}   # the contracts job's C17 comparison against the base (SO-7 C); a change to it is the class's own code, so it judges itself red
+  .github/:          {owner: platform}
+  .github/actions/:  {owner: control_plane, tier: full}   # composite actions the workflows use (setup-pgdt)
+  .github/workflows/: {owner: control_plane, tier: full}   # SO-10: the agents own and change workflow files; no reserved class
+  .github/onloop/:   {owner: control_plane, tier: full, reserved: authority}   # the CI roles' tools, prompts and triggers (reviewer.yml): a change can widen what an agent may do
+  .github/CODEOWNERS: {owner: lead, tier: full, reserved: authority}   # generated from this file (policy.py --codeowners); the project lead is named for code_owner_review only (decision 0048)
+  pipelines/sync_canonical.py: {owner: platform, tier: full}  # writes the canonical projection
+  orchestration/:    {owner: control_plane}                 # decision 0007 point 5; control plane from 2026-10-06
+  dbt/:              {owner: control_plane, tier: full}     # IWA-123: dbt project; each model writes only its target's schema (dbt_dev, dbt_prod), and a reader's name becomes a view over a dbt_prod model only by a migration (migrate_070 for canonical.substation_pv)
+  dbt/models/input_coverage.sql: {owner: platform, tier: full}   # the rows public_data.input_coverage serves (migrate_058): a change is a change of a relation readers and C15 read
+  dbt/firewall_check.py: {owner: control_plane, tier: full}   # the dbt firewall's second line, and C17's reader of the source declarations (guarded_paths.yaml: firewall_widening)
+  dbt/grants.yml:    {owner: control_plane, tier: full}     # what dbt_runner may read; its views_by_migration block is an input of C17 (guarded_paths.yaml: firewall_widening, conditional)
+  RUNBOOK.md:        {owner: platform, tier: light}
+  PORTABILITY.md:    {owner: platform, tier: light}
+  docs/ARCHITECTURE.md:  {owner: platform, tier: light}
+  docs/architecture/:    {owner: platform, tier: light}   # the component and deployment views linked from docs/ARCHITECTURE.md
+  docs/architecture/model.yaml: {owner: platform, tier: full}   # holds the concern registry, C44's allow-list: a ratchet, so a change to it gets a full review
+  docs/DATA_CONTRACT.md: {owner: platform, tier: full, reserved: project_lead_approval}  # charter §5: the project lead's approval either way
+  docs/runbook/:     {owner: platform, tier: light}
+  docs/changelog/:   {owner: platform, tier: light}   # decision 0026 Consequences: Platform writes docs/changelog/ and owns it; the delivering role writes each release's entry
+  docs/runbook/airflow_wsl.md: {owner: control_plane, tier: light}  # the orchestration layer's runbook
+  docs/ROADMAP.md:   {owner: platform, tier: light}
+  docs/BACKLOG.md:   {owner: platform, tier: light}
+  docs/key_numbers.json: {owner: platform, tier: full}   # generated by dt/publish
+  artifacts/golden/: {owner: platform, tier: full}      # the numeric baseline
+  artifacts/runs/:   {owner: platform}                      # reproduce records, dt.registry
+  tests/contract/:   {owner: platform, tier: light}
+  tests/conftest.py: {owner: platform, tier: light}   # the whole tree's --ci-shard option (gates.yml unit_pytest)
+  tests/ci_shard.py: {owner: platform, tier: light}   # which shard a test file belongs to
+  # the rest of dt/ outside the listed packages: its nearest listed parent is none, so named here
+  dt/__init__.py:    {owner: platform, decide: "dt/ itself is not in charter §5"}
+  dt/__main__.py:    {owner: platform, decide: "dt/ itself is not in charter §5"}
+  dt/config.py:      {owner: platform, decide: "dt/ itself is not in charter §5"}
+  dt/paths.py:       {owner: platform, decide: "dt/ itself is not in charter §5"}   # the host settings (Zetrach-Solution/power-grid-dt-history#1841)
+  dt/README.md:      {owner: platform, tier: light, decide: "dt/ itself is not in charter §5"}
+  # repository plumbing, not in charter §5
+  contracts/:        {owner: platform, decide: "the data contracts' schemas; the API is Stage 3"}
+  # ── data engineer (charter §5, from 2026-10-24) ──────────────────────────────
+  dt/ingest/:        {owner: data_engineer}
+  data/:             {owner: data_engineer}                 # the untracked raw files' manifest; raw files are never committed
+  conf/gateway/:     {owner: control_plane, tier: full}     # decision 0033: identity (Keycloak) and the reverse proxy (Caddy)
+  conf/deploy/:      {owner: platform, decide: "deployment settings"}
+  conf/run/:         {owner: platform, decide: "run settings"}
+  artifacts/flow_fy2024_manifest.csv: {owner: platform, decide: "flow data manifest"}
+  requirements_lock.txt: {owner: platform, tier: full}      # the only source of dependency truth
+  pyproject.toml:    {owner: platform}
+  docker-compose.yml: {owner: platform}
+  Makefile:          {owner: platform}
+  .gitignore:        {owner: platform}
+  .gitattributes:    {owner: platform}
+  .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips (governance/lint_changed.py FORMATTED)
+  .pre-commit-config.yaml: {owner: platform}
+  .devcontainer/:    {owner: platform, tier: full}        # the agent sandbox: image, egress allowlist, start steps
+  .env.example:      {owner: platform}
+  docs/PRODUCTIONIZATION_PLAN.md: {owner: platform, tier: light, decide: "production design; not in charter §5"}
+
+  # ── estimation scientist (charter §5) ──────────────────────────────────────
+  dt/engine/:        {owner: estimation, tier: full}
+  dt/calib/:         {owner: estimation, tier: full}
+  dt/foundation/:    {owner: estimation, tier: full}
+  pipelines/persist_stage2_fy2024.py: {owner: estimation, tier: full}
+  conf/model/:       {owner: estimation, tier: full, decide: "the scientific parameters"}
+  artifacts/out/:    {owner: estimation, tier: full, decide: "the engine's required inputs"}
+  artifacts/out/MANIFEST.md: {owner: estimation, tier: light, decide: "IWA-140, recommended estimation"}
+  artifacts/calibration/: {owner: estimation, tier: full, decide: "derived constants"}
+  artifacts/fit/:    {owner: estimation, tier: full, decide: "FIT capacity inputs"}
+  docs/ACCURACY.md:  {owner: estimation, tier: light}
+  docs/REJECTED.md:  {owner: estimation, tier: light}
+  docs/MODEL_CARD.md: {owner: estimation, tier: light}
+
+  # ── validator (charter §5) ─────────────────────────────────────────────────
+  dt/validate/:      {owner: validator}
+  artifacts/validation/: {owner: validator, decide: "validation outputs"}
+  output/validation/: {owner: validator, decide: "the map's validation data; product holds output/"}
+  docs/HOLDOUT_CONTRACT.md:            {owner: validator, tier: full}   # decision 0036: the answer key for engine classes S, F and W; merges on the reviewer's approval with the Validator's READY (decision 0047)
+
+  # ── the product engineer: the front end from 2026-10-22 (project lead, Lead session; docs/charter/roles/product-engineer.md)
+  web/:              {owner: product, tier: routine}   # the grid product's front end; reads the view artefacts dt/publish builds
+  docs/design/:      {owner: designer, tier: light}    # the product designer (2026-10-22): design system specification, rubric, integrity reviews
+  # ── the product engineer's from Stage 3; held by the platform engineer until then
+  #    (charter §5). Owner platform now: the route tells the Reviewer which role answers for it.
+  output/:           {owner: platform, note: "the product engineer's from Stage 3"}
+
+  # ── writer (charter §5) ────────────────────────────────────────────────────
+  docs/proposals/:   {owner: writer, tier: light}
+  docs/product/:     {owner: pm, tier: light}   # decision 0025: demo calendar, meeting packs, feedback log, stakeholder map
+  docs/reports/:     {owner: writer, tier: light}
+  docs/method_v65/:  {owner: writer, tier: light}
+  # Any role appends a term; changing or removing a row is the writer's (charter §5), as
+  # layering.yaml's append_only_from_anywhere does for canonical.correction_log.
+  docs/GLOSSARY.md:  {owner: writer, tier: light, append_only_from_anywhere: true}
+  docs/knowledge/:   {owner: writer, tier: light, decide: "the archive of what was true then"}
+
+  # ── lead assistant (charter §5) ─────────────────────────────────────────────
+  CLAUDE.md:         {owner: lead, tier: full, reserved: lead_assistant_pr}   # decision 0024 §3: drafted by the lead assistant; the reviewer approves a change that widens nothing, and labels one that does
+  README.md:         {owner: lead, tier: light}
+  LICENSE:           {owner: lead, tier: full}   # the PolyForm Shield 1.0.0 text, verbatim, with its required notices (decision 0057)
+  NOTICE:            {owner: lead, tier: full}
+  CONTRIBUTING.md:   {owner: lead, tier: full}   # the contributor licence agreement (sign-off); legal text
+  SECURITY.md:       {owner: lead, tier: full}   # how to report a vulnerability: GitHub's private vulnerability reporting, a repository setting (B7)
+  docs/incidents.md: {owner: lead, tier: light}   # the incidents behind CLAUDE.md's rules, moved out of it on 2026-11-22
+  docs/charter/:     {owner: lead, tier: full, reserved: lead_assistant_pr}   # decision 0024: §3 and §6 are class authority by computation; the reviewer approves both
+  docs/charter/standing_orders.md: {owner: lead, tier: full, reserved: authority}   # charter §8-§9: the Lead writes the project lead's rulings here; an order binds once it reached main through a pull request whose required checks were green at its merged head (decision 0047)
+  docs/decisions/:   {owner: lead, tier: full, reserved: decisions, conditional: true}   # decision 0027: reserved only when a record's content falls in one of the project lead's six classes; the reviewer flags it
+  docs/envelopes/:   {owner: lead, tier: full, reserved: authority}   # decision 0042: an envelope pre-approves a scope; no envelope can cover this folder
+  .claude/:          {owner: lead, tier: full, reserved: authority, decide: "agent and skill definitions shape the roles"}
+
+  # ── tests: the code under test's owner; named here where the file name does not say
+  tests/unit/:       {owner: platform, tier: light, decide: "fallback only; name a test below when its module is not test_<module>.py"}
+  tests/unit/test_compute_pv_regional.py: {owner: estimation, tier: light}
+  tests/unit/test_engine_row_order.py:    {owner: estimation, tier: light}
+  tests/unit/test_p0_check.py:            {owner: estimation, tier: light}
+  tests/unit/test_persist_registry.py:    {owner: estimation, tier: light}
+  tests/unit/test_pv1_check.py:           {owner: estimation, tier: light}
+  tests/unit/test_pv1_haihen_check.py:    {owner: estimation, tier: light}
+  tests/unit/test_roster_build_guard.py:  {owner: estimation, tier: light}
+  tests/unit/test_flow_sources.py:        {owner: data_engineer, tier: routine}   # tests dt/ingest/fetch_flow_sources.py and data/flow_sources.yaml (the name does not say the module)
+  tests/unit/test_flow_chubu_scope.py:    {owner: data_engineer, tier: routine}   # tests dt/ingest/ingest_flow_measured_fy2024.py
+  tests/unit/test_flow_followups.py:      {owner: data_engineer, tier: routine}   # tests dt/ingest/flow_reload.py and flow_source_hash.py
+  tests/unit/test_db_client.py:           {owner: platform, tier: light}
+  tests/unit/test_disclosure.py:          {owner: platform, tier: light}
+  tests/unit/test_hash_rule.py:           {owner: platform, tier: light}
+  tests/unit/test_pgdt_verify_dag.py:     {owner: control_plane, tier: light}  # tests orchestration/dags/pgdt_verify.py
+  tests/unit/test_pgdt_pipeline_dag.py:   {owner: control_plane, tier: light}  # tests orchestration/dags/pgdt_pipeline.py
+  tests/unit/test_gh_write_guard.py:      {owner: control_plane, tier: light}  # tests orchestration/hooks/gh_write_guard.py (Zetrach-Solution/power-grid-dt-history#151)
+  tests/unit/test_dbt_project.py:         {owner: control_plane, tier: light}  # tests the dbt project under dbt/ (IWA-123); CI collects tests/ only
+  tests/unit/test_guard_diff.py:          {owner: control_plane, tier: full}   # tests governance/guard_diff.py (named here)

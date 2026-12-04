@@ -1,0 +1,12 @@
+# The modules mypy holds at zero errors (governance/typecheck.py, run by tests/unit/test_typecheck.py in every pull request).
+# The list only grows: a test fails when a path that is on main is no longer checked here, by its own line or by a package line above it. A line is a path, then optionally 'strict'.
+# A path that is a package directory covers every module under it (mypy walks it), so a module added there is checked with no new line.
+# A 'strict' line is checked with --disallow-untyped-defs and --disallow-incomplete-defs, and a new module is written to pass them; the
+# unmarked lines are the legacy set (their functions are not all annotated yet) and the test pins that set so it cannot quietly widen.
+dt/engine/__init__.py
+dt/engine/interface.py
+dt/engine/registry.py
+dt/engine/mlflow_registry.py
+dt/api strict
+dt/db strict
+dt/registry strict

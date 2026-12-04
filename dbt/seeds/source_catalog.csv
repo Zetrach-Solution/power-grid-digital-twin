@@ -1,0 +1,19 @@
+source_id,kind,title,publisher,doc_date,url,local_path,note
+T1,official,予想潮流等一覧表(系統構成マッピング),東京電力パワーグリッド,2026-04-30,https://www.tepco.co.jp/pg/consignment/system/,data/system data/*_yosochoryu.pdf,ロスター/台数/設備・運用容量/空容量/支線kV
+T2,official,系統構成図(予想潮流等一覧表の図頁),東京電力パワーグリッド,2026-04-30,https://www.tepco.co.jp/pg/consignment/system/,data/system data/*_yosochoryu.pdf,一次電圧の図面根拠
+T3,official,実績系統図(OCR読取),東京電力パワーグリッド,,https://www.tepco.co.jp/pg/consignment/system/,,一次電圧のOCR根拠
+K1,official,空容量一覧(154kV未満),関西電力送配電,2026-06-23,https://www.kansai-td.co.jp/interchange/takusou/pdf/154kv_less_space.pdf,data/kansai/pdf/154kv_less_space.pdf,ロスター/局コード/一次・二次電圧/台数/容量
+C1,official,系統空容量一覧CSV(csv_県.zip内 sys_capa_local*_tr),中国電力ネットワーク,2026-06-26,https://www.energia.co.jp/nw/service/retailer/keitou/access/,"data/chugoku/published/csv_{tori,shima,oka,hiro,yama}.zip",「系統の予想潮流等に関する情報」頁。二次6/6.6kV巻線の局集計=配変486
+H1,official,系統情報の公表(110kV以下系統 sys_capa_local01-24.zip),北海道電力ネットワーク,2026-05-29,https://www.hepco.co.jp/network/con_service/public_document/bid_info.html,data/hokkaido/published/sys_capa_local*.zip,24系統・エリア別更新(2025-05〜2026-05)。Tr表=一次/二次電圧・台数・容量・空容量
+S1,official,系統構成・予想潮流・空容量(sys_capa_local01-04_tr CSV),四国電力送配電,2026-06-01,https://www.yonden.co.jp/nw/line_access/data.html,data/shikoku/published/sys_capa_local0*_tr_202606_08.csv,香川/愛媛/徳島/高知・実名変圧器表(一次/二次電圧・台数・容量・空容量)
+TH1,official,予想潮流等一覧表CSV(sys_capa_local01-07_tr),東北電力ネットワーク,2026-07-03,https://nw.tohoku-epco.co.jp/consignment/system/announcement/,data/tohoku/published/sys_capa_local0*_tr_202607_02.csv,01青森/02岩手/03秋田/04宮城/05山形/06福島/07新潟(map表題で実測対応)
+Q1,official,変圧器CSV(地区別31本 zip),九州電力送配電,2026-06-22,https://www.kyuden.co.jp/td/service/wheeling/disclosure.html,data/kyushu/published/kyuden_henatsuki_csv.zip,「系統情報の公開」頁。門司〜人吉+離島①〜④・一次/二次電圧・台数・容量・空容量
+R1,official,予想潮流等の情報公開(sys_capa_local01-03_tr CSV),北陸電力送配電,2026-06-08,https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html,data/hokuriku/published/sys_capa_local0*_tr_202606_05.csv,01富山/02石川/03福井・TSS/ISS/FSS番号・空き容量1列型
+CB1,official,変電所空容量・予想潮流一覧表CSV(gridmap KRSIH011-016),中部電力パワーグリッド,2026-07-03,https://gridmap.powergrid.chuden.co.jp/,data/chubu/published_official/*_ichiran.zip,系統空容量マッピングの一覧頁(KRCA503G)経由。名古屋/岡崎/静岡/三重/岐阜/長野の6支社
+TF1,official,潮流実績CSV(66kV/154kV/基幹zip)のbank列所属,東京電力パワーグリッド,2025-04-01,https://www.tepco.co.jp/pg/consignment/system/,"data/flow_fy2024/{66kV,154kV,kikan}/*.csv","局のbank列がどの電圧系統ファイルに載るか=一次電圧の公開実測根拠(FY2024・1,408局)"
+O1,official,空容量マッピングならびに運用容量等一覧表CSV(con_res_map),沖縄電力,2026-06-19,https://www.okiden.co.jp/business-support/service/rule/plan/index.html,data/okinawa/published/con_res_map0*.csv,「系統連系制約および流通設備計画について」頁。本島配変/変電塔/配電塔+離島(宮古・石垣ほか)・2026年5月末時点
+L1,internal,Distribution substation list (haihen_list_dem_dedup),Internal reference list,,,pipeline/data/haihen_list_dem_dedup_shiftjis.csv,二次電圧の照合源
+M1,thirdparty,"Substation map, KML export (Google My Maps)","Individual author, third-party published map",,,data/matsuo_live/*.kml,"Not redistributed: the map carries no licence and its author asks to be contacted before any secondary use, so Git holds no copy; the copies are in the private data root. The register reads coordinates and line geometry from it, as a secondary source."
+G1,geocode,Nominatimジオコーディング,OpenStreetMap,,https://nominatim.openstreetmap.org/,,住所→座標
+OS1,thirdparty,OSM power=substation(敷地・Overpass取得),OpenStreetMap contributors,2026-07-08,https://overpass-api.de/,,"名称+県整合で照合。既存座標の独立検証(全国2,058局<300m一致)・Nominatim粗座標の置換・欠測回収"
+B1,internal,既存基盤master(B1座標),Internal (existing base),,,haihen_master.parquet,初期座標基盤

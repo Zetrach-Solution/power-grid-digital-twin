@@ -1,0 +1,206 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+<rect x="280" y="220" width="950" height="480" rx="8" fill="none" stroke="#16304F" stroke-width="1.5" stroke-dasharray="8 5"/>
+<text x="288.0" y="233.7" font-size="11" fill="#16304F" text-anchor="start" font-weight="bold"></text>
+<rect x="30" y="790" width="1160" height="100" rx="4" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1210" y="790" width="360" height="100" rx="0" fill="#FFFFFF" stroke="#16304F" stroke-width="1.25"/>
+<rect x="40" y="120" width="200" height="90" rx="16" fill="#08427B" stroke="#073763" stroke-width="1"/>
+<text x="140.0" y="155.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Member</text>
+<text x="140.0" y="168.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Person]</text>
+<text x="140.0" y="184.2" font-size="11" fill="#FFFFFF" text-anchor="middle">DER developer, signed in</text>
+<ellipse cx="140.0" cy="110.0" rx="20.0" ry="20.0" fill="#08427B" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="310" y="100" width="180" height="90" rx="8" fill="#438DD5" stroke="#3A78B5" stroke-width="1"/>
+<text x="400.0" y="135.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Keycloak</text>
+<text x="400.0" y="148.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Container: Keycloak 26.6]</text>
+<text x="400.0" y="164.2" font-size="11" fill="#FFFFFF" text-anchor="middle">realm pgdt; code + PKCE</text>
+<rect x="790" y="100" width="180" height="90" rx="8" fill="#FFFFFF" stroke="#5B6B7A" stroke-width="1"/>
+<text x="880.0" y="129.1" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Product copy</text>
+<text x="880.0" y="142.5" font-size="10" fill="#4A6380" text-anchor="middle">[Infrastructure:</text>
+<text x="880.0" y="155.0" font-size="10" fill="#4A6380" text-anchor="middle">docs/product/copy/*.md]</text>
+<text x="880.0" y="170.4" font-size="11" fill="#16304F" text-anchor="middle">the words on the page</text>
+<rect x="30" y="560" width="180" height="100" rx="8" fill="#438DD5" stroke="#3A78B5" stroke-width="1"/>
+<text x="120.0" y="600.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">API</text>
+<text x="120.0" y="613.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Container: FastAPI]</text>
+<text x="120.0" y="629.2" font-size="11" fill="#FFFFFF" text-anchor="middle">GET only, disclosure</text>
+<rect x="1330" y="570" width="230" height="90" rx="8" fill="#438DD5" stroke="#3A78B5" stroke-width="1"/>
+<text x="1445.0" y="605.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Gateway</text>
+<text x="1445.0" y="618.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Container: Caddy]</text>
+<text x="1445.0" y="634.2" font-size="11" fill="#FFFFFF" text-anchor="middle">serves /basemap from one PMTiles file</text>
+<rect x="310" y="720" width="180" height="60" rx="8" fill="#FFFFFF" stroke="#5B6B7A" stroke-width="1"/>
+<text x="400.0" y="748.3" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">OpenAPI contract</text>
+<text x="400.0" y="761.6" font-size="10" fill="#4A6380" text-anchor="middle">[Infrastructure: dt/api/openapi.yaml]</text>
+<rect x="310" y="250" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="400.0" y="272.3" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Bootstrap and sign-in</text>
+<text x="400.0" y="285.6" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: main.tsx,</text>
+<text x="400.0" y="298.1" font-size="10" fill="#2F4A66" text-anchor="middle">auth/session.ts]</text>
+<text x="400.0" y="313.6" font-size="11" fill="#16304F" text-anchor="middle">OIDC client: oidc-client-ts, code +</text>
+<text x="400.0" y="327.3" font-size="11" fill="#16304F" text-anchor="middle">PKCE</text>
+<rect x="550" y="250" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="640.0" y="278.5" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Gate and router</text>
+<text x="640.0" y="291.8" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: App.tsx]</text>
+<text x="640.0" y="307.3" font-size="11" fill="#16304F" text-anchor="middle">React Router; waits for the key</text>
+<text x="640.0" y="321.1" font-size="11" fill="#16304F" text-anchor="middle">numbers</text>
+<rect x="790" y="250" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="880.0" y="285.4" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">i18n</text>
+<text x="880.0" y="298.7" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: i18n/index.ts, kn.ts]</text>
+<text x="880.0" y="314.2" font-size="11" fill="#16304F" text-anchor="middle">i18next; ja by default, en</text>
+<rect x="310" y="410" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="400.0" y="439.1" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Navigation</text>
+<text x="400.0" y="452.5" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: shell/Rail.tsx,</text>
+<text x="400.0" y="465.0" font-size="10" fill="#2F4A66" text-anchor="middle">modules.ts]</text>
+<text x="400.0" y="480.4" font-size="11" fill="#16304F" text-anchor="middle">the module rail; old routes redirect</text>
+<rect x="550" y="410" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="640.0" y="432.3" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">App shell</text>
+<text x="640.0" y="445.6" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: shell/ControlPage,</text>
+<text x="640.0" y="458.1" font-size="10" fill="#2F4A66" text-anchor="middle">registry.ts]</text>
+<text x="640.0" y="473.6" font-size="11" fill="#16304F" text-anchor="middle">the frame, its slots, pluggable</text>
+<text x="640.0" y="487.3" font-size="11" fill="#16304F" text-anchor="middle">views</text>
+<rect x="790" y="410" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="880.0" y="438.5" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Pages</text>
+<text x="880.0" y="451.8" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: pages/]</text>
+<text x="880.0" y="467.3" font-size="11" fill="#16304F" text-anchor="middle">Overview, Map (lazy), Data,</text>
+<text x="880.0" y="481.1" font-size="11" fill="#16304F" text-anchor="middle">Monitoring, Docs</text>
+<rect x="1030" y="410" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="1120.0" y="445.4" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Regions</text>
+<text x="1120.0" y="458.7" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: regions/]</text>
+<text x="1120.0" y="474.2" font-size="11" fill="#16304F" text-anchor="middle">map, time dock, panel; ECharts</text>
+<rect x="310" y="570" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="400.0" y="598.5" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Generated client</text>
+<text x="400.0" y="611.8" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: data/api.ts, schema.d.ts]</text>
+<text x="400.0" y="627.3" font-size="11" fill="#16304F" text-anchor="middle">openapi-fetch; fixtures without</text>
+<text x="400.0" y="641.1" font-size="11" fill="#16304F" text-anchor="middle">VITE_API_URL</text>
+<rect x="550" y="570" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="640.0" y="605.4" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Data hooks</text>
+<text x="640.0" y="618.7" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: data/hooks.ts]</text>
+<text x="640.0" y="634.2" font-size="11" fill="#16304F" text-anchor="middle">TanStack Query; the server data</text>
+<rect x="790" y="570" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="880.0" y="598.5" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">State stores</text>
+<text x="880.0" y="611.8" font-size="10" fill="#2F4A66" text-anchor="middle">[Component: state/store.ts, url.ts]</text>
+<text x="880.0" y="627.3" font-size="11" fill="#16304F" text-anchor="middle">zustand; the shareable part in the</text>
+<text x="880.0" y="641.1" font-size="11" fill="#16304F" text-anchor="middle">URL</text>
+<rect x="1030" y="570" width="180" height="90" rx="8" fill="#85BBF0" stroke="#5D82A8" stroke-width="1"/>
+<text x="1120.0" y="592.3" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Map view</text>
+<text x="1120.0" y="605.6" font-size="10" fill="#2F4A66" text-anchor="middle">[Component:</text>
+<text x="1120.0" y="618.1" font-size="10" fill="#2F4A66" text-anchor="middle">components/MapView.tsx]</text>
+<text x="1120.0" y="633.6" font-size="11" fill="#16304F" text-anchor="middle">MapLibre GL, a deck.gl overlay,</text>
+<text x="1120.0" y="647.3" font-size="11" fill="#16304F" text-anchor="middle">PMTiles</text>
+<ellipse cx="59.0" cy="823.0" rx="5.0" ry="5.0" fill="#08427B" stroke="#08427B" stroke-width="1"/>
+<rect x="46.0" y="826" width="26" height="12" rx="5" fill="#08427B" stroke="#08427B" stroke-width="1.25"/>
+<rect x="42.0" y="840" width="34" height="18" rx="4" fill="#438DD5" stroke="#3A78B5" stroke-width="1.25"/>
+<rect x="422.0" y="818" width="34" height="18" rx="4" fill="#85BBF0" stroke="#5D82A8" stroke-width="1.25"/>
+<rect x="422.0" y="840" width="34" height="18" rx="4" fill="#FFFFFF" stroke="#5B6B7A" stroke-width="1.25"/>
+<rect x="802.0" y="818" width="34" height="18" rx="4" fill="none" stroke="#16304F" stroke-width="1.25" stroke-dasharray="8 5"/>
+<path d="M140,210 L140,295 L310,295" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M310.0,295.0 L301.0,299.0 L301.0,291.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M400,250 L400,190" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M400.0,190.0 L404.0,199.0 L396.0,199.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M490,295 L550,295" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M550.0,295.0 L541.0,299.0 L541.0,291.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M730,295 L790,295" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M790.0,295.0 L781.0,299.0 L781.0,291.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M880,190 L880,250" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M880.0,250.0 L876.0,241.0 L884.0,241.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M310,320 L290,320 L290,600 L310,600" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M310.0,600.0 L301.0,604.0 L301.0,596.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M690,340 L690,375 L860,375 L860,410" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M860.0,410.0 L856.0,401.0 L864.0,401.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M790,455 L730,455" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M730.0,455.0 L739.0,451.0 L739.0,459.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M550,455 L490,455" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M490.0,455.0 L499.0,451.0 L499.0,459.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M970,455 L1030,455" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1030.0,455.0 L1021.0,459.0 L1021.0,451.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1120,500 L1120,570" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1120.0,570.0 L1116.0,561.0 L1124.0,561.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1060,500 L1060,535 L900,535 L900,570" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M900.0,570.0 L896.0,561.0 L904.0,561.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M810,500 L810,520 L640,520 L640,570" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M640.0,570.0 L636.0,561.0 L644.0,561.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M550,615 L490,615" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M490.0,615.0 L499.0,611.0 L499.0,619.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M310,640 L210,640" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M210.0,640.0 L219.0,636.0 L219.0,644.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M400,720 L400,660" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M400.0,660.0 L404.0,669.0 L396.0,669.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1210,615 L1330,615" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1330.0,615.0 L1321.0,619.0 L1321.0,611.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M802.0,849 L836.0,849" fill="none" stroke="#55606B" stroke-width="1.5" stroke-linejoin="miter"/>
+<path d="M836.0,849.0 L827.0,853.0 L827.0,845.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1288,790 L1288,890" fill="none" stroke="#C9D1DA" stroke-width="1" stroke-linejoin="miter"/>
+<text x="42.0" y="46.3" font-size="24" fill="#16304F" text-anchor="start" font-weight="bold">The page signs in first, then draws; every server read goes through one generated client</text>
+<text x="42.0" y="72.5" font-size="13" fill="#4A6380" text-anchor="start">C4 level 3, components of the web application (web/src), in the member&#x27;s browser · as of 2026-11-26</text>
+<text x="1218.0" y="690.8" font-size="11" fill="#16304F" text-anchor="end" font-weight="bold">Web app [Container: React 18 SPA, Vite]</text>
+<rect x="103.75" y="235.5" width="72.5" height="29.0" fill="#FFFFFF"/>
+<text x="140.0" y="247.2" font-size="10" fill="#2B3640" text-anchor="middle">Opens the site</text>
+<text x="140.0" y="259.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="366.775" y="205.5" width="66.45" height="29.0" fill="#FFFFFF"/>
+<text x="400.0" y="217.2" font-size="10" fill="#2B3640" text-anchor="middle">Signs in</text>
+<text x="400.0" y="229.7" font-size="10" fill="#4A6380" text-anchor="middle">[OIDC, /auth]</text>
+<rect x="497.125" y="280.5" width="45.75" height="29.0" fill="#FFFFFF"/>
+<text x="520.0" y="292.2" font-size="10" fill="#2B3640" text-anchor="middle">Renders</text>
+<text x="520.0" y="304.7" font-size="10" fill="#4A6380" text-anchor="middle">[React]</text>
+<rect x="737.1" y="280.5" width="45.8" height="29.0" fill="#FFFFFF"/>
+<text x="760.0" y="292.2" font-size="10" fill="#2B3640" text-anchor="middle">Builds</text>
+<text x="760.0" y="304.7" font-size="10" fill="#4A6380" text-anchor="middle">[i18next]</text>
+<rect x="824.9" y="205.5" width="110.2" height="29.0" fill="#FFFFFF"/>
+<text x="880.0" y="217.2" font-size="10" fill="#2B3640" text-anchor="middle">Read at build time</text>
+<text x="880.0" y="229.7" font-size="10" fill="#4A6380" text-anchor="middle">[virtual:published-copy]</text>
+<rect x="238.475" y="360.5" width="103.05" height="29.0" fill="#FFFFFF"/>
+<text x="290.0" y="372.2" font-size="10" fill="#2B3640" text-anchor="middle">Hands over the token</text>
+<text x="290.0" y="384.7" font-size="10" fill="#4A6380" text-anchor="middle">[setTokenProvider]</text>
+<rect x="738.75" y="360.5" width="72.5" height="29.0" fill="#FFFFFF"/>
+<text x="775.0" y="372.2" font-size="10" fill="#2B3640" text-anchor="middle">Routes to</text>
+<text x="775.0" y="384.7" font-size="10" fill="#4A6380" text-anchor="middle">[React Router]</text>
+<rect x="739.075" y="440.5" width="41.85" height="29.0" fill="#FFFFFF"/>
+<text x="760.0" y="452.2" font-size="10" fill="#2B3640" text-anchor="middle">Draw in</text>
+<text x="760.0" y="464.7" font-size="10" fill="#4A6380" text-anchor="middle">[React]</text>
+<rect x="500.15" y="440.5" width="39.7" height="29.0" fill="#FFFFFF"/>
+<text x="520.0" y="452.2" font-size="10" fill="#2B3640" text-anchor="middle">Draws</text>
+<text x="520.0" y="464.7" font-size="10" fill="#4A6380" text-anchor="middle">[React]</text>
+<rect x="980.15" y="440.5" width="39.7" height="29.0" fill="#FFFFFF"/>
+<text x="1000.0" y="452.2" font-size="10" fill="#2B3640" text-anchor="middle">Place</text>
+<text x="1000.0" y="464.7" font-size="10" fill="#4A6380" text-anchor="middle">[React]</text>
+<rect x="1097.375" y="520.5" width="45.25" height="29.0" fill="#FFFFFF"/>
+<text x="1120.0" y="532.2" font-size="10" fill="#2B3640" text-anchor="middle">Draw</text>
+<text x="1120.0" y="544.7" font-size="10" fill="#4A6380" text-anchor="middle">[deck.gl]</text>
+<rect x="954.6" y="520.5" width="50.8" height="29.0" fill="#FFFFFF"/>
+<text x="980.0" y="532.2" font-size="10" fill="#2B3640" text-anchor="middle">Read, set</text>
+<text x="980.0" y="544.7" font-size="10" fill="#4A6380" text-anchor="middle">[zustand]</text>
+<rect x="682.08359375" y="505.5" width="85.8328125" height="29.0" fill="#FFFFFF"/>
+<text x="725.0" y="517.2" font-size="10" fill="#2B3640" text-anchor="middle">Query</text>
+<text x="725.0" y="529.7" font-size="10" fill="#4A6380" text-anchor="middle">[TanStack Query]</text>
+<rect x="493.2" y="600.5" width="53.6" height="29.0" fill="#FFFFFF"/>
+<text x="520.0" y="612.2" font-size="10" fill="#2B3640" text-anchor="middle">Calls</text>
+<text x="520.0" y="624.7" font-size="10" fill="#4A6380" text-anchor="middle">[GridData]</text>
+<rect x="219.6" y="625.5" width="80.8" height="29.0" fill="#FFFFFF"/>
+<text x="260.0" y="637.2" font-size="10" fill="#2B3640" text-anchor="middle">Calls /api/v1/*</text>
+<text x="260.0" y="649.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, bearer]</text>
+<rect x="357.075" y="675.5" width="85.85" height="29.0" fill="#FFFFFF"/>
+<text x="400.0" y="687.2" font-size="10" fill="#2B3640" text-anchor="middle">Generates</text>
+<text x="400.0" y="699.7" font-size="10" fill="#4A6380" text-anchor="middle">[npm run gen:api]</text>
+<rect x="1220.45" y="600.5" width="99.1" height="29.0" fill="#FFFFFF"/>
+<text x="1270.0" y="612.2" font-size="10" fill="#2B3640" text-anchor="middle">Reads tiles by range</text>
+<text x="1270.0" y="624.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, /basemap]</text>
+<text x="1292.0" y="121.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">Not shown: the fixtures the data chooser</text>
+<text x="1292.0" y="135.4" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">(data/index.ts) serves when VITE_API_URL is unset,</text>
+<text x="1292.0" y="149.2" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">the charts (ECharts) inside the regions, and the</text>
+<text x="1292.0" y="162.9" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">development harness. frontend.md names the files of</text>
+<text x="1292.0" y="176.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">each component.</text>
+<text x="42.0" y="808.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Key</text>
+<text x="86.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Person</text>
+<text x="86.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Container [Container: technology]</text>
+<text x="466.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Component [Component: files under web/src]</text>
+<text x="466.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Infrastructure: files in the repository</text>
+<text x="846.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Web app container boundary</text>
+<text x="846.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Relationship: verb phrase [protocol]</text>
+<text x="1220.0" y="807.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Name</text>
+<text x="1296.0" y="807.3" font-size="11" fill="#16304F" text-anchor="start" font-weight="bold">PGDT web app components</text>
+<text x="1220.0" y="825.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">View</text>
+<text x="1296.0" y="825.3" font-size="11" fill="#16304F" text-anchor="start">C4 level 3: components</text>
+<text x="1220.0" y="843.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Version</text>
+<text x="1296.0" y="843.3" font-size="11" fill="#16304F" text-anchor="start">1.0 · 2026-11-26</text>
+<text x="1220.0" y="861.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Status</text>
+<text x="1296.0" y="861.3" font-size="11" fill="#16304F" text-anchor="start">Draft for review · owner: Platform</text>
+<text x="1220.0" y="879.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Decisions</text>
+<text x="1296.0" y="879.3" font-size="11" fill="#16304F" text-anchor="start">0033, 0041</text>
+</svg>

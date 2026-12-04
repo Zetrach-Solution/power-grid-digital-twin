@@ -1,0 +1,59 @@
+name: setup-pgdt
+description: >-
+  The Python environment of a PGDT CI job: a venv from requirements_lock.txt with uv, and the repository installed into it
+  (`-e . --no-deps --no-build-isolation`). One recipe for every workflow, so a runner label or a service account cannot make one workflow differ from
+  another: orchestration/setup_pgdt_env.ps1 on a Windows runner, and the same three uv steps in bash on a Linux runner (the runner pool on ESI, whose
+  image carries uv, Python 3.12 and the environment of the lock it was built from, used when the checkout's lock is that one). Run after actions/checkout.
+
+inputs:
+  directory:
+    description: The checkout to build the environment in, by default the workspace.
+    default: ${{ github.workspace }}
+  install-repository:
+    description: >-
+      "true" installs the repository into the venv (`-e . --no-deps --no-build-isolation`, which executes pyproject.toml). "false" builds the venv from the lock only: for a job that
+      judges code it must not run first (the guard of the result).
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: build the environment from the lock file
+      if: ${{ runner.os == 'Windows' }}
+      shell: powershell -NoProfile -ExecutionPolicy Bypass -Command ". '{0}'"
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        INSTALL_REPOSITORY: ${{ inputs.install-repository }}
+      run: |
+        $extra = @{}; if ($env:INSTALL_REPOSITORY -eq 'false') { $extra['NoInstall'] = $true }
+        & "$env:GITHUB_WORKSPACE\orchestration\setup_pgdt_env.ps1" -Directory $env:DIRECTORY @extra
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    # On the runner pool the image already holds the locked environment (.devcontainer/Dockerfile: VIRTUAL_ENV=/opt/venv, built from requirements_lock.txt with every
+    # hash checked, and that lock's sha256 in /opt/venv/.pgdt-lock-sha256). When this checkout's lock has the same sha256, .venv is a link to it and only the
+    # repository's editable install runs here (seconds, not the 40 s a build from the lock took). Any other lock, or no such environment, builds .venv from the lock
+    # as before, so the lock stays the only dependency truth: an image not yet rebuilt after a lock change costs time and a warning, never a wrong package. The
+    # container is the job's own and is removed with it, so the editable install never reaches another job.
+    - name: build the environment from the lock file (Linux)
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        INSTALL_REPOSITORY: ${{ inputs.install-repository }}
+      run: |
+        set -euo pipefail
+        cd "$DIRECTORY"
+        lock="$(sha256sum requirements_lock.txt | cut -d' ' -f1)"
+        baked=""
+        if [ -n "${VIRTUAL_ENV:-}" ] && [ -r "$VIRTUAL_ENV/.pgdt-lock-sha256" ]; then baked="$(tr -d '[:space:]' < "$VIRTUAL_ENV/.pgdt-lock-sha256")"; fi
+        if [ -n "$baked" ] && [ "$baked" = "$lock" ] && [ ! -e .venv ]; then
+          ln -s "$VIRTUAL_ENV" .venv
+          echo "the runner image's locked environment ($VIRTUAL_ENV), built from this lock (sha256 $lock)"
+        else
+          if [ -n "$baked" ]; then
+            echo "::warning::the runner image's environment was built from another lock (sha256 $baked, this checkout's is $lock): building from the lock here; rebuild the image (RUNBOOK, \"Runner pool on ESI\")"
+          fi
+          uv venv -q .venv --python python3.12
+          uv pip install -q -p .venv/bin/python -r requirements_lock.txt
+        fi
+        if [ "$INSTALL_REPOSITORY" != "false" ]; then uv pip install -q -p .venv/bin/python -e . --no-deps --no-build-isolation; fi

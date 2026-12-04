@@ -1,0 +1,159 @@
+# The whole serving stack in one file (Zetrach-Solution/power-grid-dt-history#1649): the API, the proxy with the web application inside, Keycloak on its own PostgreSQL, and the publication
+# database with its one-shot restore. Owner: control plane. It runs on any Docker host from a release bundle and one env file (see env.template);
+# nothing secret is in this repository, and nothing here names a path on a host: every path is relative to this file, and every published port is bound to
+# the address the env file names, 127.0.0.1 unless it says otherwise.
+#
+# The images are ours (pgdt-api, pgdt-web, pgdt-pubdb, tagged with the release tag) or the official ones pinned by digest: a tag can move, a digest cannot.
+# Raising a pin is a change to this file, reviewed like any other.
+name: ${GATEWAY_PROJECT:?set GATEWAY_PROJECT (one name for each stack on a host) in the env file}
+
+services:
+  pub-db:
+    # The publication database: starts empty, and pub-restore fills it from the bundle's snapshot. Reachable inside the stack only: no `ports:`.
+    # By digest when the env file pins it (PGDT_PUBDB_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_PUBDB_IMAGE:-pgdt-pubdb:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG (the release this stack runs) in the env file}}
+    environment:
+      POSTGRES_DB: pgdt_pub
+      POSTGRES_PASSWORD: ${PUB_DB_PASSWORD:?set PUB_DB_PASSWORD in the env file}
+    volumes:
+      - pub_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d pgdt_pub"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+    expose: ["5432"]
+
+  pub-restore:
+    # Runs once and exits: restores the snapshot, applies the grants, sets the role passwords, checks the counts and checksums against the manifest, and
+    # copies the basemap file into the basemap volume. It stops non-zero on any difference, so the stack does not come up on a bad snapshot, and it refuses
+    # to restore over a database that already holds a run. The script is in the snapshot folder (covered by its SHA256SUMS), run by the plain pub image: the
+    # image's own entrypoint would start a server, so it is replaced.
+    # By digest when the env file pins it (PGDT_PUBDB_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_PUBDB_IMAGE:-pgdt-pubdb:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG in the env file}}
+    entrypoint: ["/bin/sh", "/snapshot/pub-restore.sh"]
+    environment:
+      PUB_DB_PASSWORD: ${PUB_DB_PASSWORD:?set PUB_DB_PASSWORD in the env file}
+      PUB_API_RO_PASSWORD: ${PUB_API_RO_PASSWORD:?set PUB_API_RO_PASSWORD in the env file}
+      PUB_API_INTERNAL_PASSWORD: ${PUB_API_INTERNAL_PASSWORD:?set PUB_API_INTERNAL_PASSWORD in the env file}
+      PUB_LOG_W_PASSWORD: ${PUB_LOG_W_PASSWORD:?set PUB_LOG_W_PASSWORD in the env file}
+    volumes:
+      - ${PGDT_SNAPSHOT_DIR:-./snapshot}:/snapshot:ro
+      - basemap:/basemap
+    depends_on:
+      pub-db: {condition: service_healthy}
+    restart: "no"
+
+  api:
+    # By digest when the env file pins it (PGDT_API_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_API_IMAGE:-pgdt-api:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG in the env file}}
+    environment:
+      PGDT_ISSUER: ${PGDT_ISSUER:?set PGDT_ISSUER (<GATEWAY_ORIGIN>/auth/realms/pgdt, exactly) in the env file}
+      PGDT_PUB_DSN_RO: ${PGDT_PUB_DSN_RO:?set PGDT_PUB_DSN_RO (role pub_api_ro on pub-db:5432/pgdt_pub) in the env file}
+      PGDT_PUB_DSN_INTERNAL: ${PGDT_PUB_DSN_INTERNAL:?set PGDT_PUB_DSN_INTERNAL (role pub_api_internal) in the env file}
+      PGDT_PUB_DSN_LOG: ${PGDT_PUB_DSN_LOG:?set PGDT_PUB_DSN_LOG (role pub_log_w, the access log) in the env file}
+      PGDT_JWKS_URL: ${PGDT_JWKS_URL:-}
+      PGDT_JWKS_CA: ${PGDT_JWKS_CA:-}
+      PGDT_AUDIT_PATH: ${PGDT_AUDIT_PATH:-/audit/series_export.jsonl}   # inside the audit volume below, never a host path
+      PGDT_EXPORT_DIR: /exports                  # the dataset downloads' files, inside the exports volume below; the definitions are in the image
+    volumes:
+      - audit:/audit
+      - exports:/exports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    depends_on:
+      pub-restore: {condition: service_completed_successfully}
+    restart: unless-stopped
+    expose: ["8000"]                             # reached by the proxy on the stack's network, published nowhere
+
+  keycloak-db:
+    # Keycloak's accounts live here and nowhere else, in every environment (the embedded file store is for development). Reachable from Keycloak only.
+    image: postgres@sha256:f1c3376c26f2609ab9f29f71f824103fe2fcd8ee0346485cb6122a4f93df6f94   # 16
+    environment:
+      POSTGRES_DB: keycloak
+      POSTGRES_USER: keycloak
+      POSTGRES_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in the env file}
+    volumes:
+      - keycloak_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+    expose: ["5432"]
+
+  keycloak:
+    image: quay.io/keycloak/keycloak@sha256:0aae0de7fca85525f727d3354df17896092de8bb26ae4c12d89c77e5df8cbce4   # 26.6
+    command: ["start", "--import-realm"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:?set KEYCLOAK_ADMIN in the env file}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in the env file}
+      KC_HTTP_ENABLED: "true"                    # TLS ends at the proxy, inside the compose network
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_HOSTNAME: ${GATEWAY_ORIGIN:?set GATEWAY_ORIGIN (https://host[:port]) in the env file}/auth
+      KC_PROXY_HEADERS: xforwarded
+      KC_HEALTH_ENABLED: "true"
+      # The administration console is reached on the port below and nowhere else. Without this its links would point at the public origin, where Caddy answers 404.
+      KC_HOSTNAME_ADMIN: http://127.0.0.1:${KEYCLOAK_ADMIN_PORT:?set KEYCLOAK_ADMIN_PORT (a different port for each stack) in the env file}/auth
+      KC_DB: postgres
+      KC_DB_URL_HOST: keycloak-db
+      KC_DB_URL_DATABASE: keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${KEYCLOAK_DB_PASSWORD:?set KEYCLOAK_DB_PASSWORD in the env file}
+      GATEWAY_ORIGIN: ${GATEWAY_ORIGIN}          # the realm file's ${GATEWAY_ORIGIN} placeholders
+    volumes:
+      - ./realm-pgdt.json:/opt/keycloak/data/import/realm-pgdt.json:ro
+    healthcheck:
+      # Healthy means the pgdt realm is being served, not only that the server is up: it answers 503 ("Bootstrap in progress") for a few seconds after the readiness probe passes.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /auth/realms/pgdt/.well-known/openid-configuration HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    depends_on:
+      keycloak-db: {condition: service_healthy}
+    restart: unless-stopped
+    expose: ["8080"]
+    ports:
+      # The administration console and the master realm, for the named admin only: Caddy has no route to /auth/admin or the master realm, so this is the only door.
+      - "${KEYCLOAK_ADMIN_BIND:-127.0.0.1}:${KEYCLOAK_ADMIN_PORT:?set KEYCLOAK_ADMIN_PORT in the env file}:8080"
+
+  caddy:
+    # The web image: Caddy with the built web application and the Caddyfile inside.
+    # By digest when the env file pins it (PGDT_WEB_IMAGE=<name>@sha256:<hex>: `conf/deploy/image_digests.py pin` prints the lines; decision 0051, slice 2), else by the release tag.
+    image: ${PGDT_WEB_IMAGE:-pgdt-web:${PGDT_IMAGE_TAG:?set PGDT_IMAGE_TAG in the env file}}
+    environment:
+      GATEWAY_HOST: ${GATEWAY_HOST:?set GATEWAY_HOST (the name the origin is served under) in the env file}
+      GATEWAY_TLS: ${GATEWAY_TLS:?set GATEWAY_TLS ("internal", or "/certs/<name>.crt /certs/<name>.key") in the env file}
+      GATEWAY_API_UPSTREAM: ${GATEWAY_API_UPSTREAM:-api:8000}
+    ports:
+      # The bind address defaults to the loopback: a listener on any other address is a decision the env file makes, never a fallback.
+      - "${GATEWAY_BIND:-127.0.0.1}:${GATEWAY_PORT:-8443}:8443"
+    volumes:
+      - basemap:/srv/basemap:ro
+      - ${GATEWAY_CERT_DIR:-./certs.empty}:/certs:ro
+      - caddy_data:/data
+    depends_on:
+      api: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      pub-restore: {condition: service_completed_successfully}
+    restart: unless-stopped
+
+volumes:
+  # External, like the database volume: `docker compose down -v` cannot delete the realm's users or the publication data. Created once by release_up.sh.
+  keycloak_pg:
+    external: true
+    name: ${KEYCLOAK_VOLUME:?set KEYCLOAK_VOLUME (one name for each stack) in the env file}
+  pub_pg:
+    external: true
+    name: ${PUB_DB_VOLUME:?set PUB_DB_VOLUME (one name for each stack) in the env file}
+  basemap: {}                                     # filled again by pub-restore from the bundle: safe to lose
+  audit: {}                                       # the series export's delivery record
+  exports: {}                                     # the dataset downloads' whole-year files, built again from the sealed run: safe to lose
+  caddy_data: {}                                  # certificates Caddy made itself; safe to lose

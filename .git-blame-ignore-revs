@@ -1,0 +1,13 @@
+# Formatting-only commits, skipped by git blame (git config blame.ignoreRevsFile .git-blame-ignore-revs; GitHub reads this file itself).
+# ruff format, first package: dt/api
+87da4242ece3bc9501a0ff9f8ef4a879fa9e1c01
+# ruff format, second package: dt/db and dt/registry
+754316a1f0517c48f2a989fc0bb2bb1cf37035d1
+# ruff format, third package: dt/core and dt/publish
+12c3db8b2b70d94ec1b6935428088306fc7f02e4
+# ruff format, fourth package: dt/foundation, dt/ingest, dt/grid and orchestration/dags
+008c085cab70a031a75213fcbee5bb1048dcc8be
+# ruff format, fifth package: dt/calib, dt/validate, dt/disclosure, dt/config.py, dt/paths.py and dt/__main__.py
+f66b00eb2c28b41a251bce98f934062deacd823e
+# ruff format, sixth package: dt/engine
+d0d9511b2be8e54cb6a6774a0826e2253e0f167a

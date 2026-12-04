@@ -1,0 +1,34 @@
+# Files under dt/ and pipelines/ that still build a psql command line themselves.
+#
+# Phase 3 put the database behind dt/db; Phase 4 moved these files into dt/ before
+# converting them. Contract C20 uses this list as a ratchet: a file may leave the
+# list, never join it. Converting one means deleting its line here. The rule is in
+# governance/db_layer.py.
+#
+# The list is debt, and it is visible on purpose. The alternative — relaxing C20
+# to "dt/db plus whatever happens to be there" — would let the layer rot quietly,
+# which is the condition this restructuring exists to end.
+#
+# Remaining: 1
+# 2026-12-03 platform (P12): dt/validate/examiner_wedge.py left, deleted with the other dead scripts.
+# 2026-11-22 validator: three files left with the validation chain they belonged to (compute_uncertainty_bands, dt_integrity_audit, unified_t1_validation)
+# 2026-11-22 platform: seven read-only files left (examiner_harmonize, gold_standard_region, lf_transfer_verdict, national_verdict_v4, partial_truth_flag, t2_capture, tepco_tier1_fullyear_validate) and experiments/wls_topology_ablation.py. Each reads only public_data, canonical, lab_data or raw_data, so they now connect as pgdt_platform; the conversion is proved by governance/dao_equivalence.py. The eight left read validation or the superuser-only tables, or write, and stay with their owners; build_explorer and build_flagship are infrastructure that keeps its own connection.
+# 2026-08-01 Phase 7: three more entries. They are not new debt — they moved into
+# dt/ from analysis/ after the ledger was written, so C20 saw them for the first
+# time. Recording the move rather than silencing the check.
+# 2026-08-01 Phase 9: +1. gen_key_numbers moved from scripts/ into dt/publish/, where
+# it belongs — producing the published figures is the publish layer's job. It carries
+# the same pre-existing direct connection as the rest of this list; the move made C20
+# see it for the first time.
+# 2026-09-11 IWA-62: the 21 dt/ingest and 2 dt/publish modules moved onto dt.db
+# (dt.db.psql keeps their psql argument lists verbatim; only the target moved).
+# 2026-09-11 PR Zetrach-Solution/power-grid-dt-history#10 (estimation, batch 2): dt/calib and dt/foundation left.
+# What remains belongs to the validator (dt/validate).
+dt/validate/stage2_monthly_blend.py
+# 2026-09-12 IWA-111: C20 now scans pipelines/ too. These five ran their own
+# docker exec as postgres, and no ledger listed them because C20 never looked.
+# They are new to the list, not new debt. persist_stage2_fy2024.py left when Zetrach-Solution/power-grid-dt-history#68
+# moved it onto dt.db. sync_canonical.py left in the same change as this list,
+# moved onto dt.db and proved with dao_equivalence.py.
+# 2026-09-15 IWA-113: run_validation_chain.py left, moved onto dt.db and proved with
+# dao_equivalence.py.

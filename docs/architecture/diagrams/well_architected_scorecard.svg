@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+<rect x="30" y="100" width="260" height="30" rx="0" fill="#16304F" stroke="#FFFFFF" stroke-width="1"/>
+<text x="34.0" y="119.5" font-size="13" fill="#FFFFFF" text-anchor="start" font-weight="bold">Pillar</text>
+<rect x="290" y="100" width="140" height="30" rx="0" fill="#16304F" stroke="#FFFFFF" stroke-width="1"/>
+<text x="360.0" y="119.5" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Status</text>
+<rect x="430" y="100" width="520" height="30" rx="0" fill="#16304F" stroke="#FFFFFF" stroke-width="1"/>
+<text x="434.0" y="119.5" font-size="13" fill="#FFFFFF" text-anchor="start" font-weight="bold">Evidence</text>
+<rect x="950" y="100" width="480" height="30" rx="0" fill="#16304F" stroke="#FFFFFF" stroke-width="1"/>
+<text x="954.0" y="119.5" font-size="13" fill="#FFFFFF" text-anchor="start" font-weight="bold">Next action</text>
+<rect x="1430" y="100" width="140" height="30" rx="0" fill="#16304F" stroke="#FFFFFF" stroke-width="1"/>
+<text x="1500.0" y="119.5" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Order</text>
+<rect x="30" y="130" width="260" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="130" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="130" width="520" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="130" width="480" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="130" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="220" width="260" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="220" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="220" width="520" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="220" width="480" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="220" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="310" width="260" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="310" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="310" width="520" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="310" width="480" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="310" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="400" width="260" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="400" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="400" width="520" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="400" width="480" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="400" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="490" width="260" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="490" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="490" width="520" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="490" width="480" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="490" width="140" height="90" rx="0" fill="#F7F9FB" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="580" width="260" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="290" y="580" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="430" y="580" width="520" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="950" y="580" width="480" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1430" y="580" width="140" height="90" rx="0" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="680" width="1540" height="100" rx="4" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="790" width="1160" height="100" rx="4" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1210" y="790" width="360" height="100" rx="0" fill="#FFFFFF" stroke="#16304F" stroke-width="1.25"/>
+<rect x="310" y="160" width="100" height="30" rx="15" fill="#FDF3E1" stroke="#D68910" stroke-width="1.75"/>
+<text x="360.0" y="179.2" font-size="12" fill="#D68910" text-anchor="middle" font-weight="bold">Amber</text>
+<rect x="310" y="250" width="100" height="30" rx="15" fill="#FDF3E1" stroke="#D68910" stroke-width="1.75"/>
+<text x="360.0" y="269.2" font-size="12" fill="#D68910" text-anchor="middle" font-weight="bold">Amber</text>
+<rect x="310" y="340" width="100" height="30" rx="15" fill="#FBEAE8" stroke="#C0392B" stroke-width="1.75"/>
+<text x="360.0" y="359.2" font-size="12" fill="#C0392B" text-anchor="middle" font-weight="bold">Red</text>
+<rect x="310" y="430" width="100" height="30" rx="15" fill="#E8F5EC" stroke="#1E8449" stroke-width="1.75"/>
+<text x="360.0" y="449.2" font-size="12" fill="#1E8449" text-anchor="middle" font-weight="bold">Green</text>
+<rect x="310" y="520" width="100" height="30" rx="15" fill="#E8F5EC" stroke="#1E8449" stroke-width="1.75"/>
+<text x="360.0" y="539.2" font-size="12" fill="#1E8449" text-anchor="middle" font-weight="bold">Green</text>
+<rect x="310" y="610" width="100" height="30" rx="15" fill="#F2F4F7" stroke="#7F8C9A" stroke-width="1.75"/>
+<text x="360.0" y="629.2" font-size="12" fill="#7F8C9A" text-anchor="middle" font-weight="bold">Not assessed</text>
+<rect x="42.0" y="818" width="34" height="18" rx="4" fill="#E8F5EC" stroke="#1E8449" stroke-width="1.25"/>
+<rect x="42.0" y="840" width="34" height="18" rx="4" fill="#FDF3E1" stroke="#D68910" stroke-width="1.25"/>
+<rect x="42.0" y="862" width="34" height="18" rx="4" fill="#FBEAE8" stroke="#C0392B" stroke-width="1.25"/>
+<rect x="612.0" y="818" width="34" height="18" rx="4" fill="#F2F4F7" stroke="#7F8C9A" stroke-width="1.25"/>
+<path d="M1288,790 L1288,890" fill="none" stroke="#C9D1DA" stroke-width="1" stroke-linejoin="miter"/>
+<text x="42.0" y="46.3" font-size="24" fill="#16304F" text-anchor="start" font-weight="bold">Reliability is the one red pillar: a restore that works comes first</text>
+<text x="42.0" y="72.5" font-size="13" fill="#4A6380" text-anchor="start">Self-assessment of PGDT against the six pillars of the AWS Well-Architected Framework; not an audit · as of 2026-11-27</text>
+<text x="42.0" y="172.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Operational excellence</text>
+<text x="42.0" y="186.9" font-size="11" fill="#4A6380" text-anchor="start">run and evolve the system</text>
+<text x="442.0" y="165.1" font-size="11" fill="#16304F" text-anchor="start">Delivery and CI are mainstream. Watching exists: Healthchecks pings for the host jobs and the</text>
+<text x="442.0" y="178.8" font-size="11" fill="#16304F" text-anchor="start">members&#x27; site, Grafana, an OTel collector; the watchdog pings its own checks there every 10</text>
+<text x="442.0" y="192.6" font-size="11" fill="#16304F" text-anchor="start">minutes. Missing: on-call rules and SLOs.</text>
+<text x="962.0" y="171.9" font-size="11" fill="#16304F" text-anchor="start">On-call rules and SLOs on the one alerting path; carry out decision 0049; then the front-end</text>
+<text x="962.0" y="185.7" font-size="11" fill="#16304F" text-anchor="start">upgrades.</text>
+<circle cx="1472.0" cy="175.0" r="12.0" fill="#16304F" stroke="#16304F"/>
+<text x="1472.0" y="178.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">2</text>
+<circle cx="1500.0" cy="175.0" r="12.0" fill="#16304F" stroke="#16304F"/>
+<text x="1500.0" y="178.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">3</text>
+<circle cx="1528.0" cy="175.0" r="12.0" fill="#16304F" stroke="#16304F"/>
+<text x="1528.0" y="178.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">5</text>
+<text x="42.0" y="262.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Security</text>
+<text x="42.0" y="276.9" font-size="11" fill="#4A6380" text-anchor="start">protect data and systems</text>
+<text x="442.0" y="261.9" font-size="11" fill="#16304F" text-anchor="start">Good: loopback binds, a login in front of all data. Gaps: secrets in files, no scheduled Keycloak</text>
+<text x="442.0" y="275.7" font-size="11" fill="#16304F" text-anchor="start">backup.</text>
+<text x="962.0" y="268.8" font-size="11" fill="#16304F" text-anchor="start">Move secrets into a secret store; schedule a Keycloak backup.</text>
+<circle cx="1500.0" cy="265.0" r="12.0" fill="#16304F" stroke="#16304F"/>
+<text x="1500.0" y="268.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">4</text>
+<text x="42.0" y="352.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Reliability</text>
+<text x="42.0" y="366.9" font-size="11" fill="#4A6380" text-anchor="start">recover from failure</text>
+<text x="442.0" y="358.8" font-size="11" fill="#16304F" text-anchor="start">The restore drill failed twice; every backup sits on the same machine.</text>
+<text x="962.0" y="358.8" font-size="11" fill="#16304F" text-anchor="start">Pass a restore drill; keep a copy off this host.</text>
+<circle cx="1500.0" cy="355.0" r="12.0" fill="#16304F" stroke="#16304F"/>
+<text x="1500.0" y="358.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">1</text>
+<text x="42.0" y="442.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Performance efficiency</text>
+<text x="42.0" y="456.9" font-size="11" fill="#4A6380" text-anchor="start">use resources well</text>
+<text x="442.0" y="448.8" font-size="11" fill="#16304F" text-anchor="start">Fit for the demo scale on one host.</text>
+<text x="962.0" y="448.8" font-size="11" fill="#16304F" text-anchor="start">Re-assess at the next scale step.</text>
+<text x="42.0" y="532.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Cost optimisation</text>
+<text x="42.0" y="546.9" font-size="11" fill="#4A6380" text-anchor="start">avoid needless cost</text>
+<text x="442.0" y="538.8" font-size="11" fill="#16304F" text-anchor="start">Zero spend: open source on one on-prem host.</text>
+<text x="962.0" y="538.8" font-size="11" fill="#16304F" text-anchor="start">Revisit with the cloud or IaC decision, due before April 2027.</text>
+<text x="42.0" y="622.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Sustainability</text>
+<text x="42.0" y="636.9" font-size="11" fill="#4A6380" text-anchor="start">limit environmental impact</text>
+<text x="442.0" y="628.8" font-size="11" fill="#16304F" text-anchor="start">Not assessed.</text>
+<text x="962.0" y="628.8" font-size="11" fill="#16304F" text-anchor="start">Assess with the hosting decision.</text>
+<text x="42.0" y="698.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Order of work, across the pillars</text>
+<circle cx="52.0" cy="715.0" r="10.0" fill="#16304F" stroke="#16304F"/>
+<text x="52.0" y="718.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">1</text>
+<text x="72.0" y="719.8" font-size="11" fill="#16304F" text-anchor="start">Restore drill: make a restore pass, with a copy off this host (Reliability)</text>
+<circle cx="52.0" cy="738.0" r="10.0" fill="#16304F" stroke="#16304F"/>
+<text x="52.0" y="741.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">2</text>
+<text x="72.0" y="742.8" font-size="11" fill="#16304F" text-anchor="start">Decision 0049: one source for each kind of fact (Operational excellence)</text>
+<circle cx="52.0" cy="761.0" r="10.0" fill="#16304F" stroke="#16304F"/>
+<text x="52.0" y="764.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">3</text>
+<text x="72.0" y="765.8" font-size="11" fill="#16304F" text-anchor="start">On-call rules and SLOs on the one alerting path (Operational excellence)</text>
+<circle cx="822.0" cy="715.0" r="10.0" fill="#16304F" stroke="#16304F"/>
+<text x="822.0" y="718.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">4</text>
+<text x="842.0" y="719.8" font-size="11" fill="#16304F" text-anchor="start">Secrets in a secret store, and a scheduled Keycloak backup (Security)</text>
+<circle cx="822.0" cy="738.0" r="10.0" fill="#16304F" stroke="#16304F"/>
+<text x="822.0" y="741.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">5</text>
+<text x="842.0" y="742.8" font-size="11" fill="#16304F" text-anchor="start">Front-end upgrades: React 18, no Storybook (Operational excellence)</text>
+<text x="42.0" y="808.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Key</text>
+<text x="86.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Green: meets the pillar&#x27;s practice for this scale</text>
+<text x="86.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Amber: partly; a known gap</text>
+<text x="86.0" y="874.8" font-size="11" fill="#16304F" text-anchor="start">Red: a gap that risks the data or the service</text>
+<text x="656.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Not assessed</text>
+<circle cx="629.0" cy="849.0" r="9.0" fill="#16304F" stroke="#16304F"/>
+<text x="629.0" y="852.8" font-size="11" fill="#FFFFFF" text-anchor="middle" font-weight="bold">1</text>
+<text x="656.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Order of work, 1 first</text>
+<text x="1220.0" y="807.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Name</text>
+<text x="1296.0" y="807.3" font-size="11" fill="#16304F" text-anchor="start" font-weight="bold">PGDT Well-Architected scorecard</text>
+<text x="1220.0" y="825.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">View</text>
+<text x="1296.0" y="825.3" font-size="11" fill="#16304F" text-anchor="start">Assessment: AWS Well-Architected, six pillars</text>
+<text x="1220.0" y="843.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Version</text>
+<text x="1296.0" y="843.3" font-size="11" fill="#16304F" text-anchor="start">1.3 · 2026-11-27</text>
+<text x="1220.0" y="861.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Status</text>
+<text x="1296.0" y="861.3" font-size="11" fill="#16304F" text-anchor="start">Draft for review · owner: Platform</text>
+<text x="1220.0" y="879.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Decisions</text>
+<text x="1296.0" y="879.3" font-size="11" fill="#16304F" text-anchor="start">0041, 0049</text>
+</svg>

@@ -1,0 +1,26 @@
+# Published runs whose provenance commit is not in this repository.
+#
+# Contract C21 uses this as a ratchet: a run may leave the list, never join it.
+# A new unreproducible published run fails the build.
+#
+# These are the v5R delivery product, written on 2026-07-20 by code at f3e30fb —
+# a commit from the pre-migration workspace. The values are derived from v5 through
+# a monthly factor table, so they are internally consistent; what is missing is the
+# code that produced the factors.
+#
+# Regenerating them would move published numbers, which is a decision for the
+# professor, not a side effect of a refactor. Until then the gap is visible on every
+# contract run rather than buried.
+#
+# To clear: re-run dt/foundation/build_v5r_reconciled.py, confirm what moved against
+# the golden reference, and delete these lines in the same commit that argues for it.
+v5r_reconciled_fy2024_chubu@f3e30fb
+v5r_reconciled_fy2024_chugoku@f3e30fb
+v5r_reconciled_fy2024_hokkaido@f3e30fb
+v5r_reconciled_fy2024_hokuriku@f3e30fb
+v5r_reconciled_fy2024_kansai@f3e30fb
+v5r_reconciled_fy2024_kyushu@f3e30fb
+v5r_reconciled_fy2024_okinawa@f3e30fb
+v5r_reconciled_fy2024_shikoku@f3e30fb
+v5r_reconciled_fy2024_tepco@f3e30fb
+v5r_reconciled_fy2024_tohoku@f3e30fb

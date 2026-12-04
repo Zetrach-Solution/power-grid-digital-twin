@@ -1,0 +1,216 @@
+import { ApiError, createApiData } from "./api";
+import { createFixtureData } from "./fixture";
+import type { Audience, Copy, GridData } from "./types";
+
+/**
+ * The one place that chooses the data implementation. Today: synthetic fixtures. After decision 0033: the client generated from the API's
+ * OpenAPI document (openapi-typescript and openapi-fetch). Nothing else in the application changes.
+ *
+ * The audience is a property of the data the API serves, never a switch in the UI. The fixture needs a way to play both audiences, so a development
+ * build (never a production build) reads ?audience= from the address.
+ */
+const audience: Audience =
+  import.meta.env.DEV && new URLSearchParams(window.location.search).get("audience") === "internal"
+    ? "internal"
+    : "member";
+
+// VITE_API_URL names the publication API (the gateway on 127.0.0.1; empty means the page's own origin). Unset, the synthetic fixtures are served.
+const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
+
+const openingAgreed = import.meta.env.DEV && new URLSearchParams(window.location.search).get("opening") === "agreed";
+
+const base: GridData = apiUrl !== undefined ? createApiData(apiUrl) : createFixtureData(audience, openingAgreed);
+
+// A development build can play the series export's refusals, to see each state the page words: ?seriesExport=503, 413, 403, 500, 500-once (a failure that the retry clears), or slow (a file that takes a moment).
+const playedRefusal = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("seriesExport") : null;
+const REFUSALS: Record<string, [number, object]> = {
+  "503": [503, { code: "not-available", message: "x" }],
+  "413": [413, { code: "too-large", message: "x", limit: 40 }],
+  "403": [403, { code: "refused", message: "x", refusedBy: "audience" }],
+  "500": [500, { code: "error", message: "x" }],
+  "500-once": [500, { code: "error", message: "x" }],
+};
+let refusedOnce = false;
+const seriesData: GridData =
+  playedRefusal === "slow"
+    ? {
+        ...base,
+        getSeriesExport: async (scope, lang) => {
+          await new Promise((done) => setTimeout(done, 1500));
+          return base.getSeriesExport(scope, lang);
+        },
+      }
+    : playedRefusal && REFUSALS[playedRefusal]
+      ? {
+          ...base,
+          getSeriesExport: async (scope, lang) => {
+            if (playedRefusal !== "500-once" || !refusedOnce) {
+              refusedOnce = true;
+              const [status, body] = REFUSALS[playedRefusal]!;
+              throw new ApiError(status, body);
+            }
+            return base.getSeriesExport(scope, lang);
+          },
+        }
+      : base;
+
+// A development build can play the station export's states: ?stationExport=503 (not switched on), 500, 500-once (a failure the retry clears), 409-once (a stale build the page reloads
+// and retries once), 413 (over the limit, whatever the scope), 413-on-press (the count fits and the file request is answered 413) or slow (a file that takes a moment).
+const playedExport = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("stationExport") : null;
+let exportRefusedOnce = false;
+let countRefusedOnce = false;
+const exportData: GridData = playedExport
+  ? {
+      ...seriesData,
+      getStationExportCount: async (scope) => {
+        const w = window as unknown as { __stationCountCalls?: number };
+        w.__stationCountCalls = (w.__stationCountCalls ?? 0) + 1;
+        if (playedExport === "503") throw new ApiError(503, { code: "not-available", message: "x" });
+        if (playedExport === "count-500-once" && !countRefusedOnce) {
+          countRefusedOnce = true;
+          throw new ApiError(500, { code: "error", message: "x" });
+        }
+        const c = await seriesData.getStationExportCount(scope);
+        return playedExport === "413" ? { ...c, limit: 40, fits: false } : c;
+      },
+      // A small series limit in the bundle (series-limit), and a count of the series requests the page makes, so a test can see that none is made over it.
+      getBundle: async () => {
+        const b = await seriesData.getBundle();
+        if (playedExport === "series-limit") return { ...b, exportLimits: { ...b.exportLimits!, series: 10 } };
+        if (playedExport === "limits-missing")
+          return { ...b, exportLimits: undefined, seriesExportableByArea: undefined };
+        if (playedExport === "limits-off") return { ...b, exportLimits: { series: null, list: null } };
+        return b;
+      },
+      getSeriesExport: async (scope, lang) => {
+        const w = window as unknown as { __seriesExportCalls?: number };
+        w.__seriesExportCalls = (w.__seriesExportCalls ?? 0) + 1;
+        if (playedExport === "413-on-press") throw new ApiError(413, { code: "too-large", message: "x", limit: 40 });
+        return seriesData.getSeriesExport(scope, lang);
+      },
+      getStationExport: async (scope, format, lang) => {
+        if (playedExport === "slow") await new Promise((done) => setTimeout(done, 1500));
+        if (playedExport === "503") throw new ApiError(503, { code: "not-available", message: "x" });
+        if (playedExport === "413" || playedExport === "413-on-press")
+          throw new ApiError(413, { code: "too-large", message: "x", limit: 40 });
+        if (playedExport === "500") throw new ApiError(500, { code: "error", message: "x" });
+        if (!exportRefusedOnce && (playedExport === "500-once" || playedExport === "409-once")) {
+          exportRefusedOnce = true;
+          throw playedExport === "500-once"
+            ? new ApiError(500, { code: "error", message: "x" })
+            : new ApiError(409, { code: "stale-build", message: "x" });
+        }
+        return seriesData.getStationExport(scope, format, lang);
+      },
+    }
+  : seriesData;
+
+// A development build can play the headroom map's file refusing the click: ?headroomExport=403 (refused for the audience), 503 (not switched on), 500 (a failure) or slow.
+const playedMapFile = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("headroomExport") : null;
+const mapFileData: GridData = playedMapFile
+  ? {
+      ...exportData,
+      getHeadroomExport: async (kind, lang) => {
+        if (playedMapFile === "slow") await new Promise((done) => setTimeout(done, 1500));
+        else if (playedMapFile === "403") throw new ApiError(403, { code: "refused", message: "x" });
+        else if (playedMapFile === "503") throw new ApiError(503, { code: "not-available", message: "x" });
+        else if (playedMapFile === "500") throw new ApiError(500, { code: "error", message: "x" });
+        return exportData.getHeadroomExport(kind, lang);
+      },
+    }
+  : exportData;
+
+// A development build can play a caller the register-sources route gives no rows (?registerSources=none), to see that no tab, chip or pointer is drawn for it.
+const registerData: GridData =
+  import.meta.env.DEV && new URLSearchParams(window.location.search).get("registerSources") === "none"
+    ? { ...mapFileData, getRegisterSources: async () => [] }
+    : mapFileData;
+
+// A development build can play the screen's values being absent, to see that the tag says so in place of a count and the map is left as it is: ?screenValues=refused (the station
+// statistics route refuses), none (it answers with no value for any station) or no-frame (the run serves no PV or total-demand frame).
+const playedScreen = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("screenValues") : null;
+const screenData: GridData =
+  playedScreen === "refused"
+    ? {
+        ...registerData,
+        getStationStatistics: async () => {
+          throw new ApiError(503, { code: "not-available", message: "x" });
+        },
+      }
+    : playedScreen === "none"
+      ? {
+          ...registerData,
+          getStationStatistics: async (variable, stat, arg) =>
+            (await registerData.getStationStatistics(variable, stat, arg)).map(() => Number.NaN),
+        }
+      : playedScreen === "no-frame"
+        ? {
+            ...registerData,
+            getFrame: async (hour, variable) => {
+              if (variable === "pv" || variable === "demand")
+                throw new ApiError(404, { code: "not-found", message: "x" });
+              return registerData.getFrame(hour, variable);
+            },
+          }
+        : registerData;
+
+// A development build can play the dataset catalogue's states, to see that the Data page draws what the route lists and nothing else: ?datasets=extra (one more dataset, in a group the
+// fixture has none of), less (one dataset fewer), empty (no dataset ready), refused (the route answers 503), download-500 (a file request that fails), slow (a file that takes a moment)
+// or zip (each hourly dataset's CSV file packed as a ZIP of a CSV per area, as the route packs it; the fixture's own files are single CSVs).
+const playedDatasets = import.meta.env.DEV ? new URLSearchParams(window.location.search).get("datasets") : null;
+const datasetData: GridData = playedDatasets
+  ? {
+      ...screenData,
+      getDatasets: async () => {
+        if (playedDatasets === "refused") throw new ApiError(503, { code: "not-available", message: "x" });
+        const c = await screenData.getDatasets();
+        if (playedDatasets === "empty") return { ...c, datasets: [] };
+        if (playedDatasets === "less") return { ...c, datasets: c.datasets.filter((d) => d.id !== "estimated_pv") };
+        if (playedDatasets === "zip")
+          return {
+            ...c,
+            datasets: c.datasets.map((d) =>
+              d.grain === "station_hour"
+                ? { ...d, files: d.files.map((f) => (f.format === "csv" ? { ...f, packaging: "zip" as const } : f)) }
+                : d,
+            ),
+          };
+        if (playedDatasets === "extra") {
+          const register = c.datasets.find((d) => d.id === "station_register")!;
+          return { ...c, datasets: [...c.datasets, { ...register, id: "fixture_extra", group: "mesh" as const }] };
+        }
+        return c;
+      },
+      getDatasetFile: async (id, format) => {
+        if (playedDatasets === "download-500") throw new ApiError(500, { code: "error", message: "x" });
+        if (playedDatasets === "slow") await new Promise((done) => setTimeout(done, 1500));
+        return screenData.getDatasetFile(id === "fixture_extra" ? "station_register" : id, format);
+      },
+    }
+  : screenData;
+
+// A development build can play a partial copy, the state of a preview whose copy was loaded before the newest rows: ?copyWithout=<row key prefix>|<row key prefix> leaves out every row whose key starts with one of them,
+// in every namespace and language, so a test can see that what the page draws does not depend on a row being served.
+const droppedCopy = import.meta.env.DEV
+  ? (new URLSearchParams(window.location.search).get("copyWithout") ?? "").split("|").filter(Boolean)
+  : [];
+export const gridData: GridData =
+  droppedCopy.length > 0
+    ? {
+        ...datasetData,
+        getCopy: async () => {
+          const copy = await datasetData.getCopy();
+          return Object.fromEntries(
+            Object.entries(copy).map(([ns, langs]) => [
+              ns,
+              Object.fromEntries(
+                Object.entries(langs).map(([lang, rows]) => [
+                  lang,
+                  Object.fromEntries(Object.entries(rows).filter(([k]) => !droppedCopy.some((d) => k.startsWith(d)))),
+                ]),
+              ),
+            ]),
+          ) as Copy;
+        },
+      }
+    : datasetData;

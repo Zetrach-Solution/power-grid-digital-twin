@@ -1,0 +1,205 @@
+# dbt for PGDT (IWA-123)
+
+The move to dbt for the canonical layer (decision 0007 point 5; dbt defines a dataset, decision 0049). Each model was
+built next to the hand-built table it replaced, in a schema of its own, and proved identical before the name its readers
+use became a view over the model. That strangler phase is over: no hand-built table is left to compare with, the last,
+`canonical.substation_pv`, since migrate_070.
+
+## What is here
+
+| | |
+|---|---|
+| `models/substation_pv.sql` | the first model, the engine's PV input: `canonical.substation_pv` is a view over it (migrate_070); the retired builder had the same SQL |
+| `models/sources.yml` | every table dbt may read, declared once |
+| `seeds/source_catalog.csv` | the one seed: the documents behind each src_* id of `canonical.haihen_roster`, one row per id; `canonical.source_catalog` is a view over `dbt_prod.source_catalog` (migrate_071). `full_refresh: false` (`seeds/source_catalog.yml`): a load truncates and inserts, never drops the table the view depends on |
+| `models/exposures.yml`, `api_exposures.py` | the API's read-only routes as dbt exposures: which declared tables of the publication database each route reads, written by `catalogue_facts.py --write` from each route's own `x-reads` |
+| `models/page_exposures.yml` | the web pages as dbt exposures of type `dashboard`: which of those tables each page of `web/src/pages` ends up reading, from the routes its code calls (followed through its imports and the hooks of `web/src/data/hooks.ts` to the API client), written the same way |
+| `tests/` | key uniqueness, coverage of the allocation, total-PV conservation, the self-test of the strangler comparison's tolerance, and the checks of the decision layer: `canonical.demand` against the estimate row by row, its single generation, the two products of the station features, the headroom coverage, the published flag and the two views of the estimate (formerly contracts C3, C5 to C7, C9 and C11; their sources ride migrate_065) |
+| `macros/strangler.sql` | the strangler comparison and its relative tolerance of 1e-12 for floating-point aggregates (the Lead's decision of 2026-11-19), which migrate_063, migrate_067 and migrate_069 wrote out in their own SQL; `tests/strangler_tolerance_selftest.sql` proves it still bites. No proof calls it any more, and the list of known differences went with the last proof (migrate_070) |
+| `macros/guards.sql` | before every model: local host, the port of the warehouse of record (15432), that server's own identity, the target's own schema (`dbt_dev` for dev, `dbt_prod` for prod), and prod only inside the Airflow DAG `pgdt_dbt`; anything else or unknown is refused. `generate_schema_name` there names every node's schema by its target |
+| `macros/scaffold.sql` | `scaffold_model` and `scaffold_source`: the starting files of a new model or a new declared source, printed for pasting (below, "Adding a model or a source") |
+| `grants.yml` | the database role's privileges, kept equal to `sources.yml` by a unit test |
+| `firewall_check.py` | the validation firewall's second line (below) |
+| `pyproject.toml`, `uv.lock` | dbt's own environment: dbt-core 1.12.5, dbt-postgres 1.11.0 |
+
+dbt has its own environment because `dbt-adapters` needs `protobuf<7` and the engine's
+`requirements_lock.txt` has protobuf 7. The engine environment does not move for a tool.
+
+```bash
+cd dbt && uv sync --frozen          # builds dbt/.venv (Linux in WSL for the DAG; Windows also works by hand)
+```
+
+## Running it
+
+Connection comes from the environment only: `DBT_PORT`, `DBT_USER`, `DBT_ENV_SECRET_PASSWORD`, `DBT_DBNAME`
+(`DBT_HOST` defaults to 127.0.0.1 and must be local). `DBT_PROFILES_DIR` is this folder.
+
+**The password has two routes.** By hand, export `DBT_ENV_SECRET_PASSWORD` yourself; the `DBT_ENV_SECRET_` prefix is dbt's own convention, so dbt keeps the value out of its logs. In the Airflow DAG `pgdt_dbt` the value is read at run time from the file named by `PGDT_DBT_PASSWORD_FILE` (the Secrets folder) and **an exported `DBT_ENV_SECRET_PASSWORD` is ignored**: the DAG pins it empty so nothing inherited from the scheduler can be used. If that file is missing, unreadable or empty, the task stops before dbt starts, saying so.
+
+**Two targets** (`profiles.yml`, dbt's development and production pattern). `dev` is the default: a run with no `--target`
+builds `dbt_dev`, and that is what an agent's manual run uses. `prod` builds `dbt_prod`, the schema production objects read
+(`public_data.input_coverage`, migrate_062; `canonical.station_features`, migrate_063; `canonical.substation_mesh`, migrate_064; `canonical.mesh_city_map`, `staging.fit_pv_city_solar` and `public_data.pv_mesh_1km`, migrate_066; `grid.pv_capacity_cell`, `grid.substation_pv_area_weighted`, `grid.pv_rollup_report` and `grid.pv_rollup_movement`, migrate_067; `grid.crosswalk_utility_area` and `grid.pv_cell_weight`, migrate_069; `canonical.substation_pv`, the engine's PV input, migrate_070; `canonical.source_catalog`, from the seed, migrate_071), and only the Airflow DAG `pgdt_dbt` runs it: the guard refuses `--target prod`
+unless `AIRFLOW_CTX_DAG_ID`, which Airflow sets for each task, is that DAG's id. The two targets share the server, the role and
+the password; only the schema differs, pinned in `dbt_project.yml` (var `target_schemas`).
+
+```bash
+dbt parse && python firewall_check.py target/manifest.json     # nothing forbidden is named
+dbt build                                                      # models + their tests, into dbt_dev (the default target)
+```
+
+The Airflow DAG `pgdt_dbt` runs the same two steps with `--target prod`. A manual run builds the whole project. Every 15 minutes a scheduled run
+checks, read only, whether a flow load is newer than `public_data.input_coverage` (`dt/ingest/coverage_refresh.py --check`) and,
+when it is and the database lock is free, builds only what reads the flow input (`--select source:public_data.flow_estimation_input+`,
+today `input_coverage`); otherwise it is skipped. The flow loaders call nothing. `station_features` does not read the flow
+input, so only a manual run refreshes it: trigger one after each persist of the estimate and its projection (RUNBOOK.md, steps 1 and 2). `substation_mesh` reads the register
+alone: trigger one after each write to `lab_data.substation_master`.
+The tests of the decision layer read neither the flow input nor anything it feeds, so only a manual run runs them too.
+
+**A test reads the target it runs in.** A model test (keys, coverage, conservation) reads `ref()` of its model, which resolves
+to the running target's schema: an agent's dev run tests a change in `dbt_dev`; the DAG's run tests `dbt_prod`, the build
+production reads.
+
+## Adding a model or a source
+
+New work goes here, not into a script: the entry-point ratchet (`entry_points` in `governance/lint_baseline.json`) stops a new
+`__main__`. Two macros in `macros/scaffold.sql` print the starting files. They write no file and read no table, but `run-operation`
+connects, so set the dev connection as for a manual run; they prove the target first, as every run does.
+
+**To add a model**, declare what it reads if it is not declared yet (below), then:
+
+```bash
+dbt run-operation scaffold_model --args "{name: station_peak, description: 'The highest net flow of each station.', source: [lab_data, estimated_demand_fy2024], key: [utility, station_id], columns: [{name: utility, description: '...'}, {name: station_id, description: '...'}, {name: peak_mw, description: '...'}]}"
+```
+
+Paste each printed block into the file its `==> file <==` header names: `models/<name>.sql` (then write the query), its entry under
+`models:` in `models/schema.yml` (not_null on each key column, unique on a key of one column), `tests/<name>_key_unique.sql` for a key
+of more than one column and `tests/<name>_not_empty.sql`. Then `dbt parse && python firewall_check.py target/manifest.json` and
+`dbt build --select <name>+`. A model, a source or a column without a description, a key column that is not a column, and a name with a
+version or a state in it (decision 0026) are refused. A model production reads under another name becomes a materialized view by a
+migration (below), not by the scaffold.
+
+**To declare a source:**
+
+```bash
+dbt run-operation scaffold_source --args "{schema: lab_data, table: ..., description: '...', columns: [{name: ..., description: '...', data_type: timestamptz}]}"
+```
+
+It prints the table's entry for `models/sources_inputs.yml`, an internal input, or with `catalogue: true` for `models/sources.yml`, a
+catalogue entry whose facts `python catalogue_facts.py --write` fills once `catalogue_facts.yml` has the table. A freshness block is added
+on `loaded_at_field`, or else on the first column whose `data_type` is a timestamp; `warn_after_days` and `error_after_days` (7 and 30
+by default) are set to the table's load cadence. Last comes the line `grants.yml` needs, under the migration that grants it: `dbt_runner`
+reads only what is granted, and a unit test holds the grants equal to the declarations.
+
+## Where it writes: one schema per target, and nothing else
+
+`dbt_dev` (migrate_030), `dbt_prod` (migrate_061) and the role below are created by Platform migrations,
+not by this project: the role holds no CREATE on the database, so dbt cannot make a schema itself. Both
+are owned by `dbt_runner` and closed to every other role. Promoting a model to replace a `canonical`
+table is a separate decision, and it moves that model's ownership to Platform.
+
+**Production reads the prod target; Platform owns the name readers read** (decided by Platform for
+`input_coverage`, migrate_058, moved to the prod build by migrate_062, for `station_features`,
+migrate_063, for `substation_mesh`, migrate_064, for `mesh_city_map`, `fit_pv_city_solar` and `pv_mesh_1km`,
+migrate_066, for the PV roll-up on the 500 m grid, `pv_capacity_cell`, `substation_pv_area_weighted`, `pv_rollup_report`
+and `pv_rollup_movement`, migrate_067, for `crosswalk_utility_area` and `pv_cell_weight`, migrate_069, and for
+`substation_pv`, the engine's PV input, migrate_070). The rows stay where the DAG's prod run writes them, `dbt_prod`, owned by `dbt_runner`; the relation
+readers know, `public_data.input_coverage`, `canonical.station_features`, `canonical.substation_mesh`,
+`canonical.mesh_city_map`, `staging.fit_pv_city_solar`, `public_data.pv_mesh_1km`, one of the six `grid` names or
+`canonical.substation_pv`, is a plain
+view over the model in `dbt_prod`, owned by the superuser that owned the stored copy, with the readers'
+grants. dbt writes nothing outside its two schemas and holds no CREATE in `public_data`, `canonical`, `staging` or `grid`,
+and those schemas stay closed to every other role: the view reads `dbt_prod` with its owner's rights.
+The models that read the residential PV (`substation_pv`, `pv_capacity_cell`, `pv_rollup_movement`,
+`pv_rollup_report`) name `pv_mesh_1km` by `ref()`, not through the source `public_data.pv_mesh_1km`, so dbt
+builds them after it in the same run. The roll-up's models read the cells by `ref()` too, so as materialized views
+`substation_pv`, `pv_capacity_cell`, `substation_pv_area_weighted`, `pv_rollup_report`, `pv_rollup_movement` and `pv_cell_weight` depend on
+`pv_mesh_1km` or on each other: a migration that replaces one replaces its dependents with it.
+Nothing production reads depends on `dbt_dev`, so an agent's dev build may rebuild anything there. Two
+rules keep each view alive:
+
+- the model is `materialized: materialized_view` with `full_refresh: false` (`models/schema.yml`). A
+  build refreshes it in place. Every way dbt-postgres replaces a relation (a table build, a full
+  refresh, a change of materialization) ends in `DROP ... CASCADE`, which would drop the view too;
+- a change of the model's SQL is therefore not applied by a build (a materialized view is refreshed
+  with its stored definition). It takes a migration: drop the view, let dbt build the new
+  definition, create the view again. `tests/unit/test_dbt_project.py` ties the SQL of `input_coverage`
+  to migrate_054's text and pins a digest of the SQL of `station_features`, of `substation_mesh`, and of
+  `mesh_city_map`, `fit_pv_city_solar`, `pv_mesh_1km` and the labels they use (`macros/fit_labels.sql`), of the
+  four models of the grid roll-up, of `crosswalk_utility_area` and `pv_cell_weight`, and of `substation_pv`, so such a change cannot go unseen.
+
+`refreshed_at` and `computed_at` are `now()` inside the definition: the time of the last build, as they
+were the time of the last refresh or insert before. The thirteen strangler proofs of these models are retired, with the
+report of the roll-up's proof and the report of known differences: the comparison target was the stored copy that migrate_058,
+migrate_063, migrate_064, migrate_066, migrate_067, migrate_069 and migrate_070 removed, after running the comparison one last
+time (migrate_064, migrate_066, migrate_067, migrate_069 and migrate_070 refuse unless each model and its stored table hold the
+same rows; migrate_067 compares the roll-up's floating-point sums and migrate_069 the cell weights' to the strangler macro's
+relative 1e-12, as migrate_063 did its averages; migrate_070 compares the engine's PV input exactly, as text). `pv_mesh_1km`
+carries the stored table's `method` text as a constant, so its readers keep the same four columns.
+
+## Never the frozen baseline: three layers
+
+The frozen baseline (Paper A) and the frozen Windows warehouse have the same database name as the
+warehouse of record on ESI; only their ports (55432 and 5432) and the servers themselves differ, so a name
+match would let them through.
+
+1. **The role.** `dbt_runner` is created by Platform's migration on `pgdt-db` only. **It must never
+   be created on the frozen server**, and the migration asserts it is not there when it runs against the
+   development database it was written for (a `dbt_runner` row in `pg_roles` of the frozen server is a
+   finding). With no such role, dbt cannot log in to the frozen server at all.
+
+   **The password and the login.** The migration creates `dbt_runner` without a password. On the warehouse
+   of record, `record restore` sets it from the file `dbt_runner` in `~/.config/pgdt/db` of `pgdt-svc`, and
+   `pg_hba.conf` admits `dbt_runner` alone over TCP, by scram-sha-256 (RUNBOOK, "Warehouse of record on
+   ESI"). That holds from outside the container only: the local socket inside it is as the image made it,
+   so anyone who can `docker exec` into `pgdt-db` as `pgdt-svc` can act as any role with no password, the
+   same reach as that account. The role limits what a dbt run reads and writes; it is not a barrier
+   against someone with `docker exec`. Narrowing the local trust is a separate decision (D22 option f). On
+   the frozen Windows warehouse the role is NOLOGIN (the warehouse freeze; RUNBOOK, "Freezing the Windows
+   warehouse").
+2. **The server's identity.** Before any model, `guards.sql` reads `pg_control_system().system_identifier`
+   and refuses unless it equals the pinned value of `pgdt-db`, the warehouse of record on ESI
+   (`pinned_system_identifier` in `dbt_project.yml`, 7715257019992313899; not a secret). The frozen Windows
+   warehouse, 7652183840304943142, is refused by it. A server that cannot say who it is is refused. Any role may read it
+   on PostgreSQL 16 (measured on a non-superuser role); if the grant is ever revoked the run fails closed.
+3. **The port.** Port 15432 only (`pinned_port`); 5432, 55432 and anything unexpected are refused. `--vars` can
+   override the pins, which is how the guard is tested; no DAG or runbook step passes them.
+
+**When the pin changes.** `system_identifier` is made when a cluster is initialised, so it changes if the
+warehouse of record is rebuilt from nothing and restored from a dump (a fresh-cluster restore, for example
+the named undo of the write window in [Zetrach-Solution/power-grid-dt-history#160](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/160)). dbt then refuses to run until the pin is updated: that is
+fail closed and intended. A container swap that keeps the same data volume (the D4 swap) keeps the
+identifier, so it needs no change. Who updates it: the control-plane engineer, in a one-line pull request
+to `dbt_project.yml`, reviewed like any other. How: read the value from the rebuilt server with a
+read-only query, `select system_identifier from pg_control_system();`, confirm in the pull request
+that the server is the warehouse of record (port 15432, `docker port pgdt-db` as `pgdt-svc`), and change
+`pinned_system_identifier`. Never copy the value from a frozen server (port 5432 or 55432), and never override the pin on a command
+line for a real run.
+
+Measured on a throwaway server: the wrong port, the wrong identifier and an unreadable identifier are each
+refused before a model is built; the matching pins pass.
+
+## The validation firewall: two lines
+
+The charter limits what dbt writes; the firewall needs a limit on what it reads. A table dbt builds
+from a forbidden source is invisible to C32 (it follows `pg_depend` on the stored tables, not on a dbt
+model's SQL), and to C17 unless a table the estimating side reads names the model as its producer
+(`dbt:<model>` in `governance/firewall_scope.TABLE_PROVENANCE`): then C17 follows the model's
+`source()` calls, through these declarations, its `ref()`s, the project macros it calls and every
+`schema.table` it names, as it follows a module. A Jinja call it cannot follow (not a project macro nor
+one of a few dbt names that read nothing, a dotted call such as `adapter.dispatch` or a package's macro,
+a bare `source`, `ref` or `context`) is undeclared, so a model that needs one cannot be a producer.
+
+1. **The role (primary).** dbt connects as `dbt_runner`: `USAGE` on `canonical` and `public_data`,
+   `SELECT` on exactly the tables in `grants.yml`, all privileges on `dbt_dev` and `dbt_prod`, nothing on
+   `validation`, `proprietary`, `raw_data` or `lab_data`, not even `USAGE`. `connection_limit 2`.
+   A model that names a table the role cannot read fails in the database, whatever the code says.
+   The migration takes its table list from `grants.yml` and ends by asserting the `no_access`
+   schemas yield no privilege (`has_schema_privilege(...)` false) and that
+   `has_table_privilege` is false for every FORBIDDEN table in `governance/firewall_scope.py`.
+   Revoke the PUBLIC default on `dbt_dev` and `dbt_prod` too, so no other role reads a model built there by accident.
+2. **The manifest (second line).** `firewall_check.py` fails if a declared source, any node's SQL or
+   any `depends_on` names a table in `firewall_scope.FORBIDDEN`, any table of `validation` or
+   `proprietary` (the name bridge `validation.station_key_map`, which `firewall_scope.NOT_TRUTH`
+   clears, is allowed). `tests/unit/test_dbt_project.py` runs it over the real project and over
+   planted breakages (a forbidden source, hard-coded SQL, a forbidden dependency in a manifest), so it
+   is shown to bite; the DAG runs it over the real `manifest.json` before it builds anything.

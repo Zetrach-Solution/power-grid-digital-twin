@@ -1,0 +1,103 @@
+/* Fonts for the control look: Inter and JetBrains Mono, latin subset only (variable, weight 100-900), both under the SIL Open Font License 1.1. Japanese text uses Noto Sans JP
+   (400 and 700, already shipped; a 600 falls to the 700 face). The full packages carry about 130 files; these two files are what the look draws. */
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2")
+    format("woff2-variations");
+}
+
+/* The look chosen on 2026-11-13 (Control), light and dark: the values of docs/design/tokens.reference.css, scoped to the frame (an element with data-look="control" and a
+   data-theme), so the pages that are not in the new frame keep the tokens of tokens.css until the routes are switched. Where a name is the same (--bg, --surface, ...) the frame's
+   value wins inside the frame; the additions (--accent-text, --no-value, --chip, --seq-*, --map-*) exist only here. Dark is the default theme (src/shell/theme.ts). */
+
+[data-look="control"],
+[data-look="control"][data-theme="light"] {
+  --bg: 211 13% 93%; /* #ebedef  oklch(0.945 0.004 250) */
+  --surface: 211 37% 98%; /* #f9fafc  oklch(0.985 0.003 250) */
+  --surface-2: 211 15% 91%; /* #e5e8ec  oklch(0.93 0.006 250) */
+  --ink: 211 21% 9%; /* #12171b  oklch(0.2 0.012 250) */
+  --mute: 211 6% 37%; /* #595e64  oklch(0.48 0.012 250) */
+  --line: 211 7% 82%; /* #ced1d5  oklch(0.86 0.006 250) */
+  --accent: 34 100% 40%; /* #cb7300  oklch(0.64 0.15 62) */
+  --accent-ink: 211 21% 9%; /* #12171b  oklch(0.2 0.012 250) */
+  --accent-text: 27 100% 31%; /* #9d4700  oklch(0.5 0.14 55) */
+  --neg: 208 77% 38%; /* #1666aa  oklch(0.5 0.13 250) */
+  --pos: 16 80% 52%; /* #e75623  oklch(0.64 0.19 38) */
+  --mid: 211 10% 91%; /* #e6e8ea  oklch(0.93 0.004 250) */
+  --dot-mid: 216 4% 44%; /* #6c7076: a zero-flow station dot, the Designer's one grey for both themes (4.24:1 on the land, 3.30:1 on water in light) */
+  --map-land: 211 13% 93%; /* #ebedef  oklch(0.945 0.004 250) */
+  --map-land-national: 211 13% 93%; /* the same as the land: the light theme keeps its basemap */
+  --map-label-water: 213 5% 47%; /* #767b81: --mute at 80% over the water, with no hue */
+  --map-coast: 211 12% 72%; /* the coastline; drawn in the dark theme only */
+  --map-water: 211 16% 83%; /* #cdd3da  oklch(0.865 0.012 250) */
+  --map-road: 211 8% 86%; /* #d8dbde  oklch(0.89 0.005 250) */
+  --map-park: 129 15% 90%; /* #e1e9e2  oklch(0.925 0.012 150) */
+  --no-value: 211 6% 86%; /* #d9dbdd  oklch(0.89 0.004 250) */
+  --chip: 40 80% 92%; /* #fbf1dc  oklch(0.96 0.03 85) */
+  --chip-ink: 32 100% 23%; /* #733d00  oklch(0.42 0.1 60) */
+  --var-pv: 190 100% 34%; /* #0091ad  oklch(0.6 0.12 215) */
+  --seq-0: 48 79% 93%; /* #fbf5df */
+  --seq-1: 44 88% 77%; /* #f8dc93 */
+  --seq-2: 37 87% 62%; /* #f2af48 */
+  --seq-3: 30 81% 46%; /* #d27416 */
+  --seq-4: 22 82% 30%; /* #893a0e */
+  --var-net: var(--ink);
+  --var-demand: var(--mute); /* drawn dashed: the second cue */
+  --radius-card: 6px;
+  --radius-ctl: 5px;
+  --shadow-float: 0 8px 28px hsl(215 20% 20% / 0.16), 0 1px 2px hsl(215 20% 20% / 0.1);
+  /* The scrim under a modal sheet: black, so it dims the page in either theme (Designer, Zetrach-Solution/power-grid-dt-history#1554). Its alpha is part of the token. */
+  --scrim: 0 0% 0% / 0.4;
+  --font-sans: "Inter Variable", "Noto Sans JP", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+[data-look="control"][data-theme="dark"] {
+  /* The browser draws its own controls (a checkbox, a scrollbar, a date picker) in the dark scheme, so none of them is a white box on the dark ground. */
+  color-scheme: dark;
+  --bg: 213 28% 4%; /* #07090c  oklch(0.14 0.008 250) */
+  --surface: 211 19% 8%; /* #101418  oklch(0.19 0.01 250) */
+  --surface-2: 211 11% 14%; /* #202429  oklch(0.26 0.01 250) */
+  --ink: 211 18% 92%; /* #e8ebef  oklch(0.94 0.006 250) */
+  --mute: 211 6% 60%; /* #9399a0  oklch(0.68 0.012 250) */
+  --line: 211 9% 20%; /* #2f3338  oklch(0.32 0.01 250) */
+  --accent: 39 94% 61%; /* #f9b73f  oklch(0.82 0.15 78) */
+  --accent-ink: 213 28% 4%; /* #07090c  oklch(0.14 0.008 250) */
+  --accent-text: 39 94% 65%; /* #fac053  oklch(0.84 0.14 80) */
+  --neg: 210 63% 59%; /* #5497d9  oklch(0.66 0.12 250) */
+  --pos: 41 87% 56%; /* #f0b030  sampled from the picked mock; the amber end of the dark ramp */
+  --mid: 211 7% 18%; /* #2b2e32  oklch(0.3 0.008 250) */
+  --dot-mid: 216 4% 44%; /* #6c7076: the same grey as in the light theme */
+  --map-land: 211 18% 7%; /* #0e1114  oklch(0.175 0.008 250) */
+  --map-land-national: 210 19% 11%; /* #161b20  oklch(0.22 0.012 250): the land below zoom 7, so the land and the water are told apart at national scale */
+  --map-label-water: 213 4% 48%; /* #767b81: --mute at 80% over the water, with no hue */
+  --map-coast: 213 8% 23%; /* #373b40  oklch(0.35 0.01 250): the coastline, 1 px */
+  --map-water: 214 37% 2%; /* #030406  oklch(0.105 0.008 250) */
+  --map-road: 211 10% 16%; /* #25292e  oklch(0.28 0.01 250) */
+  --map-park: 157 18% 8%; /* #111815  oklch(0.2 0.012 170) */
+  --no-value: 211 10% 13%; /* #1f2225  oklch(0.25 0.008 250) */
+  --chip: 39 76% 12%; /* #362607  oklch(0.28 0.05 80) */
+  --chip-ink: 41 96% 78%; /* #fdd990  oklch(0.9 0.1 85) */
+  --var-pv: 188 68% 59%; /* #51cade  oklch(0.78 0.11 210) */
+  --seq-0: 25 53% 17%; /* #412714 */
+  --seq-1: 26 66% 29%; /* #7d4519 */
+  --seq-2: 34 80% 42%; /* #c07516 */
+  --seq-3: 40 85% 59%; /* #efb540 */
+  --seq-4: 52 98% 81%; /* #fef1a1 */
+  --var-net: var(--ink);
+  --var-demand: var(--mute);
+  --radius-card: 6px;
+  --radius-ctl: 5px;
+  --shadow-float: 0 8px 28px hsl(0 0% 0% / 0.55), 0 0 0 1px hsl(0 0% 100% / 0.04);
+  --scrim: 0 0% 0% / 0.5;
+}

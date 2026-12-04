@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+<rect x="30" y="790" width="1160" height="100" rx="4" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1210" y="790" width="360" height="100" rx="0" fill="#FFFFFF" stroke="#16304F" stroke-width="1.25"/>
+<rect x="560" y="410" width="480" height="150" rx="8" fill="#1168BD" stroke="#0E5AA7" stroke-width="1"/>
+<text x="800.0" y="475.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">PGDT</text>
+<text x="800.0" y="488.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="800.0" y="504.2" font-size="11" fill="#FFFFFF" text-anchor="middle">Hourly net flow, demand and PV for every distribution substation, from public data only</text>
+<rect x="570" y="140" width="180" height="100" rx="16" fill="#08427B" stroke="#073763" stroke-width="1"/>
+<text x="660.0" y="180.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Member</text>
+<text x="660.0" y="193.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Person]</text>
+<text x="660.0" y="209.2" font-size="11" fill="#FFFFFF" text-anchor="middle">DER developer, signed in</text>
+<ellipse cx="660.0" cy="130.0" rx="20.0" ry="20.0" fill="#08427B" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="790" y="140" width="180" height="100" rx="16" fill="#08427B" stroke="#073763" stroke-width="1"/>
+<text x="880.0" y="172.3" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Internal stakeholders</text>
+<text x="880.0" y="188.5" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">(manager, analysts)</text>
+<text x="880.0" y="201.8" font-size="10" fill="#E3ECF5" text-anchor="middle">[Person]</text>
+<text x="880.0" y="217.3" font-size="11" fill="#FFFFFF" text-anchor="middle">read results and the method</text>
+<ellipse cx="880.0" cy="130.0" rx="20.0" ry="20.0" fill="#08427B" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="1240" y="140" width="200" height="100" rx="16" fill="#08427B" stroke="#073763" stroke-width="1"/>
+<text x="1340.0" y="180.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Agent team</text>
+<text x="1340.0" y="193.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Person: AI agents]</text>
+<text x="1340.0" y="209.2" font-size="11" fill="#FFFFFF" text-anchor="middle">role sessions: build, review, operate</text>
+<ellipse cx="1340.0" cy="130.0" rx="20.0" ry="20.0" fill="#08427B" stroke="#FFFFFF" stroke-width="2"/>
+<rect x="40" y="160" width="220" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="150.0" y="190.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Utility disclosures</text>
+<text x="150.0" y="203.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="150.0" y="219.2" font-size="11" fill="#FFFFFF" text-anchor="middle">power-flow data</text>
+<rect x="40" y="280" width="220" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="150.0" y="310.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">e-Stat and METI</text>
+<text x="150.0" y="323.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="150.0" y="339.2" font-size="11" fill="#FFFFFF" text-anchor="middle">national statistics</text>
+<rect x="40" y="400" width="220" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="150.0" y="430.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">MLIT</text>
+<text x="150.0" y="443.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="150.0" y="459.2" font-size="11" fill="#FFFFFF" text-anchor="middle">land and transport data</text>
+<rect x="40" y="520" width="220" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="150.0" y="550.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">FIT portal</text>
+<text x="150.0" y="563.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="150.0" y="579.2" font-size="11" fill="#FFFFFF" text-anchor="middle">feed-in tariff register</text>
+<rect x="40" y="640" width="220" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="150.0" y="670.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">JMA and JEPX</text>
+<text x="150.0" y="683.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="150.0" y="699.2" font-size="11" fill="#FFFFFF" text-anchor="middle">weather and market prices</text>
+<rect x="1260" y="420" width="260" height="90" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="1390.0" y="455.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">GitHub</text>
+<text x="1390.0" y="468.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="1390.0" y="484.2" font-size="11" fill="#FFFFFF" text-anchor="middle">repository, pull requests, Actions</text>
+<rect x="1260" y="550" width="260" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="1390.0" y="580.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Healthchecks.io</text>
+<text x="1390.0" y="593.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="1390.0" y="609.2" font-size="11" fill="#FFFFFF" text-anchor="middle">dead-man switch; emails the project lead</text>
+<rect x="1400" y="670" width="120" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="1460.0" y="693.5" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Linear</text>
+<text x="1460.0" y="706.8" font-size="10" fill="#E3ECF5" text-anchor="middle">[Software System]</text>
+<text x="1460.0" y="722.3" font-size="11" fill="#FFFFFF" text-anchor="middle">issues and</text>
+<text x="1460.0" y="736.1" font-size="11" fill="#FFFFFF" text-anchor="middle">summaries</text>
+<ellipse cx="59.0" cy="823.0" rx="5.0" ry="5.0" fill="#08427B" stroke="#08427B" stroke-width="1"/>
+<rect x="46.0" y="826" width="26" height="12" rx="5" fill="#08427B" stroke="#08427B" stroke-width="1.25"/>
+<rect x="42.0" y="840" width="34" height="18" rx="4" fill="#1168BD" stroke="#0E5AA7" stroke-width="1.25"/>
+<rect x="422.0" y="818" width="34" height="18" rx="4" fill="#999999" stroke="#7F7F7F" stroke-width="1.25"/>
+<rect x="422.0" y="840" width="34" height="18" rx="4" fill="#FFFFFF" stroke="#7F8C9A" stroke-width="1.25" stroke-dasharray="5 4"/>
+<path d="M560,440 L440,440 L440,200 L260,200" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M260.0,200.0 L269.0,196.0 L269.0,204.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M560,440 L440,440 L440,320 L260,320" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M260.0,320.0 L269.0,316.0 L269.0,324.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M560,440 L260,440" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M260.0,440.0 L269.0,436.0 L269.0,444.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M560,440 L440,440 L440,560 L260,560" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M260.0,560.0 L269.0,556.0 L269.0,564.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M560,440 L440,440 L440,680 L260,680" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M260.0,680.0 L269.0,676.0 L269.0,684.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M660,240 L660,410" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M660.0,410.0 L656.0,401.0 L664.0,401.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M880,240 L880,410" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M880.0,410.0 L876.0,401.0 L884.0,401.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1240,200 L1100,200 L1100,435 L1040,435" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1040.0,435.0 L1049.0,431.0 L1049.0,439.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1390,240 L1390,420" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1390.0,420.0 L1386.0,411.0 L1394.0,411.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1260,465 L1040,465" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1040.0,465.0 L1049.0,461.0 L1049.0,469.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1040,530 L1110,530 L1110,590 L1260,590" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1260.0,590.0 L1251.0,594.0 L1251.0,586.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1000,560 L1000,770 L1460,770 L1460,750" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1460.0,750.0 L1464.0,759.0 L1456.0,759.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M802.0,827 L836.0,827" fill="none" stroke="#55606B" stroke-width="1.5" stroke-linejoin="miter"/>
+<path d="M836.0,827.0 L827.0,831.0 L827.0,823.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M802.0,849 L836.0,849" fill="none" stroke="#55606B" stroke-width="1.5" stroke-dasharray="5 4" stroke-linejoin="miter"/>
+<path d="M836.0,849.0 L827.0,853.0 L827.0,845.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1288,790 L1288,890" fill="none" stroke="#C9D1DA" stroke-width="1" stroke-linejoin="miter"/>
+<text x="42.0" y="46.3" font-size="24" fill="#16304F" text-anchor="start" font-weight="bold">PGDT turns public data into substation estimates that signed-in members use</text>
+<text x="42.0" y="72.5" font-size="13" fill="#4A6380" text-anchor="start">C4 level 1, system context: PGDT as one system, the people who use it and the systems it depends on · as of 2026-11-26</text>
+<rect x="291.55" y="185.5" width="116.9" height="29.0" fill="#FFFFFF"/>
+<text x="350.0" y="197.2" font-size="10" fill="#2B3640" text-anchor="middle">Fetches power-flow data</text>
+<text x="350.0" y="209.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="307.65" y="305.5" width="84.7" height="29.0" fill="#FFFFFF"/>
+<text x="350.0" y="317.2" font-size="10" fill="#2B3640" text-anchor="middle">Fetches statistics</text>
+<text x="350.0" y="329.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="303.525" y="425.5" width="92.95" height="29.0" fill="#FFFFFF"/>
+<text x="350.0" y="437.2" font-size="10" fill="#2B3640" text-anchor="middle">Fetches public files</text>
+<text x="350.0" y="449.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="292.7" y="545.5" width="114.6" height="29.0" fill="#FFFFFF"/>
+<text x="350.0" y="557.2" font-size="10" fill="#2B3640" text-anchor="middle">Fetches PV installations</text>
+<text x="350.0" y="569.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="284.6" y="665.5" width="130.8" height="29.0" fill="#FFFFFF"/>
+<text x="350.0" y="677.2" font-size="10" fill="#2B3640" text-anchor="middle">Fetches weather and prices</text>
+<text x="350.0" y="689.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="577.9265625" y="299.25" width="164.146875" height="41.5" fill="#FFFFFF"/>
+<text x="660.0" y="311.0" font-size="10" fill="#2B3640" text-anchor="middle">Views maps, series and headroom;</text>
+<text x="660.0" y="323.5" font-size="10" fill="#2B3640" text-anchor="middle">downloads exports</text>
+<text x="660.0" y="336.0" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, after login]</text>
+<rect x="809.3" y="305.5" width="141.4" height="29.0" fill="#FFFFFF"/>
+<text x="880.0" y="317.2" font-size="10" fill="#2B3640" text-anchor="middle">Reads results and the method</text>
+<text x="880.0" y="329.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, LAN]</text>
+<rect x="1035.2" y="279.25" width="129.6" height="41.5" fill="#FFFFFF"/>
+<text x="1100.0" y="291.0" font-size="10" fill="#2B3640" text-anchor="middle">Runs pipelines, checks and</text>
+<text x="1100.0" y="303.5" font-size="10" fill="#2B3640" text-anchor="middle">deploys</text>
+<text x="1100.0" y="316.0" font-size="10" fill="#4A6380" text-anchor="middle">[shell on the on-prem host]</text>
+<rect x="1318.775" y="309.25" width="142.45" height="41.5" fill="#FFFFFF"/>
+<text x="1390.0" y="321.0" font-size="10" fill="#2B3640" text-anchor="middle">Pushes branches, merges pull</text>
+<text x="1390.0" y="333.5" font-size="10" fill="#2B3640" text-anchor="middle">requests</text>
+<text x="1390.0" y="346.0" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, GitHub App]</text>
+<rect x="1081.25" y="444.25" width="137.5" height="41.5" fill="#FFFFFF"/>
+<text x="1150.0" y="456.0" font-size="10" fill="#2B3640" text-anchor="middle">Sends CI jobs and staging</text>
+<text x="1150.0" y="468.5" font-size="10" fill="#2B3640" text-anchor="middle">deploys</text>
+<text x="1150.0" y="481.0" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS, self-hosted runners]</text>
+<rect x="1127.675" y="569.25" width="114.65" height="41.5" fill="#FFFFFF"/>
+<text x="1185.0" y="581.0" font-size="10" fill="#2B3640" text-anchor="middle">Pings each host job and</text>
+<text x="1185.0" y="593.5" font-size="10" fill="#2B3640" text-anchor="middle">probe</text>
+<text x="1185.0" y="606.0" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<rect x="1187.65" y="755.5" width="84.7" height="29.0" fill="#FFFFFF"/>
+<text x="1230.0" y="767.2" font-size="10" fill="#2B3640" text-anchor="middle">Posts summaries</text>
+<text x="1230.0" y="779.7" font-size="10" fill="#4A6380" text-anchor="middle">[HTTPS]</text>
+<text x="760.0" y="636.9" font-size="11" fill="#4A6380" text-anchor="middle" font-style="italic">Inside PGDT: ingest, estimation, the warehouse and publication databases, the</text>
+<text x="760.0" y="650.7" font-size="11" fill="#4A6380" text-anchor="middle" font-style="italic">API, sign-in, the web app and the host jobs. See the container view.</text>
+<text x="42.0" y="808.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Key</text>
+<text x="86.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Person</text>
+<text x="86.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Software system in scope</text>
+<text x="466.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">External software system</text>
+<text x="466.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Built but not running (parked)</text>
+<text x="846.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Relationship: verb phrase [protocol]</text>
+<text x="846.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Relationship not running</text>
+<text x="1220.0" y="807.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Name</text>
+<text x="1296.0" y="807.3" font-size="11" fill="#16304F" text-anchor="start" font-weight="bold">PGDT system context</text>
+<text x="1220.0" y="825.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">View</text>
+<text x="1296.0" y="825.3" font-size="11" fill="#16304F" text-anchor="start">C4 level 1: system context</text>
+<text x="1220.0" y="843.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Version</text>
+<text x="1296.0" y="843.3" font-size="11" fill="#16304F" text-anchor="start">1.2 · 2026-11-26</text>
+<text x="1220.0" y="861.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Status</text>
+<text x="1296.0" y="861.3" font-size="11" fill="#16304F" text-anchor="start">Draft for review · owner: Platform</text>
+<text x="1220.0" y="879.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Decisions</text>
+<text x="1296.0" y="879.3" font-size="11" fill="#16304F" text-anchor="start">0033, 0049</text>
+</svg>

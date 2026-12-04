@@ -1,0 +1,506 @@
+# Copy: the indicative headroom module
+
+Product manager, 2026-10-22, for the grid workbench's headroom module (Lead's strategy note of 2026-10-22, for
+distributed-resource developers; brief `PGDT_state/pm/grid_web_brief.md` section 7). The claim and its limits are the
+Validator's ruling (`PGDT_state/validator/headroom_ruling_2026-10-22.md`); this file composes it as page text. The terms
+(indicative headroom, load headroom, reverse-flow headroom, connection study, basis marker) are in `docs/GLOSSARY.md`
+first.
+
+**What this file reuses rather than repeats.** The levels note travels with the module, because headroom is a level
+quantity; it is `register.md`'s "Levels note" row, shown as it is. The duration curve is the glossary's term. The
+footer caveat of the workbench is `workbench.md`'s.
+
+**Rules the text follows.**
+- No figure is typed. `{run}` is the run id, on internal builds only. `{built}` is the date the estimate's build was
+  made (the read model's `as_of`, the JST date of `build_info.built_at`).
+  `{share}`, `{hours}`, `{value}`, `{capacity}`, `{field}`, `{date}`, `{excluded}` and `{claim_id}` are build values
+  with the run id, never config.
+- **No version and no run id on member builds** (Lead's rulings, 2026-10-23). The served estimate is not a released
+  estimate tag, and a run id is internal jargon. A member row says "an estimate under development" (glossary) with
+  `{built}` instead: "Headroom, caveat, member" and "Download, file note, member". The internal rows keep `{run}`.
+- **A count takes a plural form.** A row whose text counts something has a `_one` variant in English, used when the
+  count is 1; the row without a suffix is the form for every other count (the i18next convention, which falls back to
+  the bare key). Japanese has no plural, so the Japanese block holds the bare key only.
+- **Member builds show both sides** (decision 0038, 2026-10-27). Members see the load side, the basis marker, the side switch and the
+  technology filter, as internal builds do. The rule this replaces (Validator and Lead, 2026-10-22) kept them off
+  member builds because the basis marker can single out substations whose flow is held back. The record lets members
+  see that designation, never the measured values. Member and internal rows now differ only where a run id or an
+  estimate version would show (the rulings of 2026-10-23, unchanged): a member build uses "Headroom, caveat, member".
+  "Headroom, member heading" and "Headroom, load not shown" are no longer served; they are removed once no build reads
+  them.
+- **"Differs" names the quantity, so a side-by-side comparison meets a specification, not an excuse** (Lead, from the
+  Researcher's note of 2026-10-22). It never says which value is right. The TEPCO Power Grid sentence paraphrases that
+  utility's notes on its forecast-flow information, read on 2026-10-22 (Validator's ruling, finding 4). It speaks of
+  "operating capacity values in the forecast-flow tables", never "published capacity values", which names the old
+  map. The document is marked "no reproduction", so it is never quoted. Its address and the date read are in
+  `docs/product/claims/external-sources.md`, so a change in the notes triggers a recheck. It names one utility only,
+  because only that one has been checked.
+- **The headroom map opens with nothing selected** (redesign brief S1, 2026-11-09), so its empty panel is the first
+  thing a member reads in it. "Panel, nothing selected, headroom" says what to do and what they will get; the
+  net-flow analysis keeps `grid-web.md`'s "Panel, nothing selected".
+- **The map's file names its scope** (redesign brief S8, 2026-11-09). "Download, file scope" is a header line of the
+  file: `{scope}` is the area names of the current choice, in the file's language, joined as the area chips join
+  them, or "Download, file scope, all areas"; `{n}` is the rows in the file. Both come from the request and the
+  file, never typed. A filter or list narrower than an area names the area it lies in. The line counts the file,
+  never the area: it does not say how many of the area's substations show a value, because the file travels
+  without the page and a selection must not read as the area's total (Reviewer, [Zetrach-Solution/power-grid-dt-history#1229](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1229)). The file name carries the same
+  scope as area codes, which is the data side's.
+- **The size mark** (project lead, 2026-11-10, [Zetrach-Solution/power-grid-dt-history#1234](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1234); the Validator's conditions in
+  `PGDT_state/validator/ruling_headroom_threshold_mark_2026-11-09.md`, and section F of
+  `headroom_ruling_2026-10-22.md` as amended on 2026-11-10: a typed size is allowed as the mark, not as a line over
+  the duration curve). The counts' `_one` rows are EN only, as for every count row in this file. The member types a size; a substation is
+  marked where its stored share-of-hours headroom on the side in view is at least that size. The rows follow:
+  - The statement is the Validator's sentence, "Size mark, statement", shown once above the list and the map, beside
+    the control; it keeps to two lines at 390 px (Product Engineer, 2026-11-10). It is always drawn with its side
+    row, "Size mark, side, generation side" or "Size mark, side, demand side", which names the side and its formula
+    in the glossary's words. A marked row carries a symbol only, whose accessible name is the side row and the
+    statement. No row says fits, can connect, available, suitable or passes. `{size}` is the member's own entry,
+    shown back as typed; `{share}` is the build's share-of-hours value, as in "Legend, headroom statistic", so the
+    statement and the legend say "at least" alike; nothing else is typed.
+  - "Size mark, caveat" and "Headroom, connection study" sit beside the control, on every surface where the mark is
+    set, in the control's disclosure and never over the map.
+  - The count names its denominator: the substations in the current selection that have a value on that side.
+    `{marked}` and `{total}` come from the served rows. A substation with no value is in neither number and keeps its
+    no-value state; "Size mark, no value" says so once. The load side's count reads "with a load value", and the
+    basis marker "Built on a published flow" ("Basis marker, published flow") shows beside its statement. "Current
+    selection" is the list's filter (area, municipality, voltage); before the list lands, the chosen areas.
+  - The two sides are two marks with two counts. No row combines them, and none says "either".
+  - The mark orders nothing: no row names an order, a list of areas or a count per area.
+  - The statement names FY2024. When a window is built under the 2026-11-01 ruling, its rows name the window and come
+    in their own pull request.
+- **No project-size line on the duration curve.** A size drawn over the duration curve would turn a screening value
+  into a pass or fail reading (Validator, 2026-10-22). The card offers only the curve's own gridlines and the
+  share-of-hours value; the size mark is on the map and the list.
+- **It is a screening bound, never connectable capacity.** The page never calls its own value hosting capacity or
+  available capacity, and never says "can connect". The caveat and the "Differs" rows name a utility's available
+  capacity only as the other quantity. No row says the largest, highest or best headroom, and no view sums it: the
+  first row of a list sorted by headroom is a position, not a maximum.
+- **Who shows no value, and why** (Validator): no operating capacity; a series that is not the substation's own;
+  hours of total demand below zero; and, for load headroom only, a substation whose level no published flow set. Each
+  has its own line, so the page always says why. The count left without a value is one build number.
+- **"No value, count" counts the reverse-flow side only, and says so** (Lead, 2026-11-03, [Zetrach-Solution/power-grid-dt-history#799](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/799) item 2). The build
+  number counts the reverse-flow map alone, and the load map's count differs (Validator's note on [Zetrach-Solution/power-grid-dt-history#1008](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1008)), so the row
+  names its side and its denominator. Bindings: `{excluded}` = `headroom.n_no_value`, `{total}` =
+  `stations.headline`, both read from `docs/key_numbers.json` and never typed. The row says "reverse-flow headroom",
+  the glossary's term for that side, where the ruling said "generation headroom", which is not in the glossary.
+- **The load map says how many show no value, and why** ([Zetrach-Solution/power-grid-dt-history#799](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/799) item 11, finding 1, 2026-11-05). "No value, count,
+  demand side" binds `{excluded}` and `{total}` to the map response's own `counts.withoutValue` and `counts.units`,
+  which the server counts from the lists the map is drawn from, so nothing is typed. One "No value, why, <code>" line
+  per code in `counts.byReason`, with `{n}` its count; the key is the API's reason code, and an unknown code shows no
+  line. Each line reuses wording already cleared for members: "no-covariates" and "series-shared" both read "no
+  series of its own", as in `memberReason.noOwnSeries` and `grid-web.md`'s `notCounted.no-covariates`, so the page
+  shows one line with their sum; "no-published-flow" says what the member caveat already says. No line names a
+  covariate, a model or a layer. The keys say "demand side" and "why" because "load" and "reason" are risk words in
+  `dt/core/disclosure_rules.py`, and the text is unaffected.
+- **The two reasons a member may be told** are `memberReason.noOwnSeries` and `memberReason.negativeDemand`. Their row
+  keys match the API's `MemberReason` values (0033 draft). Neither is ever shown beside a layer, tier or basis word
+  (Validator's condition, 2026-10-22; it stands until the Validator restates or lifts it after decision 0038). "No
+  value, no capacity" and "No value, load, level from capacity" show on every build (decision 0038, 2026-10-27):
+  the second names what set the level, a basis word, which members may now see.
+- **C is the operating capacity** (`opcap_mva`, MVA read as MW), one filed definition for every substation
+  (Validator, ruling G). The engine's own C is larger in four areas, so the headroom shown there is on the cautious
+  side, and "Area note, capacity gap" says so in the areas a recorded build threshold selects. `{area_list}` and
+  `{share}` are build values; the note never claims the true headroom is higher.
+- **The above-capacity mark waits on one check** (ruling I): on the model layers the net flow was scaled from the
+  larger C, so hours above operating capacity can come from the capacity mismatch. Platform counts them under both
+  Cs; where they differ materially the mark shows only with the capacity-gap note, or not at all.
+- **The long-feeder flag waits for one agreement** before it ships: Platform's and the Operator's flag counts at the
+  4 km threshold must match (Validator's condition).
+- **The long-feeder flag** (ruling J) is computed for every substation from public geometry with one recorded
+  threshold. It describes the thermal bound's limit, never the estimate's accuracy, and is shown in every area.
+  Its legend note says that no flag is not a clearance; the area share is a build value, shown so the flag reads as a
+  property of the land.
+- **The voltage caveat** (ruling H) carries no figure: the study's "near half of capacity" and any "quarter" stay out
+  of member text.
+- **Negative headroom** shows as 0, with its hours counted and the mark below. The mark is shown only when `{hours}`
+  is above zero, with the same wording on member and internal builds (Validator, 2026-10-22). "Detail, above
+  capacity" is the separate case of headroom above the capacity, and has its own line. Headroom above the operating capacity
+  is correct when the existing flow runs the other way, and the detail says so.
+- The lowest single hour is shown only with its "not validated" label. Hourly values are not validated, and the page
+  states no hourly accuracy.
+- The technology filter chooses the side (load or reverse flow) only. It does not restrict the hours: no per-technology
+  window has been ruled.
+- Every export row carries the value, the capacity and its field, the estimate's build date (`{built}`), the claim
+  id and the caveat (PRODUCTIONIZATION_PLAN section 4.2). It passes `dt/disclosure`. Every export adds the
+  basis marker (decision 0038, 2026-10-27). An internal export also adds the run id; a member export carries no run id (Lead,
+  2026-10-23).
+- **The card shows labels and values** (Lead, 2026-10-23, from the Product Engineer's card). "Card label, capacity",
+  "Card label, median", "Card label, hours above capacity" and "Card label, lowest hour" are the labels; the value
+  beside each is the build's number with its unit in the label. The "Detail, ..." sentences stay for any surface that
+  shows a sentence. The lowest-hour label keeps "not validated", because that value is never shown without it.
+- **The capacity's source line** (Lead, 2026-11-20): "Card, capacity source" is read by the headroom station card's capacity block,
+  in small type under the figure. It says where the value comes from in words, never the register field's name. The register's
+  own date is not served, so the line carries no date; when it is, a separate row with `{date}` is added and this one stays.
+- **The caveat on the card is one short line** (Product Designer, 2026-10-27: two lines at most at 390 px, about
+  100 characters; the card's heading already names indicative headroom). "Headroom,
+  caveat, member, lead" stays visible on the member card and on the internal card alike; the full caveat of each
+  build sits behind "Claim reference" and opens on click. The line says the three limits a reader needs at a glance:
+  thermal capacity only, not a utility's available capacity, not a connection study. The estimate's status is not in
+  it: the footer's "Estimate status, member" says that for the whole view. The line adds no claim: each part is a
+  sentence of the full caveat, shortened. It does not say "public data": the estimate is built on public data outside
+  the calibration area, and the caveat says so in its own words (the Tokyo constants), so a shorter phrase would
+  overstate it.
+- **The build date has its own row** (Product Designer, 2026-10-27). "Card, estimate built" is a muted row in the
+  basis block, and the caveat line no longer carries the date. The card's only date is the build date (the read
+  model's `as_of`), so it is labelled as that and nothing else. The operating capacity has no date of its own in the
+  read model; the card shows its field instead, and no row may give the capacity a date until one is recorded
+  (Validator, 2026-10-27). A member card shows the build date and no run id or version; an internal card adds the run
+  id.
+- **"Claim reference"** is the citation on the member card: it links to the claim's text and caveat in `claims.md`.
+  The claim id (the build definition's `headroom_claim_id`) is carried as data and not shown (Product Engineer,
+  2026-10-29: an empty id left "()" on the card).
+- **"Card, details"** labels the control that opens the card's or the footer's details (Product Engineer, 2026-10-29);
+  it replaces the borrowed "Peek, open".
+
+## Module and controls
+
+| Key | EN |
+|---|---|
+| Headroom, member heading | Headroom for added generation (reverse flow), such as PV or a battery discharging |
+| Headroom, load not shown | Headroom for added load, such as a data centre or a battery charging, is not shown. |
+| Headroom, side, heading | Headroom for |
+| Headroom, side, load | Added load |
+| Headroom, side, reverse flow | Added generation (reverse flow) |
+| Technology, heading | Technology |
+| Technology, data centre | Data centre (load) |
+| Technology, battery charging | Battery, charging (load) |
+| Technology, battery discharging | Battery, discharging (reverse flow) |
+| Technology, PV | PV (reverse flow) |
+
+JA UI copy:
+
+```text
+| Headroom, member heading | 発電の追加(逆潮流)の余地。太陽光発電や蓄電池の放電など |
+| Headroom, load not shown | データセンターや蓄電池の充電など、需要の追加の余地は表示していません。 |
+| Headroom, side, heading | 余地の対象 |
+| Headroom, side, load | 需要の追加 |
+| Headroom, side, reverse flow | 発電の追加(逆潮流) |
+| Technology, heading | 設備の種類 |
+| Technology, data centre | データセンター(需要) |
+| Technology, battery charging | 蓄電池の充電(需要) |
+| Technology, battery discharging | 蓄電池の放電(逆潮流) |
+| Technology, PV | 太陽光発電(逆潮流) |
+```
+
+## Map and detail
+
+| Key | EN |
+|---|---|
+| Legend, headroom statistic | Headroom reached or exceeded in at least {share}% of FY2024 hours (MW) |
+| Panel, nothing selected, headroom | Choose a substation on the map, or search by name, to see its headroom over FY2024. |
+| Panel, municipality, substations | Substations in {municipality} |
+| Detail, capacity | Operating capacity: {capacity} MVA, read as MW |
+| Area note, capacity gap | In {area_list}, the operating capacity filed is lower than the equipment capacity at {share} of substations, so the headroom shown there is lower than it would be on equipment capacity. |
+| Flag, long feeder | Large, sparsely populated estimated service area: a long feeder is likely, so voltage may limit connection before this thermal bound. |
+| Flag, long feeder, chip | Long feeder likely |
+| Legend, long feeder, note | No flag does not mean voltage will not limit connection: the estimated service area's size is only a lower bound on the longest feeder. |
+| Area note, long feeder share | {share}% of this area's substations carry the long-feeder flag. The flag follows the land; it does not rate the area. |
+| Detail, median | Median headroom: {value} MW |
+| Detail, hours above capacity | Hours with estimated flow above the operating capacity: {hours} |
+| Detail, duration curve, heading | Headroom over FY2024, hours sorted from highest to lowest (duration curve) |
+| Detail, lowest hour | Lowest hour in the estimate: {value} MW. Hourly values are not validated. |
+| Detail, above capacity | Above the operating capacity at these hours, because the existing flow runs the other way and would offset the new one. |
+| Mark, flow exceeds capacity | In {hours} hours of FY2024 the estimated flow is above this substation's operating capacity, so its headroom is shown as 0 in those hours. This points to a mismatch between the capacity and the estimate, not to a recorded overload. |
+| Mark, flow exceeds capacity_one | In {hours} hour of FY2024 the estimated flow is above this substation's operating capacity, so its headroom is shown as 0 in that hour. This points to a mismatch between the capacity and the estimate, not to a recorded overload. |
+| Basis marker, published flow | Built on a published flow |
+| Basis marker, model estimate | Model estimate |
+| Card label, capacity | Operating capacity (MVA, read as MW) |
+| Card label, median | Median headroom (MW) |
+| Card label, hours above capacity | Hours with estimated flow above the operating capacity |
+| Card label, lowest hour | Lowest hour in the estimate (MW; hourly values are not validated) |
+
+JA UI copy:
+
+```text
+| Legend, headroom statistic | 2024年度の時間の{share}%以上で確保される余地(MW) |
+| Panel, nothing selected, headroom | 地図上で配変を選ぶか名前で検索すると、その配変の2024年度の余地を表示します。 |
+| Panel, municipality, substations | {municipality}の配変 |
+| Detail, capacity | 運用容量:{capacity} MVA(MWとして扱っています) |
+| Area note, capacity gap | {area_list}では、{share}の配変で届け出られた運用容量が設備容量を下回っているため、ここで示す余地は設備容量で求めた場合より小さくなっています。 |
+| Flag, long feeder | 推定供給区域が広く人口がまばら:配電線が長いと見込まれ、この熱容量の上限より先に電圧が接続を制約することがあります。 |
+| Flag, long feeder, chip | 長い配電線の見込み |
+| Legend, long feeder, note | 印がなくても、電圧が接続を制約しないとは限りません。推定供給区域の大きさは、最も長い配電線の長さの下限にすぎません。 |
+| Area note, long feeder share | このエリアの配変の{share}%に長い配電線の印が付いています。印は土地の条件によるもので、エリアの評価ではありません。 |
+| Detail, median | 余地の中央値:{value} MW |
+| Detail, hours above capacity | 推計潮流が運用容量を超える時間:{hours}時間 |
+| Detail, duration curve, heading | 2024年度の余地(時間を大きい順に並べたデュレーションカーブ) |
+| Detail, lowest hour | 推計で最も小さい時間の値:{value} MW。時間ごとの値は検証していません。 |
+| Detail, above capacity | これらの時間は、いまの潮流が逆向きで新たな潮流を打ち消すため、余地が運用容量を上回ります。 |
+| Mark, flow exceeds capacity | 2024年度のうち{hours}時間は、推計したネット潮流がこの配変の運用容量を上回っているため、その時間の余地を0として示しています。実際の過負荷を示すものではなく、容量と推計の食い違いを示します。 |
+| Basis marker, published flow | 公開された潮流に基づく |
+| Basis marker, model estimate | モデルによる推計 |
+| Card label, capacity | 運用容量(MVA、MWとして扱っています) |
+| Card label, median | 余地の中央値(MW) |
+| Card label, hours above capacity | 推計潮流が運用容量を超える時間 |
+| Card label, lowest hour | 推計で最も小さい時間の値(MW。時間ごとの値は検証していません) |
+```
+
+## Size mark
+
+| Key | EN |
+|---|---|
+| Size mark, heading | Mark a size |
+| Size mark, size | Size (MW) |
+| Size mark, size, hint | Type a size in MW, above 0. |
+| Size mark, clear | Clear the mark |
+| Size mark, side, generation side | Reverse-flow side: operating capacity plus estimated net flow |
+| Size mark, side, demand side | Load side: operating capacity minus estimated net flow |
+| Size mark, statement | Marked: the screening bound is at least {size} MW in at least {share}% of the hours of FY2024. |
+| Size mark, count, generation side | {marked} of the {total} substations with a reverse-flow headroom value in the current selection are marked. |
+| Size mark, count, generation side_one | {marked} of the {total} substations with a reverse-flow headroom value in the current selection is marked. |
+| Size mark, count, demand side | {marked} of the {total} substations with a load value in the current selection are marked. |
+| Size mark, count, demand side_one | {marked} of the {total} substations with a load value in the current selection is marked. |
+| Size mark, caveat | A statement about this estimate, on thermal capacity only: voltage, the lines, protection and loss of a circuit (N-1) are not tested. |
+| Size mark, no value | Substations with no value are neither marked nor counted. |
+| Size mark, heading, set | Mark a size · {size} MW |
+| Size mark, show marked only | Show only the marked substations |
+| Size mark, shown, marked | Showing {marked} marked substations in the current selection. |
+| Size mark, shown, marked_one | Showing {marked} marked substation in the current selection. |
+| Size mark, shown, hidden | The other {unmarked} with a value are hidden; substations with no value stay shown. |
+| Size mark, shown, hidden_one | The other {unmarked} with a value is hidden; substations with no value stay shown. |
+
+JA UI copy:
+
+```text
+| Size mark, heading | 規模の印をつける |
+| Size mark, size | 規模(MW) |
+| Size mark, size, hint | 規模をMW単位で入力してください(0より大きい値)。 |
+| Size mark, clear | 印を外す |
+| Size mark, side, generation side | 逆潮流の余地:運用容量に推計ネット潮流を加えた値 |
+| Size mark, side, demand side | 需要の余地:運用容量から推計ネット潮流を引いた値 |
+| Size mark, statement | 印:2024年度の時間の{share}%以上で、スクリーニング用の上限が{size} MW以上 |
+| Size mark, count, generation side | 現在の選択で逆潮流の余地の値がある{total}か所のうち、{marked}か所に印がついています。 |
+| Size mark, count, demand side | 現在の選択で需要の余地の値がある{total}か所のうち、{marked}か所に印がついています。 |
+| Size mark, caveat | この推計についての記述で、熱容量だけを見ています。電圧、線路、保護、1回線故障(N-1)は確かめていません。 |
+| Size mark, no value | 値のない配変には印をつけず、数にも入れません。 |
+| Size mark, heading, set | 規模の印:{size} MW |
+| Size mark, show marked only | 印のついた配変だけを表示 |
+| Size mark, shown, marked | 現在の選択で印のついた{marked}か所を表示しています。 |
+| Size mark, shown, hidden | 値のあるほかの{unmarked}か所は隠しています。値のない配変は表示したままです。 |
+```
+
+- **"Size mark, heading, set"** is the toolbar control's label once a size is set (spec-shell-control section 5a);
+  `{size}` is the size the member typed.
+- **The marked-only filter** (the Validator, 2026-11-13) is optional in the design and is built only on these
+  conditions. If they cannot all be met, it waits, and the mark and its count ship without it.
+  - It removes rows and never reorders them: the list keeps the order the member has set, area then key by
+    default, and nothing is brought forward ahead of the unmarked rows. It is off by default, is offered only while
+    a mark is set, and is switched off by "Size mark, clear".
+  - Substations with no value are never hidden, on the list or on the map. They keep their no-value state and the
+    map's hatch, and "Size mark, no value" stays on screen.
+  - While the filter is on, the statement, the side row, "Size mark, caveat" and both "Size mark, shown" rows are
+    visible together. On the map they sit in the strip attached under the toolbar.
+  - Downloads do not follow the filter.
+  - `{marked}` plus `{unmarked}` equals the count row's `{total}` for the same side and selection. With `{marked}` = 0
+    it reads "Showing 0 marked substations in the current selection."
+- No size-mark row says candidate, shortlist, match, meet, meets, fits, passes, qualifies or suitable.
+
+## No value
+
+| Key | EN |
+|---|---|
+| No value, no capacity | No headroom is shown: this substation has no operating capacity. |
+| memberReason.noOwnSeries | No headroom is shown: this substation has no series of its own. |
+| memberReason.negativeDemand | No headroom is shown for now: this substation's estimated total demand is below zero in at least one FY2024 hour. |
+| No value, load, level from capacity | No load headroom value here. No published flow sets this substation's level, so its level comes from its equipment capacity, and a load value would only repeat that capacity. |
+| No value, count | {excluded} of {total} substations show no reverse-flow headroom value. |
+| No value, count_one | {excluded} of {total} substations shows no reverse-flow headroom value. |
+| No value, count, demand side | {excluded} of {total} substations show no load headroom value. |
+| No value, count, demand side_one | {excluded} of {total} substations shows no load headroom value. |
+| No value, why, no-capacity | No operating capacity: {n} |
+| No value, why, series-shared | No series of its own: {n} |
+| No value, why, no-covariates | No series of its own: {n} |
+| No value, why, negative-demand | Estimated total demand below zero in at least one FY2024 hour: {n} |
+| No value, why, no-published-flow | Level from equipment capacity, not set by a published flow, so load headroom would only restate that capacity: {n} |
+
+JA UI copy:
+
+```text
+| No value, no capacity | この配変には運用容量がないため、余地を表示しません。 |
+| memberReason.noOwnSeries | この配変には独自の系列がないため、余地を表示しません。 |
+| memberReason.negativeDemand | この配変は、2024年度のある時間に推計した総需要が負になっているため、当面、余地を表示しません。 |
+| No value, load, level from capacity | ここには需要の余地の値がありません。この配変の水準は公開された潮流で決まっておらず設備容量から来ているため、需要の余地は容量を言い直すだけになります。 |
+| No value, count | {total}か所の配変のうち{excluded}か所には、逆潮流の余地の値がありません。 |
+| No value, count, demand side | {total}か所の配変のうち{excluded}か所には、需要の余地の値がありません。 |
+| No value, why, no-capacity | 運用容量がない:{n}か所 |
+| No value, why, series-shared | 独自の系列がない:{n}か所 |
+| No value, why, no-covariates | 独自の系列がない:{n}か所 |
+| No value, why, negative-demand | 2024年度のある時間に推計した総需要が負:{n}か所 |
+| No value, why, no-published-flow | 水準が公開された潮流ではなく設備容量から来ており、需要の余地は容量を言い直すだけになる:{n}か所 |
+```
+
+## Claim, connection study, download
+
+| Key | EN |
+|---|---|
+| Headroom, caveat | Indicative headroom is a screening value from each substation's operating capacity and this project's estimated hourly net flow ({run}). It is a screening bound on thermal capacity only. It does not test voltage, which on a long feeder can limit connection first, so the value may overstate what can be connected; it also leaves out the thermal limits of lines, protection and loss of a circuit (N-1), and it is not at feeder level. It is least reliable for substations with large, sparsely populated estimated service areas. It is not the available capacity a utility publishes, and it does not replace the utility's connection study. Outside the Tokyo area the estimated levels rest on two constants fitted in Tokyo, whose inputs cannot be rebuilt or checked today. Where no published flow set a substation's level, its estimated level comes from its equipment capacity, so its load headroom would only restate that capacity: no load headroom is shown for it. |
+| Headroom, caveat, member | Indicative headroom is a screening value from each substation's operating capacity and this project's estimated hourly net flow (an estimate under development, built {built}). It is a screening bound on thermal capacity only. It does not test voltage, which on a long feeder can limit connection first, so the value may overstate what can be connected; it also leaves out the thermal limits of lines, protection and loss of a circuit (N-1), and it is not at feeder level. It is least reliable for substations with large, sparsely populated estimated service areas. It is not the available capacity a utility publishes, and it does not replace the utility's connection study. Outside the Tokyo area the estimated levels rest on two constants fitted in Tokyo, whose inputs cannot be rebuilt or checked today. Where no published flow set a substation's level, its estimated level comes from its equipment capacity, so its load headroom would only restate that capacity: no load headroom is shown for it. |
+| Headroom, caveat, member, lead | A screening value on thermal capacity only: not a utility's available capacity or a connection study. |
+| Headroom, connection study | Whether a connection is possible is decided by the utility's connection study. |
+| Differs, heading | How this differs from a utility's available capacity |
+| Differs, text | A utility's published available capacity and this indicative headroom are different quantities, and they will not match. They can differ in what they describe (here a distribution substation, in a utility's figures often a transformer bank), in the flow direction they cover, in their date, and in what they rest on (here an estimated flow, there the utility's planning values). TEPCO Power Grid's notes on its forecast-flow information (read 2026-10-22) say that the operating capacity values in its forecast-flow tables are calculated in principle from thermal capacity, that voltage, stability and protection can still limit a connection, and that the values are a guide and a connection study decides. Its colour-coded available-capacity map is not published in that form at the date read, so a comparison today is with those tables. |
+| Download, file note | Indicative headroom, estimate {run}, as of {date}. Screening values, not connectable capacity; the caveat is in this file. |
+| Download, file note, member | Indicative headroom, from an estimate under development built {built}, as of {date}. Screening values, not connectable capacity; the caveat is in this file. |
+| Download, file scope | This file holds {n} substations that show a value, from {scope}. |
+| Download, file scope_one | This file holds {n} substation that shows a value, from {scope}. |
+| Download, file scope, all areas | all areas |
+| Claim reference | What this value is, and its limits |
+| Card, estimate built | Estimate built {built} |
+| Card, details | Details |
+
+JA UI copy:
+
+```text
+| Headroom, caveat | 接続余地の目安は、各配変の運用容量と、本プロジェクトが推計した時間別のネット潮流({run})から求めたスクリーニング用の値です。熱容量だけを見た上限で、電圧は確かめていません。配電線が長いと電圧が先に接続を制約することがあるため、この値は接続できる量を多めに示すことがあります。線路の熱容量、保護、1回線故障(N-1)も考慮しておらず、配電線単位の値でもありません。推定供給区域が広く人口がまばらな配変では、最も当てになりません。電力会社が公開している空容量ではなく、電力会社の接続検討に代わるものでもありません。東京エリア以外の推計の水準は、東京で求めた2つの定数に基づいており、その入力は現在、作り直すことも確かめることもできません。公開された潮流で水準が決まっていない配変では、推計の水準が設備容量から来ているため、需要の余地は容量を言い直すだけになります。そのため、その配変には需要の余地を表示しません。 |
+| Headroom, caveat, member | 接続余地の目安は、各配変の運用容量と、本プロジェクトが推計した時間別のネット潮流(開発中の推計、{built}作成)から求めたスクリーニング用の値です。熱容量だけを見た上限で、電圧は確かめていません。配電線が長いと電圧が先に接続を制約することがあるため、この値は接続できる量を多めに示すことがあります。線路の熱容量、保護、1回線故障(N-1)も考慮しておらず、配電線単位の値でもありません。推定供給区域が広く人口がまばらな配変では、最も当てになりません。電力会社が公開している空容量ではなく、電力会社の接続検討に代わるものでもありません。東京エリア以外の推計の水準は、東京で求めた2つの定数に基づいており、その入力は現在、作り直すことも確かめることもできません。公開された潮流で水準が決まっていない配変では、推計の水準が設備容量から来ているため、需要の余地は容量を言い直すだけになります。そのため、その配変には需要の余地を表示しません。 |
+| Headroom, caveat, member, lead | 熱容量だけを見たスクリーニング用の値で、電力会社の空容量でも接続検討の結果でもありません。 |
+| Headroom, connection study | 接続できるかどうかは、電力会社の接続検討で決まります。 |
+| Differs, heading | 電力会社の空容量との違い |
+| Differs, text | 電力会社が公開している空容量と、この接続余地の目安は別の量であり、一致しません。対象(ここでは配電用変電所、電力会社の値ではバンク単位のことが多い)、対象とする潮流の向き、時点、そして根拠(ここでは推計した潮流、電力会社の値では計画上の値)が異なることがあります。東京電力パワーグリッドは、予想潮流等の情報についての留意事項(2026年10月22日に確認)で、予想潮流等の一覧表に載せる運用容量の値は原則として熱容量に基づいて算定していること、電圧・系統安定度・保護などにより接続が制約されることがあること、値は目安であり接続検討で決まることを示しています。色分けした空容量のマップは確認日の時点でその形では公開されていないため、現在比べる相手はこの一覧表です。 |
+| Download, file note | 接続余地の目安、推計{run}、{date}時点。接続可能量ではなくスクリーニング用の値です。注意書きはこのファイルに含まれています。 |
+| Download, file note, member | 接続余地の目安({built}作成の開発中の推計による)、{date}時点。接続可能量ではなくスクリーニング用の値です。注意書きはこのファイルに含まれています。 |
+| Download, file scope | このファイルには、{scope}から値のある配変{n}か所を収めています。 |
+| Download, file scope, all areas | 全エリア |
+| Claim reference | この値の意味と限界 |
+| Card, estimate built | 推計の作成日:{built} |
+| Card, details | 詳細 |
+```
+
+## Station panel
+
+The rows the station panel adds to the headroom rows above ([Zetrach-Solution/power-grid-dt-history#799](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/799) item 22; the project lead picked Control, C, on
+[Zetrach-Solution/power-grid-dt-history#1370](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1370)). The panel answers, in this order: how much room on the side in view, what the value rests on, what it is not,
+when the room is there, and how fresh it is. The other substations in the municipality come last. Every other element
+of the panel reuses a row that is already here or in `workbench.md`.
+
+| Key | EN |
+|---|---|
+| Card, screened on | Screened on: thermal capacity at the substation. Not screened: voltage, the lines, protection, loss of a circuit (N-1). |
+| Card, capacity source | As filed in the register |
+| Card, year profile, heading | Headroom in every hour of FY2024 (MW) |
+| Card, nearby, heading | Other substations in {municipality}, on the same value |
+| Card, nearby, note | Compared on the same screening value; the list is not ordered by value. |
+| Card, nearby, no value | {n} others in {municipality} show no value on this side. |
+| Card, nearby, no value_one | {n} other in {municipality} shows no value on this side. |
+| Card, nearby, no value, of total | {n} of the {total} others in {municipality} show no value on this side. |
+| Card, nearby, no value, of total_one | {n} of the {total} others in {municipality} shows no value on this side. |
+
+JA UI copy:
+
+```text
+| Card, screened on | スクリーニングで見たもの:配変の熱容量。見ていないもの:電圧、線路、保護、1回線故障(N-1)。 |
+| Card, capacity source | 台帳に記録した値 |
+| Card, year profile, heading | 2024年度の各時間の余地(MW) |
+| Card, nearby, heading | {municipality}のほかの配変(同じ値で比較) |
+| Card, nearby, note | 同じスクリーニング用の値で比べたもので、値の大きさの順には並べていません。 |
+| Card, nearby, no value | {municipality}のほかの{n}か所には、この側の値がありません。 |
+| Card, nearby, no value, of total | {municipality}のほかの{total}か所のうち、{n}か所にはこの側の値がありません。 |
+```
+
+- **The screened line** is no wider than "Size mark, caveat" (the Validator, 2026-11-13). It starts "Screened on", not
+  "Tested", which could read as "passed a test". No tick, green mark or pass icon sits beside it, and "Headroom,
+  caveat, member, lead" sits directly under it.
+- **The year profile adds a view.** The duration curve and the day chart stay. The Validator's conditions:
+  - "Hourly values are not validated" is visible in the same card as the chart, never behind a hover or a fold.
+  - Any single-hour readout, such as a tooltip or a cursor, carries that line or the label form of "Card label,
+    lowest hour".
+  - There is no peak mark, no maximum and no project-size line. Negative headroom is drawn at 0 with its existing
+    mark.
+  - It is on the member build only.
+- **The nearby list has one fixed order**, alphabetical or register order, because it gives context, not a
+  comparison. Its conditions:
+  - "Card, nearby, note" names the order the list has and never denies another (the Lead, 2026-11-16): a member row
+    that denies a ranking still puts the word in front of the member. A sort by value, if one is offered here,
+    carries the key line of decision 0044 point 4.
+  - The municipality is the neighbourhood. "Service areas that touch this one" would claim that the estimated
+    polygons are adjacent, so it is not used.
+  - "Card, nearby, no value" gives the count of the others with no value on the side in view.
+  - "Card, nearby, no value, of total" gives the denominator when rows show above the line (the Validator on [Zetrach-Solution/power-grid-dt-history#1682](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1682)). When the line stands alone, "Card, nearby, no value" already counts every other substation and stays as it is.
+  - Every row carries the basis chip.
+  - If any of these cannot be built for the demo, the list and its three rows wait, and the panel ships without them.
+- **Words never used for this value:** "firm", "limiting factor", "binding constraint", "capacity" on its own,
+  "available", "fits" and "hosting capacity". They may still name a utility's own quantity, as "not a utility's
+  available capacity" does. The lowest hour is not "firm capacity", which is a utility term with a contractual
+  meaning.
+
+## KPI strip
+
+The headroom page's KPI strip (`docs/design/spec-one-fact-one-place.md` section 4, [Zetrach-Solution/power-grid-dt-history#1588](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1588) and [Zetrach-Solution/power-grid-dt-history#1589](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1589)), as the project
+lead ruled on 2026-11-19. The page is the indicative headroom module; the rail keeps "Rail, headroom map".
+
+- **The page's name** is "Indicative headroom" wherever the width allows, and "Headroom" only in the rail, which keeps
+  "Rail, headroom map". No name holds "hosting capacity", "available capacity", "capacity" alone, "connectable" or
+  "room" (the Validator's ruling on [Zetrach-Solution/power-grid-dt-history#1589](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1589), item 6).
+- **One cell per side the data serves**: "Strip, cell, added generation" and "Strip, cell, added load", the side rows'
+  words without the bracket, since the cell is short and the legend and the card keep the full side rows. As on the
+  net-flow page, the strip is empty until a substation is selected ("KPI strip, no selection", `workbench.md`): the
+  labels stay and each value is "—", with "KPI strip, hint" once in the strip. A selected substation's cells take
+  "Strip, cell, added generation, this substation" and "Strip, cell, added load, this substation" as their labels and
+  show its values in MW, with the unit in the cell, so a bare number under "Added load" never reads as an amount of
+  load (the Validator's ruling on [Zetrach-Solution/power-grid-dt-history#1589](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1589), item 4). The strip carries no count of substations and never a sum of MW
+  (decision 0044 point 3).
+- **A selected substation with no value on a side** shows its reason in that cell as the cell's visible text, never an
+  empty-looking cell: the "Why, short" row its served code names (`workbench.md`; "Why, short, no-capacity", "…,
+  series-shared", "…, no-covariates", "…, negative-demand", or "…, no-published-flow" on the load side), the reason
+  words of the "No value, why" rows. The cell's accessible name is the full sentence ("No value, no capacity", the
+  `memberReason` rows, "No value, load, level from capacity"), and no tooltip carries anything the cell does not show
+  (the Validator on [Zetrach-Solution/power-grid-dt-history#1591](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1591)). The longest "Why, short" rows ("…, negative-demand", "…, no-published-flow") are cut short
+  with an ellipsis in a narrow cell; the full sentence stays the cell's accessible name.
+- **The Headroom tab's head at Japan and at a utility area** is "Inspector, head, with a value, short", one line with
+  its info button at the panel's 280 px default; it has no room for "substations", so the info button's full wording
+  and the line's accessible name, both "Inspector, head, with a value", carry the noun: `{n}` the substations in scope
+  with a value on the side in view, `{m}` those eligible for that side (decision 0038 and the 2026-11-09 rule; on the
+  load side, those whose level a published flow sets). Its info button is "Inspector, head, about" (`workbench.md`),
+  and it opens the full wording, "Inspector, head, with a value" (its EN singular follows `{n}`), then the existing
+  no-value rows for the side, "No value, count" or "No value, count, demand side", with the "No value, why" lines
+  under it.
+- **The caveat sits once, at the right end of the strip**, whether or not a substation is selected: "Headroom, caveat,
+  member, lead" and its link "Claim reference", as the card words them. No other part of the page repeats it. When the
+  strip narrows it is not the part that is cut: the line, or at least its link, stays, and if the line drops it drops
+  into an info button, not off the page (the Validator's ruling on [Zetrach-Solution/power-grid-dt-history#1589](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1589), item 7).
+- **The national bars** in the Headroom tab, one per area, each carry "Strip, bar, with a value" as their tooltip and
+  accessible name: the count with a value over the area's count that can have one on the side in view (item 1).
+
+| Key | EN |
+|---|---|
+| Strip, cell, added generation | Added generation |
+| Strip, cell, added load | Added load |
+| Strip, cell, added generation, this substation | Added generation, this substation |
+| Strip, cell, added load, this substation | Added load, this substation |
+| Strip, bar, with a value | {area}: {n} of {m} substations have a value |
+| Strip, bar, with a value_one | {area}: {n} of {m} substation has a value |
+| Inspector, head, with a value | {n} of {m} eligible substations have a value |
+| Inspector, head, with a value_one | {n} of {m} eligible substations has a value |
+| Inspector, head, with a value, short | {n} of {m} with a value |
+
+JA UI copy:
+
+```text
+| Strip, cell, added generation | 発電の追加 |
+| Strip, cell, added load | 需要の追加 |
+| Strip, cell, added generation, this substation | 発電の追加(この配変) |
+| Strip, cell, added load, this substation | 需要の追加(この配変) |
+| Strip, bar, with a value | {area}:{m}か所中{n}か所に値あり |
+| Inspector, head, with a value | 対象の配変{m}か所中{n}か所に値あり |
+| Inspector, head, with a value, short | {m}か所中{n}か所に値あり |
+```
+
+## Open before it ships
+
+- **The caveat** (Validator). The EN row is the Validator's required text, word for word; the JA row is composed from
+  it. The Validator checks the JA against the EN, and whether the caveat's levels sentence and the "Levels note" row,
+  shown together, say the same thing twice. If so, one of them is dropped, here first.
+- **Basis marker.** On every build (decision 0038, 2026-10-27). It was internal builds only until then (Validator's measurement,
+  2026-10-22).
+- **The member caveat** carries the load-side sentence again (Validator's amendment of 2026-10-27, adopted by the
+  Lead): with the load side on member builds (decision 0038), the reason it was internal only no longer holds. The
+  member and internal caveats now differ only in the parenthetical: the run id on internal builds, "an estimate under
+  development, built {built}" on member builds, with no run id or estimate version.
+- **Equipment capacity names the source of a level** (Validator's text, 2026-10-27). Where a row says what set a
+  substation's level (the internal caveat's last sentence, "No value, load, level from capacity"), it says "equipment
+  capacity", the capacity the engine reads; "operating capacity" stays where a row names what headroom rests on.
+- The earlier PV hosting-capacity metric is superseded (Lead, 2026-10-22). Nothing here uses it.
+- **Technology hours.** If a technology should look only at some hours (PV in daytime, say), the statistic changes, and
+  the Validator rules on it first.
+- **The build.** Nothing is rendered yet. The module is walked with Playwright, with data loaded, in both languages,
+  before any of this ships.

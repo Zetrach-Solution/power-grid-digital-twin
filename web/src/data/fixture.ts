@@ -1,0 +1,605 @@
+import { ApiError } from "./api";
+import { fixtureDatasets } from "./fixtureDatasets";
+import { decodeUnits } from "./stationScope";
+import { SERVED_COPY } from "./strings.served";
+import type {
+  StationExportScope,
+  Audience,
+  AreaFrame,
+  Bundle,
+  Frame,
+  GridData,
+  Headroom,
+  HeadroomMap,
+  NoValueReason,
+  HeadroomKind,
+  Layer,
+  MemberReason,
+  Opening,
+  RegisterSource,
+  ServiceAreas,
+  StationStatistic,
+  Unit,
+  Variable,
+  Year,
+} from "./types";
+import { HOURS } from "./types";
+
+// Synthetic data: invented areas, invented substations, invented numbers. Nothing here comes from the estimate, the register or any measurement.
+// It stands in for the data side, so it also does the work the data side does (the colour cap, the opening record).
+
+const AREAS = ["AREA_A", "AREA_B", "AREA_C"] as const;
+const AREA_NAMES = Object.fromEntries(
+  AREAS.map((a, i) => [a, { en: `Area ${"ABC"[i]}`, ja: `エリア${"ABC"[i]}` }]), // cjk-ok: ja-ui
+) as Bundle["areaNames"];
+
+const PER_AREA = 16;
+
+// cjk-ok-begin: ja-ui (the invented sources' Japanese interface text)
+/** Invented sources, in the shape the route serves: a source with two links, a source with one, and one that is not public (no address, its terms say so). */
+const REGISTER_SOURCES: RegisterSource[] = [
+  {
+    key: "Area A",
+    group: "utility",
+    pageUrl: "https://example.test/a/records",
+    termsUrl: "https://example.test/a/terms",
+    en: {
+      source: "Flow records",
+      links: [
+        { label: "Flow records", url: "https://example.test/a/records" },
+        { label: "terms", url: "https://example.test/a/terms" },
+      ],
+      publisher: "Utility A",
+      provides: "Hourly flow records; the substation list",
+      terms: "No licence named; all rights reserved.",
+      dateRead: "2026-10-16",
+    },
+    ja: {
+      source: "潮流実績",
+      links: [
+        { label: "潮流実績", url: "https://example.test/a/records" },
+        { label: "利用条件", url: "https://example.test/a/terms" },
+      ],
+      publisher: "事業者A",
+      provides: "潮流実績(時間別);配変の一覧",
+      terms: "ライセンスの明示なし。",
+      dateRead: "2026-10-16",
+    },
+  },
+  {
+    key: "Boundaries",
+    group: "other",
+    pageUrl: "https://example.test/b/boundaries",
+    termsUrl: null,
+    en: {
+      source: "Municipal boundaries",
+      links: [{ label: "Municipal boundaries", url: "https://example.test/b/boundaries" }],
+      publisher: "Agency B",
+      provides: "Municipal boundaries",
+      terms: "Terms not found.",
+      dateRead: "2026-10-18",
+    },
+    ja: {
+      source: "行政区域",
+      links: [{ label: "行政区域", url: "https://example.test/b/boundaries" }],
+      publisher: "機関B",
+      provides: "行政区域",
+      terms: "利用条件は見つかっていません。",
+      dateRead: "2026-10-18",
+    },
+  },
+  {
+    key: "Third party",
+    group: "other",
+    pageUrl: null,
+    termsUrl: null,
+    en: {
+      source: "A third party's web map",
+      links: [],
+      publisher: "Company C",
+      provides: "Substation locations",
+      terms: "Not public; its terms were not found.",
+      dateRead: "Not read",
+    },
+    ja: {
+      source: "第三者のウェブ地図",
+      links: [],
+      publisher: "C社",
+      provides: "配変の位置",
+      terms: "公開されていません。利用条件は見つかっていません。",
+      dateRead: "未確認",
+    },
+  },
+];
+// cjk-ok-end
+
+/** The fixture unit that has no service-area polygon. */
+export const NO_OUTLINE = "AREA_C/S10";
+/** The claim a headroom record stands on: the build definition's id (`headroom_claim_id`), which has no version in it. */
+export const CLAIM_ID = "headroom-indicative";
+/** A run id shaped like a real one, so a test can tell whether a member surface leaks it. Only an internal build shows a run id. */
+export const FIXTURE_RUN_ID = "stage2_pvaware_fy2024_fixture";
+/** A unit the build could neither outline nor place: its feature has null geometry and nothing is drawn. */
+export const NOT_DRAWN = "AREA_B/S16";
+
+/** The fixture's own knowledge of which estimate layer an area is on. It decides which kinds exist; since decision 0038 the tier is served to every audience. */
+const LAYER_OF_AREA: Layer[] = ["z1", "z1s", "z2"];
+const layerOf = (u: Unit): Layer => LAYER_OF_AREA[(AREAS as readonly string[]).indexOf(u.area)] ?? "z2";
+
+function makeUnits(): Unit[] {
+  const units: Unit[] = [];
+  AREAS.forEach((area, a) => {
+    for (let i = 0; i < PER_AREA; i++) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      // No own series: the last unit of C (which also has no operating capacity) and one unit of A that has a capacity, so its reason can be told.
+      const noOwn = (a === 2 && i === PER_AREA - 1) || (a === 0 && i === 7);
+      const negDemand = a === 1 && i === 5;
+      const key = `${area}/S${String(i + 1).padStart(2, "0")}`;
+      units.push({
+        key,
+        name: `Substation ${"ABC"[a]}-${String(i + 1).padStart(2, "0")}`,
+        area,
+        municipality: `Town ${"ABC"[a]}${row + 1}`,
+        municipalityCode: `${20 + a}10${row}`,
+        // The unit with neither outline nor register coordinates has no label point either, as the build serves it (dt/publish/service_areas.py writes geometry, label_lon
+        // and label_lat null together), so the station-dot map draws no dot and no ring for it, which is what its card says.
+        centre: key === NOT_DRAWN ? null : [135 + a * 1.4 + col * 0.3, 34 + row * 0.3],
+        hasSeries: !noOwn,
+        // Invented flags. The data side decides who is flagged. Since decision 0038 a signed-in member is served the reason a unit is outside the counted set,
+        // and the fixture serves it to both audiences. It serves only codes the data serves: a station compared with its own measurement is counted like any other.
+        rankingEligible: !(noOwn || negDemand),
+        loadHeadroomEligible: !(noOwn || negDemand),
+        reverseHeadroomEligible: !(noOwn || negDemand),
+        ...(noOwn || negDemand
+          ? {
+              flagReason: noOwn ? "series-shared" : "negative-demand",
+            }
+          : {}),
+        // Invented capacities and layers: area A is layer z1, B is z1s, C is z2; the last unit of C has no operating capacity.
+        capacity: a === 2 && i === PER_AREA - 1 ? null : 8 + ((i * 5) % 13),
+        layer: LAYER_OF_AREA[a]!,
+        // Invented, like the layers: area C is a model estimate, the others rest on a published flow.
+        basis: a === 2 ? "model estimate" : "built on a published flow",
+      });
+    }
+  });
+  return units;
+}
+
+function square(c: [number, number], half: number): GeoJSON.Polygon {
+  const [x, y] = c;
+  return {
+    type: "Polygon",
+    coordinates: [
+      [
+        [x - half, y - half],
+        [x + half, y - half],
+        [x + half, y + half],
+        [x - half, y + half],
+        [x - half, y - half],
+      ],
+    ],
+  };
+}
+
+/** A small deterministic generator, so every run draws the same synthetic year. */
+function rng(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+function seriesOf(index: number, flagged: boolean): Year {
+  const r = rng(index + 11);
+  const scale = 4 + r() * 10;
+  const base = 2 + r() * 6;
+  const pvPeak = 3 + r() * 14;
+  const net = new Float32Array(HOURS);
+  const gross = new Float32Array(HOURS);
+  const pv = new Float32Array(HOURS);
+  for (let h = 0; h < HOURS; h++) {
+    const hod = h % 24;
+    const doy = h / 24;
+    const season = 0.75 + 0.25 * Math.cos(((doy - 30) / 365) * 2 * Math.PI);
+    const daylight = Math.max(0, Math.sin(((hod - 6) / 12) * Math.PI));
+    const demand = base + scale * (0.5 + 0.5 * Math.sin(((hod - 9) / 24) * 2 * Math.PI)) * season;
+    const solar = pvPeak * daylight * (0.5 + 0.5 * Math.sin((doy / 365) * Math.PI));
+    pv[h] = solar;
+    gross[h] = demand;
+    net[h] = demand - solar - (flagged ? 60 : 0);
+  }
+  return { net, gross, pv };
+}
+
+const pick = (y: Year, v: Variable): Float32Array => (v === "demand" ? y.gross : y[v]);
+
+/**
+ * One year statistic of one station's hourly values, as the data side takes it (dt/api/store.py station_statistics): the extremes; the p-th percentile by linear interpolation between the
+ * sorted values (numpy's default); or the number of hours strictly above x MW. The first three are rounded to four decimals, as the route serves them.
+ */
+export function yearStatisticOf(values: ArrayLike<number>, stat: StationStatistic, arg?: number): number {
+  const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
+  const year = Float64Array.from(values);
+  if (stat === "hours_above") return year.filter((v) => v > arg!).length;
+  year.sort();
+  if (stat === "max") return r4(year[year.length - 1]!);
+  if (stat === "min") return r4(year[0]!);
+  const at = (arg! / 100) * (year.length - 1);
+  const lo = Math.floor(at);
+  const hi = Math.min(lo + 1, year.length - 1);
+  return r4(year[lo]! + (year[hi]! - year[lo]!) * (at - lo));
+}
+
+function cap95(values: Float32Array): number {
+  const a = Float32Array.from(values, (x) => Math.abs(x)).sort();
+  return Math.max(1, a[Math.floor(a.length * 0.95)] ?? 1);
+}
+
+// The share of hours the headroom value is reached in: the build definition the value is computed from, served in the key numbers as `headroom.share_of_hours`.
+const REACHED_SHARE = 0.9;
+
+const KEY_NUMBERS = {
+  stations: { headline: 48 },
+  // Invented tier counts that sum to the headline, and an invented area-total comparison; the real rows are the build's.
+  tiers: { register: { total: { T1: 10, T2: 8, T3: 28, none: 2 } } },
+  capture_fy2024: { within_10pct: 2, by_region: { AREA_A: 104, AREA_B: 96, AREA_C: 118 } },
+  // Invented figures in the shape the build publishes (`validation_panel`): A is the calibration area with a whole-station median, B has a count below the threshold and a
+  // partial block, C has no station-level truth.
+  validation_panel: {
+    min_for_median: 5,
+    small_count_below: 16,
+    calibration_area: { AREA_A: true, AREA_B: false, AREA_C: false },
+    station_level_truth: { AREA_A: true, AREA_B: true, AREA_C: false },
+    whole_station: { AREA_A: { n: 14, r_median: 0.8, cv_rmse_median: 40.5 }, AREA_B: { n: 2 } },
+    partial: { AREA_B: { n: 9, r_median: 0.5, cv_rmse_median: 150.5 } },
+    monthly_ratio: {
+      AREA_A: { median: 1.02, min: 0.9, max: 1.2, n_months: 12 },
+      AREA_B: { median: 0.98, min: 0.85, max: 1.1, n_months: 12 },
+      AREA_C: { median: 1.1, min: 0.95, max: 1.3, n_months: 12 },
+    },
+  },
+  regions: 3,
+  capture: { tolerance_band_pct: [90.0, 110.0], tolerance_lower_pct: 90.0, tolerance_upper_pct: 110.0 },
+  headroom: { share_of_hours: Math.round(REACHED_SHARE * 100) },
+};
+
+/** Invented: every sixth unit has a large, sparsely populated service area, and S08 of each area too (A-08 has no value, so a hatched cell carries the flag). The data side decides this from the polygon. */
+const isLongFeeder = (unit: Unit) => Number(unit.key.slice(-2)) % 6 === 5 || unit.key.endsWith("S08");
+
+/** Headroom of one unit, as the data side would build it. Exported for the rule tests. */
+export function headroomOf(unit: Unit, net: Float32Array, kind: HeadroomKind): Headroom | null {
+  if (unit.capacity === null) return null;
+  if (kind === "load" && ((unit.layer ?? layerOf(unit)) !== "z1" || !unit.loadHeadroomEligible)) return null;
+  if (kind === "reverse" && !unit.reverseHeadroomEligible) return null;
+  const c = unit.capacity;
+  const raw = Float32Array.from(net, (v) => (kind === "load" ? c - v : c + v));
+  const sorted = Float32Array.from(raw).sort();
+  const reached = sorted[Math.floor(HOURS * (1 - REACHED_SHARE))] ?? 0;
+  let lowestHour = 0;
+  let above = 0;
+  for (let h = 0; h < HOURS; h++) {
+    if ((raw[h] ?? 0) < (raw[lowestHour] ?? 0)) lowestHour = h;
+    if ((raw[h] ?? 0) < 0) above++;
+  }
+  const floor0 = (v: number) => Math.max(0, v);
+  return {
+    unitKey: unit.key,
+    kind,
+    ...(unit.layer ? { layer: unit.layer } : {}),
+    longFeederLikely: isLongFeeder(unit),
+    capacity: c,
+    capacitySource: "opcap_mva",
+    reached90: floor0(reached),
+    exceedsCapacity: reached < 0,
+    aboveCapacity: reached > c,
+    median: floor0(sorted[Math.floor(HOURS / 2)] ?? 0),
+    hoursAbove: above,
+    lowest: { hour: lowestHour, value: floor0(raw[lowestHour] ?? 0) },
+    duration: Float32Array.from(sorted, floor0).reverse(),
+    gridlines: [2, 4, 6, 8, 10, 12, 14, 16, 18, 20],
+    asOf: "2024-04-01",
+    claimId: CLAIM_ID,
+  };
+}
+
+/** `openingAgreed` plays a build whose opening rule is agreed (a development-build switch, `?opening=agreed`); the default is the placeholder case. */
+/** The most stations one fixture file holds: small enough that the over-the-limit state can be reached with the fixture's few stations. */
+export const FIXTURE_EXPORT_LIMIT = 40;
+
+export function createFixtureData(audience: Audience = "member", openingAgreed = false): GridData {
+  // The run id is the internal build's: a member response carries no run id, estimate version or build id (rulings of 2026-10-23, kept by decision 0038).
+  const idOf = (): { runId?: string } => (audience === "internal" ? { runId: FIXTURE_RUN_ID } : {});
+  const units = makeUnits();
+  // A unit with negative total demand gets an extreme series, so any leak of it into a ranking or an aggregate would show.
+  const years = units.map((u, i) => seriesOf(i, u.hasSeries && !u.reverseHeadroomEligible));
+  const total = new Float64Array(HOURS);
+  units.forEach((u, i) => {
+    if (!u.rankingEligible) return;
+    const net = years[i]!.net;
+    for (let h = 0; h < HOURS; h++) total[h] = (total[h] ?? 0) + (net[h] ?? 0);
+  });
+  // The stations a station export scope holds, in register order.
+  const exportRows = (s: StationExportScope): Unit[] =>
+    s.scope === "list"
+      ? decodeUnits(s.units).flatMap((i) => (units[i] ? [units[i]!] : []))
+      : units.filter((u) => (s.scope === "area" ? u.area === s.area : u.key === s.key));
+  let hour = 0;
+  for (let h = 1; h < HOURS; h++) if ((total[h] ?? 0) < (total[hour] ?? 0)) hour = h;
+  const share = (area: string) => {
+    const mine = units.map((u, i) => [u, i] as const).filter(([u]) => u.area === area && u.rankingEligible);
+    return mine.filter(([, i]) => (years[i]!.net[hour] ?? 0) < 0).length / mine.length;
+  };
+  const marginPp = 2;
+  const shares = AREAS.map((a) => ({ area: a, shareBelowZero: share(a) }));
+  const lead = Math.max(...shares.map((s) => s.shareBelowZero));
+  const within = shares.filter((s) => lead - s.shareBelowZero <= marginPp / 100);
+  const lowest = units
+    .map((u, i) => [u, i] as const)
+    .filter(([u]) => u.area === within[0]!.area && u.rankingEligible)
+    .reduce((best, cur) => ((years[cur[1]]!.net[hour] ?? 0) < (years[best[1]]!.net[hour] ?? 0) ? cur : best));
+  const opening: Opening = {
+    areas: within,
+    marginPp,
+    station: { unitKey: lowest[0].key, net: years[lowest[1]]!.net[hour] ?? 0, hour },
+    hour: { hour, labelKey: "opening.hourLabel" },
+    agreed: openingAgreed,
+    ...idOf(),
+    asOf: "2024-04-01",
+  };
+  // One unit has no outline, as 85 of the 5,968 register stations have none in the real data: its feature is a Point at its register coordinates. One more has
+  // neither outline nor coordinates (2 in the real data): its feature has null geometry and nothing is drawn.
+  const serviceAreas: ServiceAreas = {
+    type: "FeatureCollection",
+    features: units.map((u, i) => ({
+      type: "Feature" as const,
+      id: i,
+      properties: { i },
+      geometry: !u.centre
+        ? null
+        : u.key === NO_OUTLINE
+          ? ({ type: "Point", coordinates: u.centre } as GeoJSON.Point)
+          : square(u.centre, 0.14),
+    })),
+  };
+  const bundle: Bundle = {
+    audience,
+    headroomKinds: ["reverse", "load"],
+    units,
+    areas: [...AREAS],
+    areaNames: AREA_NAMES,
+    serviceAreasHref: "/v1/service-areas/fixture1234",
+    opening,
+    exportLimits: { series: 300, list: FIXTURE_EXPORT_LIMIT },
+    seriesExportableByArea: Object.fromEntries(
+      AREAS.map((a) => [a, units.filter((u) => u.area === a && u.hasSeries).length]),
+    ),
+    legendScale: cap95(
+      Float32Array.from(units.flatMap((u, i) => (u.rankingEligible ? Array.from(years[i]!.net) : []))),
+    ),
+  };
+  // The dataset catalogue and its files, made once from the units and series above when first asked.
+  let sets: ReturnType<typeof fixtureDatasets> | undefined;
+  const datasets = () =>
+    (sets ??= fixtureDatasets(units, years, (u, i) =>
+      (["reverse", "load"] as const).flatMap((kind) => {
+        const h = headroomOf(u, years[i]!.net, kind);
+        return h ? [{ kind, value: Math.round(h.reached90 * 1e4) / 1e4 }] : [];
+      }),
+    ));
+  const index = new Map(units.map((u, i) => [u.key, i] as const));
+  const at = (key: string) => {
+    const i = index.get(key);
+    if (i === undefined) throw new Error(`unknown unit ${key}`);
+    return i;
+  };
+  return {
+    // The copy is exactly the approved rows; the fixture holds no copy text of its own, so nothing that is not a copy row can reach a page.
+    getCopy: async () => SERVED_COPY,
+    getKeyNumbers: async () => KEY_NUMBERS,
+    getRegisterSources: async () => REGISTER_SOURCES,
+    getDatasets: async () => datasets().catalogue(),
+    getDatasetFile: async (id, format) => {
+      const f = datasets().file(id, format);
+      if (!f) throw new ApiError(404, { code: "not-found", message: "not found" });
+      return f;
+    },
+    getBundle: async () => bundle,
+    getBuild: async () => ({
+      ...(audience === "internal" ? { estimateVersion: "estimate-fixture" } : {}),
+      builtAt: "2026-10-20T03:00:00Z",
+    }),
+    getFrame: async (h: number, variable: Variable = "net"): Promise<Frame> => {
+      const values = Float32Array.from(units, (_, i) => pick(years[i]!, variable)[h] ?? 0);
+      return { values, cap: cap95(values) };
+    },
+    getFrameRange: async (from, to): Promise<Frame> => {
+      const n = to - from + 1;
+      const values = Float32Array.from(units, (_, i) => {
+        let sum = 0;
+        for (let h = from; h <= to; h++) sum += years[i]!.net[h] ?? 0;
+        return sum / n;
+      });
+      return { values, cap: cap95(values) };
+    },
+    getYear: async (key) => years[at(key)]!,
+    getServiceAreas: async () => serviceAreas,
+    getAreaFrame: async (hour, variable): Promise<AreaFrame> => {
+      const rows = AREAS.map((area) => {
+        const mine = units
+          .map((u, i) => [u, i] as const)
+          .filter(([u]) => u.area === area && u.hasSeries && u.rankingEligible);
+        return {
+          area,
+          stations: mine.length,
+          value: mine.length ? mine.reduce((s, [, i]) => s + (pick(years[i]!, variable)[hour] ?? 0), 0) : null,
+          shareBelowZero:
+            variable === "net" && mine.length
+              ? Math.round((mine.filter(([, i]) => (years[i]!.net[hour] ?? 0) < 0).length / mine.length) * 1e4) / 1e4
+              : null,
+        };
+      });
+      return {
+        hour,
+        variable,
+        areas: rows,
+        ...idOf(),
+      };
+    },
+    getAggregate: async (scope, variable, window) => {
+      const out = new Float32Array(HOURS);
+      units.forEach((u, i) => {
+        if (
+          !u.hasSeries ||
+          (scope.eligibleOnly && !u.rankingEligible) ||
+          (scope.areas.length > 0 && !scope.areas.includes(u.area))
+        )
+          return;
+        const s = pick(years[i]!, variable);
+        for (let h = 0; h < HOURS; h++) out[h] = (out[h] ?? 0) + (s[h] ?? 0);
+      });
+      return window ? out.slice(window[0], window[1] + 1) : out;
+    },
+    getHeadroomMap: async (kind): Promise<HeadroomMap | null> => {
+      const reasons: (NoValueReason | null)[] = [];
+      const memberReasons: (MemberReason | null)[] = [];
+      const values = Float32Array.from(units, (u, i) => {
+        const h = headroomOf(u, years[i]!.net, kind);
+        if (h) {
+          reasons.push(null);
+          memberReasons.push(null);
+          return h.reached90;
+        }
+        const why: NoValueReason =
+          u.capacity === null
+            ? "no-capacity"
+            : kind === "load" && layerOf(u) !== "z1"
+              ? "no-published-flow"
+              : !u.hasSeries
+                ? "series-shared"
+                : !u.reverseHeadroomEligible
+                  ? "negative-demand"
+                  : "series-shared";
+        reasons.push(why);
+        // Only two reasons may be told to a member; a unit held back for any other reason has none.
+        memberReasons.push(
+          why === "series-shared" ? "noOwnSeries" : why === "negative-demand" ? "negativeDemand" : null,
+        );
+        return NaN;
+      });
+      // Counted from the map's own lists, as the data side does.
+      const byReason: Record<string, number> = {};
+      for (const r of reasons) if (r) byReason[r] = (byReason[r] ?? 0) + 1;
+      const withValue = values.filter((v) => !Number.isNaN(v)).length;
+      return {
+        kind,
+        values,
+        reasons,
+        memberReasons,
+        counts: { units: values.length, withValue, withoutValue: values.length - withValue, byReason },
+        // The flag is computed for every substation, so a unit with no value can carry it too.
+        longFeederLikely: units.map(isLongFeeder),
+        scale: 12,
+        ...idOf(),
+        asOf: "2024-04-01",
+      };
+    },
+    getHeadroomSeries: async (key, kind) => {
+      const u = units[at(key)]!;
+      if (u.capacity === null) return null;
+      const c = u.capacity;
+      return Float32Array.from(years[at(key)]!.net, (v) => Math.max(0, kind === "load" ? c - v : c + v));
+    },
+    // The file the data side serves: one row per unit that shows a value, with the build date, the claim, the basis marker and the caveat; no run id for a member.
+    getHeadroomExport: async (kind, lang) => {
+      const internal = audience === "internal";
+      const rows = units.flatMap((u, i) => {
+        const h = headroomOf(u, years[i]!.net, kind);
+        return h
+          ? [
+              [
+                u.key,
+                u.name,
+                u.area,
+                kind,
+                h.reached90,
+                h.capacity,
+                h.capacitySource ?? "",
+                isLongFeeder(u),
+                "2026-10-20",
+                h.asOf,
+                h.claimId,
+                "model estimate",
+                SERVED_COPY["headroom"]![lang][
+                  internal ? "Download, file note" : "Download, file note, member"
+                ]!.replace("{built}", "2026-10-20")
+                  .replace("{date}", h.asOf)
+                  .replace("{run}", FIXTURE_RUN_ID),
+                ...(internal ? [FIXTURE_RUN_ID] : []),
+              ],
+            ]
+          : [];
+      });
+      const cell = (v: string | number | boolean) => `"${String(v).replace(/"/g, '""')}"`;
+      const head = `station_key,station_name,area,kind,reached90_mw,capacity_mw,capacity_field,long_feeder_likely,built,as_of,claim_id,basis,caveat${internal ? ",run_id" : ""}`;
+      const eol = String.fromCharCode(13, 10);
+      const bom = String.fromCharCode(0xfeff);
+      return `${bom}${head}${eol}${rows.map((r) => r.map(cell).join(",")).join(eol)}${eol}`;
+    },
+    // A stand-in for the data side's file, for the page's own tests: the stations of the scope that have a series, one row per hour, an empty cell where there is no value.
+    getSeriesExport: async (s) => {
+      // A substation with no series has no file: the route answers 404.
+      if (s.scope === "station" && !units.some((u) => u.key === s.key && u.hasSeries))
+        throw new ApiError(404, { code: "not_found", message: "x" });
+      const picked = units.flatMap((u, i) =>
+        (s.scope === "station" ? u.key === s.key : u.area === s.area) && u.hasSeries ? [i] : [],
+      );
+      const eol = String.fromCharCode(13, 10);
+      const rows = picked.flatMap((i) =>
+        Array.from({ length: HOURS }, (_, h) =>
+          [units[i]!.key, h, ...(["net", "gross", "pv"] as const).map((v) => years[i]![v][h] ?? "")].join(","),
+        ),
+      );
+      return `${String.fromCharCode(0xfeff)}station_key,hour,net,demand,pv${eol}${rows.join(eol)}${eol}`;
+    },
+    // Stand-ins for the data side's station export, for the page's own tests: the count of a scope, and a file of its stations in register order.
+    getStationExportCount: async (s) => {
+      const stations = exportRows(s).length;
+      return { stations, limit: FIXTURE_EXPORT_LIMIT, fits: stations <= FIXTURE_EXPORT_LIMIT, builtOn: "2024-04-01" };
+    },
+    getStationExport: async (s, format) => {
+      const rows = exportRows(s);
+      const eol = String.fromCharCode(13, 10);
+      const day = "2024-04-01";
+      const name = `pgdt_${s.scope}${s.scope === "area" ? `_${s.area}` : ""}_${day}.${format === "csv" ? "csv" : "geojson"}`;
+      if (format === "geojson")
+        return {
+          filename: name,
+          text: JSON.stringify({
+            type: "FeatureCollection",
+            features: rows.map((u) => ({
+              type: "Feature",
+              properties: { station_key: u.key, station_name: u.name, area: u.area },
+              geometry: u.centre ? { type: "Point", coordinates: u.centre } : null,
+            })),
+          }),
+        };
+      const cell = (v: string) => `"${v.replace(/"/g, '""')}"`;
+      return {
+        filename: name,
+        text: `station_key,station_name,area${eol}${rows.map((u) => [u.key, u.name, u.area].map(cell).join(",")).join(eol)}${eol}`,
+      };
+    },
+    getHeadroom: async (key, kind) => {
+      const h = headroomOf(units[at(key)]!, years[at(key)]!.net, kind);
+      return h ? { ...h, ...idOf() } : null;
+    },
+    // As the route answers: a value for a station with a stored series only (the bundle's hasSeries), NaN for the rest, in unit order.
+    getStationStatistics: async (variable, stat, arg) =>
+      Float64Array.from(units, (u, i) =>
+        u.hasSeries ? yearStatisticOf(pick(years[i]!, variable), stat, arg) : Number.NaN,
+      ),
+  };
+}

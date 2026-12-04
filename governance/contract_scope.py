@@ -1,0 +1,329 @@
+"""The contracts fast tier: which database contracts a change can affect. Used by `check_contracts.py --changed-from BASE`.
+
+The database contracts (C1, C2, C4, C8, C10, C12 to C15, C21, C28, C30 to C37, C42, C43) check what the database holds against what the repository says. A pull request does not write the database,
+so it can change their answer only through the repository files they read or the code that defines them. A change that touches nothing but the places in
+SKIP_DB_PREFIXES (the web front end, documents, the orchestration scripts, the tests, the workflows, the gateway configuration) cannot, and its database contracts are
+reported as skipped and counted, not run. Anything else, a change that cannot be listed, or no change at all runs every contract. A change to a file that pins the
+libraries (DEPENDENCY_FILES) always runs them: every contract computes its answer with those libraries, and that rule outranks the safe places. The whole set runs nightly on main
+and before a release (the nightly job gives no --changed-from), so database drift is still found, by main's own run and not by an unrelated pull request.
+
+The file-only contracts always run. The skipped sections are cut out of the runner's source with line numbers kept; a section that a kept section reads a variable
+from is kept too (found by reading the source, not listed by hand), so a skip can never leave a name undefined.
+"""
+import ast
+import json
+import pathlib
+import re
+
+DB_CONTRACTS = frozenset({"C1", "C2", "C4", "C8", "C10", "C12", "C13", "C14", "C15", "C21", "C28",
+                          "C30", "C31", "C32", "C33", "C34", "C35", "C36", "C37", "C42", "C43"})
+# A change confined to these cannot change a database contract. docs/key_numbers.json is read by C15 and by C28, so it is not in.
+SKIP_DB_PREFIXES = ("web/", "docs/", "orchestration/", "tests/", ".github/", "conf/gateway/")      # not conf/: conf/model and conf/run are the engine's own configuration
+SKIP_DB_EXCEPT = ("docs/key_numbers.json",)
+SKIP_DB_FILES = frozenset({"governance/as_app.py", "governance/main_audit.py", "governance/verify.py", "governance/contract_scope.py", "governance/contracts_lock.py"})
+# The files that pin the libraries every contract and every engine run on. A change to one can change any contract's answer, so it runs the database contracts, and so the
+# database job, whatever else it touches, even if a safe place above listed it. tests/unit/test_lock_change_gates.py drops each from this rule and checks that is caught.
+DEPENDENCY_FILES = frozenset({"requirements_lock.txt", "pyproject.toml"})
+# The files that define what the database job checks. A change to one of them runs the database job whatever else it touches (db_job_needed).
+DB_JOB_GATE_FILES = frozenset({".github/workflows/gates.yml", "governance/check_contracts.py", "governance/contract_scope.py", "governance/golden.py"})
+HEADING = re.compile(r"^# (C\d+[a-z]?)(?=[  ])", re.M)
+
+
+def db_contracts_needed(paths):
+    """True when the database contracts must run for a change of these paths: a file that pins the libraries (DEPENDENCY_FILES), any path outside the safe places, no
+    paths, or paths that could not be read (None)."""
+    if not paths:
+        return True
+    for p in paths:
+        p = str(p).replace(chr(92), "/").removeprefix("./")
+        if p in DEPENDENCY_FILES:
+            return True
+        if p in SKIP_DB_FILES:
+            continue
+        if p.startswith(SKIP_DB_PREFIXES) and p not in SKIP_DB_EXCEPT:
+            continue
+        return True
+    return False
+
+
+def db_job_needed(paths):
+    """True when the database job (contracts, golden) must run for a pull request that changes these paths: a path a database contract can read (db_contracts_needed, the
+    lock and pyproject.toml among them), or one of the files that define what the job checks (DB_JOB_GATE_FILES). Nothing listed, or unreadable, runs it."""
+    if not paths:
+        return True
+    changed = {str(p).replace(chr(92), "/").removeprefix("./") for p in paths}
+    return bool(changed & DB_JOB_GATE_FILES) or db_contracts_needed(paths)
+
+
+def no_db_ids(src):
+    """The contracts that read no database: every section of the runner that is not in DB_CONTRACTS. Derived, never listed: the two sets partition the sections."""
+    return [cid for cid, _, _ in sections(src) if cid not in DB_CONTRACTS]
+
+
+def sections(src):
+    """[(contract id, first line, last line)] (1-based, inclusive) of every contract section, in file order. A section runs from its `# Cn` heading to the line before the
+    next heading; the last one runs to the end of the file."""
+    lines = src.split("\n")
+    heads = [(m.group(1), src.count("\n", 0, m.start()) + 1) for m in HEADING.finditer(src)]
+    return [(cid, start, (heads[i + 1][1] - 1) if i + 1 < len(heads) else len(lines)) for i, (cid, start) in enumerate(heads)]
+
+
+def _names(node, ctx):
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ctx)}
+
+
+def _stored(node, exported=False):
+    """The names a statement binds. `exported`: only those another section can read: a comprehension's loop variable (`for x in ...` inside `[...]`) is local to it."""
+    local = {id(n) for c in ast.walk(node) if exported and isinstance(c, ast.comprehension) for n in ast.walk(c.target)}
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store) and id(n) not in local}
+
+
+def dependencies(src, secs):
+    """{id: the ids of other sections whose variables it reads}. A name counts as read from section B when this section loads it, does not store it itself, no code before
+    the first heading stores it, and B stores it. Conservative: a function body's loads count as the section's own."""
+    tree = ast.parse(src)
+    stores = {"": set()}
+    exports = {"": set()}
+    loads = {}
+    for node in tree.body:
+        owner = ""
+        for cid, a, b in secs:
+            if a <= node.lineno <= b:
+                owner = cid
+        stores.setdefault(owner, set())
+        exports.setdefault(owner, set())
+        if owner or not isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):     # code before the first heading counts only when it runs on every path: a name stored inside an `if` there (`_root`, 2026-11-24) is not defined for a run that does not take it
+            stores[owner].update(_stored(node) | {getattr(node, "name", "")} - {""})
+            exports[owner].update(_stored(node, exported=True) | {getattr(node, "name", "")} - {""})
+            for n in ast.walk(node):
+                if isinstance(n, (ast.Import, ast.ImportFrom)):
+                    stores[owner].update((a.asname or a.name).split(".")[0] for a in n.names)
+                    exports[owner].update((a.asname or a.name).split(".")[0] for a in n.names)
+        loads.setdefault(owner, set()).update(_names(node, ast.Load))
+    header = stores.get("", set())
+    deps = {}
+    for cid, _, _ in secs:
+        need = loads.get(cid, set()) - stores.get(cid, set()) - header
+        deps[cid] = {other for other, st in exports.items() if other and other != cid and (need & st)}
+    return deps
+
+
+# Contracts that check what the database HOLDS, with no input from the repository's code: C1 (no answer-key row in the estimation input), C2 (fill rate), C30 (a measured
+# device with a secondary voltage is a transformer), C33 (the answer-key membership agrees with the flag and the rule), C34 (devices held out of the estimation input are not
+# answer-key members). A code pull request does not write the database, so it cannot change their answer; they re-check an unchanged database (about six minutes
+# together on the development host, three full scans of the measured flows: RUNBOOK, "Contracts that check database state").
+# They are not run for a pull request in CI. They run in full where the database can have changed: verify.py after a write and the slots' runs, post-merge verify,
+# and the daily 05:00 run of the pgdt_verify job (gates.yml runs on pull requests and by hand only). C17 (the code-side firewall: the estimating side reads no validation-only source) and C15 stay on every pull request.
+STATE_CONTRACTS = frozenset({"C1", "C2", "C30", "C33", "C34"})
+
+
+STATE_ALWAYS_INPUTS = ("governance/check_contracts.py", "governance/contract_scope.py", "dt/db/")      # the runner, the cut itself, and what q() connects through
+
+
+def _module_files(name, root, bases=None):
+    """The repository files a module name stands for, looked up in `bases` (by default governance/ and the root, the runner's sys.path): the module's file, or its
+    package's __init__.py, and the __init__.py of every package above it."""
+    parts = name.split(".")
+    for base in bases or (root / "governance", root):
+        f = base.joinpath(*parts).with_suffix(".py")
+        if not f.is_file():
+            f = base.joinpath(*parts) / "__init__.py"
+        if f.is_file():
+            return [f] + [i for k in range(1, len(parts)) if (i := base.joinpath(*parts[:k]) / "__init__.py").is_file()]
+    return []
+
+
+def _imported(tree):
+    """The absolute module names a parsed module imports: `import a.b` gives a.b, `from a import b` gives a and a.b (b may be a module)."""
+    names = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            names += [x.name for x in n.names]
+        elif isinstance(n, ast.ImportFrom) and n.module and not n.level:
+            names += [n.module] + [f"{n.module}.{x.name}" for x in n.names]
+    return names
+
+
+def import_closure(names, root, bases=None):
+    """Every repository file the modules `names` stand for, and every repository module those import, to the end (relative paths with /). A file that cannot be read
+    or parsed adds "*unreadable*", which a caller reads as "cannot tell"."""
+    work, files, seen = list(names), set(), set()
+    while work:
+        name = work.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for f in _module_files(name, root, bases):
+            rel = f.relative_to(root).as_posix()
+            if rel not in files:
+                files.add(rel)
+                try:
+                    work += _imported(ast.parse(f.read_text(encoding="utf-8")))
+                except (OSError, SyntaxError, UnicodeDecodeError):
+                    files.add("*unreadable*")
+    return files
+
+
+def state_inputs(src, root=None):
+    """The repository files whose change means a state contract may have changed with it: the runner and the cut (STATE_ALWAYS_INPUTS), and every repository module the state
+    sections import, with the modules those import. Found in the source, so a contract that starts to import another module is covered without anyone editing a list."""
+    root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
+    secs = {cid: (a, b) for cid, a, b in sections(src) if cid in STATE_CONTRACTS}
+    work = []
+    for st in ast.parse(src).body:
+        if any(a <= st.lineno <= b for a, b in secs.values()):
+            work += _imported(st)
+    return import_closure(work, root)
+
+
+# What the front end reads beyond web/, for gates.yml's `web` job and its end-to-end shards: the product copy, read by the copy loader's own rule in Python
+# (web/scripts/publishedCopy.ts runs web/scripts/bundle_rows.py, which puts db/pub and the repository root on sys.path), the API description web/'s types are
+# generated from (dt/api/openapi.yaml), and the files that define those jobs and their environment. The Python modules are found from bundle_rows.py's imports
+# (import_closure), never listed, so a loader that starts to import another module is covered without anyone editing a list.
+FRONT_END_PREFIXES = ("web/", "docs/product/copy/", "dt/api/")
+FRONT_END_FILES = frozenset({".github/workflows/gates.yml", ".github/actions/setup-pgdt/action.yml", "governance/contract_scope.py", "requirements_lock.txt"})
+FRONT_END_ENTRY = "web/scripts/bundle_rows.py"
+FRONT_END_PATH = ("db/pub", "")                 # bundle_rows.py's sys.path, in its order
+
+
+def front_end_inputs(root=None):
+    """The repository files the front end's Python reads: the entry script and the closure of its imports over its own sys.path."""
+    root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
+    try:
+        tree = ast.parse((root / FRONT_END_ENTRY).read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return {FRONT_END_ENTRY, "*unreadable*"}
+    return {FRONT_END_ENTRY} | import_closure(_imported(tree), root, [root / p if p else root for p in FRONT_END_PATH])
+
+
+def front_end_needed(paths, root=None):
+    """True when the front end's jobs (types, lint, unit tests, end-to-end specs) must run for a pull request that changes these paths: anything under web/, the product
+    copy or the API description, a module the copy loader imports, a file that defines the jobs, or a change that cannot be listed (no paths, or None)."""
+    if not paths:
+        return True
+    inputs = front_end_inputs(root)
+    if "*unreadable*" in inputs:
+        return True
+    for p in paths:
+        p = str(p).replace(chr(92), "/").removeprefix("./")
+        if p.startswith(FRONT_END_PREFIXES) or p in FRONT_END_FILES or p in inputs:
+            return True
+    return False
+
+
+def _touches(path, inputs):
+    return any(path == f or (f.endswith("/") and path.startswith(f)) for f in inputs)
+
+
+def state_off(argv, env):
+    """True when this run is a pull request in CI that may cut the state contracts: `--skip-state`, or GITHUB_EVENT_NAME=pull_request inside GitHub Actions. PGDT_CONTRACTS_FULL=1,
+    set by verify.py for the contracts it runs, wins over both signals the environment could carry in from a shell, so a full run is never cut by a variable it inherited."""
+    if env.get("PGDT_CONTRACTS_FULL") == "1":
+        return False
+    return "--skip-state" in argv or (env.get("GITHUB_EVENT_NAME") == "pull_request" and env.get("GITHUB_ACTIONS") == "true")
+
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+
+
+def change_base(env):
+    """What the runner lists a change against when it is given no --changed-from: `origin/<base branch>` for a pull request; inside GitHub Actions, for a push, the branch's
+    previous head (`before` in the event file, so a merge to main is listed as what it brought). '' when there is none: a push that created the branch (`before` is all zeros),
+    an event file that is missing or unreadable, any other event. '' means the change cannot be listed, and the state cut cuts nothing.
+
+    A push run cuts the state contracts only when it asks for the cut (`--skip-state`) and its merge touches none of their inputs (plan); a merge does not write the database,
+    which is the pull request's reason too. A push run superseded before it ran is not listed by the next one: that merge's own pull request ran the state contracts if it
+    touched their inputs (the same rule), and the daily full run covers it."""
+    if env.get("GITHUB_EVENT_NAME") == "pull_request" and env.get("GITHUB_BASE_REF"):
+        return "origin/" + env["GITHUB_BASE_REF"]
+    if env.get("GITHUB_EVENT_NAME") != "push" or env.get("GITHUB_ACTIONS") != "true" or not env.get("GITHUB_EVENT_PATH"):
+        return ""
+    try:
+        before = str(json.loads(pathlib.Path(env["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")).get("before") or "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return before if _SHA.fullmatch(before) and before.strip("0") else ""
+
+
+def plan(src, paths, state=False, fast=True, root=None, tier=None):
+    """(skipped ids, reason). The sections to cut, after keeping every section a kept one reads from: the state contracts when `state` (a pull request in CI) and the change does not
+    touch a state contract itself (its section in the runner, a module it calls: state_inputs) or cannot be listed; and the database contracts a change of `paths` cannot affect
+    when `fast`. ([], reason) means run everything."""
+    secs = sections(src)
+    deps = dependencies(src, secs)
+    skip, why = set(), []
+    if state and paths is not None:
+        changed = [str(x).replace(chr(92), "/").removeprefix("./") for x in paths]
+        inputs = set(STATE_ALWAYS_INPUTS) | state_inputs(src, root)
+        hit = [c for c in changed if _touches(c, inputs)]
+        if hit or "*unreadable*" in inputs:
+            why.append("the change touches a state contract or what it calls (" + ", ".join(hit[:3]) + "): they run")
+        else:
+            skip |= {cid for cid, _, _ in secs if cid in STATE_CONTRACTS}
+            why.append("a pull request or a merge does not change the database state the state contracts check")
+    if fast and paths is not None and not db_contracts_needed(paths):
+        skip |= {cid for cid, _, _ in secs if cid in DB_CONTRACTS}
+        why.append("the change touches only paths no database contract reads")
+    if tier == "no-db":
+        skip |= {cid for cid, _, _ in secs if cid in DB_CONTRACTS}
+        why.append("the no-database tier: the contracts that read the database run in the database job")
+    elif tier == "db-only":
+        skip |= set(no_db_ids(src))
+        why.append("the database tier: the contracts that read no database ran in the unit job")
+    if not skip:
+        return [], "; ".join(why) or "the change touches paths a database contract can read, or could not be listed: every contract runs"
+    changed_ = True
+    while changed_:
+        changed_ = False
+        for cid in [c for c, _, _ in secs if c not in skip]:
+            for d in deps.get(cid, ()):
+                if d in skip:
+                    skip.discard(d)
+                    changed_ = True
+    return sorted(skip, key=lambda c: int(re.match(r"C(\d+)", c).group(1))), "; ".join(why)
+
+
+def cut(src, skip, label="fast tier", state_ids=(), state_label="database state, not run on a pull request: it runs when the database is written and daily on main"):
+    """The source with each skipped section replaced by one check() call that records the contract as passed-by-skip, and blank lines for the rest of its range, so line
+    numbers and the runner's own count of contracts (C27) do not move. A section may hold more than one check() call only in branches, of which one runs."""
+    lines = src.split("\n")
+    for cid, a, b in sections(src):
+        if cid in skip:
+            if cid in state_ids:
+                lines[a - 1] = f'check("{cid} ({state_label})", True, "skipped")'
+            else:
+                lines[a - 1] = f'check("{cid} (database contract, skipped by the {label}: nothing this change touches can alter it)", True, "skipped")'
+            for i in range(a, b):
+                lines[i] = ""
+    return "\n".join(lines)
+
+
+def instrument(src, hook="_SC_REC.enter"):
+    """The source with a call to `hook(cid)` at each contract heading (the heading stays as a trailing comment), so a recorder knows which section is running. Line numbers do not move."""
+    lines = src.split("\n")
+    for cid, a, _b in sections(src):
+        lines[a - 1] = f'{hook}("{cid}")  # ' + lines[a - 1][2:]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    """`contract_scope.py --needs-db-job` (the database job) or `--needs-front-end` (the front end's jobs): prints `true` or `false`, read from the JSON list of changed
+    files in $CHANGED_FILES_JSON (what the gates workflow's `changes` job hands it). Anything it cannot read, and an empty list, answers `true`: when in doubt, the job runs."""
+    import json
+    import os
+    import sys
+    argv = list(sys.argv[1:] if argv is None else argv)
+    rules = {"--needs-db-job": db_job_needed, "--needs-front-end": front_end_needed}
+    if len(argv) != 1 or argv[0] not in rules:
+        sys.exit("usage: contract_scope.py --needs-db-job | --needs-front-end   (changed files as a JSON list in $CHANGED_FILES_JSON)")
+    try:
+        files = json.loads(os.environ.get("CHANGED_FILES_JSON") or "null")
+        files = [str(x) for x in files] if isinstance(files, list) else None
+    except ValueError:
+        files = None
+    print("true" if rules[argv[0]](files) else "false")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

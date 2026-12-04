@@ -1,0 +1,202 @@
+# Architecture: the nationwide distribution-substation digital twin
+
+Rewritten on 2026-11-06 to match the repository as it is (main at `10fc0727`). The previous text described the layout of 2026-07-30: a flat `analysis/unified/` folder, a database reached only through `docker exec`, and no API, web application, gateway or orchestration. **Where this document and the code disagree, the code is right**; the layout below is checked by reading the tree, not by a contract.
+
+It says **what lives where, how the parts depend on each other, and what still ties the system to the development host**. For how to operate it see `RUNBOOK.md`; for moving it, `PORTABILITY.md`; for the data rules, `docs/DATA_CONTRACT.md`; for who owns what, `docs/charter/PROJECT_CHARTER.md`.
+
+## 1. Overview
+
+Two databases, two sides of a wall, and one direction of travel.
+
+The diagrams follow the C4 model (system context, containers, and the components of the API and of the web application) with a deployment view and an environments view, plus a data-flow view and a Well-Architected scorecard. Their facts are written once, in [`docs/architecture/model.yaml`](architecture/model.yaml); `make_diagrams.py` in [`docs/architecture/diagrams/`](architecture/diagrams/README.md) draws every view from it in draw.io, and the `.svg` beside each `.drawio` is what these pages show. In C4 a *container* is a separately running unit (an application or a data store), not necessarily a Docker container. The table after the container view names the files each box is drawn from; the component pages name theirs in tables.
+
+**A pull request that changes a container, a store or a scheduler updates the model and the diagrams in the same pull request.** `tests/unit/test_architecture_model.py` enforces part of it: it fails when a compose file that defines a stack (`docker-compose.yml`, `conf/gateway/compose*.yaml`, `orchestration/lineage/docker-compose.yml`) has a container or a published port the model does not draw, or the reverse; when a Healthchecks check of a host job has no job class in the model; when a cited decision status differs from its record; and when a committed view is not a fresh render of the model. What the compose files do not define (host processes, WSL2 services, the containers defined outside this repository) is still kept true by hand.
+
+**Adding a mechanism.** The model's last section, `concerns`, is the concern registry. For each concern the project already handles (host settings, secrets, scheduling, backups, alerting, service probes, status surfaces, stack definitions, Python environments, governance code, decision records, the API process, the dataset catalogue, database access and the map front end) it names the one canonical mechanism, what that mechanism owns, the other files that may carry the concern's signature, and the known second mechanisms with their issues. A change extends the canonical mechanism; it does not add a second one beside it. **A change that adds a mechanism for a registered concern updates that concern in `model.yaml` and carries a decision record** (`docs/decisions/`, in the README's format) in the same pull request. Contract C44 (`governance/concern_registry.py`, no database) fails when a file outside a concern's canonical mechanism and allow-list implements its signature, and when an entry joins the allow-list without a decision record; the known second mechanisms can only leave it. A concern with no reliable signature is registered with `check: manual` and kept true by review. C44 checks only that a decision record is cited; the reviewer reads the cited record and refuses one that is not about that concern and that file. The Lead writes each subagent brief from this registry by hand: the brief names the canonical mechanism of the concern it touches, to extend and never to add beside (no generator reads `concerns` yet).
+
+### 1.1 System context
+
+![PGDT system context, C4 level 1](architecture/diagrams/c4_l1_system_context.svg)
+
+### 1.2 Containers, now
+
+What runs today: the data and serving path, and the scheduling around it. The runners, host tasks and backups are in the deployment view. Each arrow says what flows, in the direction it flows.
+
+![PGDT containers as they run today, C4 level 2](architecture/diagrams/c4_l2_containers_as_is.svg)
+
+| Part | What it is | State |
+|---|---|---|
+| **Compute** | `dt/`, `pipelines/`, `governance/`, `db/` (migrations and tools), run from the host's `.venv` | Stateless; a re-run rebuilds it |
+| **Development database** | PostgreSQL + PostGIS in the container `pgdt-db` (about 73 GB) | **The only irreplaceable state.** The single source of truth for every estimate |
+| **Frozen baseline** | its own container (port 55432), named on the host only | Paper A's database. **Never written** |
+| **Publication database** | `pgdt_pub` (loopback port 55433), a separate container and volume; schemas `pub`, `pub_internal`, `metadata` and `tenancy` (the tenancy seam, `db/pub/migrate_pub_001_schemas_roles.sql`) | Holds what the API may serve and nothing else; rebuilt from `pgdt-db` by `dt/publish` and `db/pub/` |
+| **Serving** | `dt/api` behind the gateway (Caddy for TLS and routing, Keycloak for identity) | Reads `pgdt_pub` through read-only roles |
+| **Front end** | `web/` (TypeScript, React, Vite, deck.gl) | Builds to static files the gateway serves |
+| **Orchestration** | Airflow in WSL2 (`orchestration/`), its metadata database `pgdt_airflow_db` (PostgreSQL, loopback port 55434), dbt (`dbt/`), a lineage view (Marquez), the research lane's MLflow tracking server | Verification and the dbt builds; not the estimate itself. Airflow's run history is in its metadata database, backed up nightly |
+
+Where each box of the container and deployment views is drawn from:
+
+| Box | Files |
+|---|---|
+| Ingest, Estimation engine, Publish, Governance checks | `dt/ingest`, `dt/foundation`, `dt/calib`, `dt/engine`, `dt/publish`, `db/pub/load_*.py`, `db/pub/seal_run.py`, `pipelines/`, `governance/`; write guard `dt/db` |
+| Warehouse database (`pgdt-db`), pgdt_pub | `docker-compose.yml` (services `db` and `pgdt_pub`), `db/migrate_*.sql`, `db/pub/migrate_pub_*.sql`, `db/pub/grants.yml` |
+| Paper A baseline (the frozen baseline) | the freeze bundle; the write refusal in `dt/db/client.py` |
+| API | `dt/api/main.py`, `app.py`, `routes/`, `openapi.yaml`; `conf/deploy/api.Dockerfile` |
+| Gateway, Keycloak | `conf/gateway/Caddyfile` (one origin: `/`, `/api`, `/auth`, `/basemap`), `compose.yaml` (the release stack, with the API as a container), `compose.lan.yaml` with `env/lan.env` (the members' site, started from a checkout of the release tag by `release_up.sh lan up`, decision 0051 slice 1; the running containers still come from copies outside the repository until the next `grid` promotion, see the deployment view), `realm-pgdt.json`, `env/*.env` (staging, members, drill, lan); the tailnet stack, retired on 2026-11-25, left its two files in `conf/gateway/archive/` |
+| Keycloak store | `compose.lan.yaml` (`KC_DB: dev-file` on the external volume each identity names, `KEYCLOAK_VOLUME`, for the members' site and staging); the release stack of `compose.yaml` keeps it in PostgreSQL (`keycloak-db`) |
+| Web app | `web/src/`, `web/vite.config.ts`, `conf/gateway/Dockerfile.web` |
+| Airflow | `orchestration/dags/pgdt_verify.py`, `pgdt_check_results.py`, `pgdt_dbt.py`, `pgdt_pipeline.py`, `pgdt_research_compare.py`; `orchestration/wsl/airflow_env.sh` |
+| dbt | `dbt/dbt_project.yml`, `dbt/profiles.yml`, `dbt/models/`; builds as the role `dbt_runner` (`db/migrate_030_dbt_dev_schema_and_role.sql`) |
+| Marquez | `orchestration/lineage/docker-compose.yml`, `orchestration/lineage_datasets.py` |
+| MLflow | `orchestration/wsl/mlflow_env.sh`, `orchestration/weekly_compare.py`, `orchestration/scoring_service.py`, `dt/engine/mlflow_registry.py` |
+| Self-hosted runners, staging site | `.github/workflows/*.yml`, `conf/deploy/staging_deploy.py`, `conf/gateway/compose.lan.yaml` with `env/staging.env` (stack `pgdt_staging`), `orchestration/register_deploy_runner.ps1` |
+| Host jobs | `governance/elevated_tasks.ps1`, `db/archive_warehouse.py` (the warehouse backup; the task still runs lab_database's `backup.ps1` until it is switched, RUNBOOK "The nightly backup"), `db/pub/archive_pub.py`, `governance/check_backup_fresh.py`, `orchestration/liveness_ping.py`, `orchestration/availability_ping.py`; RUNBOOK "The long-lived services" and "The outside dead-man switch" |
+| Watchdog | `governance/watchdog.py`, which pings its two Healthchecks checks (the databases, the exposure) through `orchestration/liveness_ping.py`, run every 10 minutes by the task `PGDT_DatabaseWatchdog`, registered on 2026-11-27 (RUNBOOK, "The database watchdog") |
+| Public data sources | the download URLs in `dt/ingest/fetch_*.py` and `ingest_*.py` |
+| Healthchecks.io, Linear | `orchestration/healthchecks_sync.py` (the checks, as code; where an alert goes is set on Healthchecks), `orchestration/liveness_ping.py` (the one ping function), `orchestration/post_to_linear.py` |
+
+Three rules shape everything:
+
+1. **Validation data is the answer key.** Outside the calibration area, ground truth and examiner statistics never enter the estimate. The code is arranged so this is structural: `dt/validate` is never imported by `dt/engine`, and contract C17 checks the estimating side's reachable set through files as well as imports (see `dt/README.md`).
+2. **Published figures come only from `docs/key_numbers.json`.** No number is typed into a document, a slide or the map.
+3. **`proprietary` (paid NDA smart-meter data) goes to no third party, no production system and no delivered artifact.** Contracts C12 and C13 check the database; `dt/disclosure` checks exports; the publication database contains no such schema.
+
+### 1.3 Containers, target (decision 0049)
+
+The target of decision 0049: **Airflow 3 is the only orchestrator**, with assets and asset-aware scheduling, and its tasks call the existing scripts and dbt. **dbt is the single dataset definition**: models with an enforced contract, tests, and `meta` carrying the dataset id; tables that scripts build are dbt sources. A contract fails CI on a warehouse or publish table that dbt does not declare. Check results have one source, the check-result table in `pgdt_pub`, written from dbt's `run_results`, the contracts and the probes. Lineage is OpenLineage in Marquez, from Airflow and from dbt. Downloads are exports of the sealed `pgdt_pub` run. In the view, an orange outline marks a container that is new or changes its role, and each numbered chip names the slice of the decision that makes the change. Not built, or retired: a separate release store, `contracts/datasets/*.yaml`, `alert.json`, typed freshness YAML, and hand INSERTs of catalogue rows.
+
+![PGDT containers after decision 0049, C4 level 2](architecture/diagrams/c4_l2_containers_to_be.svg)
+
+### 1.4 Components
+
+The front end and the back end, one level down: [docs/architecture/frontend.md](architecture/frontend.md) (the shell, routes, regions, state, data hooks, the generated client and i18n) and [docs/architecture/backend.md](architecture/backend.md) (the API's routes, disclosure middleware and token check; ingest, the engine and the publication pipeline).
+
+The API container is the members' boundary, so it also has a C4 level 3 view: the disclosure middleware in front of every route, the token verifier with its keys from Keycloak, the route groups, the publication store with the three roles it reaches `pgdt_pub` through, and the export path with its audit record.
+
+![PGDT API components, C4 level 3](architecture/diagrams/c4_l3_api_components.svg)
+
+The web application has one too ([frontend.md](architecture/frontend.md)): sign-in before the first draw, the gate and router, the shell, navigation, pages and regions, the state stores, the data hooks over the one generated client, and the map stack.
+
+![PGDT web app components, C4 level 3](architecture/diagrams/c4_l3_web_components.svg)
+
+How a change travels from a developer's worktree to the members: one image per merge, deployed to staging (18443) with no GO and to prod (8443) only after an approval, with the rollback path and the shared databases. Dashed parts are not built yet; each carries the slice of decision 0051 that builds it, and a green chip marks a slice that is done (1: prod is defined in Git; 2: build once; 3: staging runs each merge's digests; 5: rollback by digest).
+
+![PGDT environments and promotion](architecture/diagrams/c4_environments_and_promotion.svg)
+
+### 1.5 Data lineage and classes
+
+Where each dataset comes from, in medallion layers, coloured by data class. The engine fence (contract C17) is drawn as a trust boundary: outside the calibration area (TEPCO), nothing on the validation side enters the estimate. Measured flows reach members only through the sealed release (decision 0039); the answer key and `proprietary` never leave.
+
+![PGDT data lineage and classes](architecture/diagrams/data_flow_and_classification.svg)
+
+### 1.6 Well-Architected self-assessment
+
+PGDT against the six pillars of the AWS Well-Architected Framework, with the order in which to close the gaps. It is a self-assessment, not an audit.
+
+![PGDT Well-Architected scorecard](architecture/diagrams/well_architected_scorecard.svg)
+
+## 2. The repository
+
+| Location | Contents | Role |
+|---|---|---|
+| `dt/` | the computation kernel: `core`, `db`, `ingest`, `foundation`, `calib`, `engine`, `validate`, `publish`, `disclosure`, `registry`, `grid`, `api` | The only package meant to be imported (`dt/README.md` has the import rules) |
+| `pipelines/` | two entry-point scripts (`sync_canonical.py`, `persist_stage2_fy2024.py`) | Call into `dt/`; nothing in `dt/` calls back |
+| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope, the merge checks (`guard_diff.py`, `main_audit.py`) and the policies | What stops the project from breaking its own rules |
+| `db/` | numbered migrations for `lab_database` (`migrate_NNN_*.sql`, applied by `apply_migrations.py`), `init/`, `tuning.py`, and `db/pub/` (the publication database's migrations, grants and loaders) | Schema as code |
+| `conf/` | run parameters (`run/fy2024.yaml`), model settings (`model/`), deployment (`deploy/`), and `gateway/` (Caddyfile, the Keycloak realm file, compose, invitation and preflight scripts) | Configuration only; no derived number is ever configured |
+| `web/` | the product front end, with its own tests (vitest, Playwright) | Reads data through one interface; talks to the API |
+| `dbt/` | PGDT's dbt project: the models that define the canonical layer's derived datasets, built in a schema of their own (`dbt_prod`), the names readers use being views over them | Each replaced a hand-built table only once proved identical; none is left (migrate_070) |
+| `orchestration/` | Airflow DAGs (`pgdt_verify`, `pgdt_check_results`, `pgdt_dbt`, `pgdt_pipeline`, `pgdt_research_compare`), the scripts that run Airflow and MLflow in WSL2, the freshness tool, the lineage emitters and the research lane's scoring service (the heartbeat DAG and the retention tool moved to the agents' operating space, `$PGDT_OPS/orchestration/`) | Operates the system; owned by control_plane (`governance/policies/roles.yaml`) |
+| `tests/` | unit tests (no database) and the database-backed ones | Run by CI |
+| `docs/` | contracts, decisions (`docs/decisions/`), the charter, runbooks, the glossary, method records, the single source of figures | See the reading order in `README.md` |
+| `artifacts/`, `output/`, `data/`, `contracts/` | tracked reference artefacts and the golden reference; generated outputs; public raw data (not under version control); published schema contracts and their changelog | Mostly generated or reference |
+
+`docs/knowledge/` holds the longer history. It is a record of what was true then, not a guarantee about now: check any `file:line` claim in it against the current code before relying on it. The decisions made before 2026-07-28 are in the pre-migration workspace, which is an archive to read and never to run.
+
+## 3. Reaching the database
+
+Everything reaches a database through **`dt/db`**. It connects with a driver when `DT_DSN` (a libpq connection string) is set, and otherwise falls back to `docker exec -i <container> psql`. The container comes from `DT_DB_CONTAINER`; the resolver fails closed, so a frozen bundle cannot write to the development database. Both routes were checked against each other on the full national table. Importing a `dt/ingest` module that is not guarded can take the writer lock, so read `RUNBOOK.md` before running one.
+
+Some older scripts still name the container `pgdt-db` themselves instead of reading `DT_DB_CONTAINER`; `governance/hardcoded_container_debt.txt` is the ledger of them (20 lines when this was written) and a contract in `check_contracts.py` fails on a script that is not in it. How many scripts still build a `docker exec` command by hand has not been counted; `dt/db` is the route new code uses. Writing needs `ALLOW_DB_WRITE=1` and the database lock (`dt/db/lock.py`, `orchestration/with_db_lock.py`).
+
+The two databases are reached with different roles. `lab_database` is today reached as the superuser by the development scripts, with row-level roles for agents (`migrate_018`, `migrate_021`). `pgdt_pub` has five roles whose privileges are generated from `db/pub/grants.yml`:
+
+| Role | Reads / writes |
+|---|---|
+| `pub_api_ro` | reads schema `pub` only (the member view) |
+| `pub_api_internal` | reads `pub` and `pub_internal` (internal requests only) |
+| `pub_log_w` | inserts into `metadata.access_log`; nothing else |
+| `pub_log_r` | reads `metadata.access_log`; nothing else |
+| `pub_owner` | owns the objects; used by migrations |
+
+## 4. The data layers in `lab_database`
+
+Nine schemas, each projecting the one below it upward. Every number an artefact draws has its basis in these layers.
+
+| Schema | Role |
+|---|---|
+| `public_data` | public raw data as ingested (power flow, mesh statistics, FIT, weather, sales statistics) and derived reference tables |
+| `lab_data` | the estimates: `estimated_demand` (partitioned by fiscal year and utility), `substation_master`, `estimation_run`, the run registry (`run_registration`, `champion`) |
+| `validation` | ground truth and comparison. **Must never enter the estimating formula** |
+| `canonical` | the canonical layer: `node`, `demand`, `haihen_roster`, the mesh allocation |
+| `proprietary` | paid, NDA-covered smart-meter statistics |
+| `raw_data`, `staging`, `release`, `metadata`, `public` | ingest scratch space, frozen snapshots, dictionaries and the migration ledger |
+
+Which run counts as current for an area is **`lab_data.champion`** (append-only; changed only through `dt/registry/runs.promote()`); the consumers that build what people look at read the champion, not a literal run id (`#793`, in progress: `sync_canonical.py` first). Station counts are published on one basis (5,968), described in `docs/DATA_CONTRACT.md` §2; do not compute on the engine's own ids.
+
+The performance settings live in `postgresql.auto.conf` inside the volume; `db/tuning.py` carries the **rules** that rebuild them (`shared_buffers` as a share of memory), never the values.
+
+## 5. Containers and what runs where
+
+The estimation engine does **not** run in Docker; it runs in the host's `.venv`. Docker provides the databases and the gateway.
+
+| Container(s) | Defined in | Role |
+|---|---|---|
+| `pgdt-db` | `docker-compose.yml` (service `db`), data in the external volume `pgdt-db-data` | The development database. The volume is `external: true` so `docker compose down -v` cannot delete it |
+| `pgdt_pub` | `docker-compose.yml` (profile `pub`), volume `pgdt_pub_data`, port 55433 on loopback | The publication database |
+| `pgdt_airflow_db` | `docker-compose.yml` (profile `airflow`, service `airflow_db`), volume `pgdt_airflow_data`, port 55434 on loopback | Airflow's metadata database: DAG runs and task instances, no PGDT data; backed up nightly by `db/archive_warehouse.py` (the WSL timer `pgdt-airflow-db-backup-wsl`) |
+| the frozen baseline | the freeze bundle (`..\202607_PowerGridDT_freeze_v65`) | Paper A's baseline. Never written |
+| `pgdt_gateway_lan-*`, `pgdt_staging-*` | for the members' site, `conf/gateway/compose.lan.yaml` with `env/lan.env` at the release tag (decision 0051, slice 1; the running containers were started from copies outside the repository, which retire at the next `grid` promotion); for staging, the same compose file with `env/staging.env` at each merged commit's recorded digests (decision 0051, slice 3: stack `pgdt_staging`, which took 18443 on 2026-11-25 when the old stack `pgdt_gateway_dryrun` was retired) | Two instances: the members' site on the LAN address (8443), Caddy, Keycloak and the API as a container from the grid-0.6.0 release images; and staging on loopback (18443), the same three from the release images of each merge. The tailnet stack `pgdt_gateway` was stopped on 2026-11-25, when PGDT stopped using the tailnet; its identity and compose file are in `conf/gateway/archive/`, and no stack is started from them. The committed identities `conf/gateway/env/members.env` and `drill.env` name the release stacks `pgdt_members` and `pgdt_drill`, neither of which runs yet |
+| `pgdt_lineage-*` | `orchestration/lineage/` | The lineage view (Marquez) on loopback |
+| the pgAdmin container, the Metabase container, the Grafana container | **not defined in the repository** (started by hand) | Admin and dashboards; their state is not in code |
+| `pgdt-otel-otelcol-1` | outside this repository | Telemetry collector |
+
+Airflow and MLflow run in WSL2 Ubuntu on the same host (`orchestration/`, `docs/runbook/airflow_wsl.md`). In the release stack (`conf/gateway/compose.yaml`) the API is a container, reached by the proxy on the stack's own network and published nowhere; the members' site runs it that way, defined by `compose.lan.yaml` and `env/lan.env` (decision 0051, slice 1; RUNBOOK "Retire the outside copies" moves the running containers onto a checkout of the tag). One API process also runs from the host's `.venv` (the scheduled task `PGDT_Svc_ApiLan` on 127.0.0.1:8001, RUNBOOK "The long-lived services"), reached through `host.docker.internal`; it is kept because a rollback of the members' site uses it. Its twin `PGDT_Svc_ApiDemo` (127.0.0.1:8010) served only the old staging stack and was disabled with it on 2026-11-25.
+
+### Deployment
+
+One Windows host: Docker Desktop and Ubuntu share one WSL2 virtual machine, capped at 48 GB and 16 CPUs. The deployment view, drawn from the host as it ran on the evening of 2026-11-24 and updated for the tailnet's retirement on 2026-11-25, beside the files that define it, is [docs/architecture/deployment.md](architecture/deployment.md): the two gateway instances with their binds and TLS, the API processes behind them, the databases and their ports, the backups to `D:`, and the CI runners with the accounts they run as.
+
+## 6. Serving: API, identity, front end
+
+- **`dt/api`** is a FastAPI application, GET and HEAD only. One disclosure middleware sits in front of every route: it takes the audience from the verified token only, removes what a member may not see at every depth of a JSON body, and writes the access log (added in [Zetrach-Solution/power-grid-dt-history#1138](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1138); it needs `PGDT_PUB_DSN_LOG`). The OpenAPI contract is `dt/api/openapi.yaml`; the front end generates its client from it.
+- **Identity** is Keycloak behind Caddy on one origin: `/` is the web application, `/api` the API, `/auth` the `pgdt` realm's login pages only. The audience (`internal`, `authenticated`, `partner`) is a group in Keycloak that arrives as one token claim. Registration is off; accounts are made by `conf/gateway/invite.sh`.
+- **The front end** (`web/`) reads data through one interface and is built into static files.
+
+How these fit the security target, and what is open, is in the security proposal (kept in the team's state folder, outside this repository) and in decision 0041, which makes OWASP ASVS 5.0 level 2 the target.
+
+## 7. What still ties the system to the development host
+
+| Area | Today | What a production move needs |
+|---|---|---|
+| Compute | the host's `.venv` (Python 3.12), rebuilt from `requirements_lock.txt` (the only source of dependency truth) | an image, since the lock file does not absorb differences in the operating system, the locale or the C libraries (eccodes, GDAL) |
+| Development database | one host, one container, one volume | a managed or redundant database and defined recovery targets |
+| Secrets | host environment variables and files outside the repository | a secret store |
+| Backups | the warehouse database, `pgdt_pub` and the members' site Keycloak are backed up nightly to `D:\backup` by WSL timers, and the warehouse archives are sealed by a SYSTEM task (`governance/check_backup_fresh.py` fails when the newest is stale); all three are encrypted with the same key, the Keycloak one by `db/archive_keycloak.py` at 01:45 (decision 0053; RUNBOOK "The Keycloak backup"), and no Keycloak archive has been restored yet; **staging's Keycloak has no scheduled backup**, only the one taken by hand before a change (RUNBOOK, "The gateway's administration"); the LAN and staging instances use the embedded file store | scheduled backups of every store, and a tried restore |
+| Hosting | the on-prem host on the university's PROTECTED network | outside hosting is planned (AWS, Tokyo); the design is in the security proposal, section 7 |
+| Quality gate | `governance/check_contracts.py`, `verify.py`, CI (`.github/workflows/gates.yml`, `guard_diff.yml`; the daily 05:00 `verify.py` covers main) and the repository ruleset that requires their checks | unchanged; the required checks already stop a failing change |
+
+Host-specific values live in environment variables: `DT_DB_CONTAINER`, `DT_DSN`, `DT_PUB_CONTAINER`, `DT_SCRATCH`, `DT_NODE` and `DT_MAPSHAPER`.
+
+## 8. Moving to another host
+
+| What to carry | How |
+|---|---|
+| The repository | `git clone` |
+| Raw data `data/` | copy separately (not under version control) |
+| The databases | `pg_dump -Fc` then `pg_restore`; `db/pub/archive_pub.py` makes an encrypted, verified archive of `pgdt_pub` |
+| The container images | pull by digest where one is pinned |
+| The Python environment | `uv venv` + `requirements_lock.txt` |
+| Gateway and identity | `conf/gateway/`: one compose file for the whole serving stack, configured by one env file per environment (`env.template`) |
+
+`PORTABILITY.md` is the step-by-step; `db/BOOTSTRAP.md` covers creating the volumes on a new host.

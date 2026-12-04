@@ -1,0 +1,380 @@
+# The API's read-only routes as dbt exposures: the declared tables of the publication database that each route reads (decision 0049: the manifest
+# records what exists and where it comes from). The block is written by dbt/catalogue_facts.py --write from each route's own x-reads
+# (dbt/api_exposures.py); do not edit it by hand: catalogue_facts.py --check and tests/unit/test_api_exposures.py fail when it differs.
+version: 2
+
+# catalogue-facts:begin api-routes
+exposures:
+  - name: api_v1_copy
+    label: "GET /v1/copy"
+    type: application
+    description: "The read-only API route GET /v1/copy, declared in dt/api/routes/meta.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/copy", reads: [pub.product_copy]}
+    depends_on:
+      - "source('pgdt_pub', 'product_copy')"
+  - name: api_v1_key_numbers
+    label: "GET /v1/key-numbers"
+    type: application
+    description: "The read-only API route GET /v1/key-numbers, declared in dt/api/routes/meta.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/key-numbers", reads: [pub.key_number]}
+    depends_on:
+      - "source('pgdt_pub', 'key_number')"
+  - name: api_v1_version
+    label: "GET /v1/version"
+    type: application
+    description: "The read-only API route GET /v1/version, declared in dt/api/routes/meta.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/version", reads: [metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_files
+    label: "GET /v1/files"
+    type: application
+    description: "The read-only API route GET /v1/files, declared in dt/api/routes/meta.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/files", reads: [pub.frames, pub.lens_frame, pub.lens_unit, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'frames')"
+      - "source('pgdt_pub', 'lens_frame')"
+      - "source('pgdt_pub', 'lens_unit')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_register_sources
+    label: "GET /v1/register-sources"
+    type: application
+    description: "The read-only API route GET /v1/register-sources, declared in dt/api/routes/meta.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/register-sources", reads: [], reads_files: ["dt/api/register_sources.json"]}
+  - name: api_v1_stations_key_headroom_series
+    label: "GET /v1/stations/{key}/headroom/series"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/headroom/series, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/headroom/series", reads: [pub.station_headroom, pub.headroom_load, pub.station_series, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_station_statistics
+    label: "GET /v1/station-statistics"
+    type: application
+    description: "The read-only API route GET /v1/station-statistics, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/station-statistics", reads: [pub.station, pub.service_area, pub.station_series]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+  - name: api_v1_stations_key_series_bin
+    label: "GET /v1/stations/{key}/series.bin"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/series.bin, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/series.bin", reads: [pub.station_series, pub.station]}
+    depends_on:
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'station_register')"
+  - name: api_v1_stations_key_series
+    label: "GET /v1/stations/{key}/series"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/series, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/series", reads: [pub.station_series, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_stations_key_typical
+    label: "GET /v1/stations/{key}/typical"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/typical, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/typical", reads: [pub.station_typical, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_typical')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_stations_key_duration
+    label: "GET /v1/stations/{key}/duration"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/duration, declared in dt/api/routes/stations.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/duration", reads: [pub.station_series, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_frames
+    label: "GET /v1/frames"
+    type: application
+    description: "The read-only API route GET /v1/frames, declared in dt/api/routes/frames.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/frames", reads: [pub.frames, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'frames')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_stations_key_headroom
+    label: "GET /v1/stations/{key}/headroom"
+    type: application
+    description: "The read-only API route GET /v1/stations/{key}/headroom, declared in dt/api/routes/headroom.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations/{key:path}/headroom", reads: [pub.station_headroom, pub.headroom_load, pub.station, pub.headroom_flags, metadata.build_info, metadata.build_definition], reads_internal: [pub_internal.station_internal]}
+    depends_on:
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_datasets
+    label: "GET /v1/datasets"
+    type: application
+    description: "The read-only API route GET /v1/datasets, declared in dt/api/routes/catalogue.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/datasets", reads: [pub.station, pub.area, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_stations
+    label: "GET /v1/stations"
+    type: application
+    description: "The read-only API route GET /v1/stations, declared in dt/api/routes/catalogue.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/stations", reads: [pub.station, pub.service_area, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_bundle
+    label: "GET /v1/bundle"
+    type: application
+    description: "The read-only API route GET /v1/bundle, declared in dt/api/routes/catalogue.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/bundle", reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition], reads_internal: [pub_internal.station_internal, pub_internal.finding]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_findings_opening
+    label: "GET /v1/findings/opening"
+    type: application
+    description: "The read-only API route GET /v1/findings/opening, declared in dt/api/routes/catalogue.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/findings/opening", reads: [pub.finding, metadata.build_info, metadata.build_definition], reads_internal: [pub_internal.finding]}
+    depends_on:
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_headroom_map
+    label: "GET /v1/headroom/map"
+    type: application
+    description: "The read-only API route GET /v1/headroom/map, declared in dt/api/routes/headroom.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/headroom/map", reads: [pub.station, pub.station_headroom, pub.headroom_load, pub.headroom_flags, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_headroom_export
+    label: "GET /v1/headroom/export"
+    type: application
+    description: "The read-only API route GET /v1/headroom/export, declared in dt/api/routes/headroom.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/headroom/export", reads: [pub.station, pub.station_headroom, pub.headroom_load, pub.headroom_flags, pub.product_copy, metadata.build_info]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'build_info')"
+  - name: api_v1_export_dataset
+    label: "GET /v1/export/dataset"
+    type: application
+    description: "The read-only API route GET /v1/export/dataset, declared in dt/api/routes/exports.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/export/dataset", reads: [pub.station, pub.area, pub.station_series, pub.station_headroom, pub.headroom_load, pub.headroom_flags, pub.product_copy, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_export_series
+    label: "GET /v1/export/series"
+    type: application
+    description: "The read-only API route GET /v1/export/series, declared in dt/api/routes/exports.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/export/series", reads: [pub.station, pub.station_series, pub.headroom_flags, pub.product_copy, metadata.build_info]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'build_info')"
+  - name: api_v1_export_stations_count
+    label: "GET /v1/export/stations/count"
+    type: application
+    description: "The read-only API route GET /v1/export/stations/count, declared in dt/api/routes/exports.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/export/stations/count", reads: [pub.station, pub.area, metadata.build_info]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+  - name: api_v1_export_stations
+    label: "GET /v1/export/stations"
+    type: application
+    description: "The read-only API route GET /v1/export/stations, declared in dt/api/routes/exports.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/export/stations", reads: [pub.station, pub.area, pub.service_area, pub.headroom_load, pub.station_headroom, pub.headroom_flags, pub.product_copy, pub.key_number, metadata.build_info]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'key_number')"
+      - "source('pgdt_pub', 'build_info')"
+  - name: api_v1_service_areas
+    label: "GET /v1/service-areas"
+    type: application
+    description: "The read-only API route GET /v1/service-areas, declared in dt/api/routes/service_areas.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/service-areas", reads: [pub.service_area, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_service_areas_buildhash
+    label: "GET /v1/service-areas/{buildHash}"
+    type: application
+    description: "The read-only API route GET /v1/service-areas/{buildHash}, declared in dt/api/routes/service_areas.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/service-areas/{buildHash}", reads: [pub.service_area, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_frames_columns
+    label: "GET /v1/frames/columns"
+    type: application
+    description: "The read-only API route GET /v1/frames/columns, declared in dt/api/routes/frames.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/frames/columns", reads: [pub.frames, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'frames')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_frames_file
+    label: "GET /v1/frames/file"
+    type: application
+    description: "The read-only API route GET /v1/frames/file, declared in dt/api/routes/frames.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/frames/file", reads: [pub.frames, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'frames')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_lens_lens
+    label: "GET /v1/lens/{lens}"
+    type: application
+    description: "The read-only API route GET /v1/lens/{lens}, declared in dt/api/routes/lens.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/lens/{lens}", reads: [pub.lens_unit, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'lens_unit')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_lens_lens_geometry
+    label: "GET /v1/lens/{lens}/geometry"
+    type: application
+    description: "The read-only API route GET /v1/lens/{lens}/geometry, declared in dt/api/routes/lens.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/lens/{lens}/geometry", reads: [pub.lens_unit]}
+    depends_on:
+      - "source('pgdt_pub', 'lens_unit')"
+  - name: api_v1_lens_lens_frame
+    label: "GET /v1/lens/{lens}/frame"
+    type: application
+    description: "The read-only API route GET /v1/lens/{lens}/frame, declared in dt/api/routes/lens.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/lens/{lens}/frame", reads: [pub.lens_frame, pub.lens_unit, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'lens_frame')"
+      - "source('pgdt_pub', 'lens_unit')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_areas_frame
+    label: "GET /v1/areas/frame"
+    type: application
+    description: "The read-only API route GET /v1/areas/frame, declared in dt/api/routes/areas.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/areas/frame", reads: [pub.station, pub.station_series, pub.area, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_aggregate
+    label: "GET /v1/aggregate"
+    type: application
+    description: "The read-only API route GET /v1/aggregate, declared in dt/api/routes/areas.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/aggregate", reads: [pub.station, pub.station_series, pub.area, metadata.build_info, metadata.build_definition]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+  - name: api_v1_checks
+    label: "GET /v1/checks"
+    type: application
+    description: "The read-only API route GET /v1/checks, declared in dt/api/routes/checks.py. Generated from its x-reads."
+    owner: {name: platform}
+    meta: {route: "/v1/checks", reads: [metadata.check_result]}
+    depends_on:
+      - "source('pgdt_pub', 'check_result')"
+# catalogue-facts:end

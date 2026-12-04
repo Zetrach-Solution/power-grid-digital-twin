@@ -1,0 +1,68 @@
+"""Single entry point: `python -m dt <verb>`.
+
+Three ways to run things had grown up side by side — Makefile targets, loose
+scripts, and direct module paths — so the answer to "how do I run this?" depended
+on who you asked. One verb list, one place. The Makefile is sugar over this, and a
+workflow engine can later call the same verbs without any of it being rewritten.
+"""
+
+import sys
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    verbs = {
+        "reproduce": "write or check a run's reproduce.json",
+        "fingerprint": "print the current input fingerprint",
+        "derived": "print the recorded derived quantities",
+        "trail": "a run's code, model and data, or what is missing (run id | key_numbers)",
+        "promote": "make a registered run its area's champion (utility run_id --reason ...)",
+    }
+    if not argv or argv[0] in ("-h", "--help"):
+        print("usage: python -m dt <verb> [options]\n")
+        for k, v in verbs.items():
+            print(f"  {k:12} {v}")
+        return 0
+    verb, rest = argv[0], argv[1:]
+    if verb == "reproduce":
+        from dt.registry.reproduce import main as m
+
+        return m(rest)
+    if verb == "fingerprint":
+        import json
+
+        from dt.registry import fingerprint
+
+        print(json.dumps(fingerprint.collect(), ensure_ascii=False, indent=2))
+        return 0
+    if verb == "derived":
+        import json
+
+        from dt.registry import derived
+
+        print(json.dumps(derived.load(), ensure_ascii=False, indent=2))
+        return 0
+    if verb == "trail":
+        from dt.registry.runs import main as m
+
+        return m(rest)
+    if verb == "promote":
+        import argparse
+
+        from dt.registry import runs
+
+        ap = argparse.ArgumentParser(prog="dt promote")
+        ap.add_argument("utility")
+        ap.add_argument("run_id")
+        ap.add_argument("--reason", required=True)
+        ap.add_argument("--decision", help="ticket or decision record, e.g. IWA-75")
+        a = ap.parse_args(rest)
+        reg = runs.promote(a.utility, a.run_id, a.reason, a.decision)
+        print(f"{a.run_id} (reg {reg}) is now the champion of {a.utility}")
+        return 0
+    print(f"unknown verb: {verb}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

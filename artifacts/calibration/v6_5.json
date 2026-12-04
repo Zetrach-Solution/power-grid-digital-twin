@@ -1,0 +1,25 @@
+{
+  "_meta": {
+    "model_version": "v6_5",
+    "updated": "2026-08-01 12:45:44"
+  },
+  "LF_REAL": {
+    "value": 0.40578,
+    "how": "sum(truth) / sum(loaded capacity) over the purified TEPCO roster",
+    "inputs": {
+      "loaded_stations": 1196,
+      "phantom_stations": 219,
+      "loaded_capacity_mw": 56757.0,
+      "truth_mw": 23030.9
+    }
+  },
+  "PLOAD_SCALE": {
+    "value": 1.038297,
+    "how": "loaded capacity / classifier sum(cap*p) in the calibration area; closes the model total onto the truth total",
+    "inputs": {
+      "loaded_capacity_mw": 56757.0,
+      "classifier_sum_cap_p": 54663.5,
+      "transfer_assumption": "the classifier's aggregate under-count is the same size in every area"
+    }
+  }
+}

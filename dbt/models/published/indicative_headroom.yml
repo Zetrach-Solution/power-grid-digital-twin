@@ -1,0 +1,72 @@
+# A published dataset: the single source of its definition (decision 0049). See estimated_net_flow.yml for what this file is and is not.
+# The rows are the headroom export's (dt/api/export.py), both sides in one file: pub.station_headroom holds the reverse-flow side and
+# pub.headroom_load the load side (decision 0038 lets a member see both). The identifier names the first; the shape `headroom` reads both.
+version: 2
+
+sources:
+  - name: pgdt_pub
+    schema: pub
+    description: "The publication database's member-safe schema. Declared for the published datasets and for the tables the API reads: no dbt model reads it."
+    meta:
+      served_from: pgdt_pub
+    tables:
+      - name: indicative_headroom
+        identifier: station_headroom
+        description: "Indicative headroom of each substation that shows a value, for added generation (reverse flow) and for added load: a screening bound on thermal capacity from the operating capacity and the estimated hourly net flow. Not a connection study and not the capacity a utility publishes."
+        meta:
+          dataset:
+            id: indicative_headroom
+            published: true
+            order: 40
+            group: estimate
+            copy: "workbench.Dataset, indicative headroom"
+            unit: MW
+            grain: station_year
+            period: fiscal_year
+            areas: register
+            shape: headroom
+            disclosure_grain: station_summary
+            csv: file
+            file_notes: ["headroom.Download, file note, member", "workbench.Series export, terms"]
+        columns:
+          - name: station_key
+            description: "The substation's register key: its utility area and its identifier in the register, joined by a slash. The join key of every dataset here."
+            data_type: text
+          - name: station_name
+            description: "The substation's name, as the utility publishes it."
+            data_type: text
+          - name: area
+            description: "The utility area the substation belongs to, as an upper-case code."
+            data_type: text
+          - name: kind
+            description: "Which side the row is: reverse (added generation) or load (added load)."
+            data_type: text
+          - name: reached90_mw
+            description: "The indicative headroom in MW: the headroom reached or exceeded in at least 90 percent of the year's hours, floored at zero."
+            data_type: real
+            meta: {unit: MW}
+          - name: capacity_mw
+            description: "The operating capacity the headroom rests on, in MW."
+            data_type: real
+            meta: {unit: MW}
+          - name: capacity_field
+            description: "The register field the capacity was read from."
+            data_type: text
+          - name: long_feeder_likely
+            description: "True where the estimated service area is large and sparsely populated, so a long feeder is likely and voltage may limit a connection before this thermal bound does."
+            data_type: boolean
+          - name: built
+            description: "The date the estimate the value rests on was built."
+            data_type: date
+          - name: as_of
+            description: "The date the value is as of."
+            data_type: date
+          - name: claim_id
+            description: "The identifier of the statement this value is published under."
+            data_type: text
+          - name: basis
+            description: "The basis marker: built on a published flow, or model estimate. Empty where the build records none."
+            data_type: text
+          - name: caveat
+            description: "What the value is and is not, on every row, in English: an indicative screening bound, not a connection study. The file's notes give it in Japanese as well."
+            data_type: text

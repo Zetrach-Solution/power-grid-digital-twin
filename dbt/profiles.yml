@@ -1,0 +1,28 @@
+# Connection details come from the environment only; there is no password, host or path in
+# this file. DBT_PROFILES_DIR points here. Two targets, one schema each (dbt's own pattern of a
+# development and a production target): dev, the default, writes dbt_dev and is what an agent's
+# manual run uses; prod writes dbt_prod and is used by the Airflow DAG pgdt_dbt alone, which gives
+# dbt --target prod. Nothing in this project writes canonical: macros/guards.sql refuses a target whose
+# schema is not the one dbt_project.yml (var target_schemas) pins for it, and a prod run from
+# anywhere but that DAG.
+pgdt:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('DBT_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('DBT_PORT') | as_number }}"
+      user: "{{ env_var('DBT_USER') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DBNAME') }}"
+      schema: dbt_dev
+      threads: 2
+    prod:
+      type: postgres
+      host: "{{ env_var('DBT_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('DBT_PORT') | as_number }}"
+      user: "{{ env_var('DBT_USER') }}"
+      password: "{{ env_var('DBT_ENV_SECRET_PASSWORD') }}"
+      dbname: "{{ env_var('DBT_DBNAME') }}"
+      schema: dbt_prod
+      threads: 2

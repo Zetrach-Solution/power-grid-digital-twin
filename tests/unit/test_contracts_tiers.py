@@ -1,0 +1,317 @@
+"""The two tiers of contracts (2026-11-24): the unit job runs the contracts that read no database (`--no-db`), the database job runs the rest (`--db-only`) and only when a path
+it reads changed. The split is derived from governance/contract_scope.py, never listed twice; the no-database tier fails closed."""
+import importlib.util
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+import types
+
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "governance"))
+import contract_scope as cs  # noqa: E402
+
+SRC = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+GATES = yaml.safe_load((REPO / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))
+JOBS = GATES["jobs"]
+ON = GATES.get("on", GATES.get(True))
+
+
+def _step(job, name):
+    return next(s for s in JOBS[job]["steps"] if s.get("name") == name)
+
+
+def test_the_two_tiers_partition_every_contract_section_and_the_split_is_derived_not_listed():
+    ids = [cid for cid, _, _ in cs.sections(SRC)]
+    no_db = cs.no_db_ids(SRC)
+    assert len(ids) == len(set(ids)) and set(no_db) | cs.DB_CONTRACTS == set(ids)
+    assert not set(no_db) & cs.DB_CONTRACTS and cs.DB_CONTRACTS <= set(ids)                  # a database contract is a section; no section is in both
+    assert len(no_db) == 14 and {"C17c", "C19", "C27", "C29", "C44", "C45"} <= set(no_db)      # 14 sections hold the 17 file-only checks (C16a-c, C17a-c)
+    assert "no_db_ids" in (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8") and "NO_DB_CONTRACTS" not in SRC     # no second list
+
+
+def test_each_tier_cuts_exactly_the_other_half_and_the_cut_source_is_valid():
+    ids = {cid for cid, _, _ in cs.sections(SRC)}
+    skip_no_db, why = cs.plan(SRC, None, state=False, fast=False, tier="no-db")
+    skip_db_only, _ = cs.plan(SRC, None, state=False, fast=False, tier="db-only")
+    assert set(skip_no_db) == cs.DB_CONTRACTS                                                       # nothing a database contract reads from was kept alive: the no-database half is independent
+    kept_for_a_reader = ids - cs.DB_CONTRACTS - set(skip_db_only)
+    assert set(skip_db_only) <= ids - cs.DB_CONTRACTS and kept_for_a_reader <= {"C16", "C17", "C19"}       # a database contract reads a name those define (C16: `_root`), so the database job runs them as well (a few seconds)
+    assert set(skip_no_db) | (ids - cs.DB_CONTRACTS) == ids                                         # together: every contract runs at least once
+    assert "no-database tier" in why
+    for skip in (skip_no_db, skip_db_only):
+        out = cs.cut(SRC, skip, state_ids=skip, state_label="not run in this job")
+        compile(out, "check_contracts.py", "exec")
+        assert out.count("\n") == SRC.count("\n")                                                  # line numbers and the contract count (C27) do not move
+
+
+def _undefined_names(source):
+    """ruff's F821 over `source`, with the conditional code before the first contract heading blanked: a name stored there (`_root`) is not defined for a run that does not take that branch."""
+    import ast
+    import subprocess as sp
+    first = min(a for _, a, _b in cs.sections(source))
+    lines = source.split(chr(10))
+    for node in ast.parse(source).body:
+        if node.lineno < first and isinstance(node, (ast.If, ast.Try, ast.With, ast.For, ast.While)):
+            for i in range(node.lineno - 1, node.end_lineno):
+                lines[i] = ""
+    r = sp.run([sys.executable, "-m", "ruff", "check", "--isolated", "--select", "F821", "--output-format", "concise", "--stdin-filename", "check_contracts.py", "-"], input=chr(10).join(lines),
+               capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout[-600:] + r.stderr[-300:]
+
+
+def test_no_kept_section_of_either_tier_reads_a_name_that_only_a_cut_section_defines():
+    """The database job once died with `NameError: _root` (2026-11-24): C16 defines it, the db-only tier cut C16, C19 read it. The cut source must have no undefined name."""
+    for tier in ("no-db", "db-only"):
+        skip, _ = cs.plan(SRC, None, state=False, fast=False, tier=tier)
+        rc, out = _undefined_names(cs.cut(SRC, skip, state_ids=skip, state_label="not run in this job"))
+        assert rc == 0, (tier, out)
+    rc, out = _undefined_names(cs.cut(SRC, ["C16"], state_ids=["C16"], state_label="x"))      # the check can see the failure it is there for
+    assert rc != 0 and "_root" in out
+
+
+def _planted(tmp_path, body):
+    """A copy of governance/ whose runner has one more section, first in file order and outside DB_CONTRACTS, running `body`."""
+    gov = tmp_path / "governance"
+    shutil.copytree(REPO / "governance", gov, ignore=shutil.ignore_patterns("__pycache__", "archive"))
+    src = (gov / "check_contracts.py").read_text(encoding="utf-8").replace("\r\n", "\n")
+    marker = "# C1 "
+    assert marker in src
+    (gov / "check_contracts.py").write_text(src.replace(marker, "# C98 planted: a contract that is not a database contract but reads the database\n" + body + "\n" + marker, 1), encoding="utf-8")
+    return gov / "check_contracts.py"
+
+
+def _run(script):
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(REPO), "DT_DB_CONTAINER": "none-no-db", "DT_DSN": "", "DT_C19_JUDGED_BY": "the unit tests job", "GITHUB_ACTIONS": "true"}
+    return subprocess.run([sys.executable, str(script), "--no-db"], cwd=str(script.parent.parent), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
+
+
+def test_a_no_database_contract_that_queries_the_database_is_an_error_not_a_skip(tmp_path):
+    r = _run(_planted(tmp_path, 'q("SELECT 1")'))
+    assert r.returncode != 0 and "no-database tier" in (r.stderr + r.stdout) and "PASS  C98" not in r.stdout, (r.returncode, r.stderr[-400:])
+
+
+def test_a_no_database_contract_that_starts_psql_or_docker_is_an_error_not_a_skip(tmp_path):
+    for body in ('import subprocess as _s\n_s.run(["docker", "version"])', 'import subprocess as _s\n_s.run(["psql", "--version"])'):
+        r = _run(_planted(tmp_path / ("p" + str(abs(hash(body)))), body))
+        assert r.returncode != 0 and "no-database tier" in (r.stderr + r.stdout), (body, r.stderr[-400:])
+
+
+def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_rest():
+    r = subprocess.run([sys.executable, str(REPO / "governance" / "check_contracts.py"), "--no-db"], cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
+                       env={**os.environ, "PYTHONUTF8": "1", "DT_DB_CONTAINER": "none-no-db", "DT_DSN": "", "DT_C19_JUDGED_BY": "the unit tests job", "GITHUB_ACTIONS": "true"})
+    assert r.returncode == 0, r.stdout[-600:] + r.stderr[-400:]
+    assert "not run in this job" in r.stdout and "  FAIL  " not in r.stdout and "all 3 mentions say 38" in r.stdout
+
+
+def test_the_database_job_condition_and_the_push_trigger():
+    assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
+    assert "needs.changes.outputs.db_job != 'false'" in JOBS["gates"]["if"] and "github.event.pull_request.draft" in JOBS["gates"]["if"]
+    assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
+    for name in ("unit", "unit_checks", "unit_pytest", "web"):
+        assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
+    assert "db_job" in JOBS["changes"]["outputs"] and JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
+
+
+def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
+    job = JOBS["unit_checks"]
+    for name in ("unit_checks", "unit_pytest"):
+        assert JOBS[name]["env"]["DT_DB_CONTAINER"] == "none-no-db" and JOBS[name]["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
+    step = next(s for s in job["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")
+    run = step["run"]
+    assert step["env"]["DT_C19_JUDGED_BY"] == "the unit tests job"
+    assert 'cpus="${PGDT_CPUS:?' in run and 'check_imports.py --jobs "$cpus"' in run
+    assert "check_contracts.py --no-db >" in run and run.index("check_contracts.py --no-db") < run.index("&\n") < run.index("check_imports.py")    # in the background, then the imports
+    assert '|| imports=$?' in run and 'wait "$pid" || contracts=$?' in run                       # bash -e does not stop at the first: both are waited for and both reported
+    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ]')
+    assert run.index('cat "$RUNNER_TEMP/contracts.log"') < run.index('cat "$RUNNER_TEMP/imports.log"')                   # each log whole, the contracts first
+    assert job["steps"][0]["with"]["fetch-depth"] == 0                                            # contract C21 reads the history
+
+
+@pytest.mark.parametrize("contracts_rc, imports_rc", [(0, 0), (1, 0), (0, 3), (2, 1)])
+def test_the_side_by_side_step_fails_when_either_check_fails_and_prints_both_logs(tmp_path, contracts_rc, imports_rc):
+    """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each script with a set exit code."""
+    from bash_support import usable_bash
+    bash = usable_bash()
+    if bash is None:
+        pytest.skip("no usable bash")
+    run = next(s for s in JOBS["unit_checks"]["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")["run"]
+    fake = tmp_path / ".venv" / "bin" / "python"
+    fake.parent.mkdir(parents=True)
+    fake.write_text("#!/usr/bin/env bash\n"
+                    f'case "$1" in governance/check_contracts.py) echo "contracts said $2"; exit {contracts_rc};; '
+                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
+    fake.chmod(0o755)
+    env = {**os.environ, "PGDT_CPUS": "6", "RUNNER_TEMP": str(tmp_path)}
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
+    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0), r.stdout + r.stderr
+    assert "contracts said --no-db" in r.stdout and "imports said --jobs 6" in r.stdout                 # both ran and both logs are shown, whichever failed
+    assert f"contracts that read no database (exit {contracts_rc})" in r.stdout and f"imports resolve (exit {imports_rc})" in r.stdout
+    unset = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env={k: v for k, v in env.items() if k != "PGDT_CPUS"},
+                           capture_output=True, text=True, timeout=60)
+    assert unset.returncode != 0 and "the ESI pool scaler sets it" in unset.stderr                      # no CPU allotment: the step stops rather than guess
+
+
+def test_the_database_job_runs_the_database_half_on_a_pull_request_and_everything_on_a_push():
+    run = _step("gates", "contracts")["run"]
+    assert 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run and 'check_contracts.py "${mode[@]}"' in run
+    imp = _step("gates", "imports resolve")
+    assert imp["if"] == "${{ github.event_name != 'pull_request' }}" and 'check_imports.py --jobs "${PGDT_CPUS:?' in imp["run"]    # a pull request ran them in the unit job
+    golden = next(s for s in JOBS["gates"]["steps"] if str(s.get("name", "")).startswith("golden reference"))
+    assert "golden.py --check" in golden["run"] and "if" not in golden                       # golden runs on every database-job run, on a push too
+
+
+def test_a_push_gives_the_state_cut_what_its_merge_brought_and_keeps_no_other_skip():
+    run = _step("gates", "contracts")["run"]
+    assert 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run          # the state rule, applied to what the merge brought (contract_scope.change_base)
+    assert "--changed-from" not in run                                                      # a push keeps no skip predicate for the other database contracts
+
+
+def test_a_push_run_is_not_cancelled_by_the_next_merge_and_a_pull_request_run_still_is():
+    assert GATES["concurrency"] == {"group": "gates-${{ github.ref }}", "cancel-in-progress": "${{ github.event_name != 'push' }}"}
+
+
+def test_the_changes_job_asks_the_bases_contract_scope_and_a_failure_runs_the_database_job():
+    n = _step("changes", "which jobs does this need? (the base's contract_scope decides)")
+    assert n["id"] == "n" and 'python3 -I -S governance/contract_scope.py "${rule#*:}"' in n["run"]          # the standard library only: no environment is built for it
+    assert "for rule in db_job:--needs-db-job web:--needs-front-end; do" in n["run"]
+    assert JOBS["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}", "db_job": "${{ steps.n.outputs.db_job }}"}
+    assert n["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}"
+    assert JOBS["changes"]["runs-on"] == ["self-hosted", "linux", "x64", "esi"] and JOBS["changes"]["defaults"]["run"]["shell"] == "bash"
+    assert "exit 0" in n["run"] and '${rule%%:*}=$answer' in n["run"]                          # nothing written on a failure: the output is empty, which is not 'false'
+    assert "[ ! -f governance/contract_scope.py ]" in n["run"]                                 # no base file: no answer, so the database job runs
+    steps = JOBS["changes"]["steps"]
+    checkout = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout@")]
+    assert len(checkout) == 1 and steps.index(checkout[0]) < steps.index(n)
+    w = checkout[0]["with"]
+    assert w["ref"] == "${{ github.base_ref }}" and w["sparse-checkout"] == "/governance/contract_scope.py"   # the BASE's copy judges, and only that file is fetched
+    assert w["sparse-checkout-cone-mode"] is False and w["filter"] == "blob:none" and w["fetch-depth"] == 1 and w["persist-credentials"] is False
+    assert checkout[0]["continue-on-error"] is True
+    assert not [s for s in steps if s.get("uses") == "./.github/actions/setup-pgdt"]                # no Python environment: the job is seconds, not 55 s
+
+
+def test_db_job_needed_runs_the_job_for_a_path_a_database_contract_reads_or_a_file_that_defines_it_and_in_doubt():
+    assert not cs.db_job_needed(["docs/decisions/0048.md", "tests/unit/test_x.py", "web/src/a.tsx"])
+    assert cs.db_job_needed(["docs/decisions/0048.md", "dt/db/client.py"])
+    for gate in sorted(cs.DB_JOB_GATE_FILES):
+        assert cs.db_job_needed([gate]), gate                                                   # contract_scope.py is not in db_contracts_needed's rule, but it defines the job
+    assert cs.db_job_needed([]) and cs.db_job_needed(None)
+
+
+def test_the_needs_db_job_command_answers_true_in_doubt():
+    def ask(value):
+        env = {**os.environ}
+        env.pop("CHANGED_FILES_JSON", None)
+        if value is not None:
+            env["CHANGED_FILES_JSON"] = value
+        return subprocess.run([sys.executable, str(REPO / "governance" / "contract_scope.py"), "--needs-db-job"], env=env, capture_output=True, text=True).stdout.strip()
+    assert ask(json.dumps(["docs/a.md"])) == "false" and ask(json.dumps(["dt/x.py"])) == "true"
+    assert ask(None) == "true" and ask("not json") == "true" and ask("[]") == "true" and ask('{"a": 1}') == "true"
+
+
+def test_front_end_needed_runs_the_front_end_for_what_it_reads_and_in_doubt():
+    """`changes.web` (the `web` job and the end-to-end shards): web/, the product copy and the Python that reads it, the API description, the files that define the jobs."""
+    for path in ("web/src/a.tsx", "web/e2e/shell.spec.ts", "docs/product/copy/ui.md", "dt/api/openapi.yaml", "db/pub/load_product_text.py", "dt/core/disclosure_rules.py",
+                 "dt/publish/product_text.py", "dt/core/__init__.py", ".github/workflows/gates.yml", ".github/actions/setup-pgdt/action.yml", "requirements_lock.txt",
+                 "governance/contract_scope.py"):
+        assert cs.front_end_needed(["docs/decisions/0048.md", path]), path
+    for path in ("docs/decisions/0048.md", "tests/unit/test_x.py", "dt/engine/estimate/x.py", "governance/golden.py", "docs/product/notes.md", "orchestration/x.py"):
+        assert not cs.front_end_needed([path]), path
+    assert cs.front_end_needed([]) and cs.front_end_needed(None)
+    inputs = cs.front_end_inputs()
+    assert {"web/scripts/bundle_rows.py", "db/pub/load_product_text.py", "dt/publish/product_text.py", "dt/core/disclosure_rules.py"} <= inputs
+
+
+def test_the_front_ends_python_inputs_are_found_from_the_imports_not_listed(tmp_path):
+    (tmp_path / "web" / "scripts").mkdir(parents=True)
+    (tmp_path / "db" / "pub").mkdir(parents=True)
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "web" / "scripts" / "bundle_rows.py").write_text("import loader\nimport json\n", encoding="utf-8")
+    (tmp_path / "db" / "pub" / "loader.py").write_text("from pkg import helper\n", encoding="utf-8")
+    (tmp_path / "pkg" / "__init__.py").write_text("import pkg.inner\n", encoding="utf-8")
+    (tmp_path / "pkg" / "helper.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pkg" / "inner.py").write_text("y = 2\n", encoding="utf-8")
+    assert cs.front_end_inputs(tmp_path) == {"web/scripts/bundle_rows.py", "db/pub/loader.py", "pkg/__init__.py", "pkg/helper.py", "pkg/inner.py"}
+    assert cs.front_end_needed(["pkg/inner.py"], tmp_path) and not cs.front_end_needed(["pkg/other.py"], tmp_path)
+    (tmp_path / "pkg" / "inner.py").write_text("def (:\n", encoding="utf-8")
+    assert cs.front_end_needed(["pkg/other.py"], tmp_path)                                        # a file that cannot be read: in doubt, the front end runs
+
+
+def test_the_needs_front_end_command_answers_true_in_doubt():
+    def ask(value):
+        env = {k: v for k, v in os.environ.items() if k != "CHANGED_FILES_JSON"}
+        if value is not None:
+            env["CHANGED_FILES_JSON"] = value
+        return subprocess.run([sys.executable, "-I", "-S", str(REPO / "governance" / "contract_scope.py"), "--needs-front-end"], env=env, capture_output=True, text=True).stdout.strip()
+    assert ask(json.dumps(["docs/a.md"])) == "false" and ask(json.dumps(["web/x.ts"])) == "true"
+    assert ask(None) == "true" and ask("not json") == "true" and ask("[]") == "true"
+    r = subprocess.run([sys.executable, str(REPO / "governance" / "contract_scope.py"), "--needs-anything"], capture_output=True, text=True)
+    assert r.returncode != 0                                                                       # an unknown question gets no answer, so the job runs
+
+
+def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are_gathered():
+    """gates.yml's `web` and e2e.yml's shards run on the one rule (contract_scope.front_end_needed), each workflow asking the base's copy as gates.yml asks it."""
+    e2e = yaml.safe_load((REPO / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))
+    E2E = e2e["jobs"]
+    assert "paths" not in e2e[True]["pull_request"] and "push" not in e2e[True]                  # no second rule in a paths list; not on a push, as `web`
+    for jobs, name in ((JOBS, "web"), (E2E, "e2e"), (E2E, "e2e_all")):
+        cond = jobs[name]["if"]
+        assert "needs.changes.outputs.web != 'false'" in cond and "!cancelled()" in cond, name
+        assert "changes" in jobs[name]["needs"], name
+    assert "github.event_name != 'push'" in JOBS["web"]["if"]
+    ask = next(s for s in E2E["changes"]["steps"] if s.get("id") == "n")
+    assert 'python3 -I -S governance/contract_scope.py --needs-front-end' in ask["run"] and 'echo "web=$answer"' in ask["run"]
+    assert ask["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}" and E2E["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}"}
+    base = next(s for s in E2E["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
+    assert base["with"] == next(s for s in JOBS["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]   # the base's copy, as gates.yml
+    shards = E2E["e2e"]
+    assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["matrix"]["shard"] == list(range(1, len(shards["strategy"]["matrix"]["shard"]) + 1))
+    spec = next(s for s in shards["steps"] if s.get("name") == "the specs of this shard")
+    assert spec["env"] == {"PGDT_E2E_SHARD": "${{ matrix.shard }}/${{ strategy.job-total }}"} and spec["run"] == "npx playwright test"   # no --shard: see web/e2e/shard.ts
+    report = next(s for s in shards["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert "${{ matrix.shard }}" in report["with"]["name"] and report["if"] == "${{ failure() }}"           # one report per failed shard, no name clash
+    gather = E2E["e2e_all"]
+    assert gather["name"] == "end-to-end (web/e2e)" and gather["needs"] == ["changes", "e2e"] and not [s for s in gather["steps"] if "uses" in s]
+    assert gather["steps"][0]["env"] == {"SHARDS": "${{ needs.e2e.result }}"} and gather["steps"][0]["run"].rstrip().endswith('[ "$SHARDS" = success ]')
+
+
+def test_contract_scope_runs_on_the_standard_library_alone_as_the_changes_job_runs_it():
+    """The `changes` job runs the base's contract_scope.py with the runner image's python3 -I -S (no site-packages, no environment built): a third-party import
+    would leave its answer empty, and every pull request would run the database job."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTHON")}
+    env["CHANGED_FILES_JSON"] = json.dumps(["docs/a.md"])
+    r = subprocess.run([sys.executable, "-I", "-S", str(REPO / "governance" / "contract_scope.py"), "--needs-db-job"], env=env, capture_output=True, text=True)
+    assert r.returncode == 0 and r.stdout.strip() == "false", r.stderr[-400:]
+
+
+def _imports():
+    spec = importlib.util.spec_from_file_location("check_imports_under_test", REPO / "governance" / "check_imports.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def test_an_exit_with_no_message_is_tried_once_more_and_a_real_import_error_is_not(monkeypatch):
+    m = _imports()
+    calls = []
+
+    def fake(rc, err):
+        def run(*a, **k):
+            calls.append(1)
+            return types.SimpleNamespace(returncode=rc.pop(0), stderr=err.pop(0), stdout="")
+        return run
+    monkeypatch.setattr(m.subprocess, "run", fake([1, 0], ["", ""]))
+    assert m.probe_in_child("dt/x.py")[0] == "ok" and len(calls) == 2                           # the host failed to start it once: the second run answers
+    calls.clear()
+    monkeypatch.setattr(m.subprocess, "run", fake([1], ["Traceback\nImportError: no module named x\n"]))
+    kind, f, detail = m.probe_in_child("dt/x.py")
+    assert kind == "bad" and "ImportError" in detail and len(calls) == 1                         # a real failure prints, so it is not retried
+    calls.clear()
+    monkeypatch.setattr(m.subprocess, "run", fake([1, 1], ["", ""]))
+    kind, f, detail = m.probe_in_child("dt/x.py")
+    assert kind == "bad" and "exit 1, no message" in detail and len(calls) == 2

@@ -1,0 +1,170 @@
+"""pgdt_pins: the pins every PGDT Airflow DAG shares, in a module that is not a DAG file (orchestration/, not dags/).
+
+Two DAG files must not import each other: importing a DAG file runs its `with DAG(...)`, so one file's parse error
+would break the other and Airflow could see one DAG from two files. The pins live here instead; pgdt_verify and
+pgdt_heartbeat both import them, and nothing in this file imports Airflow. Moved unchanged from pgdt_verify.py.
+
+A new task is `BashOperator(**task(...))`, at the end: the golden path of orchestration/README.md, "Adding a task".
+
+Host paths come from the host settings of dt/paths.py (the environment, else the host env file of the Airflow host), loaded here by
+its file: Airflow's own Python has no PGDT package, and that module uses the standard library only (Zetrach-Solution/power-grid-dt-history#1841).
+"""
+import datetime
+import importlib.util
+import os
+import pathlib
+import re
+
+
+def _load_paths():
+    """dt/paths.py of the checkout this file is in, as a module."""
+    spec = importlib.util.spec_from_file_location("pgdt_host_paths", pathlib.Path(__file__).resolve().parents[1] / "dt" / "paths.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+paths = _load_paths()
+
+# The checkout whose scripts run: PGDT_REPO, or the checkout this file is in.
+REPO = os.environ.get("PGDT_REPO") or str(pathlib.Path(__file__).resolve().parents[1])
+
+
+# The Linux project environment in that checkout, and only that (decision 0009).
+PYTHON = os.environ.get("PGDT_PYTHON") or f"{REPO}/.venv/bin/python"
+
+
+def _interop(path):
+    """Why `path` would run Windows code through WSL interop, or None: /mnt/ is a Windows
+    drive, and a .exe is a Windows program. Tasks run in Ubuntu only (decision 0009 §1)."""
+    p = str(path)
+    if p.startswith("/mnt/"):
+        return f"{p} is on a Windows drive (/mnt/)"
+    if p.lower().endswith(".exe"):
+        return f"{p} is a Windows program (.exe)"
+    return None
+
+
+# An override of PGDT_REPO or PGDT_PYTHON into Windows makes every task fail, saying why.
+REFUSED = _interop(REPO) or _interop(PYTHON)
+
+# The target is the warehouse, pgdt-db, through `docker exec`, and nothing else (dt/db gives it the name the host setting
+# PGDT_DB_CONTAINER_NAME of the Airflow host gives it). DT_DSN and
+# ALLOW_DB_WRITE are pinned empty, so neither can arrive from whoever started Airflow:
+# a DSN would move the checks to another database (the frozen one included), and
+# ALLOW_DB_WRITE=1 would unlock the scripts that write. Every script reads an empty
+# value as unset (dt/db/client.py, the ALLOW_DB_WRITE != "1" gates).
+#
+# WSLENV lists all four, in case anything a task starts is a Windows program. Such a
+# program takes a listed variable from Linux, and an empty one arrives unset; an unlisted
+# one it takes from the Windows side, the environment of whoever ran wsl.exe (seen on
+# 2026-09-13: an unlisted DT_DSN arrived as the caller's DSN).
+#
+# BASH_ENV is pinned empty too: bash runs the file it names before every task command,
+# where it could export DT_DSN or ALLOW_DB_WRITE again.
+PINNED = ("DT_DB_CONTAINER", "DT_DSN", "ALLOW_DB_WRITE", "PYTHONUTF8")
+
+# The state directory the superuser opt-in log is written under (Zetrach-Solution/power-grid-dt-history#183): the project's state folder as this host sees it,
+# the host setting PGDT_DAG_STATE_DIR. Pinned, not taken from the caller's PGDT_STATE_DIR, so the log cannot be redirected;
+# see pgdt_verify's docstring for why it is not the clone's own. Unset, every task refuses, saying so.
+STATE_DIR = paths.setting("PGDT_DAG_STATE_DIR", required=False) or ""
+if not STATE_DIR and not REFUSED:
+    REFUSED = ("the host setting PGDT_DAG_STATE_DIR (the state folder as this host sees it) is not set, "
+               "in the environment or in the host env file (conf/deploy/host.env.template)")
+ENV = {"DT_DB_CONTAINER": "pgdt-db", "DT_DSN": "", "ALLOW_DB_WRITE": "", "PYTHONUTF8": "1",
+       "DT_DB_SUPERUSER": "", "PGDT_STATE_DIR": STATE_DIR,
+       "BASH_ENV": "", "WSLENV": ":".join(PINNED)}
+
+
+def read_secret_file(var, path, what):
+    """The shell fragment that sets and exports `var` from the first line of the file at `path`, at run time, inside the task's own shell.
+
+    The value goes into one variable of that shell and, exported, into the environment of what the task starts next. It is never an argument
+    of any command, and the shell never traces (set +x), so only the path is in the logged command. A UTF-8 BOM and CR/LF are stripped. A
+    missing, unreadable or empty file stops the task (exit 1) before anything else starts, naming `what` the file holds, never its value.
+    A DAG that uses it pins `var` empty in its task environment and lists it in WSLENV, so an inherited value cannot be used."""
+    if not var.isidentifier():
+        raise ValueError(f"{var!r} is not a shell variable name")
+    return (
+        f'set +x; PWF="{path}"; '
+        f'if [ ! -r "$PWF" ]; then echo "{what} file is missing or unreadable; refusing to run" >&2; exit 1; fi; '
+        f'{var}="$(head -n 1 "$PWF" | sed \'1s/^\\xef\\xbb\\xbf//\' | tr -d \'\\r\\n\')"; '    # one line; a UTF-8 BOM and CR/LF stripped
+        f'if [ -z "${var}" ]; then echo "{what} file is empty; refusing to run" >&2; exit 1; fi; '
+        f'export {var}'
+    )
+
+
+# The publication database's container, where check results are appended (db/pub/load_check_results.py): pgdt_check_results' producers and
+# pgdt_pipeline's hand-back. A DAG that loads rows pins DT_PUB_CONTAINER to it and lists it in WSLENV, so an inherited value cannot move the load.
+PUB_CONTAINER = "pgdt_pub"
+
+
+# Every DAG fast-forwards the same Linux clone as its first task. flock makes a second sync wait (up to 5 minutes, inside SYNC_MINUTES) for
+# the first, so two syncs, and the environment rebuild a sync makes after a lock change, never run on one clone at once; no Airflow pool
+# needs to exist for this.
+SYNC_LOCK = "/tmp/pgdt_sync_clone.lock"
+
+# The sync task's time limit, the same in every DAG: up to 5 minutes waiting for the lock, then the sync itself, seconds, or after a
+# lock change the rebuild of .venv from requirements_lock.txt, which took 1 to 2 minutes on 2026-12-01; 12 leaves room for a slow
+# download. pgdt_check_results caps it: its longest path (12 + 30 + 2 = 44 minutes from 04:00) must end at least 15 minutes before
+# pgdt_verify's 05:00 sync. A rebuild cut off by the limit leaves no record, so the next sync rebuilds again.
+SYNC_MINUTES = 12
+
+
+def sync_command(repo=None):
+    return f'flock -w 300 {SYNC_LOCK} bash "{repo or REPO}/orchestration/wsl/sync_clone.sh"'
+
+
+# Who answers for a task: the platform engineer owns orchestration/ (decision 0007, point 5). Every DAG sets it in default_args.
+OWNER = "platform"
+
+
+def in_repo(body):
+    """The body from the checkout's root, after the checks every DAG here makes; or the refusal, saying why. Moved unchanged from pgdt_pipeline.py."""
+    if REFUSED:
+        return (
+            f'echo "refusing to run: {REFUSED}. Tasks run in the Linux clone and its '
+            f'.venv, never through interop (decision 0009)" >&2; exit 1'
+        )
+    return (
+        f'cd "{REPO}" || exit 1; '
+        f'if [ ! -x "{PYTHON}" ]; then '
+        f'echo "no Linux project environment at {PYTHON}: run orchestration/wsl/install_linux_env.sh" >&2; exit 1; fi; '
+        'echo "running $(git rev-parse --abbrev-ref HEAD) at $(git rev-parse --short HEAD)"; '
+        f"{body}"
+    )
+
+
+RUNNABLE = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?::[A-Za-z_]\w*)?")
+
+
+def call(run, args=""):
+    """The command that runs `run` of the checkout with `args`, in the Linux project environment.
+
+    `run` names a callable, "pkg.mod:name", imported and called with `args` in sys.argv[1:] and its return value as the exit code, so new
+    work needs no `__main__` guard (the entry-point ratchet of governance/lint_ratchet.py); or a module that is already an entry point,
+    "pkg.mod", run as `python -m pkg.mod args`. A path to a script is refused."""
+    if not RUNNABLE.fullmatch(run) or run.partition(":")[0].endswith(".py"):
+        raise ValueError(f"{run!r}: a task runs a callable ('pkg.mod:name') or a module ('pkg.mod') of the checkout, never a script path")
+    module, _, name = run.partition(":")
+    how = f"-c 'import sys; from {module} import {name}; sys.exit({name}())'" if name else f"-m {module}"
+    return f'"{PYTHON}" {how} {args}'.rstrip()
+
+
+def task(task_id, run, minutes, *, args="", env=None, skip=None):
+    """The keyword arguments of one task of the checkout's code, for `BashOperator(**task(...))`.
+
+    `run` and `args` are call()'s. The command runs in_repo; the environment is ENV, or a DAG's own ENV built on it; the task is judged by
+    its exit code alone (`skip`, when given, is the one code read as skipped) and stopped after `minutes`. orchestration/README.md,
+    "Adding a task", has the example."""
+    command = call(run, args)
+    if not minutes > 0:
+        raise ValueError(f"{task_id}: a task needs a time limit, in minutes")
+    return {
+        "task_id": task_id,
+        "bash_command": in_repo(command),
+        "env": ENV if env is None else env,
+        "append_env": True,  # keep PATH and HOME; ENV's values win over the caller's
+        "skip_on_exit_code": skip,  # None: every non-zero exit fails; 99 must not read as "skipped"
+        "execution_timeout": datetime.timedelta(minutes=minutes),
+    }

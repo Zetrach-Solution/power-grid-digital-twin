@@ -1,0 +1,471 @@
+"""db/pub/restore_drill.py: the comparisons it makes after a restore, on fixed data, and the rehearsal of a pending migration (--rehearse-pending) against a
+faked Docker. The drill itself needs Docker and the backup key; nothing here starts a container or reaches a database."""
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import time
+
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PUB = REPO / "db" / "pub"
+sys.path.insert(0, str(PUB))
+import apply_pub  # noqa: E402
+import restore_drill as d  # noqa: E402
+
+import dt.api.routes.checks  # noqa: E402,F401  (the rehearsal imports the API lazily; imported here, before a test fakes subprocess.run, which importing it can call)
+from dt.api import store  # noqa: E402,F401
+from dt.api.routes.checks import CHECK_MAX_HISTORY  # noqa: E402
+
+LIVE = "pgdt_pub"
+PENDING = "pub_011"
+MIGRATION = PUB / "migrate_pub_011_check_result.sql"
+CHECKS = PUB / "rehearse_pub_011.sql"
+
+
+def test_a_table_missing_or_larger_than_the_running_one_fails_and_a_smaller_one_is_a_note():
+    failures, notes = d.compare({"pub.a": 5, "pub.b": 9}, {"pub.a": 5, "pub.b": 7, "pub.c": 1})
+    assert any("pub.b" in f and "9" in f for f in failures) and any("pub.c" in f for f in failures)
+    failures, notes = d.compare({"pub.a": 3}, {"pub.a": 5})
+    assert failures == [] and len(notes) == 1 and "2 more rows" in notes[0]
+
+
+def test_the_migrations_the_restored_database_records_must_be_the_manifests_and_the_repositorys():
+    done = {"pub_001": "aa", "pub_002": "bb"}
+    assert d.compare_migrations(done, ["pub_001|aa", "pub_002|bb"], {"pub_001": "aa", "pub_002": "bb"}) == ([], [])
+    failures, _ = d.compare_migrations(done, ["pub_001|aa"], {"pub_001": "aa", "pub_002": "bb"})
+    assert failures and "pub_002|bb" in failures[0]
+    failures, _ = d.compare_migrations(done, ["pub_001|aa", "pub_002|bb"], {"pub_001": "aa", "pub_002": "CHANGED"})
+    assert any("pub_002" in f and "different hash" in f for f in failures)
+    failures, _ = d.compare_migrations(done, [], {})
+    assert failures == ["manifest.json lists no migrations"]
+
+
+def test_a_migration_written_after_the_archive_is_a_note_not_a_failure():
+    failures, notes = d.compare_migrations({"pub_001": "aa"}, ["pub_001|aa"], {"pub_001": "aa", "pub_002": "bb"})
+    assert failures == [] and notes == ["pub_002: in this repository, not in the archive: a recovery applies it next"]
+
+
+def test_restore_check_judges_the_newest_run_with_key_numbers_when_none_is_named(monkeypatch):
+    import restore_check as rc
+    seen = []
+    monkeypatch.setattr(rc, "psql_in", lambda container, sql=None, **kw: seen.append(sql) or "fill3.2026-11-16" + chr(10))
+    assert rc.newest_run_with_key_numbers("c") == "fill3.2026-11-16"
+    assert "ORDER BY built_at DESC" in seen[0] and "pub.key_number" in seen[0]
+    monkeypatch.setattr(rc, "psql_in", lambda container, sql=None, **kw: "")
+    assert rc.newest_run_with_key_numbers("c") is None
+
+
+# ---- the rehearsal of a pending migration (--rehearse-pending) ------------------------------------------------------------------------------
+
+def ok(stdout=b"", stderr=b"", code=0):
+    return subprocess.CompletedProcess([], code, stdout=stdout, stderr=stderr)
+
+
+def container_of(cmd):
+    return cmd[cmd.index("psql") - 1]
+
+
+CSV_HEADER = "result_id,checked_at,check_id,subject,column_name,scope,source,status,audience,measured,threshold,detail,failures,run_id,producer,duration_ms"
+
+
+def csv_row(check_id, audience):
+    return f'00000000-0000-0000-0000-00000000000{1 if audience == "member" else 2},2026-11-26 01:00:00+00,{check_id},rehearse,,{{}},restore,warn,{audience},,,,,,restore_drill,'
+
+
+class Docker:
+    """subprocess.run for the drill: Docker, the drill's psql sessions, the running database's read-only ones and apply_pub run as a child, all faked. It
+    records every command, and it keeps the drill copy's recorded migrations so a second apply finds the first one's record."""
+
+    def __init__(self, archived, live=None, verify_code=0, reapply=False, rerun_changes=False, checks_code=0, member_audience="member"):
+        self.drill = dict(archived)
+        self.live = dict(archived if live is None else live)
+        self.verify_code, self.reapply, self.rerun_changes = verify_code, reapply, rerun_changes
+        self.checks_code, self.member_audience = checks_code, member_audience
+        self.calls, self.applies, self.mutated, self.sessions = [], 0, False, []
+
+    def state(self):
+        lines = ["relation metadata.schema_migrations r false", "rows metadata.schema_migrations " + str(len(self.drill))]
+        lines += [f"migration {v}" for v in sorted(self.drill)]
+        if PENDING in self.drill:
+            lines += ["relation metadata.check_result r true", "trigger metadata.check_result check_result_no_update_delete"]
+        return "\n".join(lines + (["rows metadata.check_result 1"] if self.mutated else [])) + "\n"
+
+    def apply_pub(self, mode, env):
+        assert env["DT_PUB_CONTAINER"] == d.DRILL
+        if mode == "--verify":
+            return ok(b"pub_011: applied\n", code=self.verify_code)
+        self.applies += 1
+        out = []
+        for f in apply_pub.files():
+            v = apply_pub.version_of(f)
+            if v in self.drill and not (self.reapply and v == PENDING):
+                out.append(f"{v}: applied")
+            else:
+                out += [f"{v}: not applied", f"{v}: applied now"]
+                self.drill[v] = apply_pub.sha256(f)
+        return ok(("\n".join(out) + "\n").encode())
+
+    def psql(self, cmd, data):
+        container = container_of(cmd)
+        sql = cmd[cmd.index("-c") + 1] if "-c" in cmd else (data or b"").decode("utf-8")
+        if container != d.DRILL:
+            assert container == LIVE and apply_pub.READ_ONLY_OPTIONS in cmd, cmd
+        if sql == d.STATE_SQL:
+            return ok(self.state().encode())
+        if "-1" in cmd:                                           # a migration file run again on its own
+            if self.rerun_changes:
+                self.mutated = True
+                return ok()
+            return ok(stderr=b"psql:<stdin>:20: ERROR:  migrate_pub_011: metadata.check_result already exists\n", code=3)
+        if "-q" in cmd:                                           # the migration's checks and the API statements, in one session
+            self.sessions.append(sql)
+            out = ["ok: pub_api_ro reads", "ok: pub_api_internal reads", "@@rehearse member", CSV_HEADER, csv_row("rehearse.member", self.member_audience),
+                   "@@rehearse internal", CSV_HEADER, csv_row("rehearse.member", "member"), csv_row("rehearse.internal", "internal"), "@@rehearse"]
+            if self.checks_code:
+                return ok(b"", b"psql:<stdin>:30: ERROR:  rehearse_pub_011: pub_api_ro was not refused by its grants\n", code=self.checks_code)
+            return ok(("\n".join(out) + "\n").encode())
+        if "to_regclass('metadata.schema_migrations')" in sql:
+            return ok(b"t\n")
+        if "FROM metadata.schema_migrations" in sql:
+            records = self.drill if container == d.DRILL else self.live
+            return ok("".join(f"{v}|{h}\n" for v, h in sorted(records.items())).encode())
+        if "FROM pg_tables" in sql:
+            return ok(b"pub.station\n")
+        if sql.startswith("SELECT count(*) FROM"):
+            return ok(b"5\n")
+        if sql.startswith("-- Roles"):
+            return ok()
+        raise AssertionError(f"unexpected statement in {container}: {sql[:120]}")
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        self.calls.append((cmd, env))
+        if cmd[0] == sys.executable:
+            return self.apply_pub(cmd[-1], env)
+        if cmd[:2] == ["docker", "exec"] and "psql" in cmd:
+            return self.psql(cmd, input)
+        if cmd[:2] == ["docker", "logs"]:
+            return ok(b"ready to accept connections\n" * 2)
+        return ok()
+
+    def docker_targets(self):
+        """The container each Docker command acted on."""
+        out = []
+        for cmd, _ in self.calls:
+            if cmd[0] != "docker":
+                continue
+            if "psql" in cmd:
+                out.append(container_of(cmd))
+            elif cmd[1] == "run":
+                out.append(cmd[cmd.index("--name") + 1])
+            elif cmd[1] == "cp":
+                out.append(cmd[-1].split(":")[0])
+            else:
+                out.append(cmd[-1] if cmd[1] in ("rm", "logs") else cmd[2])
+        return out
+
+
+def archived():
+    """What an archive taken before migrate_pub_011 records: every migration of this repository but the last, with the hash of its file."""
+    return {apply_pub.version_of(f): apply_pub.sha256(f) for f in apply_pub.files() if apply_pub.version_of(f) != PENDING}
+
+
+def rehearse(monkeypatch, docker, live=None):
+    monkeypatch.setattr(d.subprocess, "run", docker)
+    return d.rehearse(archived(), docker.live if live is None else live, LIVE, lambda label, since: (print("step: " + label), time.monotonic())[1])
+
+
+def test_the_rehearsal_applies_the_pending_migration_to_the_drill_alone_and_prints_its_hashes_and_the_live_command(monkeypatch, capsys):
+    docker = Docker(archived())
+    assert rehearse(monkeypatch, docker) == []
+    out = capsys.readouterr().out
+    assert docker.applies == 2 and PENDING in docker.drill and PENDING not in docker.live
+    assert set(docker.docker_targets()) <= {d.DRILL, LIVE}
+    disk, lf, blob = d.file_hashes(MIGRATION)
+    assert f"sha256 on disk  {disk}" in out and f"sha256 LF       {lf}" in out and f"git blob        {blob}" in out
+    assert "live command (not run; it applies pub_011 to pgdt_pub, then verifies):" in out
+    assert "   DT_PUB_CONTAINER=pgdt_pub ALLOW_DB_WRITE=1 python db/pub/apply_pub.py --apply\n" in out
+    assert "   DT_PUB_CONTAINER=pgdt_pub python db/pub/apply_pub.py --verify\n" in out
+    assert "pub_011: the file run again on its own: refused (psql:<stdin>:20: ERROR:  migrate_pub_011: metadata.check_result already exists)" in out
+    assert "the drill copy is unchanged" in out and "apply_pub --verify on pgdt_pub_drill: exit 0" in out
+    assert "rehearse_pub_011.sql: ok: pub_api_ro reads" in out
+    assert "the API statement for the member view, as pub_api_ro: 1 row(s), audience member; the store answers 1" in out
+    assert "the API statement for the internal view, as pub_api_internal: 2 row(s), audience internal, member; the store answers 2" in out
+
+
+def test_every_command_of_the_rehearsal_that_can_write_targets_the_drill_and_the_running_database_is_read_in_read_only_sessions(monkeypatch):
+    docker = Docker(archived())
+    rehearse(monkeypatch, docker)
+    children = [(cmd, env) for cmd, env in docker.calls if cmd[0] == sys.executable]
+    assert [c[-1] for c, _ in children] == ["--apply", "--apply", "--verify"]
+    assert all(c[1] == str(PUB / "apply_pub.py") and env["DT_PUB_CONTAINER"] == d.DRILL for c, env in children)
+    assert [env.get("ALLOW_DB_WRITE") for _, env in children] == ["1", "1", None]
+    assert [env[apply_pub.READ_ONLY_ENV] for _, env in children] == ["0", "0", "1"]
+    for cmd, _ in docker.calls:
+        if cmd[0] == "docker" and "psql" in cmd and container_of(cmd) != d.DRILL:
+            assert container_of(cmd) == LIVE and cmd[cmd.index("-e") + 1] == apply_pub.READ_ONLY_OPTIONS
+    raw = [cmd for cmd, _ in docker.calls if cmd[0] == "docker" and "-1" in cmd]
+    assert raw and all(container_of(cmd) == d.DRILL for cmd in raw)
+
+
+def test_the_checks_session_is_the_checks_file_then_the_api_statements_in_one_transaction_that_is_rolled_back(monkeypatch):
+    docker = Docker(archived())
+    rehearse(monkeypatch, docker)
+    (script,) = docker.sessions
+    assert script.startswith("BEGIN;\n" + CHECKS.read_text(encoding="utf-8")) and script.rstrip().endswith("ROLLBACK;")
+    assert script.count("SET LOCAL ROLE pub_api_ro;\nSELECT result_id,") == 1 and script.count("SET LOCAL ROLE pub_api_internal;\nSELECT result_id,") == 1
+
+
+@pytest.mark.parametrize("kind, docker, expected", [
+    ("a second apply that applies again", dict(reapply=True), "apply_pub --apply run a second time exited 0 and applied ['pub_011']"),
+    ("a file run again that changes the copy", dict(rerun_changes=True), "pub_011: the file run again changed the drill copy"),
+    ("a verify that finds a changed file", dict(verify_code=1), "apply_pub --verify on pgdt_pub_drill exited 1"),
+    ("a check that does not hold", dict(checks_code=3), "pub_011: the checks on the drill copy stopped: psql:<stdin>:30: ERROR:  rehearse_pub_011: pub_api_ro was not refused"),
+    ("a member read that returns an internal row", dict(member_audience="internal"), "pub_011: GET /v1/checks' statement under the member role returned rows of audience ['internal']"),
+])
+def test_each_way_the_rehearsal_can_go_wrong_is_a_failure_and_no_live_command_is_printed(monkeypatch, capsys, kind, docker, expected):
+    failures = rehearse(monkeypatch, Docker(archived(), **docker))
+    out = capsys.readouterr().out
+    assert any(f.startswith(expected) for f in failures), (kind, failures)
+    assert "live command: none, the rehearsal FAILED" in out and "ALLOW_DB_WRITE=1" not in out
+
+
+def test_an_apply_that_does_not_apply_what_is_pending_stops_the_rehearsal_there(monkeypatch):
+    docker = Docker(archived())
+    monkeypatch.setattr(d, "apply_pub_on_drill", lambda mode: (3, "psql failed (3): ERROR:  migrate_pub_011: a role of migrate_pub_001 is missing"))
+    failures = rehearse(monkeypatch, docker)
+    assert len(failures) == 1 and failures[0].startswith("apply_pub --apply on pgdt_pub_drill exited 3 and applied nothing, expected ['pub_011']")
+
+
+def test_nothing_newer_than_the_archive_is_nothing_to_rehearse(monkeypatch, capsys):
+    docker = Docker(archived())
+    monkeypatch.setattr(d.subprocess, "run", docker)
+    everything = {apply_pub.version_of(f): apply_pub.sha256(f) for f in apply_pub.files()}
+    assert d.rehearse(everything, everything, LIVE, lambda label, since: since) == []
+    assert "nothing to rehearse" in capsys.readouterr().out and docker.calls == []
+
+
+def test_a_migration_the_running_database_already_records_gives_no_live_command(monkeypatch, capsys):
+    everything = {apply_pub.version_of(f): apply_pub.sha256(f) for f in apply_pub.files()}
+    assert rehearse(monkeypatch, Docker(archived(), live=everything)) == []
+    out = capsys.readouterr().out
+    assert "note: pub_011 is already recorded by the running pgdt_pub" in out and "live command: none, the running pgdt_pub records every migration" in out
+
+
+def test_a_migration_missing_from_the_running_database_but_in_the_archive_was_not_rehearsed_and_fails(monkeypatch):
+    older = {v: h for v, h in archived().items() if v != "pub_010"}
+    failures = rehearse(monkeypatch, Docker(archived(), live=older))
+    assert failures == ["pub_010: not recorded by the running pgdt_pub but recorded in the archive, so not rehearsed here"]
+
+
+def test_apply_pub_runs_as_its_own_process_pointed_at_the_drill_and_verify_never_has_the_write_opt_in(monkeypatch):
+    seen = []
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, env=None, **kw: seen.append((cmd, env)) or ok(b"pub_011: applied now\n"))
+    monkeypatch.setenv("DT_PUB_CONTAINER", LIVE)
+    monkeypatch.setenv("ALLOW_DB_WRITE", "1")
+    assert d.apply_pub_on_drill("--apply") == (0, "pub_011: applied now\n")
+    d.apply_pub_on_drill("--verify")
+    (apply_cmd, apply_env), (verify_cmd, verify_env) = seen
+    assert apply_cmd == [sys.executable, str(PUB / "apply_pub.py"), "--apply"] and verify_cmd[-1] == "--verify"
+    assert apply_env["DT_PUB_CONTAINER"] == verify_env["DT_PUB_CONTAINER"] == d.DRILL
+    assert apply_env["ALLOW_DB_WRITE"] == "1" and "ALLOW_DB_WRITE" not in verify_env and verify_env[apply_pub.READ_ONLY_ENV] == "1"
+    with pytest.raises(ValueError):
+        d.apply_pub_on_drill("--status")
+    assert d.applied_now("pub_010: applied\npub_011: not applied\npub_011: applied now\n") == ["pub_011"]
+
+
+def test_a_session_in_the_running_database_is_read_only_and_one_in_the_drill_is_not(monkeypatch):
+    seen = []
+    monkeypatch.setattr(d.subprocess, "run", lambda cmd, **kw: seen.append(cmd) or ok(b"1\n"))
+    d.psql_in(LIVE, "SELECT 1")
+    d.psql_in(d.DRILL, "SELECT 1")
+    d.psql_run(d.DRILL, b"SELECT 1;", quiet=True, single_transaction=True)
+    assert seen[0][:6] == ["docker", "exec", "-i", "-e", apply_pub.READ_ONLY_OPTIONS, LIVE]
+    assert seen[1][:4] == ["docker", "exec", "-i", d.DRILL] and "-e" not in seen[1]
+    assert seen[2][-4:] == ["-q", "-1", "-f", "-"]
+
+
+def test_the_hashes_are_of_the_bytes_on_disk_and_of_the_lf_bytes_git_holds(tmp_path):
+    f = tmp_path / "m.sql"
+    f.write_bytes(b"hello\r\n")
+    disk, lf, blob = d.file_hashes(f)
+    assert disk == hashlib.sha256(b"hello\r\n").hexdigest() and lf == hashlib.sha256(b"hello\n").hexdigest()
+    assert blob == "ce013625030ba8dba906f756967f9e9ca394464a"            # git hash-object of "hello\n"
+    f.write_bytes(b"hello\n")
+    assert d.file_hashes(f)[0] == d.file_hashes(f)[1] == lf
+
+
+def test_the_state_reads_the_four_schemas_of_the_drill():
+    lists = re.findall(r"IN \(([^)]*)\)", d.STATE_SQL)
+    schemas = [tuple(s.strip().strip("'") for s in group.split(",")) for group in lists]
+    assert schemas.count(d.SCHEMAS) == len(schemas) - 1 and ("metadata", "tenancy") in schemas
+    for kind in ("schema", "relation", "column", "constraint", "trigger", "function", "policy", "role", "rows", "contents"):
+        assert f"SELECT '{kind} '" in d.STATE_SQL
+    assert d.state_change(["a", "b"], ["b", "a"]) == "" and d.state_change(["a"], ["b"]).startswith("1 line(s) gone ['a'], 1 came ['b']")
+    assert d.made(["relation x"], ["relation x", "relation y", "column y.a"]) == "column +1, relation +1"
+
+
+# ---- what the rehearsal checks for migrate_pub_011 ------------------------------------------------------------------------------------------
+
+GRANTS = yaml.safe_load((PUB / "grants.yml").read_text(encoding="utf-8"))
+READERS = sorted(r for r, s in GRANTS["roles"].items() if "metadata.check_result" in s.get("select", []))
+
+
+def test_the_api_statements_are_the_ones_the_store_sends_for_the_checks_route_under_each_role_that_grants_yml_lets_read_the_table():
+    statements = d.checks_statements()
+    assert sorted(role for _, role, _ in statements) == READERS == ["pub_api_internal", "pub_api_ro"]
+    for view, _role, sql in statements:
+        assert sql.startswith("SELECT result_id, checked_at, check_id,") and "FROM metadata.check_result" in sql
+        assert "row_number() OVER (PARTITION BY subject COLLATE \"C\", check_id COLLATE \"C\", scope::text ORDER BY checked_at DESC, result_id DESC)" in sql
+        assert "%s" not in sql and f"WHERE nth <= {CHECK_MAX_HISTORY} AND series <= 200 ORDER BY" in sql
+        assert ("(false OR audience = 'member')" in sql) == (view == "member")
+    assert d.API_READS == {"pub_011": (d.checks_statements, d.judge_checks)}
+
+
+def test_the_checks_file_is_not_a_migration_holds_no_transaction_control_and_checks_both_readers_and_the_append_only_triggers():
+    text = CHECKS.read_text(encoding="utf-8")
+    code = "\n".join(re.sub(r"--.*$", "", line) for line in text.splitlines())
+    assert CHECKS not in apply_pub.files() and d.CHECKS_FILE.format(version=apply_pub.version_of(MIGRATION)) == CHECKS.name
+    assert not re.search(r"(?im)^\s*(BEGIN|COMMIT|ROLLBACK|START TRANSACTION)\s*;", code)
+    assert sorted(set(re.findall(r"SET LOCAL ROLE (\w+);", code))) == READERS
+    assert code.count("RESET ROLE;") == len(READERS)
+    assert "FOREACH attempt IN ARRAY ARRAY['UPDATE', 'DELETE', 'TRUNCATE'] LOOP" in code
+    assert "refused := (SQLERRM LIKE 'metadata.check_result is append-only: ' || attempt || ' is refused%');" in code
+    assert code.count("WHEN insufficient_privilege THEN refused := true;") == len(READERS)
+    assert "\\" not in code                                                        # nothing psql would read as a meta-command
+
+
+def test_a_migration_without_checks_says_so_and_runs_nothing(monkeypatch, capsys, tmp_path):
+    lone = tmp_path / "migrate_pub_099_x.sql"
+    lone.write_text("SELECT 1;\n", encoding="utf-8")
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
+    assert d.migration_checks(lone) == []
+    assert "pub_099: no checks of its own (rehearse_pub_099.sql does not exist, no API statement)" in capsys.readouterr().out
+
+
+# ---- the whole drill with --rehearse-pending, faked end to end ------------------------------------------------------------------------------
+
+def drill(monkeypatch, tmp_path, docker, *args):
+    archive = tmp_path / "pgdt_pub_20261126_024500.7z"
+    archive.write_bytes(b"7z")
+    dump = b"PGDMP fake dump"
+    manifest = {"image": "postgres:16", "dump_sha256": hashlib.sha256(dump).hexdigest(), "migrations": [f"{v}|{h}" for v, h in sorted(archived().items())]}
+
+    def open_archive(cmd, timeout, what, secret=False, **kw):
+        assert kw["feed"] == b"key\nkey\n" and not [c for c in cmd if c.startswith("-p")], "the key on 7-Zip's stdin, never its command line"
+        stage = pathlib.Path(next(c for c in cmd if c.startswith("-o"))[2:])
+        (stage / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (stage / "pgdt_pub_20261126_024500.dump").write_bytes(dump)
+        (stage / "roles.sql").write_text("-- Roles of the publication database\nCREATE ROLE pub_owner NOLOGIN;\n", encoding="utf-8")
+    monkeypatch.setattr(d.ap, "find_seven_zip", lambda: "7z")
+    monkeypatch.setattr(d.ap, "read_password", lambda env_file: "key")
+    monkeypatch.setattr(d.ap, "run", open_archive)
+    monkeypatch.setattr(d.subprocess, "run", docker)
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    monkeypatch.delenv("DT_PUB_CONTAINER", raising=False)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    return d.main(["--archive", str(archive), "--stage", str(stage), "--env-file", str(tmp_path / "key.env"), *args])
+
+
+def test_the_drill_with_rehearse_pending_writes_only_its_own_container_and_removes_it(monkeypatch, tmp_path, capsys):
+    docker = Docker(archived())
+    assert drill(monkeypatch, tmp_path, docker, "--rehearse-pending") == 0
+    out = capsys.readouterr().out
+    assert set(docker.docker_targets()) == {d.DRILL, LIVE}
+    for cmd, _ in docker.calls:
+        if cmd[0] == "docker" and cmd[1] in ("run", "rm", "cp", "logs"):
+            assert d.DRILL in " ".join(cmd) and LIVE not in [c.split(":")[0] for c in cmd]
+        if cmd[0] == "docker" and "psql" in cmd and container_of(cmd) == LIVE:
+            assert apply_pub.READ_ONLY_OPTIONS in cmd and "-1" not in cmd and "-q" not in cmd
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", d.DRILL]
+    assert "   note: pub_011: in this repository, not in the archive: a recovery applies it next" in out
+    assert "DT_PUB_CONTAINER=pgdt_pub ALLOW_DB_WRITE=1 python db/pub/apply_pub.py --apply" in out
+    assert re.search(r"restore drill and rehearsal clean: 5 rows in 1 tables", out)
+
+
+def test_the_drill_without_the_option_rehearses_nothing(monkeypatch, tmp_path, capsys):
+    docker = Docker(archived())
+    assert drill(monkeypatch, tmp_path, docker) == 0
+    assert not [cmd for cmd, _ in docker.calls if cmd[0] == sys.executable] and PENDING not in docker.drill
+    assert "restore drill clean" in capsys.readouterr().out
+
+
+def test_a_restore_that_did_not_come_back_whole_is_not_rehearsed(monkeypatch, tmp_path, capsys):
+    docker = Docker(archived())
+    real = docker.psql
+
+    def fewer_live_rows(cmd, data):
+        if container_of(cmd) == LIVE and "SELECT count(*) FROM" in (cmd[cmd.index("-c") + 1] if "-c" in cmd else data.decode()):
+            return ok(b"4\n")
+        return real(cmd, data)
+    docker.psql = fewer_live_rows
+    assert drill(monkeypatch, tmp_path, docker, "--rehearse-pending") == 1
+    out = capsys.readouterr().out
+    assert "rehearsal: not run, the restore did not come back whole" in out and PENDING not in docker.drill
+
+
+def checks_session_output(broken):
+    """(exit code, stdout, stderr) of the checks session as psql -q -At gives them, made from the checks file itself. `broken` is "guard": pub_api_ro holds
+    INSERT, so the file's first DO block raises and ON_ERROR_STOP ends the session before any line is printed; or "member": the file's checks hold and the
+    member view's @@rehearse section returns the internal probe row."""
+    text = CHECKS.read_text(encoding="utf-8")
+    if broken == "guard":
+        end = next(i for i, line in enumerate(text.splitlines(), 1) if line.startswith("END $$;")) + 1     # +1: the drill's BEGIN; comes first
+        attempt = re.search(r"'(INSERT INTO metadata\.check_result [^\n]*)',\n", text).group(1).replace("''", "'")
+        err = (f"psql:<stdin>:{end}: ERROR:  rehearse_pub_011: pub_api_ro was not refused by its grants: {attempt}\n"
+               "CONTEXT:  PL/pgSQL function inline_code_block line 24 at RAISE\n")
+        return 3, "", err
+    out = re.findall(r"^SELECT '(ok: [^']*)';", text, re.M)
+    out += ["@@rehearse member", CSV_HEADER, csv_row("rehearse.member", "member"), csv_row("rehearse.internal", "internal"),
+            "@@rehearse internal", CSV_HEADER, csv_row("rehearse.member", "member"), csv_row("rehearse.internal", "internal"), "@@rehearse"]
+    return 0, "\n".join(out) + "\n", ""
+
+
+@pytest.mark.parametrize("broken, fail_line", [
+    ("guard", re.escape("   FAIL: pub_011: the checks on the drill copy stopped: psql:<stdin>:") + r"\d+"
+              + re.escape(": ERROR:  rehearse_pub_011: pub_api_ro was not refused by its grants: INSERT INTO metadata.check_result (check_id,")),
+    ("member", re.escape("   FAIL: pub_011: GET /v1/checks' statement under the member role returned rows of audience ['internal', 'member']") + "$"),
+])
+def test_a_broken_guard_or_api_read_in_the_checks_session_is_a_fail_line_and_the_drill_is_not_clean(monkeypatch, tmp_path, capsys, broken, fail_line):
+    docker = Docker(archived())
+    real = docker.psql
+
+    def checks_session(cmd, data):
+        if "-q" in cmd:
+            docker.sessions.append(data.decode("utf-8"))
+            code, out, err = checks_session_output(broken)
+            return ok(out.encode(), err.encode(), code)
+        return real(cmd, data)
+    docker.psql = checks_session
+    assert drill(monkeypatch, tmp_path, docker, "--rehearse-pending") == 1
+    out = capsys.readouterr().out
+    assert re.search(fail_line, out, re.M) and len(docker.sessions) == 1
+    assert ("rehearse_pub_011.sql: ok: pub_api_ro reads" in out) == (broken == "member")
+    assert "live command: none, the rehearsal FAILED" in out and "ALLOW_DB_WRITE=1" not in out
+    assert re.search(r"restore drill and rehearsal FAILED: 5 rows in 1 tables", out) and "rehearsal clean" not in out
+    assert docker.calls[-1][0] == ["docker", "rm", "-f", d.DRILL]
+
+
+def test_the_drill_refuses_to_take_its_own_container_for_the_running_database(monkeypatch):
+    monkeypatch.setenv("DT_PUB_CONTAINER", d.DRILL)
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
+    with pytest.raises(SystemExit, match="names the drill container"):
+        d.main(["--rehearse-pending"])
+
+
+def test_the_folder_and_the_key_file_are_archive_pubs_host_settings(monkeypatch, tmp_path):
+    monkeypatch.delenv("DT_PUB_CONTAINER", raising=False)
+    monkeypatch.delenv("DT_PUB_BACKUP_DIR", raising=False)
+    monkeypatch.setattr(d.ap, "find_seven_zip", lambda: "7z")
+    with pytest.raises(SystemExit, match="DT_PUB_BACKUP_DIR"):
+        d.main([])
+    (tmp_path / "pgdt_pub_20261125_024500.7z").write_bytes(b"")
+    (tmp_path / "pgdt_pub_20261126_024500.7z").write_bytes(b"")
+    (tmp_path / "other.7z").write_bytes(b"")
+    assert d.newest_archive(tmp_path).name == "pgdt_pub_20261126_024500.7z"

@@ -1,0 +1,120 @@
+# What the dbt database role may read and write (rung 1 of the validation firewall, IWA-123).
+# Platform's dbt_dev migration turns this file into GRANT statements; tests/unit/test_dbt_project.py
+# keeps it equal to the sources declared in models/sources.yml, so a source added without a grant
+# line (or a grant without a source) fails CI. See dbt/README.md for the role and why.
+role: dbt_runner
+login: true            # password lives in the Secrets folder, supplied to dbt as DBT_ENV_SECRET_PASSWORD; never in the repository
+connection_limit: 2
+statement_timeout: 15min
+
+# Schemas it may use. USAGE alone exposes no rows: only the SELECT list below does.
+usage:
+  - canonical
+  - public_data
+
+# SELECT, per table, exactly the declared sources and nothing more.
+select:
+  - canonical.mesh_substation_allocation
+  - canonical.substation_pv          # since migrate_070 a view over the model substation_pv (dbt_prod), declared for C43; no model reads it
+  - public_data.pv_mesh_1km          # since migrate_066 a view over the model pv_mesh_1km (dbt_prod), declared for C43; no model reads it
+  - public_data.pv_com_mesh_1km
+
+# The role exists on pgdt-db ONLY, never on the frozen server (dbt/README.md, three layers).
+
+# Grants that ride a LATER migration, keyed by its number. Migration 030 reads `usage` and `select` above and nothing else, so
+# these do not change it. Grid tables built by 031 to 033 cannot be granted in 030 (they do not exist yet when it runs).
+# Never here: grid.pv_station_weight, grid.pv_weight_report, grid.v_pv_generation_station, lab_data.pv1_* (FORBIDDEN).
+usage_by_migration:
+  "034":
+    - grid
+  "047":
+    - lab_data                    # the one schema of no_access that migration 047 opens, to the five relations below and nothing else (no_access_opened_by_migration)
+select_by_migration:
+  "034":
+    - grid.cell_500m
+    - grid.crosswalk_substation
+    - grid.crosswalk_municipality
+    - grid.crosswalk_utility_area
+    - grid.pv_capacity_cell
+    - grid.substation_pv_area_weighted
+    - grid.pv_rollup_report
+    - grid.pv_rollup_movement
+    - grid.pv_cell_weight
+  "040":
+    - public_data.flow_estimation_input          # the estimating side's view of the published flow files (the access layer contract C1 guards); declared as a dbt source after 030, so it rides 040
+  "047":
+    - lab_data.estimated_demand_fy2024            # what the station features are read from (the estimate, never a truth table)
+    - lab_data.estimated_demand_fy2024_v5r
+    - lab_data.substation_master                  # the laboratory's register
+    - canonical.station_features                  # since migrate_063 a view over the model station_features (dbt_prod), declared for C43; read only
+    - canonical.v_station_key_master              # the register-key bridge, master rows only: the view below, in place of validation.station_key_map (which stays no_access)
+  "049":
+    - canonical.substation_mesh                   # since migrate_064 a view over the model substation_mesh (dbt_prod), declared for C43; read only
+  "050":
+    - public_data.admin_boundaries                # the N03 administrative boundaries: the source of the japan_land and mesh_grid models
+    - canonical.japan_land                        # the hand-built Japan land polygon: the comparison target of the japan_land model, read only
+    - canonical.mesh_grid                         # the hand-built national 1 km grid: the comparison target of the mesh_grid model, read only
+  "051":
+    - canonical.mesh_city_map                     # since migrate_066 a view over the model mesh_city_map (dbt_prod), declared for C43; read only
+  "052":
+    - public_data.fit_b_city                      # the feed-in-tariff certifications by municipality: the input of the city totals model
+    - public_data.census_mesh_1km                 # the e-Stat census counts on the 1 km mesh: an input of the allocation model
+    - public_data.census_dwelling_mesh_1km        # the e-Stat detached-house counts on the 1 km mesh: an input of the allocation model
+    - canonical.v_fit_city_xwalk                  # the view over staging.fit_city_xwalk, below
+  "057":
+    - public_data.input_coverage                  # the coverage of the flow input under its readers' name: since migrate_058 a view over the model input_coverage, declared for C43; read only
+  "065":
+    - canonical.hosting_capacity                  # the headroom screen per station: what the test of its coverage (formerly contract C9) counts; read only
+    - canonical.v_demand_values                   # the view below over canonical.demand, without valid_tier and confidence: the tests of its generation and of its drift from the estimate
+    - canonical.v_estimation_run_published        # the view below over lab_data.estimation_run, two columns: the test of the published flag (formerly contract C5)
+
+# Views a later migration creates for the role, keyed by its number. The bridge validation.station_key_map holds the register's master keys AND the
+# answer key's own keys (kind = 'truth'); dbt_runner may read only the master rows, and only these three columns, through a security_barrier view that
+# the superuser owns. The migration creates it from this block and asserts, when it runs, the column list, the filter, the single grant and the
+# barrier; tests/unit/test_migrate_047.py pins the same block, so the view cannot be widened by editing the migration or this file alone.
+views_by_migration:
+  "047":
+    canonical.v_station_key_master:
+      from: validation.station_key_map
+      columns: [utility, src_name, key]          # register station id (src_name), estimate station id (key), utility. No kind column: every row is a master row
+      where: "kind = 'master'"
+  "052":                      # a staging table, reached only through this view: every row, every column, no filter and no join. dbt_runner never gets staging itself. migrate_066 dropped its twin over staging.fit_pv_city_solar
+    canonical.v_fit_city_xwalk:
+      from: staging.fit_city_xwalk
+      columns: [fit_name, pref_name, city_name, rule]
+  "065":                      # two tables reached only through these views, every row and no filter, with the columns the dbt tests read. dbt_runner gets neither table itself:
+                              # canonical.demand's valid_tier and confidence say which stations have a station-level answer key, and the run register holds figures the validation side writes
+    canonical.v_demand_values:
+      from: canonical.demand
+      columns: [node_id, run_id, ts, demand_mw]
+    canonical.v_estimation_run_published:
+      from: lab_data.estimation_run
+      columns: [run_id, is_published]
+
+# The schemas it owns and may create in, one per target of profiles.yml. Nothing else is writable. Migration 030 reads `owns_schema`
+# (the dev target's, dbt_dev); the prod target's schema rides migration 061, which creates it the same way (owned by the role, nothing for PUBLIC).
+owns_schema: dbt_dev
+owns_schema_by_migration:
+  "061": dbt_prod               # the prod target's schema, built by the Airflow DAG pgdt_dbt alone; production objects read it (migrate_062)
+
+# migration 048: the row policies that let the role read what a migration above granted. A relation with row-level security and no policy naming the role reads as empty, without an error.
+policies_by_migration:
+  "048":
+    lab_data.substation_master:
+      name: p_sub_dbt_runner_read
+      command: SELECT
+      using: "true"
+      reads: "047"            # the migration whose grants the closing assertion reads as the role
+
+# A schema of no_access that a later migration opens, and which migration. Until that migration, and everywhere else in it, the schema is as closed as the rest:
+# the opening grants USAGE and SELECT on the relations that migration names (select_by_migration) and nothing more, and its own assertions say so.
+# validation is never opened: the bridge it holds is reached only through the view in views_by_migration.
+no_access_opened_by_migration:
+  lab_data: "047"
+
+# It must have NO privilege (not even USAGE) on these. The migration asserts it after granting.
+no_access:
+  - validation
+  - proprietary
+  - raw_data
+  - lab_data

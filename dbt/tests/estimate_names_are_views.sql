@@ -1,0 +1,13 @@
+-- The two names of the estimate that its readers use are views, never stored tables (formerly contracts C7 and C11). lab_data.estimated_demand_fy2024 is the
+-- backward-compatible view over the year-agnostic lab_data.estimated_demand (migrate_008), so its readers need no change; its reconciled companion, _v5r, is a
+-- view so that it cannot go stale behind the estimate. Read from the system catalogue. Returns each that is missing or is not a view (relkind 'v').
+-- It names the two declared sources, so a build runs it before the station_features model that reads them, and a failure holds that model back.
+with expected(schema_name, relation_name) as (
+    values ('{{ source('lab_data', 'estimated_demand_fy2024').schema }}', '{{ source('lab_data', 'estimated_demand_fy2024').identifier }}'),
+           ('{{ source('lab_data', 'estimated_demand_fy2024_v5r').schema }}', '{{ source('lab_data', 'estimated_demand_fy2024_v5r').identifier }}')
+)
+select e.schema_name, e.relation_name, c.relkind
+from expected e
+left join pg_catalog.pg_namespace n on n.nspname = e.schema_name
+left join pg_catalog.pg_class c on c.relnamespace = n.oid and c.relname = e.relation_name
+where c.relkind is distinct from 'v'

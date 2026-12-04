@@ -1,0 +1,43 @@
+"""Text tests of the read-only SQL inputs of the publication loaders. They run no SQL: they pin the lines whose meaning a rewrite could change without any other test noticing
+(the Reviewer, on Zetrach-Solution/power-grid-dt-history#847: the fallback predicate's mutants survived, and Zetrach-Solution/power-grid-dt-history#845 holds a second copy of it). The SQL itself is run on a real Postgres by the rehearsal scripts."""
+import pathlib
+import re
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+PUB = REPO / "db" / "pub"
+
+
+def flat(name):
+    """The file without its comment lines, with every run of white space made one space."""
+    text = (PUB / name).read_text(encoding="utf-8")
+    return re.sub(r"\s+", " ", "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("--")))
+
+
+# the fallback predicate of the Validator's ruling of 2026-10-23: layer z2, a PV estimate of zero in every hour, and no allocation row for the register station
+FALLBACK = ("(e.src = 'z2' AND e.pv_zero AND NOT EXISTS (SELECT 1 FROM canonical.mesh_substation_allocation a WHERE a.utility = sm.utility AND a.station_id = sm.station_id)) AS series_fallback")
+PV_ZERO = "bool_and(coalesce(e.pv_mw, 0) = 0) AS pv_zero"
+
+
+def test_the_roster_input_holds_the_fallback_predicate_exactly():
+    sql = flat("station_roster_input.sql")
+    assert FALLBACK in sql
+    assert PV_ZERO in sql                                                       # null PV counts as zero, and every hour must be zero
+    assert "lab_data.estimation_run WHERE run_id LIKE 'stage2_pvaware_fy2024_%' AND is_published" in sql                         # published runs only
+    assert "ORDER BY sm.utility, sm.station_id, e.station_id COLLATE \"C\"" in sql                                                # the smallest estimate key in byte order decides
+    assert "bool_or(e.demand_gross_mw < 0) AS neg_gross" in sql
+    assert sql.count("NOT EXISTS") == 1 and "e.src = 'z2'" in sql
+
+
+def test_the_radius_count_in_build_values_counts_distinct_meshes():
+    """build_values.sql records the long-feeder count the legend reads. The headroom loader flags with the same definition in station_long_feeder_input.sql, which is not on main yet:
+    the test that holds the two files to one definition comes back with the follow-up that lands after the headroom loader (Zetrach-Solution/power-grid-dt-history#848)."""
+    pieces = ("count(DISTINCT a.mesh_code) AS n", "FROM canonical.mesh_substation_allocation a", "JOIN public_data.census_mesh_1km c ON c.mesh_1km = a.mesh_code AND c.population > 0",
+              "WHERE length(a.mesh_code) = 8", "threshold AS (SELECT 4::numeric AS km)", "sqrt(coalesce(i.n, 0) / pi())",
+              "JOIN validation.station_key_map k ON k.kind = 'master' AND k.utility = e.utility AND k.key = e.station_id",
+              "JOIN lab_data.substation_master sm ON sm.utility = e.utility AND sm.station_id = k.src_name AND sm.node_type = 'haihen'")
+    for name in ("build_values.sql",):
+        sql = flat(name)
+        for piece in pieces:
+            assert piece in sql, (name, piece)
+        block = sql[sql.index("inhabited AS ("):sql.index("GROUP BY 1, 2")]
+        assert "count(*)" not in block, name                                                     # a row count would count an allocation twice

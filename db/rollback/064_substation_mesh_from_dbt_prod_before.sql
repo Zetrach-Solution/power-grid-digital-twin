@@ -1,0 +1,90 @@
+-- Reversal of migrate_064: canonical.substation_mesh stored again as the table dt/foundation/build_mesh_foundation.py created (its four text columns and its
+-- primary key), filled from dbt_prod.substation_mesh, with the readers' grants by role, a canonical.correction_log line, the catalogue row and the ledger row.
+--
+-- The rows are the model's, which migrate_064 found equal to the hand-built table's, row for row, before the swap. The table comment is written in English
+-- here; the builder's own comment comes back when it rebuilds the table.
+--
+-- Order. Run this BEFORE the code of migrate_064's pull request is reverted. The reverted code builds dbt_prod.substation_mesh as a table, and dbt replaces a
+-- materialized view by a table with DROP ... CASCADE, which would drop the view this file removes; once this file has run nothing depends on dbt_prod.substation_mesh
+-- any more. After it, revert the pull request, so the hand-run builder and the strangler proof come back.
+--
+-- A database write: the Lead runs it under its own GO, on pgdt-db only, as a superuser, in one transaction:
+--   docker exec -i "$PGDT_DB" psql -X -U postgres -d lab_database -1 -v ON_ERROR_STOP=1 < db/rollback/064_substation_mesh_from_dbt_prod_before.sql
+-- The table is created and filled from the materialized view (one read of it). No dbt run meanwhile.
+
+DO $$
+DECLARE
+  got text;
+BEGIN
+  SELECT system_identifier::text INTO got FROM pg_control_system();
+  IF got IS DISTINCT FROM '7652183840304943142' THEN
+    RAISE EXCEPTION 'the rollback of migrate_064 refuses to run: this server''s system_identifier is % and the warehouse''s is 7652183840304943142.', got;
+  END IF;
+END $$;
+
+SET LOCAL lock_timeout = '10s';
+
+DO $$
+DECLARE
+  kind "char";
+  owner_ name;
+  reads text;
+  readers text[];
+  r text;
+  n bigint;
+BEGIN
+  SELECT c.relkind, c.relowner::regrole::name INTO kind, owner_ FROM pg_class c WHERE c.oid = 'canonical.substation_mesh'::regclass;
+  IF kind IS DISTINCT FROM 'v' THEN
+    RAISE EXCEPTION 'canonical.substation_mesh is not a view (relkind %): nothing of migrate_064 to roll back', kind;
+  END IF;
+  SELECT string_agg(DISTINCT d.refobjid::regclass::text, ', ') INTO reads
+    FROM pg_rewrite w JOIN pg_depend d ON d.objid = w.oid AND d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_class'::regclass
+   WHERE w.ev_class = 'canonical.substation_mesh'::regclass AND d.refobjid <> w.ev_class;
+  IF reads IS DISTINCT FROM 'dbt_prod.substation_mesh' THEN
+    RAISE EXCEPTION 'canonical.substation_mesh reads % (expected migrate_064''s view over dbt_prod.substation_mesh): nothing to roll back', coalesce(reads, 'nothing');
+  END IF;
+  IF NOT (SELECT relispopulated FROM pg_class WHERE oid = 'dbt_prod.substation_mesh'::regclass) THEN
+    RAISE EXCEPTION 'dbt_prod.substation_mesh is not populated: trigger the DAG pgdt_dbt by hand, then roll back';
+  END IF;
+  PERFORM 1 FROM dbt_prod.substation_mesh LIMIT 1;              -- holds ACCESS SHARE to the end: no dbt refresh can start before the copy is done
+
+  SELECT coalesce(array_agg(DISTINCT a.grantee::regrole::text), ARRAY[]::text[]) INTO readers
+    FROM pg_class c, aclexplode(c.relacl) a
+   WHERE c.oid = 'canonical.substation_mesh'::regclass AND a.grantee <> c.relowner AND a.privilege_type = 'SELECT' AND a.grantee <> 0;
+
+  DROP VIEW canonical.substation_mesh;
+  CREATE TABLE canonical.substation_mesh (
+    utility     text,
+    station_id  text,
+    mesh_1km    text,
+    mesh_500m   text,
+    PRIMARY KEY (utility, station_id)
+  );
+  INSERT INTO canonical.substation_mesh (utility, station_id, mesh_1km, mesh_500m)
+  SELECT utility, station_id, mesh_1km, mesh_500m
+    FROM dbt_prod.substation_mesh;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n <> (SELECT count(*) FROM dbt_prod.substation_mesh) THEN
+    RAISE EXCEPTION 'copied % rows (expected every row of dbt_prod.substation_mesh)', n;
+  END IF;
+  EXECUTE format('ALTER TABLE canonical.substation_mesh OWNER TO %I', owner_);
+  COMMENT ON TABLE canonical.substation_mesh IS
+    'Each distribution substation''s JIS regional mesh code, mesh_1km (8 digits) and mesh_500m (9 digits), from its coordinates in the register. STORED: restored by the rollback of migrate_064 from dbt_prod.substation_mesh, and rebuilt by dt/foundation/build_mesh_foundation.py once the pull request of migrate_064 is reverted. No answer key.';
+  REVOKE ALL ON canonical.substation_mesh FROM PUBLIC;
+  FOREACH r IN ARRAY readers LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
+      EXECUTE format('GRANT SELECT ON canonical.substation_mesh TO %I', r);
+    END IF;
+  END LOOP;
+
+  INSERT INTO canonical.correction_log (actor, target, action, reason) VALUES
+    ('rollback of migrate_064', 'canonical.substation_mesh', 'stored again as the builder''s table, filled from dbt_prod.substation_mesh',
+     'the reversal of migrate_064; the rows are the model''s, which equalled the hand-built table''s before the swap');
+
+  UPDATE metadata.table_catalog
+     SET description = 'Each distribution substation''s JIS regional mesh code, 1 km and 500 m, from its coordinates in the register, STORED: restored from the dbt model by the rollback of migrate_064. No answer key',
+         source = 'rollback of migrate_064'
+   WHERE schema_name = 'canonical' AND table_name = 'substation_mesh';
+END $$;
+
+DELETE FROM metadata.schema_migrations WHERE version = '064';

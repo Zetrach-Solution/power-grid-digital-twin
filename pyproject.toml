@@ -1,0 +1,85 @@
+# Tool settings, and the declaration that the repository is a package. It lists no dependencies.
+#
+# Dependencies: requirements_lock.txt is the only source of dependency truth. Build the environment from it, then install the repository itself:
+#   uv venv .venv
+#   uv pip install -p .venv/Scripts/python.exe -r requirements_lock.txt
+#   uv pip install -p .venv/Scripts/python.exe -e . --no-deps --no-build-isolation
+#
+# The last line makes `import dt` work from any folder, so a module does not edit sys.path to find the repository. --no-deps keeps the lock the only
+# dependency list, and --no-build-isolation builds with the setuptools the lock pins, so the install reaches no index. An earlier version of this file
+# carried a [project] table with its own dependency list; installing from it produced an environment without scipy (the engine imports it) and xarray,
+# and with a different database-driver set from the lock. It was removed on 2026-07-31 and the list must not come back: a second list of dependencies is
+# a second place for them to disagree. The [project] table below has no dependencies key, on purpose.
+#
+# The repository root is the folder that holds this file; several tools in governance/ find the root by looking for it. Do not move it.
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pgdt"
+version = "0"
+description = "Hourly net flow, total demand and PV for distribution substations, from public data only."
+license = "LicenseRef-PolyForm-Shield-1.0.0"   # PEP 639; PolyForm Shield has no SPDX id, so a LicenseRef; the text is LICENSE, and setuptools adds LICENSE and NOTICE to the metadata by default
+requires-python = ">=3.12"
+
+[tool.setuptools.packages.find]
+include = ["dt", "dt.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+exclude = [".git", ".venv", "archive/", "output/", "__pycache__"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "TID251"]
+ignore = [
+    "E501",
+    "UP040",   # PEP 695 `type X = ...`: turns a plain alias into a runtime TypeAliasType; a choice for the typed modules, not a defect
+    "UP047",   # PEP 695 type parameters on functions: the same choice, made with UP040 when the typed modules adopt the syntax
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
+
+# `eccodes` is imported only through dt/core/eccodes_import.py, which imports psycopg first (a Linux loader crash otherwise: rc 139 at exit).
+# tests/unit/test_eccodes_choke_point.py enforces the same rule without ruff.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"eccodes".msg = "Import it as `from dt.core import eccodes_import as ec`: psycopg must be imported before eccodes (see dt/core/eccodes_import.py)."
+# PDFs are read through dt/core/pdf_read.py (pypdf), the one reader. pymupdf (import name `fitz` or `pymupdf`) is AGPL-3.0, which cannot be
+# combined with the repository's licence (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067), and it is not in requirements_lock.txt.
+"fitz".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067)."
+"pymupdf".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue Zetrach-Solution/power-grid-dt-history#2067)."
+
+[tool.ruff.lint.per-file-ignores]
+# The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5), held out of a lint-only change,
+# and two guard checkers whose self-tests need a database, so the guard of the result cannot judge a change to them on a runner without one.
+# Each line holds exactly the codes its file holds today, so governance/lint_changed.py does not push a change of behaviour into whatever
+# pull request next touches the file. The file's owner clears the codes and deletes the line in one change; tests/unit/test_lint_changed.py
+# fails when a line names a code its file no longer holds, so the list only shrinks.
+"dt/engine/estimate/v6_5/engine.py" = ["B905", "I001", "UP009"]
+"governance/engine_equivalence.py" = ["B905"]
+"governance/migration_engine_reads.py" = ["I001"]
+
+# Type checking (decision 0037 point 4). mypy is pure Python (pyright downloads a Node binary at first run, which a CI runner without network would fail on).
+# It is not run over the repository: the engine seam's new modules are checked by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
+#   python governance/typecheck.py        (the modules are the lines of governance/typed_modules.txt; the list only grows)
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+follow_imports = "silent"
+check_untyped_defs = true
+warn_unused_ignores = true
+
+# Unit-test coverage (2026-11-24). The full suite (.github/workflows/full_suite.yml: push to main, nightly, by hand) runs under pytest-cov with these
+# settings, prints a per-package table (orchestration/coverage_summary.py) and keeps coverage.xml as a workflow artifact. It is measured and reported,
+# never a gate: there is no fail_under here and none on the command line. Code a test runs in a subprocess is not measured, so the numbers undercount.
+[tool.coverage.run]
+source = ["dt", "pipelines", "governance", "orchestration"]
+branch = true
+relative_files = true
+omit = ["tests/*", "archive/*", "*/archive/*"]
+
+[tool.coverage.report]
+skip_empty = true

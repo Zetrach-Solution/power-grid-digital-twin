@@ -1,0 +1,28 @@
+{
+  "command": "python -m dt.validate.accuracy_panel --scores station_scores.csv --monthly monthly_blind.csv --run-info run_info.json --tier-notes tier_notes.json",
+  "counts": {
+    "partial_register_basis": 392,
+    "scored_rows_engine_id_basis": 1679,
+    "whole_station_register_basis": 1278
+  },
+  "inputs": {
+    "monthly_blind.csv": "79114847e7e4069a2e09aa45e4fb80c3986becb2a71715fc4dccdca44645b24c",
+    "run_info.json": "6117e8374cbe725d714a63e587d86bca860fc994348a93328e7ae515302dc135",
+    "station_scores.csv": "37ac0a42c19427473996cca09d4ba0ebe69230fb137f8d88e8d8d830b40406c4",
+    "tier_notes.json": "a776375701ed9cc7f5261fe4e87bfd5f87246cb41f486cea86886ff0e20883af"
+  },
+  "run_ids": {
+    "CHUBU": "stage2_pvaware_fy2024_chubu",
+    "CHUGOKU": "stage2_pvaware_fy2024_chugoku",
+    "HOKKAIDO": "stage2_pvaware_fy2024_hokkaido",
+    "HOKURIKU": "stage2_pvaware_fy2024_hokuriku",
+    "KANSAI": "stage2_pvaware_fy2024_kansai",
+    "KYUSHU": "stage2_pvaware_fy2024_kyushu",
+    "OKINAWA": "stage2_pvaware_fy2024_okinawa",
+    "SHIKOKU": "stage2_pvaware_fy2024_shikoku",
+    "TEPCO": "stage2_pvaware_fy2024_tepco",
+    "TOHOKU": "stage2_pvaware_fy2024_tohoku"
+  },
+  "scorer_code_commit": "8df72ba11cd92ab72fb3ce1579679c658d34083f",
+  "scorer_container": "pgdt-db"
+}

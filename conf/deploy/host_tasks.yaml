@@ -1,0 +1,928 @@
+# The scheduled tasks of the Windows host, as they are registered (architecture review of 2026-11-26, section D item 4), the WSL systemd timers beside them, and the user timers and services of the user-space host (user_host_timers and user_host_services, then those of its data platform account pgdt-svc, svc_host_timers and svc_host_services, at the end).
+# Checked by tests/unit/test_host_tasks.py (governance/host_tasks.py): the shape, the placeholders, and that every Healthchecks check of
+# orchestration/healthchecks_sync.py CHECKS is pinged by a task or a timer here or listed under pending_checks. CI cannot read the host, so the Lead
+# compares the live tasks with this file by the read-only command in RUNBOOK, "Host tasks", and applies a change with what `render` prints.
+# A task registered, removed or changed on the host changes this file in the same pull request; a change made here first is applied by the Lead.
+#
+# Today's tasks are declared as they ARE, so the comparison is clean. A `# target:` comment records the change a review or RUNBOOK asks for; the
+# switch is a later step, and when it is made the task's fields here change with it.
+#
+# Checkouts. A task that runs this repository's code runs it from the jobs checkout, ${PGDT_JOBS_CHECKOUT}: a worktree pinned at a merged commit and
+# moved only by `governance/host_tasks.py checkout`, which records each move (RUNBOOK, "The jobs checkout"). The main checkout, which the Lead
+# moves after every merge, is named by no task here (svc_run.ps1 of the state folder serves api_lan from it). The ping wrappers of the state
+# folder (operator/pingwrap, behind retention and the frozen-exposure check) name a checkout inside their own text; until they retire, the
+# Lead points them at the jobs checkout by hand.
+# A task that runs the private repository pgdt-ops's code runs it from the ops checkout, ${PGDT_OPS_CHECKOUT}: a clone of pgdt-ops pinned at a
+# commit of its origin/main, run in the jobs checkout's venv, and moved and recorded the same way (`checkout --target ops`; RUNBOOK, "The ops
+# checkout"). PGDT_Retention gives both checkouts to its wrapper as arguments, so the wrapper names neither.
+#
+# Paths. No path of this host is written here. `${NAME}` is a host setting of conf/deploy/host.env.template, PGDT_STATE_DIR (the account's
+# environment variable), or one of Windows's own variables SystemRoot, ProgramFiles and USERPROFILE. Fields:
+#   enabled      whether the task can run (a disabled task stays registered)
+#   triggers     short phrases: `daily HH:MM`, `every <ISO duration>`, `at logon` (of the task's account), `at logon of any user`, `at startup`,
+#                optionally followed by `, every <duration>[ for <duration>]` (a repetition) and `, delay <duration>`
+#   account      SYSTEM, LOCAL SERVICE, NETWORK SERVICE, or a role of `accounts` below (no account identifier is kept in the repository)
+#   logon_type   as the task XML names it: InteractiveToken (runs only while that account is logged on), S4U (logged on or not), ServiceAccount
+#   run_level    LeastPrivilege or HighestAvailable
+#   time_limit   the execution time limit, ISO 8601; PT0S is none, PT72H is Task Scheduler's default
+#   actions      each one's command, arguments and working directory, in order
+#   healthchecks the file keys of orchestration/healthchecks_sync.py CHECKS that a run of this task pings; each check's period is this task's trigger
+#   installed_files  each file the task runs that is installed outside every checkout: `installed` (its path, through a placeholder) and
+#                `repository` (its copy here, the source of truth). compare reports an installed file whose bytes differ from that copy.
+#
+# Check results. A task or WSL timer whose action runs a check-result producer (dt/publish/check_result.py producers()) with --results-jsonl sets the expected
+# interval of that producer's checks, which GET /v1/checks serves as `expectedEvery` (check_result.expected()): a `daily` trigger is a day, `every <duration>` that
+# duration, and a trigger that fires once (at logon, at startup) none. So does an Airflow DAG under orchestration/dags, by its schedule: the freshness and restore
+# producers run today in the DAG pgdt_check_results and the hand-back's row in pgdt_pipeline, not here. The API image carries this file and the DAG files to read
+# them; no interval is typed anywhere else. A Healthchecks check's period is read the same way, from the task or WSL timer whose `healthchecks` lists it or
+# the DAG that runs liveness_ping.py with it (check_result.ping_schedule(), read by orchestration/healthchecks_sync.py).
+
+accounts:
+  operator: the Windows account that is logged on to run Docker Desktop, the agents and these tasks (the one whose shell runs what render prints)
+
+# Live tasks whose name begins with one of these are held to this file: an undeclared one is a difference. A scope prefix, a task name
+# and a not_pgdt name may hold a placeholder, which compare resolves as it resolves an action's: ${PGDT_LEGACY_TASK_PREFIX} is the
+# prefix of the database stack's own two tasks, whose names carry a retired name the repository does not write (conf/deploy/host.env.template).
+scope: [PGDT_, '${PGDT_LEGACY_TASK_PREFIX}', GitHubActionsRunner_PGDT]
+
+# In scope by name but not PGDT's: listed by compare, never a difference.
+not_pgdt:
+  ${PGDT_LEGACY_TASK_PREFIX}AutoStart: lab_database's own start task for its service account lab-db, disabled; registered by the lab_database setup
+
+tasks:
+  # ---- backups
+  ${PGDT_LEGACY_TASK_PREFIX}Backup:
+    purpose: Retired on 2026-12-01 (lane G, step 5), kept registered and disabled; the frozen Windows warehouse's backup is the WSL timer pgdt-warehouse-backup-wsl (wsl_timers, warehouse backup)
+    enabled: false
+    triggers: [daily 02:00]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT3H
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "${SystemRoot}\System32\cmd.exe" /c ${PGDT_STATE_DIR}\operator\pingwrap\pw_warehouse_backup.cmd'
+    # Disabled, not unregistered: it pings no check and writes nothing, and its archives in the Windows account's DT_BACKUP_DIR are kept.
+    #   Its wrapper pw_warehouse_backup.cmd no longer runs.
+
+  PGDT_SealBackups:
+    purpose: Copies each new lab_database archive of the WSL warehouse backup's folder to the sealed folder at 02:30, read-only to the agents, and applies the warehouse backup's retention there
+    enabled: true
+    triggers: [daily 02:30]
+    account: SYSTEM
+    logon_type: ServiceAccount
+    run_level: HighestAvailable
+    time_limit: PT72H
+    actions:
+      - command: '${SystemRoot}\System32\WindowsPowerShell\v1.0\powershell.exe'
+        arguments: '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${ProgramFiles}\PGDT\guardrails\pw_seal_backups.ps1" -HostEnv "${USERPROFILE}\.config\pgdt\host.env" -StateDir "${PGDT_STATE_DIR}"'
+    installed_files:
+      - installed: '${ProgramFiles}\PGDT\guardrails\pw_seal_backups.ps1'
+        repository: governance/guardrails/pw_seal_backups.ps1
+      - installed: '${ProgramFiles}\PGDT\guardrails\seal_backups.ps1'
+        repository: governance/guardrails/seal_backups.ps1
+    healthchecks: [seal-backups]
+    # The two scripts are installed under Program Files, which only an elevated shell changes; the repository's copies are their source of truth and
+    #   compare reports an installed copy that differs. A change is made in the repository first; the Lead copies the merged file over the
+    #   installed one in an elevated shell (RUNBOOK, "The sealed copy"). They hold no path and no account: seal_backups.ps1 reads
+    #   DT_SEAL_SOURCE_DIR, DT_SEALED_DIR and PGDT_AGENTS_ACCOUNT from the operator's host env file (-HostEnv), and the wrapper finds its
+    #   ping URL file under the state folder (-StateDir). SYSTEM has neither the operator's profile nor PGDT_STATE_DIR, so the action names both.
+    # target (review B3): the job pings seal-backups itself and the guardrails wrapper pw_seal_backups.ps1 retires with the pingwrap layer.
+
+  # ---- housekeeping and checks
+  PGDT_Retention:
+    purpose: Nightly retention at 03:40 (pgdt-ops retention.py moves, living, expire, from the ops checkout in the jobs checkout's venv), through the ping wrapper of the retention check
+    enabled: true
+    triggers: [daily 03:40]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT2H
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "${SystemRoot}\System32\cmd.exe" /c ${PGDT_STATE_DIR}\operator\pingwrap\pw_retention.cmd "${PGDT_OPS_CHECKOUT}" "${PGDT_JOBS_CHECKOUT}"'
+    healthchecks: [retention]
+    # target (review B3, pingwrap retirement): pgdt-ops retention.py pings retention itself; then pw_retention.cmd retires, and the actions run
+    #   '${PGDT_JOBS_CHECKOUT}\.venv\Scripts\pythonw.exe' with arguments '"${PGDT_OPS_CHECKOUT}\orchestration\retention.py" <job>', working_directory
+    #   '${PGDT_OPS_CHECKOUT}', and host_tasks.py OPS_WRAPPED_SCRIPTS retires with it.
+
+  PGDT_FrozenExposureCheck:
+    purpose: Daily read-only exposure check of the frozen baseline at 07:30; retires with the frozen database
+    enabled: true
+    triggers: [daily 07:30]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT5M
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "${SystemRoot}\System32\cmd.exe" /c ${PGDT_STATE_DIR}\operator\pingwrap\pw_frozen_exposure.cmd'
+    healthchecks: [frozen-exposure]
+    # target (review B3, pingwrap retirement): frozen_exposure_daily.ps1 pings frozen-exposure itself; then pw_frozen_exposure.cmd retires.
+
+  PGDT_LivenessPing:
+    purpose: Probes the members' site, its API, the Docker engine and pgdt_pub every 5 minutes and pings the outside dead-man switch with each result (orchestration/availability_ping.py); the host's liveness ping t0 is the WSL timer's (wsl_timers, liveness ping)
+    enabled: true
+    triggers: [every PT5M]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT2M
+    actions:
+      - command: '${PGDT_JOBS_CHECKOUT}\.venv\Scripts\pythonw.exe'
+        arguments: '"${PGDT_JOBS_CHECKOUT}\orchestration\availability_ping.py"'
+        working_directory: '${PGDT_JOBS_CHECKOUT}'
+    healthchecks: [members-site, members-api, docker-engine, pub-database]
+
+  PGDT_DatabaseWatchdog:
+    purpose: Runs governance/watchdog.py every 10 minutes, logged on or not (both databases and the exposure), one Healthchecks check each
+    enabled: true
+    triggers: [every PT10M]
+    account: operator
+    logon_type: S4U
+    run_level: LeastPrivilege
+    time_limit: PT8M
+    actions:
+      - command: '${PGDT_JOBS_CHECKOUT}\.venv\Scripts\pythonw.exe'
+        arguments: '"${PGDT_JOBS_CHECKOUT}\governance\watchdog.py"'
+        working_directory: '${PGDT_JOBS_CHECKOUT}'
+    healthchecks: [watchdog-databases, watchdog-exposure]
+    # Registered on 2026-11-27 (RUNBOOK, "The database watchdog"). The engine's check is docker-engine (PGDT_LivenessPing) and the warehouse backup's
+    #   is warehouse-backup (the job); the watchdog pings neither, so each has one check.
+
+  # ---- start at logon
+  PGDT_StartLabStack:
+    purpose: Brings Docker Desktop and the warehouse (pgdt-db) up after logon, recovering from dead socket endpoints
+    enabled: true
+    triggers: ['at logon, delay PT1M']
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT20M
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "powershell.exe" -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PGDT_DB_STACK_DIR}\start_lab_stack.ps1"'
+
+  PGDT_StartOrchestration:
+    purpose: Starts Airflow and MLflow in the WSL Ubuntu account at logon (loopback only)
+    enabled: true
+    triggers: ['at logon, delay PT3M']
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT15M
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "powershell.exe" -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PGDT_DB_STACK_DIR}\start_orchestration.ps1"'
+    # Once pgdt-airflow.service and pgdt-mlflow.service (wsl_services) are enabled, autostart.sh starts no personal copy beside them, and this
+    #   task only starts the distribution, whose systemd then starts them. target (migration step A7): the distribution is started some other
+    #   way and this task retires.
+
+  # ---- long-lived services (RUNBOOK, "The long-lived services"); svc_run.ps1 lives in the state folder, not in this repository (review B3)
+  PGDT_Svc_ApiLan:
+    purpose: Keeps api_lan (127.0.0.1:8001, the members' site rollback upstream) running; 5-minute keep-alive
+    enabled: true
+    triggers: [at logon, every PT5M]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT0S
+    actions:
+      - command: '${SystemRoot}\System32\conhost.exe'
+        arguments: '--headless "${SystemRoot}\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PGDT_STATE_DIR}\platform\services\svc_run.ps1" -Name api_lan'
+    # target (review B13): retires once the next grid promotion has held and the rollback is no longer wanted.
+    # Not a job: svc_run.ps1 serves api_lan from the main checkout, the service the jobs checkout exists to be apart from.
+
+  # ---- the CI runner in the logged-on session, being retired (docs/architecture/deployment.md, "The CI runners and their accounts")
+  GitHubActionsRunner_PGDT_unit2:
+    purpose: Starts the runner of the logged-on session (deploy-staging) at logon
+    enabled: true
+    triggers: [at logon]
+    account: operator
+    logon_type: InteractiveToken
+    run_level: LeastPrivilege
+    time_limit: PT72H
+    actions:
+      - command: '${USERPROFILE}\actions-runner-unit2\run.cmd'
+        working_directory: '${USERPROFILE}\actions-runner-unit2'
+
+# Checks of orchestration/healthchecks_sync.py CHECKS that no task or timer here pings, and why (check: reason): one whose pinger is not in place yet,
+# or one an Airflow DAG pings (data jobs are Airflow DAGs, not host tasks: decision 0049), named by its DAG file and task.
+pending_checks:
+  verify: pinged by the Airflow DAG pgdt_verify, its last task ping_alive (orchestration/dags/pgdt_verify.py), not by a host task or timer
+  check-results: pinged by the Airflow DAG pgdt_check_results, its last task ping_alive (orchestration/dags/pgdt_check_results.py), not by a host task or timer
+
+# systemd user units of the Ubuntu (WSL) account: each timer with the units it needs, their text declared whole. Both run from the WSL clone
+# (~/pgdt/repo, made by orchestration/wsl/install_linux_env.sh) and its .venv, built from requirements_lock.txt; that clone follows main
+# (sync_clone.sh), it is not pinned as the jobs checkout is. A `${NAME}` in a unit's text is a host setting of the WSL account (its host env
+# file), never one of Windows; `$NAME` without braces is left to systemd. `enabled` says whether the timer is enabled (linked in
+# timers.target.wants). render prints a unit's text, or with --units the bash that installs them all; compare reads the installed files
+# through ${PGDT_WSL_HOME} (the Linux home as Windows sees it), read only, and never calls wsl. `systemctl --user list-timers` in that
+# account shows when they fire.
+# The system form (render --system-units; migration step A4, RUNBOOK "The service account pgdt"): the same units, and those of wsl_services
+# below, as systemd system units of the runtime's own account pgdt. `%h/pgdt` (the runtime's folder, ~/pgdt above) becomes that account's
+# home, each .service runs as pgdt after Docker's engine, a .timer is unchanged, and a `${NAME}` is a setting of that account's host env file.
+# A backup .service also gains RequiresMountsFor= its folder (DT_BACKUP_DIR, DT_PUB_BACKUP_DIR or DT_KEYCLOAK_BACKUP_DIR), which in that form
+# is a mount of its D: folder, so systemd mounts it before each run; the user form, below as written, has no such line.
+# The user form stays until the system form has run a green night; the cut-over pull request then retires it.
+wsl_timers:
+  publication backup:
+    schedule: daily 02:50, Persistent=true (a missed run starts when the account's systemd next runs)
+    command: db/pub/archive_pub.py, the WSL clone's copy, with the Healthchecks start and end pings in the unit (ExecStartPre, ExecStopPost)
+    healthchecks: [pub-backup-wsl]
+    enabled: true
+    units:
+      pgdt-pub-backup-wsl.service: |
+        [Unit]
+        Description=PGDT publication database backup (writes only ${DT_PUB_BACKUP_DIR})
+        After=network.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DT_PUB_BACKUP_DIR=${DT_PUB_BACKUP_DIR}
+        Environment=PGDT_BACKUP_ENV_FILE=${PGDT_BACKUP_ENV_FILE}
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-wsl start
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/archive_pub.py
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-wsl; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-wsl fail; fi; exit 0'
+        TimeoutStartSec=3h
+      pgdt-pub-backup-wsl.timer: |
+        [Unit]
+        Description=PGDT publication database backup, daily 02:50 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 02:50:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  Airflow database backup:
+    schedule: daily 03:15, Persistent=true (a missed run starts when the account's systemd next runs)
+    command: db/archive_warehouse.py on pgdt_airflow_db, the WSL clone's copy, pinging the check itself (--healthcheck)
+    healthchecks: [airflow-db-backup-wsl]
+    enabled: false
+    # Disabled at to-do E13's cut-over: Airflow's metadata database of record is pgdt_airflow_db of the ESI account pgdt-svc, backed up by
+    # svc_host_timers' Airflow database backup. The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's; it
+    # shares it with the warehouse backup (below). Inside the container each run's dump is named by its own start second.
+    units:
+      pgdt-airflow-db-backup-wsl.service: |
+        [Unit]
+        Description=PGDT Airflow metadata database backup (writes only ${DT_BACKUP_DIR})
+        After=network.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DT_BACKUP_DIR=${DT_BACKUP_DIR}
+        Environment=PGDT_BACKUP_ENV_FILE=${PGDT_BACKUP_ENV_FILE}
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --container pgdt_airflow_db --database airflow --user airflow --min-bytes 4096 --log ${DT_BACKUP_DIR}/archive_airflow.log --healthcheck airflow-db-backup-wsl
+        TimeoutStartSec=30min
+      pgdt-airflow-db-backup-wsl.timer: |
+        [Unit]
+        Description=PGDT Airflow metadata database backup, daily 03:15 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 03:15:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  Keycloak backup:
+    schedule: daily 01:45, Persistent=true (a missed run starts when the account's systemd next runs)
+    command: db/archive_keycloak.py lan, the WSL clone's copy, pinging the check itself (--healthcheck)
+    healthchecks: [keycloak-backup-wsl]
+    enabled: true
+    # The WSL account's DT_KEYCLOAK_BACKUP_DIR is a folder of its own, never the Windows account's (which holds the backups taken by hand
+    # before a gateway change). The helper container is named by each run's own start second. A run signs in to the admin API of the one
+    # Keycloak container and removes its cached session when it ends; 01:45 and its 15-minute limit end it before the warehouse backup's 02:00.
+    units:
+      pgdt-keycloak-backup-wsl.service: |
+        [Unit]
+        Description=PGDT members' site Keycloak backup (writes only ${DT_KEYCLOAK_BACKUP_DIR})
+        After=network.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DT_KEYCLOAK_BACKUP_DIR=${DT_KEYCLOAK_BACKUP_DIR}
+        Environment=PGDT_BACKUP_ENV_FILE=${PGDT_BACKUP_ENV_FILE}
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_keycloak.py lan --log ${DT_KEYCLOAK_BACKUP_DIR}/archive_keycloak.log --healthcheck keycloak-backup-wsl
+        TimeoutStartSec=15min
+      pgdt-keycloak-backup-wsl.timer: |
+        [Unit]
+        Description=PGDT members' site Keycloak backup, daily 01:45 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 01:45:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  warehouse backup:
+    schedule: daily 02:00, Persistent=true (a missed run starts when the account's systemd next runs)
+    command: db/archive_warehouse.py on the deployment's database container, the WSL clone's copy, pinging the check itself (--healthcheck)
+    healthchecks: [warehouse-backup-wsl]
+    enabled: true
+    # The frozen Windows warehouse's backup (to-do E13: the warehouse of record is backed up on ESI by svc_host_timers' warehouse backup).
+    # The copy is read-only from T0 but keeps proprietary and exp_estimation, which research may write, so it is still backed up and
+    # sealed. Its archives have no off-site copy: the kind warehouse is ESI's (the off-site copy below names pub and keycloak). The only
+    # writer of this folder's warehouse archives since 2026-12-01 (lane G, step 5; the Windows task ${PGDT_LEGACY_TASK_PREFIX}Backup is disabled).
+    # The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's, which keeps the Windows task's archives. It
+    # shares that folder with the Airflow database backup: each run's retention and partial-archive clearing go by its own <db>_ name
+    # (lab_database_, airflow_), and each has its own log. Inside the container each run's dump is named by its own start second.
+    # 02:00 follows the Keycloak backup's 15-minute limit; a run takes about 7 minutes, so PGDT_SealBackups at 02:30, which copies only an
+    # archive older than 10 minutes, seals it the same night (at 02:20 a run ended at 02:26 and its archive waited a night). The 30-minute
+    # limit ends it before the publication backup's 02:50, and the Airflow one's 03:15 is later still, so the two runs in this folder never
+    # overlap. The plain dump (about 2.8 GB) is staged in the Linux temp folder.
+    units:
+      pgdt-warehouse-backup-wsl.service: |
+        [Unit]
+        Description=PGDT warehouse database backup (writes only ${DT_BACKUP_DIR})
+        After=network.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DT_BACKUP_DIR=${DT_BACKUP_DIR}
+        Environment=PGDT_BACKUP_ENV_FILE=${PGDT_BACKUP_ENV_FILE}
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --log ${DT_BACKUP_DIR}/archive_warehouse.log --healthcheck warehouse-backup-wsl
+        TimeoutStartSec=30min
+      pgdt-warehouse-backup-wsl.timer: |
+        [Unit]
+        Description=PGDT warehouse database backup, daily 02:00 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 02:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  off-site copy:
+    schedule: daily 04:00, Persistent=true (a missed run starts when the account's systemd next runs)
+    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, pinging the check itself (--healthcheck)
+    healthchecks: [offsite-backup-wsl]
+    enabled: true
+    # Since to-do E13's cut-over the kinds are split by host, each kind with one writer on the remote: this account's host env file sets
+    # PGDT_OFFSITE_KINDS=pub,keycloak, and svc_host_timers' off-site copy copies warehouse and airflow.
+    # The newest encrypted archive of each backup above goes to the project lead's OneDrive (the ruling of 2026-12-01, gap S4, decision 0054;
+    # RUNBOOK, "Off-site copy (OneDrive)"). 04:00 follows the seal (02:30) and the last backup (the Airflow database's, 03:15, ended by its
+    # 30-minute limit). The script reads the backup folders and its own settings from the account's host env file through dt/paths.py, as
+    # the backups do, so the unit sets only the state folder, where the ping URL file is. It writes nothing locally but its log, beside the
+    # warehouse backup's. The 3-hour limit is the first night's upload of every kind whole over a slow line; the check's grace is longer
+    # (orchestration/healthchecks_sync.py GRACE), so a killed run alarms as a failed one.
+    units:
+      pgdt-offsite-backup-wsl.service: |
+        [Unit]
+        Description=PGDT off-site copy of the encrypted backup archives (reads the backup folders, writes the remote)
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py offsite --log ${DT_BACKUP_DIR}/archive_offsite.log --healthcheck offsite-backup-wsl
+        TimeoutStartSec=3h
+      pgdt-offsite-backup-wsl.timer: |
+        [Unit]
+        Description=PGDT off-site copy of the backups, daily 04:00 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 04:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  liveness ping:
+    schedule: every PT5M
+    command: orchestration/liveness_ping.py t0, the WSL clone's copy
+    healthchecks: [t0]
+    enabled: true
+    units:
+      pgdt-liveness-ping-wsl.service: |
+        [Unit]
+        Description=PGDT host liveness ping, the Healthchecks check t0, from the WSL account
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=PGDT_STATE_DIR=${PGDT_DAG_STATE_DIR}
+        ExecStart=%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py t0
+        TimeoutStartSec=60
+      pgdt-liveness-ping-wsl.timer: |
+        [Unit]
+        Description=PGDT host liveness ping, every 5 minutes
+
+        [Timer]
+        OnBootSec=1min
+        OnUnitActiveSec=5min
+        AccuracySec=5s
+
+        [Install]
+        WantedBy=timers.target
+
+# Long-running systemd services of the runtime, in the system form only (render --system-units): each runs its start script in the
+# foreground, which stops its components on SIGTERM (KillMode=mixed gives that signal to the script alone, and the rest a SIGKILL only after
+# TimeoutStopSec) and exits non-zero when a component dies or a listener is beyond loopback, so Restart=on-failure starts it again. Until
+# their cut-over, the personal account's Airflow and MLflow are started by autostart.sh (PGDT_StartOrchestration), which starts no personal
+# copy of a component whose system unit is enabled. Airflow's tasks run sync_clone.sh, which rebuilds .venv under PGDT_HOME (the runtime's
+# folder), and hold its lock in /tmp; PrivateTmp keeps that lock the service's own, apart from any the personal account left there.
+wsl_services:
+  Airflow:
+    command: orchestration/wsl/start_airflow.sh, its four components on loopback, from the runtime clone; AIRFLOW_HOME is ~/airflow-pgdt of the account
+    units:
+      pgdt-airflow.service: |
+        [Unit]
+        Description=PGDT Airflow: api-server, scheduler, dag-processor and triggerer on 127.0.0.1 (orchestration/wsl/start_airflow.sh)
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        Environment=PGDT_HOME=%h/pgdt
+        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_airflow.sh
+        KillMode=mixed
+        TimeoutStopSec=90
+        Restart=on-failure
+        RestartSec=30
+        PrivateTmp=true
+
+        [Install]
+        WantedBy=multi-user.target
+  MLflow:
+    command: orchestration/wsl/start_mlflow.sh, the tracking server on loopback, from the runtime clone; MLFLOW_HOME is ~/pgdt-mlflow of the account
+    units:
+      pgdt-mlflow.service: |
+        [Unit]
+        Description=PGDT MLflow tracking server on 127.0.0.1 (orchestration/wsl/start_mlflow.sh)
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_mlflow.sh
+        KillMode=mixed
+        TimeoutStopSec=60
+        Restart=on-failure
+        RestartSec=30
+
+        [Install]
+        WantedBy=multi-user.target
+
+# systemd user units of the user-space host: a Linux account with no sudo, such as the account on the shared university server (RUNBOOK, "A
+# user-space host (no sudo)"). orchestration/host/install_user_env.sh reads each unit's text through `render <unit>`, writes it into
+# ~/.config/systemd/user and enables its timer; compare does not read that host. A unit here holds no placeholder (render prints it as
+# declared); `%h` and `%t` are systemd's, the home and the runtime folder. Docker is that account's rootless Docker, its binaries in ~/bin.
+# These two timers are each account's own housekeeping: the installer writes and enables them for both of its roles (`--role user`, the
+# default, and `--role svc`, the data platform account pgdt-svc, with svc_host_timers and svc_host_services at the end).
+# The age-based retention of ~/pgdt/setup and ~/pgdt/logs is no unit here: the installer writes it to ~/.config/user-tmpfiles.d/pgdt.conf,
+# and systemd's own user timer systemd-tmpfiles-clean.timer applies it daily.
+user_host_timers:
+  Docker hygiene:
+    schedule: daily 04:30 Tokyo time, up to 30 minutes later at random, Persistent=true
+    command: docker buildx prune down to 50 GB of build cache, then docker image prune of dangling images older than 7 days
+    healthchecks: []
+    enabled: true
+    # Dangling images only, never --all: a tagged image stays, and with it every recorded image of RUNBOOK, "Images are built once per merge",
+    # which no prune may remove. --max-used-space is buildx's budget for the build cache (it replaced --keep-storage).
+    units:
+      pgdt-docker-hygiene.service: |
+        [Unit]
+        Description=PGDT Docker hygiene: the build cache down to 50 GB, dangling images older than 7 days removed
+        After=docker.service
+
+        [Service]
+        Type=oneshot
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker buildx prune --force --max-used-space 50gb
+        ExecStart=%h/bin/docker image prune --force --filter until=168h
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=1h
+      pgdt-docker-hygiene.timer: |
+        [Unit]
+        Description=PGDT Docker hygiene, daily 04:30 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 04:30:00 Asia/Tokyo
+        RandomizedDelaySec=30min
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+  disk budget:
+    schedule: daily 05:30 Tokyo time, Persistent=true
+    command: orchestration/host/install_user_env.sh --disk-budget, the clone ~/pgdt/repo's copy; a run over the budget fails the unit
+    healthchecks: []
+    enabled: true
+    # The budget is PGDT_DISK_BUDGET_GB, 500 (GB of 10^9 bytes) unless a drop-in sets another (`systemctl --user edit pgdt-disk-budget.service`).
+    # Over it, the run prints the sizes and exits 1, so the unit is failed (`systemctl --user --failed`). No Healthchecks check pings it yet:
+    # that host has no state folder for the ping URLs.
+    units:
+      pgdt-disk-budget.service: |
+        [Unit]
+        Description=PGDT disk budget: ~/pgdt and the Docker data root against PGDT_DISK_BUDGET_GB, failed when over
+        After=docker.service
+
+        [Service]
+        Type=oneshot
+        Environment=PGDT_DISK_BUDGET_GB=500
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/bash %h/pgdt/repo/orchestration/host/install_user_env.sh --disk-budget
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=2h
+      pgdt-disk-budget.timer: |
+        [Unit]
+        Description=PGDT disk budget, daily 05:30 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 05:30:00 Asia/Tokyo
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
+
+# Long-running systemd user services of the user-space host: each unit's text whole, as user_host_timers above, with no placeholder. The
+# installer writes each file and reloads systemd, and never enables or starts a service: each one's RUNBOOK section has that step, run by
+# hand once what the service needs is in place.
+user_host_services:
+  runner pool scaler:
+    command: python3 -m orchestration.runners (orchestration/runners/scaler.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); one ephemeral runner container per queued job labelled esi or esi-db (RUNBOOK, "Runner pool on ESI")
+    # The GitHub App pgdt-runners's key is read by path only (PGDT_RUNNER_APP_KEY): openssl signs with it, and the scaler never reads,
+    # prints or logs it, the JWT or a token. Stopping the unit starts no runner and stops none: the running containers finish their jobs.
+    # The database runners' folder (PGDT_RUNNER_DB_CREDENTIALS, written by db/dev_database.py) is checked by its entries' modes and mounted
+    # read-only into the esi-db runners alone; the scaler never reads a file in it.
+    units:
+      pgdt-runner-scaler.service: |
+        [Unit]
+        Description=PGDT runner pool scaler: an ephemeral GitHub Actions runner container for each queued job labelled esi or esi-db
+        After=docker.service
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=PGDT_RUNNER_APP_KEY=%h/.config/pgdt/runner-app.pem
+        Environment=PGDT_RUNNER_DB_CREDENTIALS=%h/.config/pgdt/dev-db/runner
+        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=30
+
+        [Install]
+        WantedBy=default.target
+  staging:
+    command: staging on the user-space host (RUNBOOK, "Staging on ESI"), one container per unit on the Docker network pgdt-stg, each of the release conf/deploy/staging_deploy.py (bundle, rollback) wrote into ~/pgdt/staging/current.env, pinned by digest
+    # What runs is the served file's: the three pins and the release's own database and basemap volumes (no tag, no build, no compose file),
+    # and `--pull never`: an image missing from the local store is an error, never a download. Only the proxy publishes a port,
+    # 127.0.0.1:18443, reached with `ssh -L`; the API and the publication database are on the network pgdt-stg alone. The passwords are in
+    # ~/.config/pgdt/staging.sops.env, encrypted to this account's age key (~/.config/sops/age/keys.txt): `sops exec-env` decrypts them into
+    # the environment of the one shell that starts the container, and `docker run --env NAME` passes each by name, so no value is on a command
+    # line or in this text. Docker itself keeps a running container's environment in clear (`docker inspect`, its config.v2.json), which only
+    # this account and root may read. `$$` is systemd's literal dollar: the shell, not systemd, expands those. Each volume must exist before
+    # its container starts (docker run would otherwise make an empty one): a deploy makes and fills both.
+    units:
+      pgdt-stg-pubdb.service: |
+        [Unit]
+        Description=PGDT staging: the publication database of the served release, its own volume, on the network pgdt-stg only
+        After=docker.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        EnvironmentFile=%h/pgdt/staging/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-stg > /dev/null 2>&1 || %h/bin/docker network create pgdt-stg'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-stg-pubdb
+        ExecStartPre=%h/bin/docker volume inspect $PGDT_STG_PUB_VOLUME
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/staging.sops.env 'export POSTGRES_PASSWORD="$$PUB_DB_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt-stg-pubdb --network pgdt-stg --network-alias pub-db --shm-size 256m --env POSTGRES_PASSWORD --env POSTGRES_DB=pgdt_pub --volume "$$PGDT_STG_PUB_VOLUME":/var/lib/postgresql/data "$$PGDT_PUBDB_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 90 pgdt-stg-pubdb
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=120
+
+        [Install]
+        WantedBy=default.target
+      pgdt-stg-api.service: |
+        [Unit]
+        Description=PGDT staging: the API of the served release, on the network pgdt-stg only, reading its publication database as pub_api_ro, pub_api_internal and pub_log_w
+        After=docker.service pgdt-stg-pubdb.service
+        Wants=pgdt-stg-pubdb.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt
+        EnvironmentFile=%h/pgdt/staging/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-stg > /dev/null 2>&1 || %h/bin/docker network create pgdt-stg'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-stg-api
+        ExecStart=%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/staging.sops.env 'export PGDT_PUB_DSN_RO="host=pub-db port=5432 dbname=pgdt_pub user=pub_api_ro password=$$PUB_API_RO_PASSWORD" PGDT_PUB_DSN_INTERNAL="host=pub-db port=5432 dbname=pgdt_pub user=pub_api_internal password=$$PUB_API_INTERNAL_PASSWORD" PGDT_PUB_DSN_LOG="host=pub-db port=5432 dbname=pgdt_pub user=pub_log_w password=$$PUB_LOG_W_PASSWORD"; exec %h/bin/docker run --pull never --rm --name pgdt-stg-api --network pgdt-stg --network-alias api --env PGDT_PUB_DSN_RO --env PGDT_PUB_DSN_INTERNAL --env PGDT_PUB_DSN_LOG --env PGDT_ISSUER=https://localhost:18443/auth/realms/pgdt --env PGDT_AUDIT_PATH= --env PGDT_EXPORT_DIR= "$$PGDT_API_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 30 pgdt-stg-api
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=60
+
+        [Install]
+        WantedBy=default.target
+      pgdt-stg-web.service: |
+        [Unit]
+        Description=PGDT staging: the proxy and the web application of the served release on 127.0.0.1:18443, its TLS from Caddy's internal CA
+        After=docker.service pgdt-stg-api.service
+        Wants=pgdt-stg-api.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        EnvironmentFile=%h/pgdt/staging/current.env
+        ExecStartPre=/bin/sh -c '%h/bin/docker network inspect pgdt-stg > /dev/null 2>&1 || %h/bin/docker network create pgdt-stg'
+        ExecStartPre=-%h/bin/docker rm --force pgdt-stg-web
+        ExecStartPre=%h/bin/docker volume inspect $PGDT_STG_BASEMAP_VOLUME
+        ExecStart=/bin/sh -c 'exec %h/bin/docker run --pull never --rm --name pgdt-stg-web --network pgdt-stg --publish 127.0.0.1:18443:8443 --env GATEWAY_HOST=localhost --env GATEWAY_TLS=internal --env GATEWAY_API_UPSTREAM=api:8000 --volume "$$PGDT_STG_BASEMAP_VOLUME":/srv/basemap:ro --volume pgdt-stg-caddy-data:/data "$$PGDT_WEB_IMAGE"'
+        ExecStop=%h/bin/docker stop --time 30 pgdt-stg-web
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=60
+
+        [Install]
+        WantedBy=default.target
+  development database:
+    command: docker start -a pgdt-dev-db, the container `archive_warehouse.py devdb restore` made (db/dev_database.py; the warehouse's allowed schemas, all but the withheld proprietary, archive and exp_estimation, on the docker network pgdt-dev); docker stop on stop (RUNBOOK, "Development database on ESI")
+    # The container has no restart policy: this unit is what starts it after a restart of the server. A rebuild stops the unit
+    # before it swaps a new copy in and starts it again after, when it is enabled; with the unit stopped, the database is stopped.
+    units:
+      pgdt-dev-db.service: |
+        [Unit]
+        Description=PGDT development database: the container pgdt-dev-db, the warehouse's allowed schemas (all but proprietary, archive and exp_estimation)
+        After=docker.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker start -a pgdt-dev-db
+        ExecStop=%h/bin/docker stop --time 60 pgdt-dev-db
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=90
+
+        [Install]
+        WantedBy=default.target
+
+# The data platform account pgdt-svc of the user-space host (to-do E13): the warehouse of record, Airflow and its metadata database, and the nightly
+# backups, moved off the WSL host. A Linux account with no sudo and linger on, its own rootless Docker (DOCKER_HOST, the socket in its runtime
+# folder), its clone ~/pgdt/repo and that clone's .venv (orchestration/wsl/install_linux_env.sh --env). `install_user_env.sh --role svc`
+# writes these units with user_host_timers above, by the same rules: no placeholder, `%h` and `%t` systemd's. A program that needs a host
+# setting reads it from the account's host env file (~/.config/pgdt/host.env, from conf/deploy/host.env.template) itself: dt/paths.py for
+# Python, conf/deploy/host_env.sh for a shell, never through the unit's text. Each unit sets DOCKER_HOST. The WSL host's units of the same
+# names (wsl_services: pgdt-airflow.service, pgdt-mlflow.service) are another host's; they retire with that host (to-do A10).
+#
+# The three backups are enabled: since to-do E13's cut-over (T0 2026-12-04T01:24:11Z) they are the backups of record of the warehouse and
+# Airflow's metadata database, and the off-site writer of the kinds warehouse and airflow (each kind has one writer on the remote: two
+# would each prune the other's copies; the WSL off-site copy names pub and keycloak). The WSL Airflow database backup is disabled in the
+# same change; the WSL warehouse backup stays, for the frozen Windows copy. The restore drill is written disabled and waits for its
+# script. No Healthchecks check pings them: the account has no state folder for the ping URLs, so the WSL check airflow-db-backup-wsl
+# stays declared on its timer and is paused (RUNBOOK, "The data platform on ESI") until the pings move here.
+svc_host_timers:
+  warehouse backup:
+    schedule: daily 02:00 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py on pgdt-db, the clone ~/pgdt/repo's copy; the folder (DT_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
+    healthchecks: []
+    enabled: true
+    # The WSL timer pgdt-warehouse-backup-wsl's run, on this account's warehouse (the deployment's container, pgdt-db). 7-Zip is 7zz of
+    # ~/.local/bin (install_user_env.sh --role svc), on the PATH environment.d gives the account's systemd. Its log is in ~/pgdt/logs,
+    # whose retention is by age (user-tmpfiles.d).
+    units:
+      pgdt-warehouse-backup.service: |
+        [Unit]
+        Description=PGDT warehouse database backup of pgdt-db (writes only the host setting DT_BACKUP_DIR's folder)
+        After=docker.service pgdt-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --log %h/pgdt/logs/archive_warehouse.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=30min
+      pgdt-warehouse-backup.timer: |
+        [Unit]
+        Description=PGDT warehouse database backup, daily 02:00 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 02:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  Airflow database backup:
+    schedule: daily 03:15 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py on pgdt_airflow_db, the clone ~/pgdt/repo's copy, into the same folder as the warehouse backup
+    healthchecks: []
+    enabled: true
+    # The WSL timer pgdt-airflow-db-backup-wsl's run: the database, container, role and floor of pgdt_airflow_db (svc_host_services,
+    # pgdt-airflow-db.service). Its archives share DT_BACKUP_DIR with the warehouse's, each kind's retention by its own <db>_ name; the
+    # warehouse run's 30-minute limit ends it before 03:15.
+    units:
+      pgdt-airflow-db-backup.service: |
+        [Unit]
+        Description=PGDT Airflow metadata database backup of pgdt_airflow_db (writes only the host setting DT_BACKUP_DIR's folder)
+        After=docker.service pgdt-airflow-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --container pgdt_airflow_db --database airflow --user airflow --min-bytes 4096 --log %h/pgdt/logs/archive_airflow.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=30min
+      pgdt-airflow-db-backup.timer: |
+        [Unit]
+        Description=PGDT Airflow metadata database backup, daily 03:15 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 03:15:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  off-site copy:
+    schedule: daily 04:00 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the clone ~/pgdt/repo's copy, with rclone of ~/.local/bin to the remote the host settings PGDT_OFFSITE_REMOTE and PGDT_RCLONE_CONFIG_FILE name
+    healthchecks: []
+    enabled: true
+    # The WSL timer pgdt-offsite-backup-wsl's run (RUNBOOK, "Off-site copy (OneDrive)"): the newest encrypted archive of each backup folder
+    # of this account's host env file to the remote. Each kind has one writer: this account's host env file sets
+    # PGDT_OFFSITE_KINDS=warehouse,airflow, and the WSL off-site copy names pub and keycloak, the backups that stay on that host. 04:00
+    # follows the Airflow database backup's 03:15 and its 30-minute limit.
+    units:
+      pgdt-offsite-backup.service: |
+        [Unit]
+        Description=PGDT off-site copy of the encrypted backup archives (reads the backup folders, writes the remote)
+        After=network-online.target
+        Wants=network-online.target
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py offsite --log %h/pgdt/logs/archive_offsite.log
+        TimeoutStartSec=3h
+      pgdt-offsite-backup.timer: |
+        [Unit]
+        Description=PGDT off-site copy of the backups, daily 04:00 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 04:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  restore drill:
+    schedule: weekly, Sunday 06:00 Tokyo time, Persistent=true
+    command: none yet; the warehouse's restore drill is a procedure by hand (RUNBOOK, "The lab_database restore drill"), and the unit refuses with exit 1 until a script takes its place
+    healthchecks: []
+    enabled: false
+    # The weekly drill the to-do E13 carries (gap S4): the newest warehouse archive restored into a throwaway and counted. Its slot is
+    # declared so the week's order is fixed (after the off-site copy, the Docker hygiene of 04:30 and the disk budget of 05:30); its
+    # service fails, naming the gap, so enabling it by mistake shows a failed unit rather than a drill that did not happen.
+    units:
+      pgdt-restore-drill.service: |
+        [Unit]
+        Description=PGDT weekly restore drill of the newest warehouse archive (no script yet: the run fails, naming the gap)
+
+        [Service]
+        Type=oneshot
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/sh -c 'echo "pgdt-restore-drill: no restore drill script yet (RUNBOOK, The lab_database restore drill; to-do E13, gap S4)" >&2; exit 1'
+        TimeoutStartSec=6h
+      pgdt-restore-drill.timer: |
+        [Unit]
+        Description=PGDT weekly restore drill, Sunday 06:00 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun *-*-* 06:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
+
+        [Install]
+        WantedBy=timers.target
+
+# Long-running services of the data platform account pgdt-svc: each unit's text whole, with no placeholder, as user_host_services. The installer
+# writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "The data platform on ESI", has the step for each).
+# pgdt-mlflow.service is written and never enabled: MLflow on this account waits for its own decision.
+svc_host_services:
+  warehouse of record:
+    command: docker start -a pgdt-db, the container `archive_warehouse.py record restore` made on this account (db/dev_database.py, the profile record; the warehouse's allowed schemas, all but the withheld proprietary, archive and exp_estimation, on 127.0.0.1:15432 and the docker network pgdt-svc); docker stop on stop (RUNBOOK, "Warehouse of record on ESI")
+    # The container has no restart policy: this unit is what starts it after a restart of the server. No run of db/dev_database.py stops,
+    # replaces or swaps it, and this unit neither makes nor removes it: the profile record is the container's one definition (its port,
+    # network, volume and server settings). The stop allows the warehouse's own 15 minutes (docker-compose.yml, stop_grace_period) for the
+    # shutdown checkpoint of 16 GB of shared buffers. Code reaches it with `docker exec` (dt/db); dbt, over TCP as dbt_runner alone, on
+    # 127.0.0.1:15432.
+    units:
+      pgdt-db.service: |
+        [Unit]
+        Description=PGDT warehouse of record: the container pgdt-db, the warehouse's allowed schemas (all but proprietary, archive and exp_estimation), on 127.0.0.1:15432
+        After=docker.service
+
+        [Service]
+        Type=simple
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker start -a pgdt-db
+        ExecStop=%h/bin/docker stop --time 900 pgdt-db
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=960
+
+        [Install]
+        WantedBy=default.target
+  Airflow metadata database:
+    command: docker run of pgdt_airflow_db, Airflow's metadata database, on the volume pgdt_airflow_data, as docker-compose.yml's service airflow_db defines it; 127.0.0.1 at the host setting PGDT_AIRFLOW_DB_PORT (55434 when unset)
+    # The port and the password file are host settings, read by conf/deploy/host_env.sh in the shell that starts the container:
+    # PGDT_AIRFLOW_DB_PORT, the one orchestration/airflow_conf/pgdt_airflow_db.py connects to, and PGDT_AIRFLOW_DB_PASSWORD_FILE, mounted
+    # read-only as the image's password file, which it reads only to make a new cluster. A missing file stops the start. `$$` is systemd's
+    # literal dollar: the shell expands those.
+    units:
+      pgdt-airflow-db.service: |
+        [Unit]
+        Description=PGDT Airflow metadata database: the container pgdt_airflow_db on the volume pgdt_airflow_data, 127.0.0.1 at PGDT_AIRFLOW_DB_PORT
+        After=docker.service
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/bin/docker rm --force pgdt_airflow_db
+        ExecStartPre=%h/bin/docker volume inspect pgdt_airflow_data
+        ExecStart=/bin/bash -c '. conf/deploy/host_env.sh; port="$$(pgdt_setting PGDT_AIRFLOW_DB_PORT)"; secret="$$(pgdt_setting PGDT_AIRFLOW_DB_PASSWORD_FILE)"; if [ ! -f "$$secret" ]; then echo "pgdt-airflow-db: the host setting PGDT_AIRFLOW_DB_PASSWORD_FILE names no file" >&2; exit 1; fi; exec %h/bin/docker run --pull never --rm --name pgdt_airflow_db --stop-timeout 120 --env POSTGRES_DB=airflow --env POSTGRES_USER=airflow --env POSTGRES_PASSWORD_FILE=/run/secrets/airflow_db_password --env "POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C" --volume "$$secret":/run/secrets/airflow_db_password:ro --volume pgdt_airflow_data:/var/lib/postgresql/data --publish "127.0.0.1:$${port:-55434}:5432" pgdt-postgis-h3:16-3.4-h3.4.2.2'
+        ExecStop=%h/bin/docker stop --time 120 pgdt_airflow_db
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStartSec=120
+        TimeoutStopSec=180
+
+        [Install]
+        WantedBy=default.target
+  Airflow:
+    command: orchestration/wsl/start_airflow.sh, its four components on loopback, from the clone ~/pgdt/repo; AIRFLOW_HOME is ~/airflow-pgdt of the account; the UI on 127.0.0.1 at the host setting PGDT_AIRFLOW_API_PORT (18080 on this host)
+    # wsl_services' Airflow unit in its user form, after the metadata database's unit. start_airflow.sh stops its components on SIGTERM
+    # (KillMode=mixed) and exits non-zero when one dies or a listener is beyond loopback, so Restart=on-failure starts it again. Its
+    # tasks run sync_clone.sh, which holds its lock in /tmp: PrivateTmp keeps that lock this service's own on a shared server.
+    units:
+      pgdt-airflow.service: |
+        [Unit]
+        Description=PGDT Airflow: api-server, scheduler, dag-processor and triggerer on 127.0.0.1 (orchestration/wsl/start_airflow.sh)
+        After=docker.service pgdt-airflow-db.service
+        Wants=pgdt-airflow-db.service
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        Environment=PGDT_HOME=%h/pgdt
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_airflow.sh
+        KillMode=mixed
+        TimeoutStopSec=90
+        Restart=on-failure
+        RestartSec=30
+        PrivateTmp=true
+
+        [Install]
+        WantedBy=default.target
+  MLflow:
+    command: orchestration/wsl/start_mlflow.sh, the tracking server on loopback, from the clone ~/pgdt/repo; MLFLOW_HOME is ~/pgdt-mlflow of the account; written, never enabled
+    units:
+      pgdt-mlflow.service: |
+        [Unit]
+        Description=PGDT MLflow tracking server on 127.0.0.1 (orchestration/wsl/start_mlflow.sh); written, not enabled
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_mlflow.sh
+        KillMode=mixed
+        TimeoutStopSec=60
+        Restart=on-failure
+        RestartSec=30
+
+        [Install]
+        WantedBy=default.target

@@ -1,0 +1,113 @@
+# Secrets and known-vulnerable dependencies (2026-11-22).
+#
+# The secret scan runs on every pull request over the commits the pull request adds, and weekly over the whole history. The two dependency audits run
+# weekly and on demand: an advisory published tomorrow must not turn an unrelated pull request red. The python audit also runs on a pull request that
+# changes requirements_lock.txt, because that pull request is the change it judges (`changes` says so). None of these is a required check, so a finding
+# is an alert for the Control Plane, not a block; it becomes one when the first weekly runs are clean.
+#
+# GitHub-hosted Linux, not the self-hosted runners: these jobs need no database and should not queue behind the contracts. The exception is `changes`, a
+# few seconds of listing files through the API on the runner pool on ESI, as in gates.yml, so the question costs no hosted minutes. The gitleaks image is
+# pinned by digest (v8.30.1); its settings are .github/gitleaks.toml.
+
+name: supply chain
+
+on:
+  pull_request:
+  schedule:
+    - cron: "23 2 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: gitleaks
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          range=()
+          mkdir -p out
+          if [ "${{ github.event_name }}" = "pull_request" ]; then range=(--log-opts="origin/${BASE}..HEAD"); fi
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            -v "$PWD:/repo:ro" -v "$PWD/out:/out" \
+            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
+            git /repo --config /repo/.github/gitleaks.toml --no-banner --redact "${range[@]}" \
+            --report-format json --report-path /out/findings.json
+      - name: the findings, rule, file and commit only (never a value)
+        # The log above names no finding, so a red weekly run could not be read (Zetrach-Solution/power-grid-dt-history#2074). gitleaks redacts the values; this keeps only
+        # where each finding is, so the artifact carries nothing a value could be read back from.
+        if: ${{ failure() && hashFiles('out/findings.json') != '' }}
+        run: |
+          python3 -c 'import json; print(json.dumps([{k: f[k] for k in ("RuleID", "File", "Commit", "Date")} for f in json.load(open("out/findings.json"))], indent=1))' \
+            | tee findings-located.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ failure() && hashFiles('findings-located.json') != '' }}
+        with:
+          name: secret-scan-findings
+          path: findings-located.json
+          retention-days: 14
+
+  changes:
+    name: changes (does this change the lock?)
+    if: ${{ (github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi]
+    timeout-minutes: 5
+    # paths-filter lists a pull request's files through the API, which needs pull-requests: read. dorny/paths-filter is pinned by commit (v3.0.4), as in gates.yml.
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      lock: ${{ steps.f.outputs.lock }}
+    steps:
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
+        id: f
+        with:
+          filters: |
+            lock:
+              - 'requirements_lock.txt'
+
+  python:
+    name: dependency audit (python)
+    needs: [changes]
+    # Weekly, on demand, and on a pull request that changes the lock. `changes` is skipped outside a pull request and empty when it failed; neither is 'false', so the
+    # audit runs. tests/unit/test_lock_change_gates.py checks this condition and the filter it reads.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.lock != 'false') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - name: pip-audit
+        run: pipx run pip-audit==2.9.0 -r requirements_lock.txt --no-deps --disable-pip
+
+  web:
+    name: dependency audit (web)
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        with:
+          node-version-file: web/.nvmrc
+      - name: npm audit, what ships (high and above fails)
+        run: npm audit --omit=dev --audit-level=high
+      - name: npm audit, build and test tools (reported, not failing)
+        continue-on-error: true
+        run: npm audit --audit-level=high

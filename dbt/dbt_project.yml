@@ -1,0 +1,39 @@
+name: pgdt
+version: "0.1.0"
+config-version: 2
+profile: pgdt
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+seed-paths: ["seeds"]
+clean-targets: ["target", "dbt_packages"]
+
+# dbt sends an anonymous usage event on every command unless told not to. The project sends nothing
+# outside this host, so the setting lives here, where every run reads it (parse, build, the bundle, Airflow).
+flags:
+  send_anonymous_usage_stats: false
+
+# Every run first proves where it is pointed (macros/guards.sql): never the frozen baseline,
+# never a schema other than its target's own (dbt_dev or dbt_prod, var target_schemas), and the
+# prod target only from the Airflow DAG pgdt_dbt. dbt reads canonical and public_data as sources
+# and writes nothing there.
+on-run-start:
+  - "{{ pgdt_assert_safe_target() }}"
+
+# Which server dbt may write: pgdt-db, the warehouse of record on the ESI server (to-do E13), on
+# 127.0.0.1:15432 (not secrets). The frozen Windows warehouse (port 5432, system_identifier
+# 7652183840304943142) and the frozen baseline (port 55432) are other servers. macros/guards.sql refuses
+# anything else. Read the identifier with:  select system_identifier from pg_control_system();
+vars:
+  pinned_port: 15432
+  pinned_system_identifier: "7715257019992313899"
+  # The one schema each target of profiles.yml writes (generate_schema_name in macros/guards.sql). dev is the default and the
+  # agents' manual runs; prod is built by the Airflow DAG pgdt_dbt alone, and production objects read it (migrate_062).
+  target_schemas: {dev: dbt_dev, prod: dbt_prod}
+  # The only caller the prod target accepts: Airflow gives every task of a DAG its id as AIRFLOW_CTX_DAG_ID.
+  prod_dag_id: pgdt_dbt
+
+models:
+  pgdt:
+    +materialized: table

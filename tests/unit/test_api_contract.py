@@ -1,0 +1,118 @@
+"""The implemented routes sit inside the contract: dt/api/openapi.yaml is the file under contract (the draft of PGDT_state/platform/openapi_draft.yaml).
+
+Every route the application serves is a path of the contract, GET only, and every operation id is unique. The reverse (every contract path implemented)
+is not asserted yet: the endpoints land in slices, and the list below says which are still to come, so a forgotten one cannot hide.
+Every route also has the shape `api.route` gives a new one (its grain and the tables it reads declared) and a description in the contract, or is a known gap.
+"""
+import pathlib
+import re
+import sys
+
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tests" / "unit"))
+from test_api_disclosure import FixtureStore  # noqa: E402
+
+from dt.api import app as api  # noqa: E402
+
+SPEC = yaml.safe_load((REPO / "dt" / "api" / "openapi.yaml").read_text(encoding="utf-8"))
+
+
+def _implemented():
+    app = api.create_app(FixtureStore())
+    out = {}
+    for route in app.routes:
+        if getattr(route, "path", "") in ("/v1/openapi.json", "/openapi.json"):
+            continue
+        out[re.sub(r"[{]key:path[}]", "{key}", route.path)] = sorted(route.methods - {"HEAD"})
+    return out
+
+
+def test_every_implemented_route_is_a_path_of_the_contract_and_get_only():
+    impl = _implemented()
+    assert impl and set(impl) <= set(SPEC["paths"]), sorted(set(impl) - set(SPEC["paths"]))
+    for path, methods in impl.items():
+        assert methods == ["GET"] and set(SPEC["paths"][path]) == {"get"}, path
+
+
+def test_the_contract_has_only_get_operations_with_unique_operation_ids_and_a_security_story():
+    ids = [op["operationId"] for item in SPEC["paths"].values() for op in item.values()]
+    assert len(ids) == len(set(ids)) >= 18
+    assert all(set(item) == {"get"} for item in SPEC["paths"].values())
+    assert SPEC["openapi"].startswith("3.1") and SPEC["security"] == [{"bearer": []}]
+
+
+# Shrink this set as slices land; it must never grow silently. test_api_contract_agreement.py reads it too.
+TO_COME = set()
+
+
+def test_the_contract_paths_not_yet_implemented_are_exactly_these():
+    to_come = set(SPEC["paths"]) - set(_implemented())
+    assert to_come == TO_COME, sorted(to_come)
+
+
+# ---- the shape of a route (backlog row 56, slice 3: docs/architecture/backend.md, "Adding a read-only route and its view") -------------------------------
+def _gaps(route):
+    """What a served route misses of the shape `api.route` gives a new one: the tables (or the generated files) it reads, declared, in the publication
+    database, and its words in the contract."""
+    extra = route.openapi_extra or {}
+    reads, internal = extra.get(api.READS_KEY) or [], extra.get(api.READS_INTERNAL_KEY) or []
+    op = SPEC["paths"].get(re.sub(r"[{]key:path[}]", "{key}", route.path), {}).get("get", {})
+    gaps = []
+    if not (reads or extra.get(api.READS_FILES_KEY)):
+        gaps.append("no reads declared")
+    elif any(not api.PUBLICATION_TABLE.fullmatch(str(t)) for t in reads):
+        gaps.append("reads outside pub and metadata")
+    if any(not api.INTERNAL_TABLE.fullmatch(str(t)) for t in internal):
+        gaps.append("internal reads outside pub_internal")
+    if not op.get("description"):
+        gaps.append("no description in the contract")
+    if not route.endpoint.__module__.startswith("dt.api.routes."):
+        gaps.append("not in a feature router")
+    return tuple(gaps)
+
+
+# The routes served before the convention, with what each misses: none is left. A new route uses api.route and is not added here.
+KNOWN_GAPS = {}
+
+
+def test_every_route_holds_the_shape_or_is_a_known_gap():
+    app = api.create_app(FixtureStore())
+    routes = [r for r in app.routes if hasattr(r, "methods") and r.path not in api.OPEN_PATHS]
+    assert len(routes) >= 30
+    found = {r.path: gaps for r in routes if (gaps := _gaps(r))}
+    assert found == KNOWN_GAPS
+
+
+def test_the_route_helper_gives_a_route_that_holds_the_shape_and_refuses_the_rest():
+    from fastapi import APIRouter
+
+    router = APIRouter()
+
+    @router.get("/v1/example", **api.route("area_hourly", ("pub.station", "metadata.build_info")))
+    def example():
+        """An example."""
+
+    made = router.routes[0]
+    assert made.openapi_extra == {api.GRAIN_KEY: "area_hourly", api.READS_KEY: ["pub.station", "metadata.build_info"]} and made.response_model is None
+    assert _gaps(made) == ("no description in the contract", "not in a feature router")   # the contract entry and the feature module are the author's
+    for grain, reads in (("hourly", ["pub.station"]), ("area_hourly", []), ("area_hourly", ["station"]), ("area_hourly", ["validation.truth"]),
+                         ("area_hourly", ["pub.station; drop"]), ("area_hourly", ["pub_internal.finding"])):
+        with pytest.raises(ValueError):
+            api.route(grain, reads)
+    # what the internal view reads beyond the member's is pub_internal and nothing else; a generated file is a path from the repository root
+    both = api.route("area_hourly", ["pub.finding"], internal_reads=["pub_internal.finding"])["openapi_extra"]
+    assert both == {api.GRAIN_KEY: "area_hourly", api.READS_KEY: ["pub.finding"], api.READS_INTERNAL_KEY: ["pub_internal.finding"]}
+    assert api.route("area_hourly", [], files=["dt/api/register_sources.json"])["openapi_extra"][api.READS_FILES_KEY] == ["dt/api/register_sources.json"]
+    for internal, files in ((["pub.finding"], ()), (["validation.truth"], ()), ((), ["../secrets.json"]), ((), ["/etc/passwd"]), ((), ["dt/api"])):
+        with pytest.raises(ValueError):
+            api.route("area_hourly", ["pub.station"], internal_reads=internal, files=files)
+
+
+def test_each_declared_file_exists_in_the_repository():
+    app = api.create_app(FixtureStore())
+    files = [f for r in app.routes for f in (getattr(r, "openapi_extra", None) or {}).get(api.READS_FILES_KEY, [])]
+    assert files and all((REPO / f).is_file() for f in files), files

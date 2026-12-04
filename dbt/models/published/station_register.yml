@@ -1,0 +1,63 @@
+# A published dataset: the single source of its definition (decision 0049). See estimated_net_flow.yml for what this file is and is not.
+# The table is built by db/pub/load_station_roster.py. Each column names the table column it is read from (`meta.from`); the file holds these columns only.
+version: 2
+
+sources:
+  - name: pgdt_pub
+    schema: pub
+    description: "The publication database's member-safe schema. Declared for the published datasets and for the tables the API reads: no dbt model reads it."
+    meta:
+      served_from: pgdt_pub
+    tables:
+      - name: station_register
+        identifier: station
+        description: "The substation register as published: one row per substation, with its name, utility area, municipality, operating capacity and primary voltage."
+        meta:
+          dataset:
+            id: station_register
+            published: true
+            order: 10
+            group: register_grid
+            copy: "workbench.Dataset, station register"
+            unit: null
+            grain: station
+            period: built
+            areas: register
+            shape: table
+            order_by: [utility, station_key]
+            disclosure_grain: station_summary
+            csv: file
+            file_notes: ["workbench.Series export, terms"]
+        columns:
+          - name: station_key
+            description: "The substation's register key: its utility area and its identifier in the register, joined by a slash. The join key of every dataset here."
+            data_type: text
+            meta: {from: station_key}
+          - name: station_name
+            description: "The substation's name, as the utility publishes it."
+            data_type: text
+            meta: {from: name}
+          - name: area
+            description: "The utility area the substation belongs to, as an upper-case code."
+            data_type: text
+            meta: {from: utility}
+          - name: municipality
+            description: "The municipality the substation is in, where the register places it. Empty where it does not."
+            data_type: text
+            meta: {from: municipality}
+          - name: municipality_code
+            description: "The municipality's five-digit administrative code. Empty where the municipality is empty or the register gives no code."
+            data_type: text
+            meta: {from: municipality_code}
+          - name: operating_capacity_mw
+            description: "The substation's operating capacity, filed in MVA and read as MW: the capacity indicative headroom rests on. Empty where none is filed."
+            data_type: real
+            meta: {from: capacity_mw, unit: MW}
+          - name: capacity_field
+            description: "The register field the capacity was read from."
+            data_type: text
+            meta: {from: capacity_source}
+          - name: primary_voltage_kv
+            description: "The voltage the substation takes in on its primary side, in kV. Empty where the register does not record it."
+            data_type: integer
+            meta: {from: primary_kv, unit: kV}

@@ -1,0 +1,202 @@
+import { expect, type Page } from "@playwright/test";
+import { createFixtureData } from "../src/data/fixture";
+
+/** The key of the build's opening station. The map opens at the national scope with nothing selected; a test that needs a station asks for this one in the address. */
+export const openingStation = async () => (await createFixtureData("member").getBundle()).opening.station.unitKey;
+
+export const open = async (page: Page, url = "/map?lang=en") => {
+  // The map opens with nothing selected, so a test that opens it to work on a station asks for one.
+  if (url.startsWith("/map") && !/[?&]st=/.test(url))
+    url += `${url.includes("?") ? "&" : "?"}st=${await openingStation()}`;
+  await page.goto(url);
+  await expect(page.getByTestId("map-region")).toBeVisible();
+  // The opening finding has seeded the cursor once the primary station is selected.
+  await expect(page.getByTestId("map-region")).not.toHaveAttribute("data-selected", "");
+};
+
+/** The national opening: the map with nothing selected, which is where the opening hour and its sentence are drawn (a station's Profile carries nothing of the scope's). */
+export const openNational = async (page: Page, url = "/map?lang=en") => {
+  await page.goto(url);
+  await expect(page.getByTestId("map-region")).toBeVisible();
+};
+
+/** On a phone one region shows at a time, switched by the segmented control; this switches to one. Elsewhere every region is already visible. */
+export const show = async (page: Page, region: "map" | "function" | "time" | "display") => {
+  // Display's panel of the net-flow map's tools lies over the map's top left, or over the phone's sheet: it is the function region while it is open, and anything else is reached by
+  // closing it first (Escape closes it alone).
+  if ((await page.getByTestId("display-panel").count()) > 0) {
+    if (region === "function") return;
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("display-panel")).toHaveCount(0);
+  }
+  // On a tablet or phone the inspector (which holds the function controls and the display) lies over the map; showing the map means closing the tablet's drawer or sending the phone's sheet (which
+  // never closes) back to its peek.
+  if (region === "map") {
+    const dock = page.getByTestId("dock-inspector");
+    const width = page.viewportSize()!.width;
+    if ((await dock.count()) > 0 && (await dock.isVisible()) && width < 1100) {
+      await page.keyboard.press("Escape");
+      if (width < 640) await expect(dock).toHaveAttribute("data-snap", "peek");
+      else await expect(dock).toHaveCount(0);
+    }
+  }
+  // The function controls and the display live in the inspector: a tablet opens its drawer by the Details panel button (when nothing opened it) and a phone lifts its sheet; on a phone the time panel is in
+  // the sheet too.
+  if (region === "function" || region === "display" || (region === "time" && page.viewportSize()!.width < 640)) {
+    const width = page.viewportSize()!.width;
+    const dock = page.getByTestId("dock-inspector");
+    // A selection opens the drawer by itself, a beat after the tap: give it that beat before reaching for the button, which toggles.
+    if (
+      width >= 640 &&
+      width < 1100 &&
+      !(await dock.waitFor({ timeout: 1500 }).then(
+        () => true,
+        () => false,
+      ))
+    )
+      await page.getByTestId("details-button").click();
+    if (width < 640)
+      for (let i = 0; i < 2 && (await dock.getAttribute("data-snap")) !== "full"; i++)
+        await page.getByTestId("dock-sheet-handle").click();
+  }
+  // The phone's time panel is closed until a tap on the time row opens it, full height included.
+  if (region === "time" && page.viewportSize()!.width < 640 && (await page.getByTestId("time-region").count()) === 0)
+    await page.getByTestId("phone-hour").click();
+  // On the headroom map the inspector has tabs: the function controls are the first block of the Data tab, and the display is the Headroom tab. The net-flow map's inspector has no tabs
+  // (Zetrach-Solution/power-grid-dt-history#1805, slice 3): its display is the inspector itself, and its function controls (the area filter, the layers and the scale) open under Display in the map toolbar, or in the sheet's
+  // controls on a phone.
+  if (region === "function" || region === "display") {
+    const headroom = new URL(page.url()).searchParams.get("layer") === "headroom";
+    if (headroom) {
+      const tab = page.getByTestId(`inspector-tab-${region === "function" ? "data" : "headroom"}`);
+      if ((await tab.count()) > 0 && (await tab.getAttribute("aria-selected")) !== "true") await tab.click();
+    } else if (region === "function" && (await page.getByTestId("display-panel").count()) === 0) {
+      await page.getByTestId("display-button").click();
+      await expect(page.getByTestId("display-panel")).toBeVisible();
+    }
+  }
+  const toggle = page.getByTestId(`toggle-${region}`);
+  if (region === "map" && (await toggle.count()) === 0) {
+    // On a tablet the function drawer lies over the map; showing the map means closing it.
+    const drawer = page.getByTestId("toggle-function");
+    if ((await drawer.count()) > 0 && (await drawer.getAttribute("aria-pressed")) === "true") await drawer.click();
+    return;
+  }
+  if ((await toggle.count()) === 0) return;
+  // A phone's region switch is a tab (aria-selected); a tablet's drawer button is a toggle (aria-pressed).
+  const on = async () =>
+    ((await toggle.getAttribute("aria-selected")) ?? (await toggle.getAttribute("aria-pressed"))) === "true";
+  if (!(await on())) await toggle.click();
+  await expect.poll(on).toBe(true);
+};
+
+/** On a phone the time panel is in the sheet from half height; this lifts the sheet to full and taps the time row open. Elsewhere the panel is already on the page. */
+export const timeOnPhone = async (page: Page) => {
+  if (page.viewportSize()!.width < 640) await show(page, "time");
+};
+
+/** The month bar's track, once it is on the screen: a drag across it sets the time window. On a phone it lies in the sheet's scrolling time panel, below the fold. */
+export const monthBarBox = async (page: Page) => {
+  await timeOnPhone(page);
+  await page.getByTestId("window-track-bed").scrollIntoViewIfNeeded();
+  return (await page.getByTestId("window-track-bed").boundingBox())!;
+};
+
+export const setSlider = async (page: Page, value: number) => {
+  await timeOnPhone(page);
+  await page.getByTestId("cursor-slider").evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, String(v));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+};
+
+export const cursorHour = async (page: Page) => {
+  await timeOnPhone(page);
+  return Number(await page.getByTestId("cursor-slider").inputValue());
+};
+
+/** A station's screen position once the map has settled (it re-measures itself when a hidden region is shown again). */
+export const projectStable = async (page: Page, lngLat: [number, number]) => {
+  // A tablet's open drawer covers the right of the map, and a phone's sheet the bottom of it: a member taps the map after closing the drawer, so the position is read with it closed.
+  const width = page.viewportSize()!.width;
+  if (width < 1100 && (await page.getByTestId("dock-inspector").count()) > 0) {
+    await page.keyboard.press("Escape");
+    if (width >= 640) await expect(page.getByTestId("dock-inspector")).toHaveCount(0);
+  }
+  // The map re-fits itself after it mounts and after a layout change, so the position counts as settled only when it has not moved for several samples.
+  let last: [number, number] | null = null;
+  let still = 0;
+  for (let i = 0; i < 80; i++) {
+    const now = await page.evaluate((c) => window.__pgdtMap!.project(c), lngLat);
+    still = last && Math.abs(now[0] - last[0]) < 0.5 && Math.abs(now[1] - last[1]) < 0.5 ? still + 1 : 0;
+    if (still >= 5) return now;
+    last = now;
+    await page.waitForTimeout(60);
+  }
+  return last!;
+};
+
+/** Shows the display region on its By area view, where the share of counted substations below zero is listed; the view is pressed on from its tab when the tab exists. */
+export const byArea = async (page: Page) => {
+  // The share bars by area are the Profile's (the display region); the area filter is the Data tab's.
+  await show(page, "display");
+  const tab = page.getByTestId("display-tab-area");
+  if ((await tab.count()) > 0 && (await tab.getAttribute("aria-pressed")) !== "true") await tab.click();
+};
+
+/** The legend's open state lasts for a session and starts closed everywhere. This makes it open whichever it is, and returns once its body shows. */
+export const openKey = async (page: Page) => {
+  const toggle = page.getByTestId("legend-toggle");
+  if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+  await page.getByTestId("legend-body").waitFor({ state: "visible" });
+};
+
+/**
+ * Follows a rail entry, by its path (`/monitoring`, `/docs/about`): its rail item where it is drawn, and on a phone, where Docs and Monitoring are rows of the More sheet, the sheet's row
+ * (Designer, Zetrach-Solution/power-grid-dt-history#1542).
+ */
+export const goByRail = async (page: Page, path: string) => {
+  // A page loaded on demand (the map) shows the frame's skeleton, with no rail, for a moment: wait for the rail before choosing an entry.
+  await page.getByTestId("rail").waitFor();
+  const item = page.getByTestId(`rail-${path}`);
+  if (await item.isVisible()) return item.click();
+  await page.getByTestId("rail-more").click();
+  await page.getByTestId(`rail-more-${path}`).click();
+};
+
+/** The key open with "All symbols" on: every mark's full words, the sentences and the counts. */
+export const openAllSymbols = async (page: Page) => {
+  await openKey(page);
+  const all = page.getByTestId("legend-all-symbols");
+  if ((await all.getAttribute("aria-expanded")) !== "true") await all.click();
+};
+
+/** The area filter on the screen: under Display in the net-flow map's toolbar, or in the headroom inspector's Data tab. Left as it is where it is already shown. */
+const areaControls = async (page: Page) => {
+  if ((await page.getByTestId("area-list").count()) === 0) await show(page, "function");
+};
+
+/** Counts only this area: a row is ticked while its area is counted, so choosing one means unticking the others (the last ticked row cannot be unticked, so the chosen one is ticked first). */
+export const pickArea = async (page: Page, key: string) => {
+  await areaControls(page);
+  const mine = page.getByTestId(`area-${key}`);
+  if (!(await mine.isChecked())) await mine.click();
+  const others = page.locator('[data-testid^="area-"]:not([data-testid="area-all"]):not([data-testid="area-list"])');
+  for (const box of await others.all()) {
+    if ((await box.getAttribute("data-testid")) !== `area-${key}` && (await box.isChecked())) await box.click();
+  }
+};
+
+/** Counts every area again: "All areas" is ticked and disabled while every area is counted, so there is nothing to click then. */
+export const allAreas = async (page: Page) => {
+  await areaControls(page);
+  const all = page.getByTestId("area-all");
+  if (await all.isEnabled()) await all.click();
+};
+
+/** The legend's not-drawn row is collapsed; this opens it to the two notes (the legend itself is open or opened by the caller). */
+export const openNotes = async (page: Page) => {
+  const row = page.getByTestId("map-notes");
+  if ((await row.getAttribute("open")) === null) await page.getByTestId("map-notes-summary").click();
+};

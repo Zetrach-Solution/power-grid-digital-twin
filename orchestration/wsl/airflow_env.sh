@@ -1,0 +1,88 @@
+# Source this file; do not run it.  . orchestration/wsl/airflow_env.sh
+#
+# The environment every PGDT Airflow command uses on this host (IWA-120, decision 0009).
+# Each value can be overridden by setting it before sourcing.
+#
+#   AIRFLOW_HOME   Airflow's own files: its logs, config, and the generated admin password
+#                  file. In the Linux user's home, never on a Windows drive (under /mnt/). Its
+#                  metadata database is not here: it is PostgreSQL, in a container (below).
+#   PGDT_REPO      the checkout whose scripts the DAGs run: by default the checkout this
+#                  file is in (two levels up). The scripts are run from the Linux clone
+#                  that install_linux_env.sh makes, so that is ~/pgdt/repo.
+#   PGDT_PYTHON    the Linux project environment in that checkout, .venv/bin/python,
+#                  built by install_linux_env.sh from requirements_lock.txt. There is no
+#                  fallback to the Windows .venv: tasks run in Ubuntu, never through WSL
+#                  interop (decision 0009). Without it, Airflow refuses to start and each
+#                  task fails.
+#   AIRFLOW__CORE__DAGS_FOLDER   where Airflow looks for DAGs: orchestration/dags in
+#                  PGDT_REPO.
+#
+# Three host settings (conf/deploy/host.env.template), read through conf/deploy/host_env.sh from the environment or the host env file:
+#   PGDT_AIRFLOW_API_PORT  the UI's and API's port on 127.0.0.1 (AIRFLOW__API__PORT, when set, wins); 8080 when unset. The data
+#                  platform account pgdt-svc of the ESI server sets 18080: a port on a shared server's loopback is every account's.
+#   PGDT_DBT_PORT  dbt's port on 127.0.0.1, exported as DBT_PORT (a DBT_PORT already set wins), which the DAG pgdt_dbt passes to dbt;
+#                  unset, DBT_PORT stays unset and the DAG's own 15432 holds, the port of the warehouse of record on the data
+#                  platform account (db/dev_database.py, the profile record; dbt's pinned_port).
+#   PGDT_LINEAGE   `off`: no OpenLineage event leaves Airflow (AIRFLOW__OPENLINEAGE__DISABLED), for a host with no Marquez, such as
+#                  that account; unset or `on`: the lineage below. Any other value stops the caller, rather than guess.
+
+_pgdt_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$_pgdt_here/../../conf/deploy/host_env.sh"
+export AIRFLOW_HOME="${AIRFLOW_HOME:-$HOME/airflow-pgdt}"
+export PGDT_REPO="${PGDT_REPO:-$(cd "$_pgdt_here/../.." && pwd)}"
+unset _pgdt_here
+export PGDT_PYTHON="${PGDT_PYTHON:-$PGDT_REPO/.venv/bin/python}"
+export AIRFLOW__CORE__DAGS_FOLDER="${AIRFLOW__CORE__DAGS_FOLDER:-$PGDT_REPO/orchestration/dags}"
+
+# Local only: every Airflow listener is on 127.0.0.1. Windows reaches the UI at
+# http://localhost:8080 through WSL's localhost forwarding; on the ESI server it is reached with
+# `ssh -L` to 127.0.0.1:<PGDT_AIRFLOW_API_PORT>. start_airflow.sh checks the sockets themselves,
+# whatever these settings say.
+export AIRFLOW__API__HOST=127.0.0.1
+_pgdt_api_port="$(pgdt_setting PGDT_AIRFLOW_API_PORT)"
+export AIRFLOW__API__PORT="${AIRFLOW__API__PORT:-${_pgdt_api_port:-8080}}"
+unset _pgdt_api_port
+export AIRFLOW__CORE__EXECUTION_API_SERVER_URL="http://127.0.0.1:${AIRFLOW__API__PORT}/execution/"
+# dbt's port: the DAG pgdt_dbt reads DBT_PORT from the scheduler's environment (orchestration/dags/pgdt_dbt.py), 15432 when it is unset.
+_pgdt_dbt_port="$(pgdt_setting PGDT_DBT_PORT)"
+if [ -n "${DBT_PORT:-$_pgdt_dbt_port}" ]; then export DBT_PORT="${DBT_PORT:-$_pgdt_dbt_port}"; fi
+unset _pgdt_dbt_port
+# The scheduler's health-check server stays off. Were it switched on, it would listen on
+# loopback, not on its default of every address.
+export AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK=False
+export AIRFLOW__SCHEDULER__SCHEDULER_HEALTH_CHECK_SERVER_HOST=127.0.0.1
+
+# Only PGDT's DAGs, not Airflow's examples.
+export AIRFLOW__CORE__LOAD_EXAMPLES=False
+# Every DAG a new Airflow first sees starts paused (Airflow's default, written here so no airflow.cfg can turn it off): on a new host,
+# such as the data platform account's, nothing runs until a person unpauses it. No DAG file sets is_paused_upon_creation (a test holds it).
+export AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION=True
+
+# The metadata database is PostgreSQL: the container pgdt_airflow_db of docker-compose.yml (profile airflow) on 127.0.0.1:55434,
+# database and role airflow. Airflow runs the command below whenever it reads [database] sql_alchemy_conn; it prints the URL with the
+# password read from the file the host setting PGDT_AIRFLOW_DB_PASSWORD_FILE names (orchestration/airflow_conf/pgdt_airflow_db.py), so the
+# password is in no environment variable and no airflow.cfg. AIRFLOW__DATABASE__SQL_ALCHEMY_CONN, when set, wins over the command.
+export AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD="${AIRFLOW__DATABASE__SQL_ALCHEMY_CONN_CMD:-'$AIRFLOW_HOME/venv/bin/python' -I '$PGDT_REPO/orchestration/airflow_conf/pgdt_airflow_db.py'}"
+
+# Lineage (the OpenLineage provider, installed from airflow_lineage_requirements.txt): every task's run and job events go to Marquez on this host, loopback only
+# (orchestration/lineage/docker-compose.yml). No source code (a Bash task's command line) and no full task info (its parameters and environment) is sent:
+# what leaves a task is its name, its state, its times and the datasets the DAG declares by name (orchestration/lineage_datasets.py).
+# The JSON sits in a single-quoted variable: `${VAR:-{...}}` ends at the first `}`, so when VAR was already set (a shell that sourced this file before) it
+# appended a stray `}` to a good value and the lineage stopped without an error.
+_pgdt_ol_transport='{"type":"http","url":"http://127.0.0.1:15000","endpoint":"api/v1/lineage","timeout":5}'
+export AIRFLOW__OPENLINEAGE__TRANSPORT="${AIRFLOW__OPENLINEAGE__TRANSPORT:-$_pgdt_ol_transport}"
+unset _pgdt_ol_transport
+export AIRFLOW__OPENLINEAGE__NAMESPACE="${AIRFLOW__OPENLINEAGE__NAMESPACE:-pgdt}"
+# Selective: only a DAG that calls lineage_datasets.enable(dag) emits, so a DAG's docstring and description (which do leave, as its documentation facet) are
+# reviewed one DAG at a time. Today that is pgdt_verify.
+export AIRFLOW__OPENLINEAGE__SELECTIVE_ENABLE=True
+export AIRFLOW__OPENLINEAGE__DISABLE_SOURCE_CODE=True
+export AIRFLOW__OPENLINEAGE__INCLUDE_FULL_TASK_INFO=False
+# The host setting PGDT_LINEAGE=off turns the provider off whole ([openlineage] disabled): no event is built or sent.
+case "$(pgdt_setting PGDT_LINEAGE)" in
+  off) export AIRFLOW__OPENLINEAGE__DISABLED=True ;;
+  ""|on) ;;                                    # the provider's own default: on, as configured above
+  *) echo "airflow_env.sh: the host setting PGDT_LINEAGE is '$(pgdt_setting PGDT_LINEAGE)'; it is off, on or unset" >&2; return 1 ;;
+esac
+
+export PATH="$AIRFLOW_HOME/venv/bin:$PATH"

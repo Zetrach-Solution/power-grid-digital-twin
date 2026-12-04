@@ -1,0 +1,217 @@
+# What each public source of the catalogue is, in the four facts a reader needs: its page, the year of the file we hold, the terms it is published
+# under, and where consent stands. dbt/catalogue_facts.py writes them into dbt/models/sources.yml as `meta` for every declared table; a test fails
+# if sources.yml differs from what this file produces, or if a table or a source lacks one of the four.
+#
+# Where each fact comes from. The publishers' names, pages, terms and the date the terms were read are the product manager's register
+# (docs/product/copy/register-sources.md; a test pins every name and link to it). A utility's page and the date its terms were read come from
+# orchestration/freshness_published.yaml and its terms address from data/flow_sources.yaml (`collection`), each written once, through the freshness
+# page's loader. `year` is the vintage of the file we hold, as the register writes it;
+# where the register writes none, it is `not recorded`: nothing is inferred. `consent` is where the request for the publisher's consent stands, and
+# it is not one constant: the ten utilities' terms need prior consent, and for them it is `Not requested` (the freshness page, decision D52, says
+# the same); a publisher whose terms the register records as open needs none (`Not needed: open terms`, or the licence); the laboratory's own files
+# are not a public source (`Not applicable`); where no terms were found it is `Unknown`. None of this grants anything.
+#
+# Lineage (`built_from`) was read from the migrations that build the table (db/migrate_026, 027, 031, 033) and, for the two tables that have no
+# migration, from their builders (dt/foundation/build_substation_voronoi.py, db/migrate_027's join to validation.station_key_map). A relation that is
+# not a declared source (canonical.substation_voronoi, canonical.japan_land, validation.station_key_map, public_data.admin_boundaries) is listed
+# under `nodes` so the chain can be followed to a source. The service areas rest on stations that have a PV record (docs/DATA_CONTRACT.md), so the
+# FIT and census inputs of the PV tables are inputs of the cells and both crosswalks too, and the chain says so.
+# Flow records are on no page of this catalogue except as the utilities' substation lists: the service areas, and so every crosswalk, are built
+# from those lists, and the catalogue says that and nothing about flow values.
+
+publishers:
+  fit_city:
+    name: "Agency for Natural Resources and Energy (ANRE)"
+    source: "FIT certified capacity by municipality"
+    page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)"
+    terms: "https://www.fit-portal.go.jp/Terms"
+    terms_read: "2026-10-16"
+    year: "data month September 2025"
+    consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"
+  fit_facility:
+    name: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site"
+    source: "FIT per-facility records"
+    page: "https://www.fit-portal.go.jp/publicinfo"
+    terms: "https://www.fit-portal.go.jp/Terms"
+    terms_read: "2026-10-16"
+    year: "file saved 9 June 2026, downloaded 10 July 2026"
+    consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"
+  n03:
+    name: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information"
+    source: "Administrative boundaries (N03)"
+    page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html"
+    terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+    terms_read: "2026-10-16"
+    year: "not recorded"
+    consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"
+  census_2020:
+    name: "Statistics Bureau of Japan, through e-Stat"
+    source: "2020 Population Census, 1 km mesh"
+    page: "https://www.e-stat.go.jp/"
+    terms: "https://www.e-stat.go.jp/terms-of-use"
+    terms_read: "2026-10-18"
+    year: "2020"
+    consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"
+  isj:
+    name: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)"
+    source: "Location reference information, oaza and chome level"
+    page: "https://nlftp.mlit.go.jp/isj/"
+    terms: "https://nlftp.mlit.go.jp/isj/agreement.html"
+    terms_read: "2026-10-18"
+    year: "not recorded"
+    consent: "Not needed: free to use, with attribution"
+  osm:
+    name: "OpenStreetMap contributors"
+    source: "OpenStreetMap"
+    page: "https://www.openstreetmap.org/copyright"
+    terms: "https://osmfoundation.org/wiki/Terms_of_Use"
+    terms_read: "2026-10-18"
+    year: "not recorded"
+    consent: "Not needed: open licence (ODbL)"
+  lab_files:
+    name: "The laboratory"
+    source: "The laboratory's own substation files (not public)"
+    page: "none: not a public source"
+    terms: "none: not a public source, no terms apply"
+    terms_read: "not applicable"
+    year: "not recorded"
+    consent: "Not applicable: not a public source"
+  third_party_map:
+    name: "A third party"
+    source: "A third party's published web map, not named or linked here because no terms were found"
+    page: "none: not named here"
+    terms: "none: no terms were found"
+    terms_read: "not applicable"
+    year: "not recorded"
+    consent: "Unknown: no terms were found"
+
+# The ten utilities' substation lists. Page and the date read come from orchestration/freshness_published.yaml, terms from data/flow_sources.yaml, by this key.
+utilities:
+  HOKKAIDO: "Hokkaido Electric Power Network"
+  TOHOKU:   "Tohoku Electric Power Network"
+  TEPCO:    "TEPCO Power Grid"
+  CHUBU:    "Chubu Electric Power Grid"
+  HOKURIKU: "Hokuriku Electric Power Transmission & Distribution"
+  KANSAI:   "Kansai Transmission and Distribution"
+  CHUGOKU:  "Chugoku Electric Power Transmission & Distribution"
+  SHIKOKU:  "Shikoku Electric Power Transmission & Distribution"
+  KYUSHU:   "Kyushu Electric Power Transmission and Distribution"
+  OKINAWA:  "Okinawa Electric Power"
+utility_list_source: "Flow records (the substation list)"
+# The date each utility's list file carries (Zetrach-Solution/power-grid-dt-history#1646), as the file itself states it, read from the files held in data/<area>/ on 20 November 2026 by opening them
+# (nothing was imported or run). `year` is what the catalogue shows. `evidence` names where it was read and `link` the page the file came from, as the register's
+# builder recorded it (canonical.source_catalog; not fetched again): neither is served.
+# The rule for this field: a date the file states (printed in it), never a load date (substation_master.updated_at, official_haihen_roster.fetched) and
+# never one inferred from a file name or a copy date; an area whose file states no date stays `not recorded`, with its reason in `evidence`.
+utility_list_years:
+  HOKKAIDO:
+    year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)"
+    evidence: "first line of data/hokkaido/published/sys_capa_local*_Tr_*.csv: 2026-05-29 in 21 of 24 files, 2026-01-29, 2025-07-30 and 2025-05-29 in one each"
+    link: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html"
+  TOHOKU:
+    year: "created 3 July 2026"
+    evidence: "first line of the 7 data/tohoku/published/sys_capa_local0*_tr_202607_02.csv: the text for 3 July 2026, marked as created"
+    link: "https://nw.tohoku-epco.co.jp/consignment/system/announcement/"
+  TEPCO:
+    year: "created 30 April 2026; system as of 23 April 2026"
+    evidence: "page 1 of the 14 'data/system data/*_yosochoryu.pdf': a document creation date of 30 April 2026 and a statement of the system as of 23 April 2026, the same in all 14"
+    link: "https://www.tepco.co.jp/pg/consignment/system/"
+  CHUBU:
+    year: "updated 3 July 2026"
+    evidence: "first line of the 12 CSV files inside data/chubu/published_official/*_ichiran.zip: the text for 3 July 2026, marked as updated"
+    link: "https://gridmap.powergrid.chuden.co.jp/"
+  HOKURIKU:
+    year: "updated 8 June 2026"
+    evidence: "first line of the 3 data/hokuriku/published/sys_capa_local0*_tr_202606_05.csv: the text for 8 June 2026, marked as updated"
+    link: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html"
+  KANSAI:
+    year: "as of 23 June 2026"
+    evidence: "page 1 of data/kansai/pdf/154kv_less_space.pdf: the text for 23 June 2026 'as of'; the CSV edition (data/kansai/published/154kv_less_trans.csv) states 25 June 2026 as updated"
+    link: "https://www.kansai-td.co.jp/interchange/takusou/pdf/154kv_less_space.pdf"
+  CHUGOKU:
+    year: "updated 26 June 2026"
+    evidence: "first line of 26 of 26 data/chugoku/published/sys_capa_local*_tr_20266_07.csv: the text for 26 June 2026, marked as updated"
+    link: "https://www.energia.co.jp/nw/service/retailer/keitou/access/"
+  SHIKOKU:
+    year: "updated 1 June 2026"
+    evidence: "first line of the 4 data/shikoku/published/sys_capa_local0*_tr_202606_08.csv: the text for 1 June 2026, marked as updated"
+    link: "https://www.yonden.co.jp/nw/line_access/data.html"
+  KYUSHU:
+    year: "updated 22 June 2026"
+    evidence: "first line of the 31 CSV files inside data/kyushu/published/kyuden_henatsuki_csv.zip: the text for 22 June 2026, marked as updated"
+    link: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html"
+  OKINAWA:
+    year: "data as of the end of May 2026"
+    evidence: "first line of the 9 data/okinawa/published/con_res_map0*_0*.csv: the text for the end of May 2026, marked as the time the data describe (not a publication date)"
+    link: "https://www.okiden.co.jp/business-support/service/rule/plan/index.html"
+# The same ten utilities' published flow files (the measured flow records themselves), for the table that carries them to the estimating side.
+utility_flow_source: "Flow records (published flow files, one set per utility)"
+utility_flow_year: "not recorded"
+utility_list_consent: "Not requested"          # the freshness page and decision D52 cover these ten
+
+# The wording of the readable inputs table in each source's description (Zetrach-Solution/power-grid-dt-history#902). The facts in it are the ones above; only these labels are wording,
+# and the product manager passes them.
+inputs_table:
+  heading: "Where the data in this table comes from"
+  columns:
+    source: "Source"
+    publisher: "Publisher"
+    page: "Source page"
+    year: "Period covered"
+    terms: "Terms"
+    terms_read: "Terms read on"
+    consent: "Consent"
+  link_roles:               # the word after the host in a link, so the Page and Terms links of one row differ
+    page: "source page"
+    terms: "terms"
+
+# Direct inputs of each relation: publisher ids, the string `utility_lists` (the ten utilities' substation lists) or `utility_flow` (the ten utilities'
+# published flow files), or relation names. Exposure rule (Validator, Zetrach-Solution/power-grid-dt-history#703 follow-up): the lineage of a flow table says only "published flow files, one per
+# utility". It names no table of the validation or proprietary schemas, no view body, no device and no count.
+nodes:
+  public_data.admin_boundaries:    {publishers: [n03]}
+  # dt/foundation/build_substation_voronoi.py: a Voronoi tessellation of the stations that have a PV record (canonical.substation_pv joined to
+  # lab_data.substation_master, the laboratory's register), clipped to canonical.japan_land, the N03 boundaries dissolved into one row. That table has had no builder in the repository since Zetrach-Solution/power-grid-dt-history#1240 (a103ef4b); it was built once from public_data.admin_boundaries and is a pinned input in dbt (Zetrach-Solution/power-grid-dt-history#1585), because its recipe is not repeatable.
+  canonical.japan_land:            {built_from: [public_data.admin_boundaries]}
+  canonical.substation_voronoi:    {publishers: [lab_files], built_from: [canonical.substation_pv, canonical.japan_land]}
+  # db/migrate_027 resolves each cell-crosswalk station to a register key through this table (kind = 'master'); it bridges the engine's ids to the register.
+  validation.station_key_map:      {publishers: [lab_files]}
+
+# Relations the lineage keeps for the record but never serves (decision of the Lead, 2026-10-22). The served manifest shows the label, in place of the name, in a
+# table's built_from, and no input is shown for such a relation; the real name stays here, which is not served. The register-key bridge lives in the validation
+# schema because it carries truth-side station keys, so a served page must not name that schema.
+unserved:
+  validation.station_key_map: "register-key bridge (internal table, not served)"
+
+tables:
+  public_data.flow_estimation_input:   {publishers: [utility_flow]}
+  canonical.mesh_substation_allocation: {publishers: [utility_lists, osm, lab_files, third_party_map]}
+  canonical.substation_pv:             {built_from: [public_data.pv_mesh_1km, public_data.pv_com_mesh_1km, canonical.mesh_substation_allocation]}
+  public_data.pv_mesh_1km:             {publishers: [fit_city, n03, census_2020]}
+  public_data.pv_com_mesh_1km:         {publishers: [fit_facility, isj]}
+  grid.cell_500m:                      {built_from: [canonical.substation_voronoi, public_data.admin_boundaries], exists_since: "migrate_026 (window 1)"}
+  grid.crosswalk_substation:           {built_from: [grid.cell_500m, canonical.substation_voronoi, validation.station_key_map], exists_since: "migrate_027 (window 1)"}
+  grid.crosswalk_municipality:         {built_from: [grid.cell_500m, public_data.admin_boundaries], exists_since: "migrate_027 (window 1)"}
+  grid.crosswalk_utility_area:         {built_from: [grid.crosswalk_substation], exists_since: "migrate_027 (window 1)"}
+  grid.pv_capacity_cell:               {built_from: [grid.cell_500m, public_data.pv_mesh_1km, public_data.pv_com_mesh_1km], exists_since: "migrate_031 (window 2)"}
+  grid.substation_pv_area_weighted:    {built_from: [grid.pv_capacity_cell, grid.crosswalk_substation], exists_since: "migrate_031 (window 2)"}
+  grid.pv_rollup_report:               {built_from: [grid.substation_pv_area_weighted, grid.pv_capacity_cell, grid.crosswalk_substation, grid.cell_500m, public_data.pv_mesh_1km, public_data.pv_com_mesh_1km], exists_since: "migrate_031 (window 2)"}
+  grid.pv_rollup_movement:             {built_from: [public_data.pv_mesh_1km, public_data.pv_com_mesh_1km, canonical.mesh_substation_allocation, grid.crosswalk_substation, grid.cell_500m], exists_since: "migrate_031 (window 2)"}
+  grid.pv_cell_weight:                 {built_from: [grid.crosswalk_substation, grid.pv_capacity_cell], exists_since: "migrate_033 (window 2)"}
+
+# The stated key of each table, the product manager's lines (docs/product/copy/data-platform.md, section 6), written here exactly as given and pinned to that file by a test.
+keys:
+  canonical.mesh_substation_allocation: "Key: mesh_code. One row per 1 km mesh cell, with the substation its PV is allocated to."
+  canonical.substation_pv: "Key: utility and station_id. One row per substation; station_id is the project's internal substation id, not the register code members see."
+  public_data.pv_mesh_1km: "Key: mesh_1km. One row per 1 km mesh cell."
+  public_data.pv_com_mesh_1km: "Key: mesh_1km. One row per 1 km mesh cell."
+  public_data.flow_estimation_input: "No declared key. It is a view, and the database declares no columns that identify its rows."
+  grid.cell_500m: "Key: mesh_code. One row per 500 m cell."
+  grid.crosswalk_substation: "Key: mesh_code, utility and station_id. One row per 500 m cell and substation whose service area overlaps it; station_id is the project's internal substation id, not the register code members see, which is station_key, empty where a substation has no register counterpart."
+  grid.crosswalk_municipality: "Key: mesh_code and municipality_code. One row per 500 m cell and municipality that overlaps it."
+  grid.crosswalk_utility_area: "Key: mesh_code. One row per 500 m cell, with its utility area."
+  grid.pv_capacity_cell: "Key: mesh_code. One row per 500 m cell."
+  grid.substation_pv_area_weighted: "Key: utility and station_id. One row per substation; station_id is the project's internal substation id, not the register code members see, which is station_key, empty where a substation has no register counterpart."
+  grid.pv_rollup_report: "Key: item. One row per named total behind the roll-up, with its residential and commercial capacity."
+  grid.pv_rollup_movement: "Key: class. One row per class of 1 km mesh, with the capacity the roll-up moved to a different substation."
+  grid.pv_cell_weight: "Key: utility_area and mesh_code. One row per 500 m cell in each utility area."

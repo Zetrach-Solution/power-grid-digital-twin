@@ -1,0 +1,65 @@
+@import "./tokens.css";
+@import "./control.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+/* A printed page flows across pages: the shell's fixed height and scrolling panes would cut the page at the first sheet. */
+@media print {
+  html,
+  body,
+  #root {
+    height: auto;
+  }
+}
+body {
+  background: hsl(var(--bg));
+  color: hsl(var(--ink));
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+:focus-visible {
+  outline: 2px solid hsl(var(--accent));
+  outline-offset: 2px;
+}
+
+/* The basemap credit is the tile terms' requirement and wins over the legend's pill where an opened credit reaches it. */
+.maplibregl-ctrl-bottom-right {
+  z-index: 30;
+  right: var(--drawer-w, 0px);
+  bottom: var(--map-credit-lift, 0px);
+  /* A long credit (the vector-tile credit is added when the place names are drawn) wraps inside the space right of the legend's pill, right-aligned, and never reaches the pill. */
+  max-width: calc(100% - 10rem - var(--drawer-w, 0px));
+}
+/* The basemap credit in the frame's own colours: `surface` at 85% with `mute` ink, in both themes, never the library's white box on the dark ground. */
+[data-look="control"] .maplibregl-ctrl-attrib,
+[data-look="control"] .maplibregl-ctrl-attrib.maplibregl-compact {
+  background: hsl(var(--surface) / 0.85);
+  color: hsl(var(--mute));
+}
+[data-look="control"] .maplibregl-ctrl-attrib a {
+  color: inherit;
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+[data-look="control"] .maplibregl-ctrl-attrib-button {
+  filter: none;
+  background-color: transparent;
+}
+/* A heading stays with the block under it where a page breaks. */
+@media print {
+  h1,
+  h2,
+  h3,
+  h4 {
+    break-after: avoid;
+  }
+}

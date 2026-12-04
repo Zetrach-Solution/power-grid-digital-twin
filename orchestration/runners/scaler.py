@@ -1,0 +1,683 @@
+"""The runner pool's scaler (RUNBOOK.md, "Runner pool on ESI"): one ephemeral GitHub Actions runner container for each queued job labelled
+with one of the pool's labels, on the ESI server's rootless Docker.
+
+    python3 -m orchestration.runners                 # the user unit pgdt-runner-scaler.service: poll every 15 s, for ever
+    python3 -m orchestration.runners --once          # one poll, then exit (0, or 1 when the poll failed)
+    python3 -m orchestration.runners --dry-run       # reads GitHub and Docker; starts, stops and deletes nothing, and says what it would
+    python3 -m orchestration.runners --label esi-db  # the database job's runners alone (by default both labels, esi-db first)
+
+The mainstream form, GitHub's own: an ephemeral runner with a just-in-time (JIT) configuration. For each runner the scaler asks
+`POST /orgs/{org}/actions/runners/generate-jitconfig` for a configuration that registers one runner for one job, and starts one container
+of the runner image (the `runner` stage of .devcontainer/Dockerfile) with it; the runner takes one job, deregisters itself and exits, and
+`docker run --rm` removes the container. GitHub's Actions Runner Controller does the same on Kubernetes, which the ESI server does not have.
+
+Two labels, read in one poll (one set of GitHub reads for both, so the second label costs no second poll of the API):
+  esi     every self-hosted job that needs neither the database nor the Windows host. Its containers get no volume but the copy of GitHub's
+          /meta (below) and no network but Docker's default bridge.
+  esi-db  the gates workflow's database job alone: a runner is started only for a queued job of .github/workflows/gates.yml whose name
+          is that job's (DATABASE_WORKFLOW, DATABASE_JOB), of a run whose head repository is the run's own. Its containers join the network pgdt-dev, where the development database answers as
+          pgdt-dev-db:5432 (db/dev_database.py), and get the read-only role's two files, `dsn` and `pgpass`, by a read-only mount at
+          /etc/pgdt/ci-ro of the folder db/dev_database.py writes for them (PGDT_RUNNER_DB_CREDENTIALS, default
+          ~/.config/pgdt/dev-db/runner); PGDT_CI_RO_DSN_FILE names the DSN file there (dt/db/client.py's read-only route). The folder is
+          checked before a runner starts, and never read: it must hold those two files and nothing else, inside a secrets folder only this
+          account may enter. A runner labelled esi gets neither, and the labels keep the two apart: a runner takes a job only when it holds
+          every label the job asks for.
+Each poll, in order:
+  1. Docker: the running containers labelled pgdt.runner-pool=<label>, for each label. One older than --max-age (6 h) is stopped.
+  2. GitHub: the organisation's runners of the labels this scaler serves, each told by the pool label it was registered with (pool_label:
+     its JIT labels, the value its container's pgdt.runner-pool label carries) and its name's prefix, so a scaler run for esi alone never
+     touches a runner of esi-db, whose name pgdt-esi- also begins. One that is offline and has no running container (its container died,
+     or the scaler stopped it) is deleted. A runner whose container is still running is
+     never deleted, so a runner that has not connected yet is safe.
+  3. GitHub: the queued jobs of each configured repository (its runs queued or in progress, then each run's jobs), counting for a label a
+     job whose labels hold that label and no label its runners lack. A run whose head repository is not the run's own repository (a
+     pull request from a fork, or a run a fork's run chained to), or whose repository is not configured, is refused and logged once.
+     A refused run of a configured repository still has its jobs read, as data: a JIT runner takes the next queued job its labels
+     match, not the job it was started for, so while a refused run holds a queued job a runner of a label could take, that label is
+     held (fork safety, below).
+  4. For each label not held, starts min(queued - idle, cap - running) runners, where idle is the label's running containers whose
+     runner is not busy (a container whose runner has not taken a job yet will take one of the queued jobs, so it is not started
+     twice), and the cap is --max-database-runners for esi-db, all within --max-runners for the two labels together.
+
+GitHub's published addresses. Every runner's egress allowlist (.devcontainer/egress-allowlist.sh) needs GitHub's `/meta`: its address
+ranges and the names a runner reaches. Read without a token, as the script does outside the pool, it counts against GitHub's 60 requests
+an hour for one address, which every container of the server shares: on 2026-12-04 the pool started about 260 containers in 25 minutes,
+`/meta` answered 403, and every container exited at its start. So the scaler reads `/meta` itself, with the installation token (5,000
+an hour), when a runner is about to start and its copy is older than META_MAX_AGE_S; it keeps the copy in its state folder
+(PGDT_RUNNER_STATE, default ~/.config/pgdt/runner-pool, mode 0700) as github-meta.json (0600, written to a temporary file and renamed
+over it), and mounts it read-only at META_MOUNT into every runner of either label. A failed read keeps the last good copy and is tried
+again after META_RETRY_S; with no copy at all a runner starts without the mount and the script reads `/meta` itself, as before.
+
+Fork safety. The runner group (esi: this repository only), the same-repository `if` on every self-hosted job (tests/unit/
+test_runner_labels.py) and the approval of a fork's runs come first; a fork's pull_request run executes the fork's own copy of the
+workflow, so the `if` binds only an honest fork. The scaler is the part a fork cannot edit: while a refused run's queued job could be
+taken by a runner of a label (for esi-db, any job that label matches, not only the database job), it registers no runner of that label
+(no JIT configuration is asked for), stops that label's idle containers, which would take the job, and logs `hold` once for each such
+job and label; a pool container of either label found running a refused run's job is stopped. The held label waits until the refused
+run is cancelled or its jobs leave the queue (GitHub drops a job no runner takes after 24 hours), and the other label goes on: failing
+closed costs the held label's jobs that wait, never a fork's job on a runner.
+
+Secrets. The GitHub App pgdt-runners's private key is named by path only (PGDT_RUNNER_APP_KEY, default ~/.config/pgdt/runner-app.pem,
+refused when anyone but its owner may read it): governance/as_app.py's signer hands the path to openssl, so the key never enters this
+process. The JWT, the installation token and each JIT configuration are never printed or logged. A JIT configuration reaches `docker run` in
+that one process's environment (`--env ACTIONS_RUNNER_INPUT_JITCONFIG`, the name alone on the command line), never as an argument, which any
+account of the server could read in the process list; the runner reads it from there, as Actions Runner Controller passes it. The
+installation token is scoped to the configured repositories and to the two permissions the scaler uses, and minted again five minutes
+before it expires.
+
+The HTTP and JWT path is governance/as_app.py's (one mechanism per concern: the App's JWT, openssl's signature, the retrying request), so
+the scaler needs only the standard library and runs on the host's own Python 3.10 or later. Each action is one line on standard output,
+which the unit's journal keeps.
+
+A failed poll is one line and the next poll tries again. One that failed for a passing reason (as_app's AppError.transient: the network
+failed or an answer was cut short, or GitHub answered a 5xx or 429) is logged `transient`, and the next poll waits twice as long as the
+last, from twice the interval up to BACKOFF_MAX_S; a good poll goes back to the interval. Any other failure (a 4xx but 429: a bad token, a
+missing permission) is logged `error` and tried again after the interval, as before. On 2026-12-04 an answer cut short after a GitHub 502
+(http.client.IncompleteRead) escaped as_app's request and stopped the scaler, and CI waited about 25 minutes.
+"""
+from __future__ import annotations
+
+import argparse
+import calendar
+import importlib.util
+import json
+import os
+import pathlib
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+_AS_APP_SPEC = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
+as_app = importlib.util.module_from_spec(_AS_APP_SPEC)
+_AS_APP_SPEC.loader.exec_module(as_app)
+
+# The GitHub App pgdt-runners (organisation self-hosted runners: write; actions: read), installed on the organisation. Not secrets.
+APP_ID = "6025156"
+INSTALLATION = "188247194"
+KEY_ENV = "PGDT_RUNNER_APP_KEY"
+KEY_DEFAULT = (".config", "pgdt", "runner-app.pem")                  # under the account's home
+PERMISSIONS = {"organization_self_hosted_runners": "write", "actions": "read"}
+TOKEN_MARGIN_S = 300                                                  # a token is minted again this long before it expires
+
+POOL_LABEL = "esi"
+DATABASE_LABEL = "esi-db"                                             # the gates workflow's database job: its runners alone reach the database
+LABELS = (DATABASE_LABEL, POOL_LABEL)                                 # the default, in the order they take the room under --max-runners
+BASE_LABELS = ("self-hosted", "linux", "x64")                         # with the pool's label, every label a pool runner carries
+RUNNER_GROUP_ID = 3                                                   # esi: this repository only; public repositories only by the project lead's word (RUNBOOK)
+INTERVAL_S = 15
+BACKOFF_MAX_S = 240                                                   # the longest wait after transient failures (15 s doubled four times)
+MAX_RUNNERS = 16                                                      # both labels together (the project lead, 2026-12-04; 8 queued the shards)
+MAX_DATABASE_RUNNERS = 2                                              # one database: as many as the Windows host had contracts runners
+MAX_AGE_S = 6 * 3600
+IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
+CPUS = "6"
+MEMORY = "16g"
+PIDS_LIMIT = "4096"
+# The agent sandbox's runArgs (.devcontainer/devcontainer.json; a test holds them equal): the egress allowlist script sets iptables and an
+# ipset at each start, which needs NET_ADMIN and NET_RAW, and IPv6 is off so that it fails closed.
+CONTAINER_CAPS = ("--cap-add=NET_ADMIN", "--cap-add=NET_RAW", "--sysctl=net.ipv6.conf.all.disable_ipv6=1")
+JIT_ENV = "ACTIONS_RUNNER_INPUT_JITCONFIG"
+CPUS_ENV = "PGDT_CPUS"  # the container's CPU quota, for a job to size its workers by
+POOL_LABEL_KEY = "pgdt.runner-pool"                                   # the container labels the clean-up selects by
+STARTED_KEY = "pgdt.runner-pool.started"                              # the start time, Unix seconds
+# The database job's runners (label esi-db). The network is db/dev_database.py's DEVDB.network, the variable dt/db/client.py's READ_ONLY_DSN_SETTING,
+# and the mount point the folder whose presence makes the egress allowlist (.devcontainer/egress-allowlist.sh) admit pgdt-dev-db:5432. A test
+# holds each equal to its source, since this file imports nothing of the repository but governance/as_app.py.
+DATABASE_NETWORK = "pgdt-dev"
+DATABASE_DIR_ENV = "PGDT_RUNNER_DB_CREDENTIALS"
+DATABASE_DIR_DEFAULT = (".config", "pgdt", "dev-db", "runner")      # under the account's home; db/dev_database.py writes it
+DATABASE_FILES = ("dsn", "pgpass")
+DATABASE_MOUNT = "/etc/pgdt/ci-ro"
+DSN_FILE_ENV = "PGDT_CI_RO_DSN_FILE"
+# The scaler's copy of GitHub's /meta (the module's docstring), mounted into every runner. META_MOUNT is egress-allowlist.sh's GITHUB_META_FILE,
+# and META_KEYS and META_DOMAINS its GITHUB_META_KEYS and RUNNER_META_DOMAINS (a test holds each equal). No variable names the file in the
+# container: sudo resets the environment, so the script, run as root, reads only its fixed path.
+STATE_ENV = "PGDT_RUNNER_STATE"
+STATE_DEFAULT = (".config", "pgdt", "runner-pool")                    # under the account's home
+META_FILE = "github-meta.json"
+META_MOUNT = "/etc/pgdt/github-meta.json"
+META_KEYS = ("web", "api", "git")
+META_DOMAINS = ("actions_inbound", "full_domains")
+META_MAX_AGE_S = 3600
+META_RETRY_S = 300
+# The one job an esi-db runner is started for: the workflow file of its run and the job's name (gates.yml's `gates` job; a test holds both).
+DATABASE_WORKFLOW = ".github/workflows/gates.yml"
+DATABASE_JOB = "contracts, golden, imports (needs the database)"
+PER_PAGE = 100
+MAX_PAGES = 50
+
+
+class ScalerError(Exception):
+    """A refusal or a failed step, with a message that holds no secret."""
+
+
+def stamp(clock=time.time):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(clock()))
+
+
+def log(action, **fields):
+    """One line per action. Values with a space are quoted. Never given a secret."""
+    parts = [f"{k}={json.dumps(v) if ' ' in str(v) else v}" for k, v in fields.items()]
+    print(" ".join([stamp(), action, *parts]), flush=True)
+
+
+def runner_labels(label):
+    return [*BASE_LABELS, label]
+
+
+def prefix(label):
+    """The name every runner and container of `label` begins with. `pgdt-esi-` also begins `pgdt-esi-db-`, so a runner is matched to its
+    label by its container (Docker's label filter is exact), never by its name alone."""
+    return f"pgdt-{label}-"
+
+
+def database_dir(environ=None, home=None):
+    """The folder of the read-only role's files for the database job's runners: PGDT_RUNNER_DB_CREDENTIALS, else ~/.config/pgdt/dev-db/runner."""
+    environ = os.environ if environ is None else environ
+    return pathlib.Path(environ.get(DATABASE_DIR_ENV) or pathlib.Path(home or pathlib.Path.home()).joinpath(*DATABASE_DIR_DEFAULT))
+
+
+def database_credentials(path):
+    """`path` when it may be mounted into a database runner, else ScalerError. Its entries are listed and their modes read; no file is read.
+
+    It must be a folder (not a link) holding exactly DATABASE_FILES, each a plain file (not a link, which could name the superuser's password
+    beside it), none writable by group or others and all this account's, inside a folder no other account may enter. The files are 0644
+    so that the container's user, whom rootless Docker maps to another id, can read them; the folder around them keeps the server's other
+    accounts out (db/dev_database.py writes them so)."""
+    path = pathlib.Path(path)
+    if "," in str(path):
+        raise ScalerError(f"{path} has a comma, which a --mount option cannot carry")
+    if path.is_symlink() or not path.is_dir():
+        raise ScalerError(f"{path} is not a folder: `archive_warehouse.py devdb runner-files` writes it (RUNBOOK, \"Runner pool on ESI\")")
+    names = sorted(p.name for p in path.iterdir())
+    if names != sorted(DATABASE_FILES):
+        raise ScalerError(f"{path} must hold {' and '.join(DATABASE_FILES)} and nothing else; it holds {len(names)} entries")
+    files = [path / n for n in DATABASE_FILES]
+    if any(f.is_symlink() or not f.is_file() for f in files):
+        raise ScalerError(f"{path}: {' and '.join(DATABASE_FILES)} must be plain files, not links")
+    if os.name == "posix":
+        if path.parent.stat().st_mode & 0o077:
+            raise ScalerError(f"{path.parent} may be entered by other accounts (mode {path.parent.stat().st_mode & 0o777:o}): chmod 700 it")
+        for p in (path, *files):
+            st = p.stat()
+            if st.st_mode & 0o022 or st.st_uid != os.getuid():
+                raise ScalerError(f"{p} is writable by others or is not this account's (mode {st.st_mode & 0o777:o}): refused")
+    return path
+
+
+def state_dir(environ=None, home=None):
+    """The scaler's state folder: PGDT_RUNNER_STATE, else ~/.config/pgdt/runner-pool."""
+    environ = os.environ if environ is None else environ
+    return pathlib.Path(environ.get(STATE_ENV) or pathlib.Path(home or pathlib.Path.home()).joinpath(*STATE_DEFAULT))
+
+
+def check_meta(meta):
+    """`meta` when it holds what egress-allowlist.sh reads (META_KEYS' ranges, and the names under domains.<META_DOMAINS>), else
+    ScalerError. The script checks each entry again; this keeps a broken answer from replacing a good copy."""
+    def strings(value):
+        return isinstance(value, list) and value and all(isinstance(x, str) and x for x in value)
+    if not isinstance(meta, dict):
+        raise ScalerError("GitHub's /meta answered with no object")
+    missing = [k for k in META_KEYS if not strings(meta.get(k))]
+    names = meta.get("domains")
+    for part in META_DOMAINS:
+        names = names.get(part) if isinstance(names, dict) else None
+    if not strings(names):
+        missing.append("domains." + ".".join(META_DOMAINS))
+    if missing:
+        raise ScalerError(f"GitHub's /meta has no list under {', '.join(missing)}")
+    return meta
+
+
+class GitHubMeta:
+    """The copy of GitHub's /meta in the state folder (the module's docstring). Its file's modification time is the time it was read."""
+
+    def __init__(self, folder, fetch_retry=META_RETRY_S, max_age=META_MAX_AGE_S):
+        self.folder = pathlib.Path(folder)
+        self.path = self.folder / META_FILE
+        self._retry, self._max_age, self._failed = fetch_retry, max_age, None
+
+    def age(self, now):
+        """Seconds since the copy was read, or None when there is none."""
+        return now - self.path.stat().st_mtime if self.path.is_file() else None
+
+    def current(self, gh, now, dry_run=False):
+        """The copy's path for a runner to mount, read again first when it is older than max_age (or missing) and no read failed within
+        the last fetch_retry seconds; None when there is no copy. A dry run reads and writes nothing."""
+        age = self.age(now)
+        stale = age is None or age > self._max_age
+        if stale and not dry_run and (self._failed is None or now - self._failed >= self._retry):
+            try:
+                if "," in str(self.path):
+                    raise ScalerError(f"{self.path} has a comma, which a --mount option cannot carry")
+                meta = check_meta(gh.request("GET", "/meta"))
+                self._write(json.dumps(meta, separators=(",", ":")) + "\n", now)
+            except (ScalerError, as_app.AppError, OSError, ValueError) as e:
+                self._failed = now
+                why = e.code if isinstance(e, as_app.AppError) and isinstance(e.code, str) else str(e)
+                log("meta-failed", why=why, kept="the last copy" if age is not None else "none: runners read api.github.com themselves")
+            else:
+                self._failed = None
+                log("meta", file=str(self.path), ranges=sum(len(meta[k]) for k in META_KEYS))
+        if "," in str(self.path) or not self.path.is_file():
+            return None
+        return self.path
+
+    def _write(self, text, now):
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(self.folder, 0o700)              # mkdir's mode is cut by the umask, and a folder that exists keeps its own
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.chmod(tmp, 0o600)
+        os.utime(tmp, (now, now))
+        os.replace(tmp, self.path)
+
+
+def key_file(environ=None, home=None):
+    """The App key's path: PGDT_RUNNER_APP_KEY, else ~/.config/pgdt/runner-app.pem. Checked for existence and for its mode; never read."""
+    environ = os.environ if environ is None else environ
+    path = pathlib.Path(environ.get(KEY_ENV) or pathlib.Path(home or pathlib.Path.home()).joinpath(*KEY_DEFAULT))
+    if not path.is_file():
+        raise ScalerError(f"{KEY_ENV} names no file: {path} (the pgdt-runners App's key, by path)")
+    if os.name == "posix" and path.stat().st_mode & 0o077:
+        raise ScalerError(f"the App key {path} may be read by others than its owner: chmod 600 it")
+    return path
+
+
+def expires_at(text):
+    """GitHub's `expires_at` (2026-12-02T14:00:00Z) as Unix seconds."""
+    return calendar.timegm(time.strptime(text, "%Y-%m-%dT%H:%M:%SZ"))
+
+
+class InstallationToken:
+    """The App installation's token, minted on first use and again TOKEN_MARGIN_S before it expires. Its value is never shown."""
+
+    def __init__(self, app_id, installation, key, repositories, sign=None, call=None, clock=time.time, margin=TOKEN_MARGIN_S):
+        self._app_id, self._installation, self._key = str(app_id), str(installation), key
+        self._repositories = list(repositories)
+        self._sign, self._call, self._clock, self._margin = sign, call, clock, margin
+        self._token, self._expires = None, 0.0
+        self.minted = 0
+
+    def __repr__(self):
+        return f"<installation token of App {self._app_id} (not shown)>"
+
+    def value(self):
+        now = self._clock()
+        if self._token is None or self._expires - now < self._margin:
+            self._mint(now)
+        return self._token
+
+    def _mint(self, now):
+        sign = self._sign or as_app.sign
+        call = self._call or as_app._call
+        jwt = sign(as_app.jwt_signing_input(self._app_id, now), str(self._key))
+        tok = call("POST", f"{as_app.API}/app/installations/{self._installation}/access_tokens", f"Bearer {jwt}",
+                   {"repositories": self._repositories, "permissions": PERMISSIONS})
+        self._token, self._expires = tok["token"], expires_at(tok["expires_at"])
+        self.minted += 1
+        log("token", minted=self.minted, expires=tok["expires_at"])
+
+
+class GitHub:
+    """GitHub's REST API with the installation token, through governance/as_app.py's request (retries a 5xx; a 4xx is the answer)."""
+
+    def __init__(self, token, call=None):
+        self._token, self._call = token, call
+
+    def request(self, method, path, body=None):
+        call = self._call or as_app._call
+        return call(method, f"{as_app.API}{path}", f"Bearer {self._token.value()}", body)
+
+    def pages(self, path, key):
+        """Every item of a paginated list: `key` of each page, PER_PAGE at a time."""
+        out, sep = [], "&" if "?" in path else "?"
+        for page in range(1, MAX_PAGES + 1):
+            got = (self.request("GET", f"{path}{sep}per_page={PER_PAGE}&page={page}") or {}).get(key) or []
+            out += got
+            if len(got) < PER_PAGE:
+                break
+        return out
+
+
+class Docker:
+    """The docker CLI of the account's rootless Docker (DOCKER_HOST from the environment)."""
+
+    def __init__(self, exe, run=subprocess.run, environ=None):
+        self.exe, self._run_fn = exe, run
+        self._environ = dict(os.environ if environ is None else environ)
+
+    def _run(self, args, env=None):
+        return self._run_fn([self.exe, *args], capture_output=True, text=True, env=env or self._environ, timeout=120)
+
+    def running(self, label):
+        """{container name: start time in Unix seconds (0 when the label is missing)} of the running containers of `label`."""
+        p = self._run(["ps", "--filter", f"label={POOL_LABEL_KEY}={label}", "--format", "{{.Names}} {{.Label \"" + STARTED_KEY + "\"}}"])
+        if p.returncode:
+            raise ScalerError(f"docker ps failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+        out = {}
+        for line in (p.stdout or "").splitlines():
+            name, _, started = line.strip().partition(" ")
+            if name:
+                out[name] = int(started) if started.strip().isdigit() else 0
+        return out
+
+    @staticmethod
+    def run_argv(name, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None):
+        """`docker run`'s arguments for one runner. The JIT configuration is named here, never given: its value is in the environment.
+        The CPU quota goes in as CPUS_ENV too: a job sizes its workers by it, since nproc counts the host's cores and the job's user
+        cannot read the container's cgroup cpu.max. `database`, the folder database_credentials() passed, is given for the label esi-db
+        and only for it: the network pgdt-dev, the folder mounted read-only at DATABASE_MOUNT, and DSN_FILE_ENV naming the DSN file there
+        (a path: the DSN holds no password, and no command line or environment names the password file's content). `meta`, the scaler's
+        copy of GitHub's /meta (GitHubMeta.current), is mounted read-only at META_MOUNT for either label when there is one."""
+        if (label == DATABASE_LABEL) != (database is not None):
+            raise ScalerError(f"the database's network and files go to the label {DATABASE_LABEL} and only to it, not to {label}")
+        extra = []
+        if meta is not None:
+            extra = ["--mount", f"type=bind,source={meta},target={META_MOUNT},readonly"]
+        if database is not None:
+            extra += ["--network", DATABASE_NETWORK,
+                      "--mount", f"type=bind,source={database},target={DATABASE_MOUNT},readonly",
+                      "--env", f"{DSN_FILE_ENV}={DATABASE_MOUNT}/{DATABASE_FILES[0]}"]
+        return ["run", "--detach", "--rm", "--name", name,
+                "--label", f"{POOL_LABEL_KEY}={label}", "--label", f"{STARTED_KEY}={int(started)}",
+                f"--cpus={cpus}", f"--memory={memory}", f"--pids-limit={pids_limit}",
+                *CONTAINER_CAPS, *extra, "--env", JIT_ENV, "--env", f"{CPUS_ENV}={cpus}", image]
+
+    def start(self, name, jit, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None):
+        env = dict(self._environ)
+        env[JIT_ENV] = jit
+        p = self._run(self.run_argv(name, image, label, started, cpus, memory, pids_limit, database, meta), env=env)
+        if p.returncode:
+            raise ScalerError(f"docker run {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+
+    def stop(self, name):
+        p = self._run(["stop", "--time", "30", name])
+        if p.returncode:
+            raise ScalerError(f"docker stop {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+
+
+def refusal(run, repository):
+    """Why a workflow run gets no runner, or None. Only a run of a configured repository whose code is that repository's own."""
+    base = (run.get("repository") or {}).get("full_name")
+    head = (run.get("head_repository") or {}).get("full_name")
+    if base != repository:
+        return f"its repository {base} is not {repository}"
+    if head != base:
+        return f"its head repository {head} is not {base} (a fork's code)"
+    return None
+
+
+def takes(job_labels, label):
+    """True when a pool runner can take a job with these labels: the pool's label is among them, and none the pool's runners lack."""
+    wanted = {str(x).lower() for x in job_labels}
+    return label.lower() in wanted and wanted <= {x.lower() for x in runner_labels(label)}
+
+
+def pool_label(runner):
+    """The pool label a registered runner carries (one of LABELS among its labels, with the name prefix of that label), or None. The same
+    value as its container's pgdt.runner-pool label, since both come from the label the runner was started for."""
+    names = {str(x.get("name", "")).lower() for x in runner.get("labels") or [] if isinstance(x, dict)}
+    carried = [label for label in LABELS if label in names]
+    by_name = max((label for label in LABELS if str(runner.get("name", "")).startswith(prefix(label))), key=len, default=None)
+    return carried[0] if len(carried) == 1 and carried[0] == by_name else None
+
+
+def database_job(run, job):
+    """True for the one job an esi-db runner is started for: DATABASE_JOB of a run of DATABASE_WORKFLOW."""
+    return str(run.get("path") or "").split("@", 1)[0] == DATABASE_WORKFLOW and job.get("name") == DATABASE_JOB
+
+
+def queued_jobs(gh, repositories, labels, refused, foreign=None):
+    """{label: [(repository, run id, job id, job name)]}: every queued job a runner of each label can take, from one read of the runs and
+    their jobs. A refused run, and a job labelled esi-db that is not the database job, is logged once (`refused` holds what was logged).
+
+    `foreign`, when given, is filled with what a refused run of a configured repository holds: under each label [(repository, run id, job
+    id)] for each of its queued jobs a runner of that label could take (an esi-db job whatever its name: a runner takes any queued job its
+    labels match), and under the key None [(repository, run id, job id, runner name)] for each of its jobs in progress. Its jobs are read
+    as data and never counted for a runner."""
+    out = {label: [] for label in labels}
+    if foreign is not None:
+        foreign.update({**{label: [] for label in labels}, None: []})
+    for repo in repositories:
+        runs = {}
+        for status in ("queued", "in_progress"):
+            for r in gh.pages(f"/repos/{repo}/actions/runs?status={status}", "workflow_runs"):
+                runs[r["id"]] = r
+        for run_id, run in sorted(runs.items()):
+            why = refusal(run, repo)
+            if why:
+                if run_id not in refused:
+                    refused.add(run_id)
+                    log("refuse", repository=repo, run=run_id, event=run.get("event"), why=why)
+                if foreign is not None and (run.get("repository") or {}).get("full_name") == repo:
+                    for job in gh.pages(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest", "jobs"):
+                        if job.get("status") == "queued":
+                            for label in labels:
+                                if takes(job.get("labels") or [], label):
+                                    foreign[label].append((repo, run_id, job["id"]))
+                        elif job.get("status") == "in_progress" and job.get("runner_name"):
+                            foreign[None].append((repo, run_id, job["id"], str(job["runner_name"])))
+                continue
+            for job in gh.pages(f"/repos/{repo}/actions/runs/{run_id}/jobs?filter=latest", "jobs"):
+                if job.get("status") != "queued":
+                    continue
+                for label in labels:
+                    if not takes(job.get("labels") or [], label):
+                        continue
+                    if label == DATABASE_LABEL and not database_job(run, job):
+                        if ("job", job["id"]) not in refused:
+                            refused.add(("job", job["id"]))
+                            log("refuse", repository=repo, run=run_id, job=job["id"], label=label,
+                                why=f"only {DATABASE_WORKFLOW}'s job {json.dumps(DATABASE_JOB)} gets a runner of {label}")
+                        continue
+                    out[label].append((repo, run_id, job["id"], job.get("name", "")))
+    return out
+
+
+def plan(queued, running, busy, max_runners):
+    """How many runners to start: the queued jobs the idle containers do not cover, within what the maximum leaves."""
+    idle = max(running - busy, 0)
+    return max(min(queued - idle, max_runners - running), 0)
+
+
+def start_one(cfg, gh, docker, now, label, database=None, meta=None):
+    name = f"{prefix(label)}{time.strftime('%Y%m%d%H%M%S', time.gmtime(now))}-{secrets.token_hex(3)}"
+    labels = runner_labels(label)
+    if cfg.dry_run:
+        log("would-start", name=name, labels=",".join(labels), group=cfg.runner_group_id, image=cfg.image,
+            **({"network": DATABASE_NETWORK, "mount": DATABASE_MOUNT} if database is not None else {}))
+        return False
+    got = gh.request("POST", f"/orgs/{cfg.org}/actions/runners/generate-jitconfig",
+                     {"name": name, "runner_group_id": cfg.runner_group_id, "labels": labels, "work_folder": "_work"})
+    runner_id = got["runner"]["id"]
+    try:
+        docker.start(name, got["encoded_jit_config"], cfg.image, label, now, cfg.cpus, cfg.memory, cfg.pids_limit, database, meta)
+    except ScalerError as e:
+        log("start-failed", name=name, runner=runner_id, why=str(e))
+        gh.request("DELETE", f"/orgs/{cfg.org}/actions/runners/{runner_id}")
+        log("delete", runner=name, id=runner_id, why="its container did not start")
+        return False
+    log("start", name=name, runner=runner_id, labels=",".join(labels), image=cfg.image)
+    return True
+
+
+def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=None):
+    """One round: reap, count, start, for each label. Returns {label: counts}. `held` keeps the ids of runners whose delete GitHub refused,
+    and `said` the refusals of the database runners' folder already logged, across rounds. `meta`, a GitHubMeta, gives the copy of
+    GitHub's /meta that every runner started in the round mounts (none when not given)."""
+    held = set() if held is None else held
+    said = set() if said is None else said
+    now = int(clock())
+    alive_by, stopped = {}, {}
+    for label in cfg.labels:
+        alive = docker.running(label)
+        stopped[label] = 0
+        for name, started in sorted(alive.items()):
+            if started and now - started > cfg.max_age:
+                if cfg.dry_run:
+                    log("would-stop", name=name, age_s=now - started)
+                else:
+                    docker.stop(name)
+                    log("stop", name=name, age_s=now - started, why=f"older than {cfg.max_age} s")
+                stopped[label] += 1
+        alive_by[label] = {n: s for n, s in alive.items() if not (s and now - s > cfg.max_age)}
+    alive_all = {n for alive in alive_by.values() for n in alive}
+
+    runners = [r for r in gh.pages(f"/orgs/{cfg.org}/actions/runners", "runners") if pool_label(r) in cfg.labels]
+    deleted = 0
+    for r in runners:
+        if r.get("status") == "offline" and r["name"] not in alive_all:
+            if cfg.dry_run:
+                log("would-delete", runner=r["name"], id=r["id"])
+            else:
+                try:
+                    gh.request("DELETE", f"/orgs/{cfg.org}/actions/runners/{r['id']}")
+                except as_app.AppError as e:
+                    # GitHub refuses (HTTP 422) while it still counts the runner as busy, as after a container died mid-job. The round
+                    # goes on, so one such runner never stops the pool; the refusal is logged once and the delete is tried again each round.
+                    if r["id"] not in held:
+                        held.add(r["id"])
+                        log("delete-refused", runner=r["name"], id=r["id"], why=e.code if isinstance(e.code, str) else str(e))
+                    continue
+                held.discard(r["id"])
+                log("delete", runner=r["name"], id=r["id"], why="offline with no running container")
+            deleted += 1
+    foreign = {}
+    queued = queued_jobs(gh, cfg.repositories, cfg.labels, refused, foreign)
+
+    def stop(label, name, **why):
+        if cfg.dry_run:
+            log("would-stop", name=name, **why)
+        else:
+            docker.stop(name)
+            log("stop", name=name, **why)
+        alive_by[label].pop(name, None)
+        alive_all.discard(name)
+        stopped[label] += 1
+
+    # A pool container of either label running a refused run's job (it took it before a hold could): stopped, every round it is seen.
+    for repo, run_id, job_id, runner_name in foreign[None]:
+        for label in cfg.labels:
+            if runner_name in alive_by[label]:
+                stop(label, runner_name, repository=repo, run=run_id, job=job_id, why="it runs a job of a refused run")
+
+    # A label is held while a refused run has a queued job a runner of that label could take: no runner of it is registered, and its idle
+    # containers, which would take the job, are stopped. The other label goes on.
+    for label in cfg.labels:
+        for repo, run_id, job_id in foreign[label]:
+            if ("hold", label, job_id) not in refused:
+                refused.add(("hold", label, job_id))
+                log("hold", label=label, repository=repo, run=run_id, job=job_id,
+                    why=f"a refused run's queued job a runner of {label} could take: no runner of {label} is registered while it is "
+                        "queued; cancelling the run releases the label")
+        if foreign[label]:
+            for name in [n for n in alive_by[label] if not any(r["name"] == n and r.get("busy") for r in runners)]:
+                stop(label, name, why=f"idle while a refused run's job of {label} is queued")
+
+    total = len(alive_all)
+    counts = {}
+    meta_path = []                                 # read once in a round, and only when a runner is to start
+    for label in cfg.labels:
+        alive, held_jobs = alive_by[label], foreign[label]
+        busy = sum(1 for r in runners if r.get("busy") and r["name"] in alive)
+        cap = min(cfg.max_database_runners, cfg.max_runners) if label == DATABASE_LABEL else cfg.max_runners
+        want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)))
+        database = None
+        if want and label == DATABASE_LABEL:
+            try:
+                database = database_credentials(cfg.database_credentials)
+            except ScalerError as e:
+                if str(e) not in said:
+                    said.add(str(e))
+                    log("refuse-start", label=label, queued=len(queued[label]), why=str(e))
+                want = 0
+            else:
+                said.clear()
+        if want and meta is not None and not meta_path:
+            meta_path.append(meta.current(gh, now, cfg.dry_run))
+        started = sum(1 for _ in range(want) if start_one(cfg, gh, docker, now, label, database, meta_path[0] if meta_path else None))
+        total += started
+        counts[label] = {"queued": len(queued[label]), "running": len(alive), "busy": busy, "to_start": want, "started": started,
+                         "stopped": stopped[label], "held": len(held_jobs)}
+    counts[cfg.labels[0]]["deleted"] = deleted     # one count for the round, on the first label's line: a deleted runner may be of either
+    return counts
+
+
+def parse(argv, environ):
+    ap = argparse.ArgumentParser(prog="python3 -m orchestration.runners", description=__doc__.splitlines()[0])
+    ap.add_argument("--org", default=as_app.OWNER)
+    ap.add_argument("--repositories", default=environ.get("PGDT_RUNNER_REPOSITORIES", as_app.full_name()),
+                    help="owner/name, comma-separated: the only repositories whose jobs get a runner")
+    ap.add_argument("--label", action="append", choices=LABELS, dest="labels",
+                    help=f"a label whose queued jobs get a runner, once for each (default: {' and '.join(LABELS)})")
+    ap.add_argument("--image", default=IMAGE)
+    ap.add_argument("--interval", type=float, default=INTERVAL_S, help="seconds between polls")
+    ap.add_argument("--max-runners", type=int, default=MAX_RUNNERS, help="the most running containers, of the labels together")
+    ap.add_argument("--max-database-runners", type=int, default=MAX_DATABASE_RUNNERS, help=f"the most of them labelled {DATABASE_LABEL}")
+    ap.add_argument("--database-credentials", default=str(database_dir(environ)),
+                    help=f"the folder mounted into the {DATABASE_LABEL} runners (default: {DATABASE_DIR_ENV}, else ~/{'/'.join(DATABASE_DIR_DEFAULT)})")
+    ap.add_argument("--state", default=str(state_dir(environ)),
+                    help=f"the scaler's state folder, which keeps its copy of GitHub's /meta (default: {STATE_ENV}, else ~/{'/'.join(STATE_DEFAULT)})")
+    ap.add_argument("--max-age", type=int, default=MAX_AGE_S, help="seconds after which a runner container is stopped")
+    ap.add_argument("--runner-group-id", type=int, default=RUNNER_GROUP_ID)
+    ap.add_argument("--cpus", default=CPUS)
+    ap.add_argument("--memory", default=MEMORY)
+    ap.add_argument("--pids-limit", default=PIDS_LIMIT)
+    ap.add_argument("--docker", default=shutil.which("docker") or "docker", help="the docker CLI")
+    ap.add_argument("--app-id", default=environ.get("PGDT_RUNNER_APP_ID", APP_ID))
+    ap.add_argument("--installation", default=environ.get("PGDT_RUNNER_APP_INSTALLATION", INSTALLATION))
+    ap.add_argument("--once", action="store_true", help="one poll, then exit")
+    ap.add_argument("--dry-run", action="store_true", help="start, stop and delete nothing; say what would be done")
+    cfg = ap.parse_args(argv)
+    cfg.repositories = [r.strip() for r in str(cfg.repositories).split(",") if r.strip()]
+    cfg.labels = list(dict.fromkeys(cfg.labels or LABELS))
+    return cfg
+
+
+def main(argv=None, environ=None, run=subprocess.run, sleep=time.sleep, clock=time.time, call=None, sign=None, home=None):
+    environ = os.environ if environ is None else environ
+    cfg = parse(sys.argv[1:] if argv is None else argv, environ)
+    foreign = [r for r in cfg.repositories if not r.startswith(f"{cfg.org}/") or r.count("/") != 1]
+    if not cfg.repositories or foreign:
+        print(f"refused: every repository must be {cfg.org}/<name>: {foreign or 'none given'}", file=sys.stderr)
+        return 2
+    try:
+        key = key_file(environ, home)
+    except ScalerError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    token = InstallationToken(cfg.app_id, cfg.installation, key, [r.split("/", 1)[1] for r in cfg.repositories],
+                              sign=sign, call=call, clock=clock)
+    gh, docker, refused, held, said = GitHub(token, call), Docker(cfg.docker, run, environ), set(), set(), set()
+    meta = GitHubMeta(cfg.state)
+    log("begin", labels=",".join(cfg.labels), repositories=",".join(cfg.repositories), max=cfg.max_runners,
+        max_database=cfg.max_database_runners, interval_s=cfg.interval, max_age_s=cfg.max_age, image=cfg.image, dry_run=cfg.dry_run,
+        once=cfg.once)
+    last, backoff = None, 0.0
+    while True:
+        pause = cfg.interval
+        try:
+            counts = poll(cfg, gh, docker, refused, clock, held, said, meta)
+            if counts != last:
+                for label, c in counts.items():
+                    log("poll", label=label, **c)
+                last = counts
+            failed, backoff = False, 0.0
+        except (ScalerError, as_app.AppError) as e:
+            msg = e.code if isinstance(e, as_app.AppError) and isinstance(e.code, str) else str(e)
+            failed, last = True, None
+            if getattr(e, "transient", False):
+                backoff = min(max(backoff * 2, cfg.interval * 2), max(BACKOFF_MAX_S, cfg.interval))
+                pause = backoff
+                log("transient", why=msg, retry_s=pause)
+            else:
+                log("error", why=msg)
+        if cfg.once:
+            return 1 if failed else 0
+        sleep(pause)

@@ -1,0 +1,30 @@
+# Files that still spell `-U postgres` themselves (the superuser) instead of taking the role
+# from dt.db.client.user() (decision 0023, Zetrach-Solution/power-grid-dt-history#183). The rule is in governance/db_layer.py
+# (scan_superuser) and contract C20 uses this list as a ratchet: a file may leave the list,
+# never join it. Converting one means deleting its line here, and C20 fails until you do.
+#
+# This is the banned-pattern lint with a shrink-only baseline of mainstream practice (the
+# semgrep / ruff baseline idea), and the same ratchet as db_migration_debt.txt (C20) and
+# provenance_debt.txt (C21). Not scanned: tests/, docs/ and dt/db itself.
+#
+# Superuser by nature, and staying: migrations and server tuning need DDL, GRANT and
+# ALTER SYSTEM; the compose healthcheck is pg_isready; the CI probe is a connectivity check;
+# the stop script runs CHECKPOINT before it stops the container.
+db/apply_migrations.py
+db/tuning.py
+docker-compose.yml
+governance/safe_start_docker.ps1
+#
+# Added 2026-10-08, three lines, each with its own reason (a per-file entry, not an exemption rule: a rule such as
+# "db/rehearsal/ is exempt" would silently pass every future file there). They are files that landed on main after
+# this ledger was written.
+# db/rehearsal/lib.sh and db/rehearsal/restore_rehearsal.sh (Zetrach-Solution/power-grid-dt-history#188): they run the superuser only on a throwaway container, one with
+# the pgdt.throwaway label and no network (made by the library's create step); reh_psql and reh_exec accept only a name
+# of the form pgdt_<lowercase> and refuse the live container names (reh_name_ok). The one use that read the LIVE
+# database as the superuser (reh_from_live) became pgdt_platform in Zetrach-Solution/power-grid-dt-history#205; what stays is the throwaway's own superuser.
+db/rehearsal/lib.sh
+db/rehearsal/restore_rehearsal.sh
+#
+# Reads, to move onto dt/db (one dt/validate script; examiner_wedge was deleted as a dead script in P12). It is a
+# script a person runs, not on the gate's path.
+dt/validate/stage2_monthly_blend.py

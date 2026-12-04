@@ -1,0 +1,16 @@
+# dbt's own environment (decision 0023 item 6 preview, IWA-123). Kept apart from the project's
+# requirements_lock.txt on purpose: dbt-adapters needs protobuf<7 while the engine's lock has
+# protobuf 7, and the engine environment does not move for a tool. This file and dbt/uv.lock are
+# the only source of dbt's dependencies; build the venv with:  cd dbt && uv sync --frozen
+[project]
+name = "pgdt-dbt"
+version = "0.1.0"
+description = "dbt project for PGDT: the models that define its datasets (decision 0049), each written only to its target's schema (dbt_dev, dbt_prod)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "dbt-core==1.12.5",
+    "dbt-postgres==1.11.0",
+]
+
+[tool.uv]
+package = false

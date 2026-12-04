@@ -1,0 +1,7 @@
+dist
+node_modules
+package-lock.json
+e2e/__screenshots__
+src/data/schema.d.ts
+src/data/strings.served.ts
+src/data/strings.buildtime.ts

@@ -1,0 +1,16 @@
+# Environment. Nothing here changes a number.
+# Override locally with conf/deploy/local.yaml (git-ignored) or environment
+# variables; the environment always wins.
+
+database:
+  # Used when DT_DSN is unset: the client falls back to `docker exec psql`. The pgdt names; until the cut-over
+  # dt/config.py gives each as the name it carries on the host (dt/db/retired_names.py).
+  container: pgdt-db
+  name: pgdt_db
+  user: postgres
+  # dsn: set DT_DSN in the environment instead of writing a password here.
+
+paths:
+  artifacts: artifacts
+  data: data
+  output: output

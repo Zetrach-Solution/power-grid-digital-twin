@@ -1,0 +1,30 @@
+{
+ "chubu": {
+  "rows": 1098,
+  "sha256": "1292656b55abd2f888907b9accbce822920bdaef8aa4a4ac26b6a1ecd338d477"
+ },
+ "hokkaido": {
+  "rows": 424,
+  "sha256": "9b16ee303d0320b707498d490935436b031a17b647c9ea6102d82bf6704ec682"
+ },
+ "hokuriku": {
+  "rows": 215,
+  "sha256": "6c49e1c4dfcba2407588ee7109ba87746e59150dc2ae672b571cd4cd4ac988fa"
+ },
+ "kyushu": {
+  "rows": 885,
+  "sha256": "6f59f6bbbcf8c65160af296be47ce0359261effe15d8bbf3a0338f0b4e284e86"
+ },
+ "okinawa": {
+  "rows": 151,
+  "sha256": "0fae54ae59dbe97a45fb4ea4b82723b0f7da23d554dfef5866ca52b5f7a90359"
+ },
+ "shikoku": {
+  "rows": 269,
+  "sha256": "b6efafe8cdf10c384484dbb8f9d99bcb7d2a09ca44ee3b311b86f25ee0c0d757"
+ },
+ "tohoku": {
+  "rows": 853,
+  "sha256": "41034afb1c4b489a1b6c2b5c35c0408a8ca48016d62499b00189c26ebb57d1e7"
+ }
+}

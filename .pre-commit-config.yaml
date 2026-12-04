@@ -1,0 +1,13 @@
+# The same check CI runs (governance/lint_changed.py, through tests/unit/test_lint_changed.py), on the files staged for this commit.
+# One local hook rather than the ruff-pre-commit repository: it runs the ruff pinned in requirements_lock.txt, so the commit and the
+# pull request cannot disagree about the version, and it needs no network.
+#   .venv/Scripts/python.exe -m pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: defect-rules
+        name: ruff defect rules and held families (I, B, UP, TID251) on the changed files
+        entry: python governance/lint_changed.py --files
+        language: system
+        types: [python]
+        require_serial: true

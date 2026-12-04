@@ -1,0 +1,217 @@
+version: 2
+
+# Internal inputs of dbt models, declared apart from sources.yml. This file exists because every table in sources.yml is an entry of the served catalogue
+# (the member-facing data catalogue and the dbt documentation site): it needs the four facts of its public source, a key line the product manager writes,
+# and every column described. The relations below are not public sources and have no place there: they are what the station features are computed from.
+# So they are internal inputs: not served, not in the catalogue, and no catalogue fact is made up for them (Zetrach-Solution/power-grid-dt-history#1585, the Lead's ruling).
+#
+# Every check that reads sources.yml reads this file too (dbt/firewall_check.py, the grants test, the catalogue tests' scan): a check that read only one
+# of the two files would be blind to the other. A relation named here is bound by the same firewall and the same grants (dbt/grants.yml).
+sources:
+  - name: canonical_inputs
+    schema: canonical
+    description: "Read only. dbt never writes this schema. Two relations of canonical that are internal inputs, not catalogue entries: a key view and the name the readers of the station_features model read it by."
+    meta: {grant_migration: "047"}
+    tables:
+      - name: station_features
+        description: "The station features under the name their readers use: a view over dbt_prod.station_features, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_063). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it."
+        columns:
+          - name: node_id
+            description: "The station's node identifier, the utility and the register identifier joined by a colon."
+          - name: product
+            description: "Which estimate the row summarises: v5_blind or v5r_reconciled."
+      - name: v_station_key_master
+        description: "The register's master station keys, one row per engine station id and register key, from the naming bridge with every non-master row left out. A view the database owner holds: dbt_runner reads this view and has no access to the bridge itself (dbt/grants.yml, views_by_migration)."
+        columns:
+          - name: utility
+            description: "The utility area, as the register names it."
+          - name: src_name
+            description: "The station's identifier in the register (lab_data.substation_master.station_id), for example HL_673."
+          - name: key
+            description: "The station's identifier in the estimate (estimated_demand_fy2024.station_id), the engine's own key."
+  - name: canonical_mesh
+    schema: canonical
+    description: "Read only. dbt never writes this schema. One more relation of canonical that is an internal input, not a catalogue entry: the name the readers of the substation_mesh model read it by."
+    meta: {grant_migration: "049"}
+    tables:
+      - name: substation_mesh
+        description: "The mesh code of each station under the name its readers use: a view over dbt_prod.substation_mesh, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_064). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it."
+        columns:
+          - name: utility
+            description: "The utility area, as the register names it."
+          - name: station_id
+            description: "The station's identifier in the register (lab_data.substation_master.station_id)."
+          - name: mesh_1km
+            description: "The station's 1 km mesh code, from its latitude and longitude."
+          - name: mesh_500m
+            description: "The station's 500 m mesh code, from its latitude and longitude."
+  - name: canonical_mesh_city
+    schema: canonical
+    description: "Read only. dbt never writes this schema. One more relation of canonical that is an internal input, not a catalogue entry: the name the readers of the mesh_city_map model read it by."
+    meta: {grant_migration: "051"}
+    tables:
+      - name: mesh_city_map
+        description: "The city of each 1 km mesh cell under the name its readers use: a view over dbt_prod.mesh_city_map, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_066). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it."
+        columns:
+          - name: mesh_1km
+            description: "The cell's 1 km mesh code."
+          - name: city_code
+            description: "The administrative code of the city the cell belongs to."
+          - name: city_key
+            description: "The prefecture name followed by the city name; a designated city's wards share the city's key."
+          - name: method
+            description: "How the cell was assigned: contains (its centroid is inside the city) or nearest (a coastal cell: the nearest city)."
+  - name: canonical_geometry
+    schema: canonical
+    description: "Read only. dbt never writes this schema. Two more relations of canonical that are internal inputs, not catalogue entries: the comparison targets of the japan_land and mesh_grid models."
+    meta: {grant_migration: "050"}
+    tables:
+      - name: japan_land
+        description: "The land polygon of Japan, one row: the administrative boundaries (public_data.admin_boundaries, 1,905 rows) dissolved and simplified once by ST_MakeValid(ST_SimplifyPreserveTopology(ST_Union(geom), 0.002)). A pinned input, not a transform: that recipe is not repeatable on one server (two runs on the same data differ by 5.49 km2 in 259 pieces, all coastal slivers within 100 m, the largest 0.19 km2; the same size as a run against this table), so it is not rebuilt in dbt. Its content is pinned by tests/japan_land_is_the_pinned_polygon.sql (md5 bc700d4d7e3bfc01ac3e97b1e255ae82 over its 650,896 points); if the pin fails, a person decides. Read only."
+        columns:
+          - name: geom
+            description: "The land geometry, in the project's longitude and latitude coordinates."
+      - name: mesh_grid
+        description: "The national 1 km mesh grid of land cells, JIS third-order codes: a cell is kept when its envelope intersects a simplified prefecture polygon of public_data.admin_boundaries. A pinned input, not a transform: that recipe is not exactly repeatable on one server (two runs on the same data: only 14 of the 47 simplified prefecture polygons equal run against run, and 1 to 4 border cells of 388,753 flip), while the cell geometry is exact (each envelope equals the arithmetic of its code). The allocation builder reads this table (every land mesh), so a rebuild would move its input: it needs a deterministic recipe and a check on the allocation. Its content is pinned by tests/mesh_grid_is_the_pinned_grid.sql (388,753 cells, md5 99396306a475c6c2767350dfdcb99b07). Read only."
+        columns:
+          - name: mesh_1km
+            description: "The cell's 1 km mesh code."
+          - name: geom
+            description: "The cell's geometry, in the project's longitude and latitude coordinates."
+  - name: canonical_fit_views
+    schema: canonical
+    description: "Read only. dbt never writes this schema. A view of canonical that is an internal input, not a catalogue entry, held by the database owner over a table of the staging schema, which dbt_runner cannot enter: the view is how it reads that table, and nothing else of staging. Its twin over staging.fit_pv_city_solar, the comparison target of a retired strangler proof, was dropped by migrate_066."
+    meta: {grant_migration: "052"}
+    tables:
+      - name: v_fit_city_xwalk
+        description: "The crosswalk from a feed-in-tariff sheet's municipality name to the city, one row per sheet name (1,742 rows). It has no generator anywhere (IWA-94): it was made once and cannot be regenerated, so it is a pinned input, not a transform. Its content is pinned by tests/fit_city_xwalk_is_the_pinned_crosswalk.sql (1,742 rows, md5 5826381cc1efcd93ea6639416ccc92a8); if the pin fails, a person decides. Read only."
+        columns:
+          - name: fit_name
+            description: "The municipality name as the feed-in-tariff sheet writes it."
+          - name: pref_name
+            description: "The prefecture's name."
+          - name: city_name
+            description: "The city's name."
+          - name: rule
+            description: "How the sheet name was matched to the city: 1 and 2 are the two matching rules of the crosswalk's maker, 9 a manual assignment."
+  - name: public_data_fit_census
+    schema: public_data
+    description: "Read only. dbt never writes this schema. Three relations of public_data that are internal inputs of the PV allocation models, not catalogue entries: the feed-in-tariff municipal sheet and the two census mesh tables."
+    meta: {grant_migration: "052"}
+    tables:
+      - name: fit_b_city
+        description: "The feed-in-tariff municipal sheets, one row per sheet, municipality, energy type, capacity class and value. Only one data month is loaded (202509), so the latest month is that month today."
+        columns:
+          - name: data_month
+            description: "The data month, as yyyymm text."
+          - name: sheet_type
+            description: "Which sheet the value is from, for example certified capacity or number of certifications."
+          - name: city_name
+            description: "The municipality name as the sheet writes it."
+          - name: energy_type
+            description: "The energy source, for example solar."
+          - name: capacity_class
+            description: "The capacity class, below 10 kW or from 10 kW."
+          - name: sub_class
+            description: "Set on a row that is a breakdown of its parent row; empty on the parent."
+          - name: value
+            description: "The sheet's value, kW or a count by sheet type."
+      - name: census_mesh_1km
+        description: "The census households of each 1 km mesh cell."
+        columns:
+          - name: mesh_1km
+            description: "The cell's 1 km mesh code. The key."
+          - name: households
+            description: "Households in the cell."
+      - name: census_dwelling_mesh_1km
+        description: "The census dwellings of each 1 km mesh cell, by type."
+        columns:
+          - name: mesh_1km
+            description: "The cell's 1 km mesh code. The key."
+          - name: detached_hh
+            description: "Households living in detached houses."
+  - name: public_data_inputs
+    schema: public_data
+    description: "Read only. dbt never writes this schema. One relation of public_data that is an internal input of the geometry models, not a catalogue entry: the administrative boundaries."
+    meta: {grant_migration: "050"}
+    tables:
+      - name: admin_boundaries
+        description: "The administrative boundaries (the N03 data, version of 1 January 2024), one row per city, with its prefecture; the source the land polygon was built from. Pinned by tests/admin_boundaries_is_the_pinned_source.sql: if its content changes, the polygon built from it is no longer known to match and a person decides."
+        columns:
+          - name: city_code
+            description: "The city's administrative code."
+          - name: pref_code
+            description: "The prefecture's administrative code."
+          - name: pref_name
+            description: "The prefecture's name."
+          - name: city_name
+            description: "The city's name."
+          - name: year
+            description: "The year of the boundary data."
+          - name: geom
+            description: "The boundary geometry, in the project's longitude and latitude coordinates."
+  - name: public_data_coverage
+    schema: public_data
+    description: "Read only. dbt never writes this schema. One relation of public_data that is an internal input, not a catalogue entry: the name the readers of the input_coverage model read it by."
+    meta: {grant_migration: "057"}
+    tables:
+      - name: input_coverage
+        description: "The coverage of the estimation input, one row per utility and fiscal year of public_data.flow_estimation_input, under the name its readers use: a view over dbt_prod.input_coverage, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_058, migrate_062). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it."
+        columns:
+          - name: utility
+            description: "The utility area the records were published by."
+          - name: fiscal_year
+            description: "The fiscal year, April to March."
+          - name: n_rows
+            description: "How many rows of the estimation input the utility and year hold."
+          - name: n_devices
+            description: "How many distinct equipment identifiers they hold."
+          - name: min_ts
+            description: "The first hour held."
+          - name: max_ts
+            description: "The last hour held."
+          - name: loaded_at
+            description: "The load time of the newest row (max of ingested_at), not a claim about the published file."
+          - name: refreshed_at
+            description: "When dbt last built the rows: the model's own refreshed_at, the time of the build and not of the data."
+  - name: lab_data
+    schema: lab_data
+    description: >
+      Three relations of the laboratory's working schema: the estimate the station features are taken from, its reconciled version, and the register.
+      Read only; dbt never writes this schema. Nothing else in lab_data is granted (dbt/grants.yml, migration 047).
+    meta: {grant_migration: "047"}
+    tables:
+      - name: estimated_demand_fy2024
+        description: "The estimated hourly net flow, total demand and PV of each distribution substation for FY2024, one row per station and hour, as the engine wrote it."
+      - name: estimated_demand_fy2024_v5r
+        description: "The reconciled version of the same estimate, kept for comparison. It is not a validation claim."
+      - name: substation_master
+        description: "The laboratory's register of distribution substations."
+  - name: canonical_checks
+    schema: canonical
+    description: "Read only. dbt never writes this schema. Three relations of canonical that only dbt tests read, not catalogue entries: what the checks of the decision layer moved from governance/check_contracts.py count and compare. Two are views a migration made so that dbt_runner reads the columns those tests need and nothing more of the table behind them."
+    meta: {grant_migration: "065"}
+    tables:
+      - name: hosting_capacity
+        description: "The headroom screen per station, as dt/foundation/hc_engine.py writes it. The test of its coverage counts its rows against the station features."
+        columns:
+          - name: node_id
+            description: "The station's node identifier, the utility and the register identifier joined by a colon."
+      - name: v_demand_values
+        description: "Every row of canonical.demand, the decision layer's representative week of the estimate, with four of its columns: no tier and no confidence, which say which stations have a station-level answer key. A view the database owner holds (migrate_065); dbt_runner reads this view and has no access to the table itself (dbt/grants.yml, views_by_migration)."
+        columns:
+          - name: node_id
+            description: "The station's node identifier, the utility and the register identifier joined by a colon."
+          - name: run_id
+            description: "The run of the estimate the row was projected from."
+          - name: ts
+            description: "The hour."
+          - name: demand_mw
+            description: "The net flow the projection took from the estimate, in MW."
+      - name: v_estimation_run_published
+        description: "Every row of the run register, lab_data.estimation_run, with two of its columns. A view the database owner holds (migrate_065); dbt_runner reads this view and has no access to the register itself (dbt/grants.yml, views_by_migration)."
+        columns:
+          - name: run_id
+            description: "The run's identifier."
+          - name: is_published
+            description: "Whether the run is the published one."

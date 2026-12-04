@@ -1,0 +1,6 @@
+# The agent sandbox's build, and the runner pool's stage of it, read three files of the repository and nothing else: no data, no .venv, no
+# secret goes into the build context.
+*
+!requirements_lock.txt
+!.devcontainer/egress-allowlist.sh
+!orchestration/runners/entrypoint.sh

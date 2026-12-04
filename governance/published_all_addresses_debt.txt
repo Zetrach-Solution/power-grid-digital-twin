@@ -1,0 +1,4 @@
+# Containers that publish a port on every address of this host (0.0.0.0 and [::]), one name per line.
+# governance/check_exposure.py fails on any running container that publishes on every address and is not named here, and on a line here whose container no
+# longer does. A line is deleted when its container is recreated with a named bind (127.0.0.1 or one address). The list only shrinks.
+# The list is empty: no container on this host publishes on every address (2026-11-24).

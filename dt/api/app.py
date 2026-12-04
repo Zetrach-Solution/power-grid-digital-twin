@@ -1,0 +1,627 @@
+"""The API application: GET and HEAD only, one disclosure middleware in front of every route, one declared grain on every route.
+
+The middleware runs on every request, before and after the handler, so nothing depends on a route remembering to ask:
+  1. any method but GET or HEAD is 405;
+  2. the audience comes from the verified token (`resolve`, injected; the default refuses everything), never from a header on its own;
+  3. a request on a headroom path is answered with one fixed 404 before any handler or lookup runs unless its `kind` is exactly one of the two values
+     `reverse` or `load` (an allow-list: any other spelling, a repeat or a missing kind is the same 404; decision 0038 lets a signed-in member ask for both);
+  4. the handler's JSON body is passed through `disclose.for_audience`, so a member never receives a field the audience may not see (the run id, the
+     estimate version, the build id, the engine layer, the series basis, the provenance block) whatever the route returned;
+  5. the request is written to the access log, refused ones too (a 401 is logged with audience "public", the log's word for a caller with no valid
+     audience; the token is never logged); if the write of an answered request fails the request is refused (fail closed).
+HEAD is served as GET with the same disclosure path and an empty body.
+`check_routes` fails at startup if a route has no declared grain and is not on the open list.
+The routes themselves are feature routers in dt/api/routes/, included by `create_app` in their matching order.
+"""
+
+import functools
+import inspect
+import json
+import pathlib
+import re
+from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Set as AbstractSet
+from typing import Any, Literal
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from dt import disclosure
+from dt.api import audience as claim_audience
+from dt.api import disclose
+from dt.api.store import SERIES_COLUMN
+from dt.core import disclosure_rules as rules
+
+FRAME_VARIABLES = tuple(
+    SERIES_COLUMN
+)  # net, pv, demand: the variables /v1/frames serves, the same as the aggregate and area-frame routes
+
+OPEN_PATHS = frozenset(
+    {"/healthz", "/v1/openapi.json", "/docs", "/openapi.json"}
+)  # serve no data, need no audience, and are the only requests the access log does not record (a 405 on them is logged)
+HEADROOM_PATHS = (
+    "/headroom",
+    "/headroom/series",
+    "/headroom/map",
+    "/headroom/export",
+)  # a path ending in one of these takes a `kind`, and only reverse or load
+ALLOWED_METHODS = ("GET", "HEAD")
+# Set in the scope of a HEAD request, which the handler sees as GET: a byte route may then answer with its headers alone, its Content-Length the length the
+# GET would send, without reading, hashing or recording a delivery (the dataset files).
+HEAD_KEY = "pgdt.head"
+GRAIN_KEY = "x-grain"
+MEMBER_AGGREGATE_PARAMS = frozenset(
+    {"variable", "areas", "eligibleOnly", "from", "to"}
+)  # no run_id: a member is served the champion run and never names one (see PARAMETER_NOT_ALLOWED)
+SEARCH_PARAMS = frozenset({"q", "limit", "run_id"})
+SEARCH_MAX_LIMIT, SEARCH_DEFAULT_LIMIT, SEARCH_MAX_QUERY = 20, 10, 40
+MEMBER_REFUSED = {
+    "code": "bad-request",
+    "message": "invalid request",
+}  # the one answer for every refused member aggregate parameter
+PARAMETER_NOT_ALLOWED = json.dumps(
+    {"code": "parameter-not-allowed", "message": "parameter not allowed"}, separators=(",", ":")
+).encode("utf-8")  # a member's run_id, whatever its value
+CACHE_KEY = "x-cache"  # "immutable" for a body that is the same for every audience and never changes within a run
+NO_STORE = (b"cache-control", b"no-store")
+PRIVATE_IMMUTABLE = (b"cache-control", b"private, max-age=31536000, immutable")
+VARY = (b"vary", b"Authorization")
+MEDIA_KEY, READS_KEY = (
+    "x-media",
+    "x-reads",
+)  # a route that returns bytes, or is cached immutably, declares its reads; see check_routes
+# What only the internal view reads (schema pub_internal; a member is not served this key, dt/api/disclose.py), and the generated files of the
+# repository a route reads in place of a table. `api.route` writes both beside x-reads, which names what the member view reads.
+READS_INTERNAL_KEY, READS_FILES_KEY = disclose.READS_INTERNAL_KEY, "x-reads-files"
+# The UI copy and the published key numbers are public by design (the Lead's ruling of 2026-11-02): the sign-in page needs them before there is a token. These two GET
+# paths, and no other, answer a request with no token, and always with the member view of schema pub, whatever credential the request carries. Every other path keeps
+# refusing a request without a valid token.
+REGISTER_SOURCES_FILE = (
+    pathlib.Path(__file__).resolve().parent / "register_sources.json"
+)  # generated by dt/publish/register_sources_json.py; a test holds it to the copy file
+PUBLIC_PATHS = frozenset({"/v1/copy", "/v1/key-numbers"})
+COPY_PARAMS = frozenset({"lang"})
+STATISTIC_X = re.compile(
+    r"-?[0-9]{1,7}(\.[0-9]{1,6})?"
+)  # a plain decimal: no exponent, no sign other than a minus, no space
+STATISTIC_X_MAX = (
+    1e6  # MW: far above any station, so a threshold is never a way to send a huge number
+)
+MEMBER_SAFE_SCHEMAS = (
+    "pub.",
+    "metadata.",
+)  # what the member role may read: schema pub and the metadata tables
+# A resolver maps a request to its audience claim value, or None. The access log takes one row per request and may return anything: an awaitable
+# counts as a failed write (DisclosureMiddleware._record).
+Resolver = Callable[[Scope], str | None]
+AccessLog = Callable[[dict[str, Any]], object]
+
+
+def deny_all(scope: Scope) -> None:
+    """The default audience resolver: nobody. The deployment injects one that reads the verified token claim `audience`."""
+    return None
+
+
+def _audience_class(name: str | None) -> str | None:
+    """The API serves two views. The token's claim has three values (dt/api/audience.py): internal is the internal view, authenticated and partner are
+    members; anything else, including public, is refused."""
+    if name == "internal":
+        return disclose.INTERNAL
+    if name in claim_audience.CLAIM_VALUES:
+        return disclose.MEMBER
+    return None
+
+
+def _query(scope: Scope, keep_blank: bool = False) -> dict[str, list[str]]:
+    from urllib.parse import parse_qs
+
+    return parse_qs(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=keep_blank)
+
+
+def is_headroom_path(path: str) -> bool:
+    return any(path.rstrip("/").endswith(p) for p in HEADROOM_PATHS)
+
+
+def member_may_ask(scope: Scope) -> bool:
+    """The allow-list: on a headroom path the `kind` is exactly one value, `reverse` or `load`. Everything else (Load, LOAD, 'load ', a repeated kind, none)
+    is answered with the one fixed 404."""
+    return not is_headroom_path(scope["path"]) or _query(scope).get("kind") in (
+        ["reverse"],
+        ["load"],
+    )
+
+
+async def _respond(
+    send: Send, status: int, body: bytes, headers: Iterable[tuple[bytes, bytes]] = ()
+) -> None:
+    await send(
+        {
+            "type": "http.response.start",
+            "status": status,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode()),
+                NO_STORE,
+                VARY,
+            ]
+            + list(headers),
+        }
+    )
+    await send({"type": "http.response.body", "body": body})
+
+
+class _Reply:
+    """What the client is about to receive: the status it will see, the headers and the body; `refusal` is the word for the access log."""
+
+    def __init__(
+        self,
+        status: int,
+        headers: list[tuple[bytes, bytes]],
+        body: bytes,
+        refusal: str | None = None,
+    ) -> None:
+        self.status, self.headers, self.body, self.refusal = status, headers, body, refusal
+
+
+def _packed(
+    status: int,
+    body: bytes,
+    headers: Iterable[tuple[bytes, bytes]] = (),
+    refusal: str | None = None,
+) -> _Reply:
+    return _Reply(
+        status,
+        [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(len(body)).encode()),
+            NO_STORE,
+            VARY,
+        ]
+        + list(headers),
+        body,
+        refusal,
+    )
+
+
+class DisclosureMiddleware:
+    def __init__(
+        self,
+        app: ASGIApp,
+        resolve: Resolver = deny_all,
+        log: AccessLog | None = None,
+        open_paths: AbstractSet[str] = OPEN_PATHS,
+        byte_routes: Iterable[re.Pattern[str]] = (),
+        immutable_routes: Iterable[re.Pattern[str]] = (),
+    ) -> None:
+        self.app, self.resolve, self.log, self.open_paths, self.byte_routes = (
+            app,
+            resolve,
+            log,
+            open_paths,
+            tuple(byte_routes),
+        )
+        self.immutable_routes = tuple(immutable_routes)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+        ):  # lifespan passes through. No websocket route exists; a future one must be logged and disclosed before it is added (test_no_route_is_a_websocket)
+            return await self.app(scope, receive, send)
+        method, path = scope["method"], scope["path"]
+        if method == "HEAD":  # every answer to HEAD, early refusals included, has no body
+            real_send = send
+
+            async def send(message: Message) -> None:
+                await real_send(
+                    {**message, "body": b""} if message["type"] == "http.response.body" else message
+                )
+
+        unsupported = (
+            method not in ALLOWED_METHODS
+        )  # answered 405 before anything else, and logged like every other request (probing is what the log is for)
+        opened = path in self.open_paths and not unsupported
+        public = path in PUBLIC_PATHS and not unsupported
+        if (
+            method == "HEAD"
+        ):  # the router registers GET only; HEAD takes the same path, body dropped. HEAD_KEY tells a byte route it is asked for its headers only
+            scope = {**scope, "method": "GET", HEAD_KEY: True}
+        try:
+            name = (
+                None if opened or public or unsupported else self.resolve(scope)
+            )  # a public path never asks who the caller is: the answer does not depend on it
+        except Exception:  # a resolver that fails resolves nobody
+            name = None
+        audience = disclose.MEMBER if opened or public else _audience_class(name)
+        scope["audience_view"] = audience
+        scope["audience_name"] = (
+            "public"
+            if public
+            else (
+                name
+                if name in claim_audience.CLAIM_VALUES
+                else ("authenticated" if opened else None)
+            )
+        )  # the access log's word for a caller with no credential
+
+        reply, aborted = None, False
+        try:
+            if unsupported:
+                reply = _packed(
+                    405,
+                    json.dumps({"code": "method-not-allowed", "message": "read-only"}).encode(),
+                    [(b"allow", b"GET, HEAD")],
+                    refusal="method-not-allowed",
+                )
+            else:
+                reply = await self._answer(scope, receive, audience, opened, method, path)
+        except Exception:  # a handler that raised: it propagates (the server answers 500 and prints the traceback) and the finally logs the 500
+            raise
+        except BaseException:  # a cancelled request: logged as aborted
+            aborted = True
+            raise
+        finally:
+            # The one place the access log is written, whatever the request ends in. `reply` is what the client is about to receive; it is None only when
+            # an exception is leaving, and the client then gets the server's 500 (nothing of ours has been sent, so no earlier status can have reached it).
+            logged = self._record(scope, method, path, opened, reply, aborted)
+        if (
+            not logged and reply.status != 401
+        ):  # the log write failing refuses the request; a 401 stands, the failed sign-in is not worth a 503
+            reply = _packed(
+                503, json.dumps({"code": "unavailable", "message": "unavailable"}).encode()
+            )
+        await send(
+            {"type": "http.response.start", "status": reply.status, "headers": reply.headers}
+        )
+        await send({"type": "http.response.body", "body": b"" if method == "HEAD" else reply.body})
+
+    def _record(
+        self,
+        scope: Scope,
+        method: str,
+        path: str,
+        opened: bool,
+        reply: _Reply | None,
+        aborted: bool = False,
+    ) -> bool:
+        if self.log is None or opened:
+            return True
+        status, refusal = (
+            (reply.status, reply.refusal)
+            if reply is not None
+            else (500, "aborted" if aborted else None)
+        )
+        try:
+            sent = (
+                0 if (reply is None or method == "HEAD") else len(reply.body)
+            )  # what the client is sent: an export is audited by path and size
+            written = self.log(
+                {
+                    "audience": scope["audience_name"] or "public",
+                    "method": method,
+                    "path": path,
+                    "status": status,
+                    "refusal": refusal,
+                    "subject": scope.get("subject"),
+                    "bytes": sent,
+                }
+            )
+        except Exception:
+            return False
+        if inspect.isawaitable(
+            written
+        ):  # an async writer returns before it has written anything: that is not a row, so the write failed (fail closed)
+            if inspect.iscoroutine(written):
+                written.close()
+            return False
+        return True
+
+    async def _answer(
+        self,
+        scope: Scope,
+        receive: Receive,
+        audience: str | None,
+        opened: bool,
+        method: str,
+        path: str,
+    ) -> _Reply:
+        """The reply for one request with a resolved audience (or none). Returns a `_Reply`; sends nothing, logs nothing."""
+        if audience is None:
+            return _packed(
+                401,
+                json.dumps({"code": "unauthorised", "message": "no valid audience"}).encode(),
+                refusal="unauthorised",
+            )
+
+        if audience == disclose.MEMBER and not member_may_ask(scope):
+            return _packed(404, disclose.FIXED_404, refusal="headroom-kind")
+
+        if (
+            audience == disclose.MEMBER
+            and not opened
+            and "run_id" in _query(scope, keep_blank=True)
+        ):  # a member is served the champion run and is never shown a run id, so it may not name one: one fixed answer, whatever the value
+            return _packed(400, PARAMETER_NOT_ALLOWED, refusal="parameter-not-allowed")
+
+        start: dict[str, Any]
+        chunks, start = [], {}
+
+        async def capture(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                start.update(message)
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await self.app(scope, receive, capture)
+        status = start.get("status", 500)
+        refusal = "refused" if status == 403 else None
+        body = b"".join(chunks)
+        # one caching rule for the whole API, set here and nowhere else: nothing is `public`, and every response varies by the credential. A body that
+        # differs by audience is `no-store`; a route that declared x-cache immutable (geometry, the same for both audiences) may be kept privately.
+        keep_private = status in (200, 304) and any(rx.match(path) for rx in self.immutable_routes)
+        headers = [
+            (k, v)
+            for k, v in start.get("headers", [])
+            if k.lower() not in (b"content-length", b"cache-control", b"vary")
+        ]
+        headers += [PRIVATE_IMMUTABLE if keep_private else NO_STORE, VARY]
+        is_json = any(k.lower() == b"content-type" and b"application/json" in v for k, v in headers)
+        if (
+            audience == disclose.MEMBER
+            and body
+            and not is_json
+            and not any(rx.match(path) for rx in self.byte_routes)
+        ):
+            # only JSON passes through `for_audience`; bytes reach a member only from a route that declared member-safe sources (check_routes)
+            return _packed(
+                500, json.dumps({"code": "internal", "message": "internal error"}).encode()
+            )
+        if is_json and body:
+            parsed = json.loads(body)
+            if (
+                keep_private
+                and status == 200
+                and disclose.for_audience(parsed, disclose.MEMBER) != parsed
+            ):
+                # an immutable body must be the same for every audience: if member disclosure would change it, it holds something audience-specific
+                return _packed(
+                    500, json.dumps({"code": "internal", "message": "internal error"}).encode()
+                )
+            body = json.dumps(
+                disclose.for_audience(parsed, audience), ensure_ascii=False, separators=(",", ":")
+            ).encode("utf-8")
+        # A HEAD answer keeps the length the handler declared for the body it did not send; every other answer states the length of what it sends.
+        declared = next(
+            (v for k, v in start.get("headers", []) if k.lower() == b"content-length"), None
+        )
+        length = (
+            declared
+            if method == "HEAD" and declared is not None and not body
+            else str(len(body)).encode()
+        )
+        return _Reply(status, headers + [(b"content-length", length)], body, refusal)
+
+
+PUBLICATION_TABLE = re.compile(r"(pub|metadata)\.[a-z_][a-z0-9_]*")
+INTERNAL_TABLE = re.compile(r"pub_internal\.[a-z_][a-z0-9_]*")
+REPOSITORY_FILE = re.compile(
+    r"[a-z0-9_]+(/[a-z0-9_]+)*\.[a-z]+"
+)  # a path from the repository root: lower case, no `..`, no leading slash
+
+
+def route(
+    grain: str, reads: Iterable[str], internal_reads: Iterable[str] = (), files: Iterable[str] = ()
+) -> dict[str, Any]:
+    """The keyword arguments of a new read-only route: `@router.get("/v1/x", **api.route("area_hourly", ["pub.x"]))`. The route declares its grain and the
+    tables it reads, as tests/unit/test_api_contract.py holds every route to. `reads` names what the member view reads (pub or metadata); `internal_reads`
+    names what the internal view reads beyond it (pub_internal only); `files` names the generated files of the repository the route reads. A grain the
+    disclosure rules do not know, no table and no file, or a name outside its own list's schemas is refused."""
+    tables, internal, paths = list(reads), list(internal_reads), list(files)
+    if grain not in rules.GRAINS:
+        raise ValueError(f"grain {grain!r} is not one of {rules.GRAINS}")
+    if not (tables or paths) or any(not PUBLICATION_TABLE.fullmatch(str(t)) for t in tables):
+        raise ValueError(f"reads must name schema.table in pub or metadata: {tables}")
+    if any(not INTERNAL_TABLE.fullmatch(str(t)) for t in internal):
+        raise ValueError(f"internal_reads must name schema.table in pub_internal: {internal}")
+    if any(not REPOSITORY_FILE.fullmatch(str(f)) for f in paths):
+        raise ValueError(f"files must name a path from the repository root: {paths}")
+    extra: dict[str, Any] = {GRAIN_KEY: grain, READS_KEY: tables}
+    if internal:
+        extra[READS_INTERNAL_KEY] = internal
+    if paths:
+        extra[READS_FILES_KEY] = paths
+    return {"response_model": None, "openapi_extra": extra}
+
+
+def check_routes(app: FastAPI, open_paths: AbstractSet[str] = OPEN_PATHS) -> None:
+    """Every route has a declared grain or is on the open list, and its declared reads keep to their schemas; raises otherwise (run at startup and in a test)."""
+    missing, unsafe, misdeclared = [], [], []
+    for route in app.routes:
+        path = getattr(route, "path", "")
+        if path in open_paths or not hasattr(route, "methods"):
+            continue
+        extra = getattr(route, "openapi_extra", None) or {}
+        if extra.get(GRAIN_KEY) not in rules.GRAINS:
+            missing.append(path)
+        if any(
+            not str(r).startswith(MEMBER_SAFE_SCHEMAS) for r in extra.get(READS_KEY) or []
+        ) or any(
+            not INTERNAL_TABLE.fullmatch(str(r)) for r in extra.get(READS_INTERNAL_KEY) or []
+        ):  # schema pub_internal is named in x-reads-internal and nowhere else
+            misdeclared.append(path)
+        if extra.get(MEDIA_KEY) == "bytes" or extra.get(CACHE_KEY) == "immutable":
+            # A byte route skips the JSON disclosure; an immutable route is kept by a cache under an address that does not name the audience. Both may read
+            # only what the member role may read (schema pub, metadata), which is the static half of "the body is the same for every audience". The runtime
+            # half is in the middleware: an immutable body that member disclosure would change is never cached or served.
+            reads = extra.get(READS_KEY) or []
+            if (
+                not reads
+                or any(not str(r).startswith(MEMBER_SAFE_SCHEMAS) for r in reads)
+                or extra.get(READS_INTERNAL_KEY)
+            ):
+                unsafe.append(path)
+    if unsafe:
+        raise RuntimeError(
+            f"byte routes and immutable routes must declare {READS_KEY} naming only tables the member role may read (schema pub or metadata), and no {READS_INTERNAL_KEY}: {unsafe}"
+        )
+    if misdeclared:
+        raise RuntimeError(
+            f"{READS_KEY} may name only schema pub or metadata, and {READS_INTERNAL_KEY} only schema pub_internal: {misdeclared}"
+        )
+    if missing:
+        raise RuntimeError(
+            f"routes with no declared grain (add openapi_extra={{'{GRAIN_KEY}': ...}} or put them on the open list): {missing}"
+        )
+
+
+def _ascii_digits(text: str) -> bool:
+    """str.isdigit() also accepts superscripts and other Unicode digits (a header byte 0xB2 decodes to one), which int() then rejects: only 0-9 count."""
+    return bool(text) and text.isascii() and text.isdigit()
+
+
+def frame_etag(run: str, sha: str, view: str) -> str:
+    """The frame file's validator. Internal readers get the run and the file's hash; a member's carries the hash alone, because a member receives no run id in any header either
+    (ruling of 2026-10-23). The hash changes whenever the file does."""
+    return f'"{sha}"' if view == disclose.MEMBER else f'"{run}-{sha}"'
+
+
+def parse_range(header: str | None, size: int) -> tuple[int, int] | Literal["unsatisfiable"] | None:
+    """One byte range of a Range header as (first, last) inclusive, 'unsatisfiable' when it lies outside the file, or None when there is no usable range (no header, a
+    syntax this API does not serve such as several ranges or another unit): the caller then sends the whole file, which RFC 9110 allows for a range it ignores."""
+    if not header or not header.startswith("bytes=") or "," in header:
+        return None
+    first_text, dash, last_text = header[6:].strip().partition("-")
+    if (
+        not dash
+        or not (_ascii_digits(first_text) or (first_text == "" and _ascii_digits(last_text)))
+        or (last_text and not _ascii_digits(last_text))
+    ):
+        return None
+    if first_text == "":  # the last n bytes
+        n = int(last_text)
+        return "unsatisfiable" if n == 0 else (max(0, size - n), size - 1)
+    first = int(first_text)
+    last = min(int(last_text), size - 1) if last_text else size - 1
+    if first >= size or (last_text and int(last_text) < first):
+        return "unsatisfiable" if first >= size else None
+    return first, last
+
+
+def series_left_out(station: Mapping[str, Any]) -> str | None:
+    """Why the series export leaves a station out of its file, or None when it goes in: `no_series` (no series row). The one selection the series route writes its file by and the
+    bundle counts by, so the panel's count of the stations a file will hold cannot disagree with the file. A station's capacity decides nothing here: the public-data estimates are
+    open data behind member login (the project lead, 2026-11-13)."""
+    return None if station["has_series"] else "no_series"
+
+
+def bundle_with_export(found: dict[str, Any]) -> dict[str, Any]:
+    """The bundle with what the export panel reads before the click: the policy's limits, and for each area how many of its units the series export would write. The count
+    comes from `series_left_out` and the policy, never from a copy of them. This function adds no per-unit flag of its own."""
+    by_area = {a: 0 for a in found["areas"]}
+    for u in found["units"]:
+        if series_left_out({"has_series": u["hasSeries"]}) is None:
+            by_area[u["area"]] += 1
+    return {**found, "seriesExportableByArea": by_area, "exportLimits": export_limits()}
+
+
+def export_limits() -> dict[str, Any]:
+    """The most substations one export file may hold, read from the disclosure policy on every call and never typed: `series` is series_export.max_stations, `list` is
+    station_list_export.max_stations. A limit the policy does not define is null (that export is not switched on). The panel reads them from the bundle, so it never has to
+    ask a route that would build a file, and record its release, to find out."""
+    policy = disclosure.policy()
+    return {
+        "series": (policy.get("series_export") or {}).get("max_stations"),
+        "list": (policy.get("station_list_export") or {}).get("max_stations"),
+    }
+
+
+@functools.lru_cache(maxsize=1)
+def _register_sources() -> dict[str, Any]:
+    """The rows of Sources and terms, read once from the generated file beside this module."""
+    return json.loads(REGISTER_SOURCES_FILE.read_text(encoding="utf-8"))
+
+
+def create_app(store: Any, resolve: Resolver = deny_all, log: AccessLog | None = None) -> FastAPI:
+    """The application. `store` reads the publication database (see dt/api/store.py when it lands); `resolve` maps a request to its audience."""
+    app = FastAPI(
+        title="PGDT publication API",
+        version="0.1.0",
+        openapi_url="/v1/openapi.json",
+        docs_url=None,
+        redoc_url=None,
+    )
+    app.state.store = store
+    from dt.api.dataset_export import DatasetFiles
+
+    # the dataset files: one instance, shared by the catalogue and the download route
+    files = DatasetFiles(store)
+    app.state.dataset_files = files
+
+    @app.exception_handler(RequestValidationError)
+    def bad_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """FastAPI answers a missing or malformed parameter with its own 422 body; the contract has one error shape, and the routes' own checks answer 400, so this does too."""
+        return JSONResponse(
+            status_code=400,
+            content={"code": "bad-request", "message": "a parameter is missing or malformed"},
+        )
+
+    # Imported here, not at the top: the route modules import this module's names, and this module is complete by the time an app is made.
+    from dt.api.routes import (
+        areas,
+        catalogue,
+        checks,
+        exports,
+        frames,
+        headroom,
+        lens,
+        meta,
+        service_areas,
+        stations,
+    )
+
+    # Each feature adds its routes to the application's own router, in this order, which is the matching order (Starlette tries the routes in
+    # turn): a greedy {key:path} route must come after the more specific paths it would also match. Not include_router: FastAPI keeps an
+    # included router as one wrapper entry in app.routes, which check_routes and finish_app would not see into (dt/api/routes/__init__.py).
+    # /healthz, /v1/copy, /v1/key-numbers, /v1/version, /v1/files, /v1/register-sources
+    meta.add_routes(app.router, store)
+    # /v1/stations/{key}/headroom/series, the statistics and the series
+    stations.add_routes(app.router, store)
+    frames.add_hour_routes(app.router, store)  # /v1/frames
+    headroom.add_station_routes(app.router, store)  # /v1/stations/{key}/headroom
+    # /v1/datasets, /v1/stations, /v1/bundle, /v1/findings/opening
+    catalogue.add_routes(app.router, store, files)
+    headroom.add_routes(app.router, store)  # /v1/headroom/map, /v1/headroom/export
+    # /v1/export/dataset, /v1/export/series, /v1/export/stations/count, /v1/export/stations
+    exports.add_routes(app.router, store, files)
+    service_areas.add_routes(app.router, store)  # /v1/service-areas, /v1/service-areas/{buildHash}
+    frames.add_file_routes(app.router, store)  # /v1/frames/columns, /v1/frames/file
+    lens.add_routes(app.router, store)  # /v1/lens/{lens}, its geometry and its frame
+    areas.add_routes(app.router, store)  # /v1/areas/frame, /v1/aggregate
+    checks.add_routes(app.router, store)  # /v1/checks
+
+    return finish_app(app, resolve, log)
+
+
+def finish_app(app: FastAPI, resolve: Resolver, log: AccessLog | None) -> FastAPI:
+    """Routes are all registered: check them, then put the disclosure middleware in front. Byte routes (declared with x-media bytes) are the only
+    ones that may answer a member with a non-JSON body."""
+    check_routes(app)
+    byte_routes = [
+        r.path_regex  # type: ignore[attr-defined]  # a route that declares openapi_extra is an APIRoute
+        for r in app.routes
+        if (getattr(r, "openapi_extra", None) or {}).get(MEDIA_KEY) == "bytes"
+    ]
+    immutable_routes = [
+        r.path_regex  # type: ignore[attr-defined]  # a route that declares openapi_extra is an APIRoute
+        for r in app.routes
+        if (getattr(r, "openapi_extra", None) or {}).get(CACHE_KEY) == "immutable"
+    ]
+    app.add_middleware(
+        DisclosureMiddleware,
+        resolve=resolve,
+        log=log,
+        byte_routes=byte_routes,
+        immutable_routes=immutable_routes,
+    )
+    return app

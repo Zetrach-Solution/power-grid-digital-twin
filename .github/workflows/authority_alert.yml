@@ -1,0 +1,97 @@
+# A post-merge alert for the authority files the project lead does not review before the merge (decision 0048, the ruling of 2026-11-24, A-narrow): CLAUDE.md, the charter
+# (docs/charter/**, standing_orders.md among them), the merge-gate policy, the CI roles' onloop folder and this workflow. When a pull request that changes one of them is merged
+# into main, one issue is opened, labelled for a human (state/waiting-human), so the project lead sees it after the fact and may revert the merge without giving a reason.
+#
+# The trigger is pull_request_target (closed, then merged), not a push to main, so that a `[skip ci]` in a commit message or a title cannot skip it (GitHub honours that
+# for push and pull_request events). For this event GitHub runs the base branch's copy of the file as it is at the time of the event, which after a merge already contains the
+# pull request's own edits: a pull request that edits this file runs its own edited copy for its own merge. This workflow is therefore a notice, not a protection; the
+# protection is CODEOWNERS (this file is listed in `code_owner_review`), which asks the project lead for the review once the ruleset's code-owner setting is on. The job
+# checks nothing out and runs nothing of the pull request's: it lists the pull request's files through the API with the job's own read token and opens the issue with the job's own `issues: write` token, no App key.
+# A direct push to main by the project lead's bypass is not a pull request and raises no alert: it is the project lead's own act.
+
+name: authority alert
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+# No permission for the workflow: the one job below names its own (a job added later starts with none).
+permissions: {}
+
+concurrency:
+  group: authority-alert-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  alert:
+    name: open the alert issue
+    if: ${{ (github.event.pull_request.merged == true) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # The runner pool on ESI (RUNBOOK, "Runner pool on ESI"): the job reads and writes GitHub's REST API with curl and jq from the runner image, and reaches nothing else.
+    runs-on: [self-hosted, linux, x64, esi]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      MERGE: ${{ github.event.pull_request.merge_commit_sha }}
+      MERGED_BY: ${{ github.event.pull_request.merged_by.login }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: open the issue
+        run: |
+          set -euo pipefail
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          # The token reaches curl in a header file readable by this job's user alone (printf is a builtin: the token is on no process's argv).
+          umask 077
+          hdr="$RUNNER_TEMP/authority_alert.headers"
+          trap 'rm -f "$hdr"' EXIT
+          printf 'Authorization: Bearer %s\nAccept: application/vnd.github+json\nX-GitHub-Api-Version: 2022-11-28\n' "$GH_TOKEN" > "$hdr"
+          # the files of the pull request, by the API (no checkout: nothing of the pull request is fetched or run)
+          # One line per file: the name, and after a tab the old name when the file was renamed (@tsv writes a missing old name as nothing). The jq expression holds no
+          # double quote and no backslash (Zetrach-Solution/power-grid-dt-history#1836: under Windows PowerShell a tab literal reached jq as \t and no alert was ever opened; the rule is kept).
+          # A rename is one file for the 3,000 cap, and is judged by its old name too. The files API lists at most 3,000 files of a pull request, 100 a page: beyond that
+          # the list is cut, and the alert says so.
+          raw="$RUNNER_TEMP/authority_alert.tsv"
+          : > "$raw"
+          known=yes
+          rc=0
+          page=1
+          while [ "$page" -le 30 ]; do
+            out="$(curl -fsS --retry 3 -H @"$hdr" "$api/pulls/$PR/files?per_page=100&page=$page")" || { rc=$?; known=no; break; }
+            n="$(jq 'length' <<<"$out")" || { rc=$?; known=no; break; }
+            jq -r '.[] | [.filename, .previous_filename] | @tsv' <<<"$out" >> "$raw" || { rc=$?; known=no; break; }
+            if [ "$n" -lt 100 ]; then break; fi
+            page=$((page + 1))
+          done
+          cut=""
+          if [ "$known" = yes ]; then
+            nfiles="$(wc -l < "$raw")"
+            # case-insensitive, as the PowerShell -eq and -like of the first version were
+            mapfile -t hit < <(tr '\t' '\n' < "$raw" | grep -v '^$' \
+              | grep -iE '^(CLAUDE\.md|docs/charter/.*|governance/policies/merge_gate\.yaml|\.github/onloop/.*|\.github/workflows/authority_alert\.yml)$' || true)
+            if [ "${#hit[@]}" -eq 0 ]; then echo "no authority file in pull request #$PR"; exit 0; fi
+            if [ "$nfiles" -ge 3000 ]; then cut=$'\n\nThe pull request lists 3,000 or more files, the most the files API returns: the list above may be incomplete.'; fi
+            list="$(printf '%s\n' "${hit[@]:0:50}" | tr -d '`' | sed 's/.*/- `&`/')"
+            if [ "${#hit[@]}" -gt 50 ]; then list+=$'\n'"- ... and $(( ${#hit[@]} - 50 )) more"; fi
+          else
+            # fail closed: a red run nobody reads is not an alert, so the issue is opened and says the list is unknown
+            list="- file list unknown: the files API did not answer for this pull request (exit $rc), so it may have changed an authority file. Read its files by hand."
+          fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$MERGE"
+          body="$RUNNER_TEMP/authority_alert.md"
+          printf '%s\n' "Merged to main without the project lead's review (A-narrow: these files get a post-merge alert, not a required review)." "" \
+            "Pull request: #$PR" "Merge commit: $url" "Merged by: $MERGED_BY" "" "Changed authority files:" "$list$cut" "" \
+            "The project lead may revert the merge without giving a reason. To revert: \`git revert -m 1 $MERGE\` on a branch, through a pull request." > "$body"
+          issue="$RUNNER_TEMP/authority_alert.json"
+          jq -n --arg title "Authority files changed on main by #$PR" --rawfile body "$body" \
+            '{title: $title, body: $body, labels: ["state/waiting-human", "kind/review"]}' > "$issue"
+          # no --retry here: a retried create could open the issue twice
+          curl -fsS -X POST -H @"$hdr" --data-binary @"$issue" "$api/issues" > /dev/null || { echo "::error::opening the alert issue failed (curl exit $?)"; exit 1; }
+          if [ "$known" != yes ]; then echo "::error::could not list the files of pull request #$PR; the alert was opened with the list unknown"; exit 1; fi

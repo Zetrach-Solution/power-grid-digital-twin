@@ -1,0 +1,173 @@
+"""Token verification: what is refused, and what resolves (Lead's list for the dt/api PR, 2026-10-22).
+
+The keys are generated here and the tokens signed here; no network. A valid token for the API with a one-value audience claim resolves; a wrong aud, a
+wrong issuer, an expired token, alg none, an HS256 token signed with the public key, a missing or many-valued audience claim, a bad signature and an
+unknown key id are all refused (nobody resolves).
+"""
+import base64
+import hashlib
+import hmac
+import json
+import pathlib
+import sys
+import time
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+from dt.api import tokens  # noqa: E402
+
+ISSUER = "https://localhost:18443/auth/realms/pgdt"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PUBLIC = KEY.public_key()
+PUBLIC_PEM = PUBLIC.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def make(claims=None, key=KEY, kid="k1", **override):
+    now = int(time.time())
+    body = {"iss": ISSUER, "aud": ["account", "pgdt-api"], "sub": "u1", "exp": now + 300, "iat": now, "audience": "partner", "typ": "Bearer"}
+    body.update(claims or {})
+    for k in override.get("drop", []):
+        body.pop(k, None)
+    return jwt.encode(body, key, algorithm="RS256", headers={"kid": kid})
+
+
+def key_for(token):
+    kid = jwt.get_unverified_header(token).get("kid")
+    if kid != "k1":
+        raise LookupError(kid)
+    return PUBLIC
+
+
+VERIFIER = tokens.Verifier(ISSUER, key_for)
+resolve = tokens.resolver(VERIFIER)
+
+
+def scope(token=None, header=None):
+    headers = []
+    if token is not None:
+        headers.append((b"authorization", f"Bearer {token}".encode()))
+    if header is not None:
+        headers.append((b"authorization", header))
+    return {"type": "http", "headers": headers}
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+@pytest.mark.parametrize("value", ["internal", "authenticated", "partner"])
+def test_a_valid_token_for_this_api_resolves_to_its_one_value_audience(value):
+    assert resolve(scope(make({"audience": value}))) == value
+
+
+def test_a_wrong_audience_is_refused():
+    assert resolve(scope(make({"aud": ["account"]}))) is None
+    assert resolve(scope(make({"aud": "pgdt-web"}))) is None
+
+
+def test_a_wrong_issuer_is_refused():
+    assert resolve(scope(make({"iss": "https://evil.example/auth/realms/pgdt"}))) is None
+
+
+def test_an_expired_token_is_refused_and_a_token_without_an_expiry_is_refused():
+    assert resolve(scope(make({"exp": int(time.time()) - 3600}))) is None
+    assert resolve(scope(make(drop=["exp"]))) is None
+
+
+def test_algorithm_none_is_refused():
+    now = int(time.time())
+    unsigned = jwt.encode({"iss": ISSUER, "aud": "pgdt-api", "exp": now + 300, "audience": "internal"}, None, algorithm="none", headers={"kid": "k1"})
+    assert resolve(scope(unsigned)) is None
+    handmade = b".".join([b64(json.dumps({"alg": "none", "kid": "k1"}).encode()),
+                          b64(json.dumps({"iss": ISSUER, "aud": "pgdt-api", "exp": now + 300, "audience": "internal"}).encode()), b""]).decode()
+    assert resolve(scope(handmade)) is None
+
+
+def test_an_hs256_token_signed_with_the_public_key_is_refused():
+    now = int(time.time())
+    header = b64(json.dumps({"alg": "HS256", "typ": "JWT", "kid": "k1"}).encode())
+    payload = b64(json.dumps({"iss": ISSUER, "aud": "pgdt-api", "exp": now + 300, "audience": "internal"}).encode())
+    signature = b64(hmac.new(PUBLIC_PEM, header + b"." + payload, hashlib.sha256).digest())
+    forged = (header + b"." + payload + b"." + signature).decode()
+    assert resolve(scope(forged)) is None
+
+
+def test_a_missing_or_many_valued_audience_claim_is_refused():
+    assert resolve(scope(make(drop=["audience"]))) is None
+    assert resolve(scope(make({"audience": ["internal", "partner"]}))) is None
+    assert resolve(scope(make({"audience": "internal partner"}))) is None
+    assert resolve(scope(make({"audience": "public"}))) is None
+    assert resolve(scope(make({"audience": ""}))) is None
+
+
+def test_a_token_signed_by_another_key_or_with_an_unknown_key_id_or_tampered_is_refused():
+    assert resolve(scope(make(key=OTHER))) is None
+    assert resolve(scope(make(kid="unknown"))) is None
+    good = make({"audience": "partner"})
+    head, payload, sig = good.split(".")
+    swapped = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    swapped["audience"] = "internal"
+    tampered = ".".join([head, b64(json.dumps(swapped).encode()).decode(), sig])
+    assert resolve(scope(tampered)) is None
+
+
+def test_only_one_well_formed_bearer_header_counts():
+    token = make()
+    assert resolve(scope()) is None
+    assert resolve(scope(header=b"Basic abc")) is None
+    assert resolve(scope(header=b"Bearer")) is None
+    assert resolve(scope(header=b"Bearer a b")) is None
+    assert resolve({"type": "http", "headers": [(b"authorization", f"Bearer {token}".encode()), (b"authorization", f"Bearer {token}".encode())]}) is None
+    assert resolve(scope(token)) == "partner"
+
+
+def test_the_algorithms_accepted_are_rs256_only():
+    assert tokens.ALGORITHMS == ["RS256"] and set(tokens.REQUIRED) == {"exp", "iss", "aud"}
+
+
+def test_a_key_lookup_that_raises_refuses_the_token_instead_of_failing_the_request():
+    def broken(token):
+        raise OSError("jwks unreachable")
+    assert tokens.Verifier(ISSUER, broken).claims(make()) is None
+
+
+def test_only_an_access_token_resolves_an_id_or_refresh_token_or_one_without_typ_is_refused():
+    """The Reviewer's Zetrach-Solution/power-grid-dt-history#812 should-fix: an ID token that carries aud pgdt-api and the audience claim must not resolve."""
+    for typ in ("ID", "Refresh", "Offline", "bearer", ""):
+        assert resolve(scope(make({"typ": typ}))) is None, typ
+    assert resolve(scope(make(drop=["typ"]))) is None
+    assert resolve(scope(make({"typ": "Bearer"}))) == "partner"
+
+
+def test_a_token_the_verifier_cannot_decide_on_is_logged_with_its_cause_and_never_silent(monkeypatch, caplog):
+    """Control Plane's walk of the API image: PyJWT without cryptography raised MissingCryptographyError, claims() swallowed it, and every valid token answered 401 with nothing in the log."""
+    def cannot(*args, **kw):
+        raise jwt.exceptions.MissingCryptographyError("RS256 requires 'cryptography' to be installed")
+    monkeypatch.setattr(tokens.jwt, "decode", cannot)
+    with caplog.at_level("INFO", logger="dt.api.tokens"):
+        assert VERIFIER.claims(make()) is None
+    assert any(r.levelname == "WARNING" and "MissingCryptographyError" in r.getMessage() for r in caplog.records)
+
+
+def test_a_wrong_token_is_logged_by_kind_and_the_token_never_appears_in_the_log(caplog):
+    token = make()
+    with caplog.at_level("INFO", logger="dt.api.tokens"):
+        assert VERIFIER.claims(make({"exp": int(time.time()) - 3600})) is None
+        assert VERIFIER.claims(make({"typ": "ID"})) is None
+    messages = " | ".join(r.getMessage() for r in caplog.records)
+    assert "ExpiredSignatureError" in messages and "not an access token" in messages
+    assert all(r.levelname == "INFO" for r in caplog.records), "an ordinary refusal is not a warning"
+    assert token not in messages and token.split(".")[1] not in messages
+
+
+def test_a_key_id_with_a_line_break_cannot_split_a_log_line(caplog):
+    bad = tokens.Verifier(ISSUER, lambda t: (_ for _ in ()).throw(LookupError("k1" + chr(10) + "forged line")))
+    with caplog.at_level("INFO", logger="dt.api.tokens"):
+        assert bad.claims(make()) is None
+    assert caplog.records and all(chr(10) not in r.getMessage() for r in caplog.records)

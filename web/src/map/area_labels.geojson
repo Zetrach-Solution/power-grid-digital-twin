@@ -1,0 +1,126 @@
+{
+  "type": "FeatureCollection",
+  "source": "The ten utility areas of the national view, one label each: the point is a position inside the area (the picked mock's, and Hokuriku's on its own Sea of Japan coast); the area code is the key of the label's copy row. No names are kept here: they are served copy. The points are ours; no database right is claimed.",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "TEPCO",
+        "priority": 1,
+        "side": "E"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [140.9, 36.0]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "KANSAI",
+        "priority": 2,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [135.5, 34.3]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CHUBU",
+        "priority": 3,
+        "side": "E"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [137.3, 36.7]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "KYUSHU",
+        "priority": 4,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [130.9, 32.3]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "HOKKAIDO",
+        "priority": 5,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [142.9, 43.6]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "TOHOKU",
+        "priority": 6,
+        "side": "E"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [141.2, 39.2]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "CHUGOKU",
+        "priority": 7,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [132.4, 35.7]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "HOKURIKU",
+        "priority": 8,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [136.7, 36.9]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "SHIKOKU",
+        "priority": 9,
+        "side": "E"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [133.2, 33.2]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "OKINAWA",
+        "priority": 10,
+        "side": "W"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [127.7, 26.9]
+      }
+    }
+  ]
+}

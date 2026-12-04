@@ -1,0 +1,12 @@
+# The build context is the repository root; the API image takes only what its builder stage copies (conf/deploy/api.Dockerfile).
+*
+!requirements_lock.txt
+!conf/deploy/api_closure.py
+!dt/
+!governance/policies/disclosure.yaml
+!docs/key_numbers.json
+!conf/deploy/host_tasks.yaml
+!orchestration/dags/*.py
+!dbt/target/datasets.json
+**/__pycache__
+**/*.pyc

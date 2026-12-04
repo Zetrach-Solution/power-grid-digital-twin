@@ -1,0 +1,81 @@
+# One origin: / is the web application, /api is the API, /auth is Keycloak. The proxy listens on 8443 inside the container;
+# compose.yaml publishes it on the address the env file names (GATEWAY_BIND, 127.0.0.1 when unset). Certificates are supplied (GATEWAY_TLS), never fetched on the way.
+{
+	# No listener on port 80, so no redirect. A site with a `tls` directive never asks anyone for a certificate: it uses the files or the local CA.
+	auto_https disable_redirects
+	admin off
+	# A client that connects to an IP address sends no server name, and the container sees its own address, not the published one: without this the handshake
+	# fails with an internal error. For a host-name origin it changes nothing.
+	default_sni {$GATEWAY_HOST}
+	servers {
+		protocols h1 h2
+	}
+}
+
+https://{$GATEWAY_HOST}:8443 {
+	tls {$GATEWAY_TLS}
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	# The two public documents, by design (the UI copy and the published key numbers): exactly these two GETs pass without a bearer token, so the page can
+	# load its text before anyone signs in. Every other path under /api keeps the refusal below.
+	@public_api {
+		method GET
+		path /api/v1/copy /api/v1/key-numbers
+	}
+	handle @public_api {
+		uri strip_prefix /api
+		reverse_proxy {$GATEWAY_API_UPSTREAM}
+	}
+
+	# The API: a request with no bearer token never reaches it. The API validates the token itself (signature, issuer, audience);
+	# this refusal is a second line, not the first.
+	@api path /api /api/*
+	handle @api {
+		uri strip_prefix /api            # the API serves /v1/...; the origin's /api is only the door to it
+		@anonymous not header Authorization "Bearer *"
+		header @anonymous WWW-Authenticate `Bearer realm="pgdt"`
+		respond @anonymous "authentication required" 401
+		reverse_proxy {$GATEWAY_API_UPSTREAM}
+	}
+
+	# Identity: only the pgdt realm's login pages and their assets are public. The admin console, the master realm and the
+	# management endpoints are not reachable through this origin; the Operator administers through `docker compose exec`.
+	@login path /auth/realms/pgdt /auth/realms/pgdt/* /auth/resources/* /auth/js/*
+	handle @login {
+		reverse_proxy keycloak:8080
+	}
+	@other_auth path /auth /auth/*
+	handle @other_auth {
+		respond "not found" 404
+	}
+
+	# The basemap: open third-party map data, public like web/dist (our estimates stay behind the API). file_server answers Range requests, which a PMTiles
+	# file needs. The file's name carries its date, so a year of caching is safe.
+	handle /basemap/* {
+		uri strip_prefix /basemap
+		root * /srv/basemap
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# The web application: static files, with the index as the fallback for client-side routes. The shell (index.html and every fallback route) is
+	# revalidated on each request, so a rebuild reaches a returning visitor; the hashed files under /assets are immutable. The two rules match disjoint paths on
+	# purpose: Caddy runs a header directive with a matcher before an unmatched one, so a bare no-cache line would overwrite the immutable one (found by the real-Caddy test).
+	handle {
+		root * /srv/web
+		@assets path /assets/*
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		@shell not path /assets/*
+		header @shell Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

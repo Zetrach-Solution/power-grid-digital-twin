@@ -1,0 +1,1393 @@
+"""The dbt project (dbt/, IWA-123) and its DAG, without dbt, Airflow or a database.
+
+dbt is not in the engine's lock, so CI cannot run it. These tests read the project's files and
+the DAG and check what keeps dbt harmless: each target writes its own schema only (dev dbt_dev, prod dbt_prod, the DAG's alone), takes its connection from the
+environment, refuses the frozen baseline before any model, and has its own pinned dependencies.
+The real run (build, tests, refusals) is measured on a throwaway Postgres and
+recorded in the pull request.
+"""
+import importlib.util
+import pathlib
+import re
+import sys
+import types
+
+import pytest
+import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "dbt"))
+import firewall_check as fc  # noqa: E402
+
+# Settings from the shell that the DAG module reads when it is loaded. A test that runs the DAG's bash command must not reach the real lock, the real
+# password file or the real repository through one of them, so every test starts without them and sets what it needs itself. The two host settings
+# (dt/paths.py) start at stand-in values outside the repository, which no host has; the host's own env file is never read (conftest.py).
+_OUTSIDE_SETTINGS = ("PGDT_REPO", "PGDT_PYTHON", "PGDT_DBT", "PGDT_DAG_STATE_DIR", "PGDT_STATE_DIR", "PGDT_DBT_PASSWORD_FILE",
+                     "DBT_HOST", "DBT_PORT", "DBT_USER", "DBT_DBNAME", "DBT_PROFILES_DIR", "DBT_ENV_SECRET_PASSWORD")
+STAND_IN_STATE_DIR = "/srv/pgdt_state"
+STAND_IN_PASSWORD_FILE = "/srv/secrets/dbt_runner_password.txt"
+
+
+@pytest.fixture(autouse=True)
+def _no_settings_from_outside(monkeypatch):
+    for name in _OUTSIDE_SETTINGS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PGDT_DAG_STATE_DIR", STAND_IN_STATE_DIR)
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", STAND_IN_PASSWORD_FILE)
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+DBT = REPO / "dbt"
+DAG_FILE = REPO / "orchestration" / "dags" / "pgdt_dbt.py"
+# The servers by pg_control_system().system_identifier: the warehouse of record on ESI (read 2026-12-04, to-do E13), on 127.0.0.1:15432;
+# the frozen Windows warehouse (frozen at E13's T0), on 5432; the frozen baseline (Paper A), on 55432.
+RECORD_ID, RECORD_PORT = "7715257019992313899", "15432"
+WINDOWS_ID = "7652183840304943142"
+FROZEN_ID = "7667772793168588838"
+
+
+def _text(path):
+    return (DBT / path).read_text(encoding="utf-8")
+
+
+def test_the_profile_is_environment_only_and_has_a_dev_default_and_a_prod_target():
+    prof = yaml.safe_load(_text("profiles.yml"))["pgdt"]
+    assert prof["target"] == "dev"                                      # an agent's manual run, with no --target, builds dbt_dev
+    assert {name: out["schema"] for name, out in prof["outputs"].items()} == {"dev": "dbt_dev", "prod": "dbt_prod"}
+    assert yaml.safe_load(_text("dbt_project.yml"))["vars"]["target_schemas"] == {"dev": "dbt_dev", "prod": "dbt_prod"}   # the guard's pins say the same
+    for out in prof["outputs"].values():
+        for key in ("host", "port", "user", "password", "dbname"):
+            assert "env_var(" in str(out[key]), f"{key} must come from the environment"
+    dev, prod = prof["outputs"]["dev"], prof["outputs"]["prod"]
+    assert {k: v for k, v in dev.items() if k != "schema"} == {k: v for k, v in prod.items() if k != "schema"}   # the same server and role: only the schema differs
+    assert "pgdt-db" not in _text("profiles.yml").replace("# ", "") and "lab_database" not in _text("profiles.yml").replace("# ", "")  # no database name written in
+
+def test_the_profile_password_has_dbts_secret_prefix_so_dbt_scrubs_it_from_its_logs():
+    for out in yaml.safe_load(_text("profiles.yml"))["pgdt"]["outputs"].values():
+        assert "env_var('DBT_ENV_SECRET_PASSWORD')" in out["password"]  # dbt hides DBT_ENV_SECRET_* values in its own output
+
+
+
+def test_every_run_first_proves_its_target():
+    proj = yaml.safe_load(_text("dbt_project.yml"))
+    assert any("pgdt_assert_safe_target" in h for h in proj["on-run-start"])
+    macro = _text("macros/guards.sql")
+    for needle in ("pinned_port", "pinned_system_identifier", "pg_control_system", "target_schemas", "prod_dag_id", "AIRFLOW_CTX_DAG_ID", "127.0.0.1",
+                   "generate_schema_name", "unknown means refuse"):
+        assert needle in macro
+
+
+def test_the_pins_name_the_warehouse_of_record_not_a_frozen_server():
+    v = yaml.safe_load(_text("dbt_project.yml"))["vars"]
+    assert str(v["pinned_port"]) == RECORD_PORT                # the frozen Windows warehouse is on 5432, the frozen baseline on 55432
+    assert str(v["pinned_system_identifier"]) == RECORD_ID and RECORD_ID not in (WINDOWS_ID, FROZEN_ID)
+    guards = _text("macros/guards.sql")
+    # the identity is compared when the run executes, and a missing answer is a refusal, not a pass
+    assert "{% if execute %}" in guards and "got is none" in guards
+    # the old name-match rule would let port 55432 through; it must not be the only rule again
+    assert guards.count("raise_compiler_error") >= 5
+
+
+def test_no_model_names_a_schema_or_writes_canonical():
+    for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql")):
+        text = re.sub(r"--[^\n]*", "", f.read_text(encoding="utf-8"))   # comments may say CREATE
+        assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", text, re.I), f.name
+        assert "schema=" not in text.replace(" ", "") and "+schema" not in text, f.name
+    for f in (DBT / "models").glob("*.sql"):
+        assert "{{ source(" in f.read_text(encoding="utf-8"), f"{f.name} reads no source"
+
+
+def test_no_strangler_proof_is_left_and_the_build_runs_every_test():
+    """migrate_070 made the last hand-built table a model was compared with, canonical.substation_pv, a view over its model: no test is tagged as a proof,
+    no node is excluded from the build, and the DAG has no proof task."""
+    tagged = [f.name for f in (DBT / "tests").glob("*.sql") if "tags=" in f.read_text(encoding="utf-8")]
+    assert tagged == []
+    assert not list((DBT / "tests").glob("strangler_*_identical.sql")) and not (DBT / "tests" / "strangler_known_differences_report.sql").exists()
+    assert "strangler_known_differences" not in _text("dbt_project.yml")
+    assert [m for m in re.findall(r"\{%-?\s*macro\s+(\w+)", _text("macros/strangler.sql"))] == ["strangler_compare"]   # what the tolerance self-test renders
+    dag = _load_dag()
+    assert "strangler_proof" not in dag
+    cmd = dag["dbt_build"].kw["bash_command"]
+    assert cmd.endswith('"$@" --target prod')                                                                     # either kind of run builds the prod target
+    assert "set -- build;" in cmd                                                                                 # a manual run: the whole project
+    assert "set -- build --select source:public_data.flow_estimation_input+;" in cmd
+    assert "tag:strangler" not in cmd and "strangler" not in (REPO / "orchestration" / "dags" / "pgdt_dbt.py").read_text(encoding="utf-8")
+
+
+def test_dbt_has_its_own_pinned_environment_not_the_engine_lock():
+    pyproject = _text("pyproject.toml")
+    assert "dbt-core==1.12.5" in pyproject and "dbt-postgres==1.11.0" in pyproject
+    lock = _text("uv.lock")
+    assert 'name = "dbt-core"' in lock and 'name = "dbt-postgres"' in lock
+    engine_lock = (REPO / "requirements_lock.txt").read_text(encoding="utf-8")
+    assert "dbt-" not in engine_lock, "dbt must not enter the engine's environment"
+    assert "protobuf==7" in engine_lock                     # the reason: the engine's lock stays put
+
+
+# --- the DAG ---------------------------------------------------------------------------------
+
+class _Task:
+    made = []
+
+    def __init__(self, task_id, **kw):
+        self.task_id, self.kw = task_id, kw
+        _Task.made.append(self)
+
+    def __rshift__(self, other):
+        _Task.edges.append((self.task_id, other.task_id))
+        return other
+
+
+class _Dag:
+    last = None
+
+    def __init__(self, **kw):
+        _Dag.last = kw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def _load_dag(monkeypatch=None):
+    stubs = {
+        "airflow": {}, "airflow.providers": {}, "airflow.providers.standard": {},
+        "airflow.providers.standard.operators": {},
+        "airflow.providers.standard.operators.bash": {"BashOperator": _Task},
+        "airflow.sdk": {"DAG": _Dag},
+        "pendulum": {"datetime": lambda *a, **k: None},
+    }
+    saved = {n: sys.modules.get(n) for n in stubs}
+    try:
+        for name, attrs in stubs.items():
+            mod = types.ModuleType(name)
+            for k, v in attrs.items():
+                setattr(mod, k, v)
+            sys.modules[name] = mod
+        _Task.made, _Task.edges = [], []
+        spec = importlib.util.spec_from_file_location("pgdt_dbt_under_test", DAG_FILE)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        for n, m in saved.items():
+            if m is None:
+                sys.modules.pop(n, None)
+            else:
+                sys.modules[n] = m
+    _load_dag.module = module
+    return {t.task_id: t for t in _Task.made}
+
+
+DBT_TASKS = ("firewall_check", "dbt_build")
+ENGINE_TASKS = ("due", "confirm_fresh")
+
+
+def test_the_dag_runs_by_hand_and_every_15_minutes_and_is_ordered():
+    """migrate_058: the flow loaders run outside Airflow, so the build that follows a load is scheduled, and gated by `due`; one DAG, one file."""
+    tasks = _load_dag()
+    assert _Dag.last["schedule"] == "*/15 * * * *" and _Dag.last["catchup"] is False
+    assert _Dag.last["max_active_runs"] == 1
+    assert set(tasks) == set(DBT_TASKS + ENGINE_TASKS)
+    assert _Task.edges == [("due", "firewall_check"), ("firewall_check", "dbt_build"), ("dbt_build", "confirm_fresh")]
+    assert "firewall_check.py target/manifest.json" in tasks["firewall_check"].kw["bash_command"]
+    assert "manual" not in _Dag.last["tags"]
+
+
+def test_every_dbt_command_of_the_dag_runs_the_prod_target_and_nothing_else_names_a_target():
+    """The DAG is the prod target's only caller (dbt/macros/guards.sql checks its id): parse, build and test all name it, so the manifest the firewall
+    check reads and the relations the build writes are the prod target's, dbt_prod."""
+    tasks = _load_dag()
+    assert _load_dag.module.TARGET == "prod"
+    assert '/dbt/.venv/bin/dbt" parse --target prod && ' in tasks["firewall_check"].kw["bash_command"]
+    for name in DBT_TASKS:
+        cmd = tasks[name].kw["bash_command"]
+        assert cmd.count("--target prod") == 1 and "--target dev" not in cmd, name
+    for name in ENGINE_TASKS:
+        assert "--target" not in tasks[name].kw["bash_command"]
+    assert "dbt_prod" in _Dag.last["description"] and "dbt_dev" not in _Dag.last["description"]
+
+
+def test_the_dag_pins_the_environment_and_calls_the_dbt_venv_only():
+    tasks = _load_dag()
+    for t in tasks.values():
+        env = t.kw["env"]
+        assert env["DT_DSN"] == "" and env["ALLOW_DB_WRITE"] == "" and env["BASH_ENV"] == "" and env["DT_DB_SUPERUSER"] == ""
+        assert env["DT_DB_CONTAINER"] == "pgdt-db" and "DT_DB_CONTAINER" in env["WSLENV"]       # the dt/db route of due and confirm_fresh: the development database only
+        assert env["DBT_PROFILES_DIR"].endswith("/dbt")
+        assert ".exe" not in t.kw["bash_command"]
+        assert env["DBT_PORT"] == RECORD_PORT and env["DBT_USER"] == "dbt_runner" and env["DBT_DBNAME"] == "lab_database"
+    for name in DBT_TASKS:
+        assert tasks[name].kw["skip_on_exit_code"] is None and "/dbt/.venv/bin/dbt" in tasks[name].kw["bash_command"]
+    assert tasks["due"].kw["skip_on_exit_code"] == 99 and tasks["confirm_fresh"].kw["skip_on_exit_code"] is None    # only due may skip the run
+    for name in ENGINE_TASKS:
+        cmd = tasks[name].kw["bash_command"]
+        assert "/.venv/bin/python" in cmd and _load_dag.module.COVERAGE_CHECK in cmd and "/dbt/.venv/bin/dbt" not in cmd    # the check C15 reads
+
+
+# --- the password: read from a file by the task itself (IWA-123, data-platform-0.1.0) --------------------------
+
+def test_the_password_is_pinned_empty_and_only_the_two_dbt_tasks_read_the_file():
+    tasks = _load_dag()
+    for t in tasks.values():
+        assert t.kw["env"]["DBT_ENV_SECRET_PASSWORD"] == "" and "DBT_ENV_SECRET_PASSWORD" in t.kw["env"]["WSLENV"]    # an inherited value is not used
+    mod = _load_dag.module
+    for name in ("dbt_build",):
+        cmd = tasks[name].kw["bash_command"]
+        assert mod.PASSWORD_FILE in cmd and "set +x" in cmd and "exit 1" in cmd
+        assert cmd.index("PWF=") < cmd.rindex("/dbt/.venv/bin/dbt")                # read before dbt is started
+    fw = tasks["firewall_check"].kw["bash_command"]
+    assert mod.PASSWORD_FILE not in fw and "PWF" not in fw                          # parse never connects: no secret needed
+    assert mod.PASSWORD_FILE == STAND_IN_PASSWORD_FILE and not mod.PASSWORD_FILE.startswith(REPO.as_posix())  # the host setting, outside the repository
+    for cmd in (c.kw["bash_command"] for c in tasks.values()):
+        assert "echo $DBT_ENV_SECRET_PASSWORD" not in cmd and "printf" not in cmd              # the value is never written anywhere
+
+
+def _bash_for(tmp_path):
+    import shutil
+    import subprocess
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash")
+    p = subprocess.run([bash, "-c", f'cd "{tmp_path.as_posix()}" && pwd'], capture_output=True, text=True, encoding="utf-8")
+    if p.returncode != 0:
+        pytest.skip("this bash does not read host paths as the DAG writes them")
+    return bash
+
+
+def _fake_repo(tmp_path):
+    (tmp_path / "dbt" / ".venv" / "bin").mkdir(parents=True)
+    (tmp_path / ".venv" / "bin").mkdir(parents=True)
+    dbt = tmp_path / "dbt" / ".venv" / "bin" / "dbt"
+    dbt.write_bytes(b'#!/bin/bash\nprintf "%s" "$DBT_ENV_SECRET_PASSWORD" > "$FAKE_SEEN"\necho "fake dbt $*"\n')
+    py = tmp_path / ".venv" / "bin" / "python"
+    py.write_bytes(b"#!/bin/bash\nexit 0\n")
+    for f in (dbt, py):
+        f.chmod(0o755)
+
+
+def _run(task, tmp_path, bash, poison="POISON-FROM-THE-SCHEDULER", extra=None):
+    import os
+    import subprocess
+    env = {**os.environ, "DBT_ENV_SECRET_PASSWORD": poison, **task.kw["env"], "FAKE_SEEN": (tmp_path / "seen").as_posix()}
+    env.pop("AIRFLOW_CTX_DAG_RUN_ID", None)                                      # the run's kind comes from `extra` alone
+    env.update(extra or {})
+    return subprocess.run([bash, "-c", task.kw["bash_command"]], env=env, capture_output=True, text=True, encoding="utf-8")
+
+
+def test_the_task_reads_the_password_from_the_file_at_run_time_and_never_prints_it(tmp_path, monkeypatch):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    pw = tmp_path / "pw.txt"
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    tasks = _load_dag()
+    secret = "s3cr3t-value-0123456789"
+    for written in (secret.encode(), secret.encode() + b"\n", secret.encode() + b"\r\n",          # as PowerShell or an editor writes it
+                    b"\xef\xbb\xbf" + secret.encode(), b"\xef\xbb\xbf" + secret.encode() + b"\r\n",   # with a UTF-8 BOM
+                    secret.encode() + b"\r\nignored second line\r\n"):
+        pw.write_bytes(written)
+        (tmp_path / "seen").unlink(missing_ok=True)
+        r = _run(tasks["dbt_build"], tmp_path, bash)
+        assert r.returncode == 0, (written, r.stderr)
+        assert (tmp_path / "seen").read_bytes() == secret.encode(), written         # exactly the value: no BOM, no CR, no LF
+        assert secret not in r.stdout + r.stderr and "POISON" not in r.stdout + r.stderr
+    assert secret not in tasks["dbt_build"].kw["bash_command"]                      # the logged command holds only the path
+
+
+@pytest.mark.parametrize("content", [None, b"", b"\r\n", b"\xef\xbb\xbf", b"\xef\xbb\xbf\r\n"])
+def test_a_missing_or_empty_password_file_stops_the_task_before_dbt_starts(tmp_path, monkeypatch, content):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    pw = tmp_path / "pw.txt"
+    if content is not None:
+        pw.write_bytes(content)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    tasks = _load_dag()
+    for name in ("dbt_build",):
+        r = _run(tasks[name], tmp_path, bash)
+        assert r.returncode != 0 and "refusing to run" in r.stderr
+        assert not (tmp_path / "seen").exists()                                    # dbt never ran
+        assert "POISON" not in r.stdout + r.stderr
+
+
+def test_the_firewall_check_does_not_need_the_password_file(tmp_path, monkeypatch):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_PYTHON", (tmp_path / ".venv" / "bin" / "python").as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", (tmp_path / "does-not-exist").as_posix())
+    r = _run(_load_dag()["firewall_check"], tmp_path, bash)
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "seen").read_text(encoding="utf-8") == "not-used-by-parse"
+
+
+@pytest.mark.parametrize("unset", ["PGDT_DBT_PASSWORD_FILE", "PGDT_DAG_STATE_DIR"])
+def test_an_unset_host_setting_stops_the_tasks_that_connect_and_names_it(tmp_path, monkeypatch, unset):
+    """Zetrach-Solution/power-grid-dt-history#1841: the password file and the state folder are host settings (dt/paths.py) with no default in code."""
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_PYTHON", (tmp_path / ".venv" / "bin" / "python").as_posix())
+    monkeypatch.delenv(unset)
+    tasks = _load_dag()
+    for name in ("dbt_build",):
+        r = _run(tasks[name], tmp_path, bash)
+        assert r.returncode != 0 and "refusing to run" in r.stderr and unset in r.stderr, name
+        assert not (tmp_path / "seen").exists()                                    # dbt never ran
+    assert _run(tasks["firewall_check"], tmp_path, bash).returncode == 0          # parse needs neither
+
+
+def test_the_host_settings_come_from_the_host_env_file_when_the_environment_has_none(tmp_path, monkeypatch):
+    host_env = tmp_path / "host.env"
+    host_env.write_text("PGDT_DAG_STATE_DIR=/opt/state   # the state folder\nPGDT_DBT_PASSWORD_FILE=/opt/secrets/pw.txt\n", encoding="utf-8")
+    monkeypatch.setenv("PGDT_HOST_ENV", str(host_env))
+    monkeypatch.delenv("PGDT_DAG_STATE_DIR")
+    monkeypatch.delenv("PGDT_DBT_PASSWORD_FILE")
+    tasks = _load_dag()
+    assert (_load_dag.module.STATE_DIR, _load_dag.module.PASSWORD_FILE) == ("/opt/state", "/opt/secrets/pw.txt")
+    assert 'PWF="/opt/secrets/pw.txt"' in tasks["dbt_build"].kw["bash_command"]
+
+
+def test_the_password_is_read_by_the_one_secret_file_reader_of_the_pins_with_its_messages():
+    """One reader for every DAG's secret file (orchestration/pgdt_pins.py read_secret_file): pgdt_dbt's password and pgdt_pipeline's DSN."""
+    tasks = _load_dag()
+    mod = _load_dag.module
+    assert mod.READ_PASSWORD == mod.read_secret_file("DBT_ENV_SECRET_PASSWORD", mod.PASSWORD_FILE, "the dbt_runner password")
+    assert "the dbt_runner password file is missing or unreadable; refusing to run" in mod.READ_PASSWORD
+    assert "the dbt_runner password file is empty; refusing to run" in mod.READ_PASSWORD
+    for name in ("dbt_build",):
+        assert mod.READ_PASSWORD in tasks[name].kw["bash_command"], name
+    dags = REPO / "orchestration" / "dags"
+    readers = {f.name: f.read_text(encoding="utf-8").count("head -n 1") for f in (*dags.glob("*.py"), REPO / "orchestration" / "pgdt_pins.py")}
+    assert {name: n for name, n in readers.items() if n} == {"pgdt_pins.py": 1}       # no DAG file keeps a reader of its own
+    with pytest.raises(ValueError):
+        mod.read_secret_file("NOT A NAME", "/srv/secrets/x", "a secret")
+
+
+# --- the validation firewall's two lines for dbt ----------------------------------------------
+
+def _all_sources():
+    """Every declared source, from every file that declares sources: sources.yml (the catalogue) and sources_inputs.yml (internal inputs)."""
+    return [s for name in fc.SOURCE_FILES for s in yaml.safe_load(_text("models/" + name))["sources"]]
+
+
+def test_every_file_of_sources_under_models_is_one_the_checks_read():
+    declaring = {p.name for p in (DBT / "models").glob("*.yml") if "sources:" in p.read_text(encoding="utf-8")}
+    assert declaring == set(fc.SOURCE_FILES), declaring
+
+
+def test_the_grants_file_equals_the_declared_sources():
+    declared = set()
+    for src in _all_sources():
+        for t in src["tables"]:
+            declared.add(f"{src['schema']}.{t['name']}")
+    grants = yaml.safe_load(_text("grants.yml"))
+    later = {m: set(tables) for m, tables in (grants.get("select_by_migration") or {}).items()}
+    assert set(grants["select"]) | set().union(*later.values()) == declared
+    assert not set(grants["select"]) & set().union(*later.values())          # a table is granted by exactly one migration
+    assert grants["owns_schema"] == "dbt_dev" and grants["owns_schema_by_migration"] == {"061": "dbt_prod"}       # one schema per target of profiles.yml
+    owned = {grants["owns_schema"], *grants["owns_schema_by_migration"].values()}
+    assert owned == set(yaml.safe_load(_text("dbt_project.yml"))["vars"]["target_schemas"].values())
+    assert {"validation", "proprietary"} <= set(grants["no_access"])
+    usage = set(grants["usage"]) | set().union(*[set(u) for u in (grants.get("usage_by_migration") or {}).values()])
+    opened = grants.get("no_access_opened_by_migration") or {}
+    assert not usage & (set(grants["no_access"]) - set(opened))                # a no_access schema has no USAGE, except the one a named migration opens (lab_data, 047)
+    assert opened == {"lab_data": "047"} and "lab_data" in (grants["usage_by_migration"]["047"])
+    assert not {"validation", "proprietary", "raw_data"} & (set(opened) | usage)  # validation is never opened: its bridge is reached only through the master-only view
+    assert {t.split(".")[0] for t in later.get("034", ())} <= usage            # a schema with a later grant has its USAGE
+    for m in later:                                                           # the source's own marker names the same migration
+        for src in _all_sources():
+            rels = {f"{src['schema']}.{t['name']}" for t in src["tables"]}
+            if rels and rels <= later[m]:                                     # a source whose every table rides migration m carries its marker; a source that mixes 030's tables and a later one (public_data: 040) has none, grants.yml is the authority
+                assert (src.get("meta") or {}).get("grant_migration") == m, (src["name"], m)
+            elif rels & later[m]:
+                assert rels - later[m] <= set(grants["select"]), (src["name"], m)      # the rest of a mixed source is granted by 030
+    # the three tables that carry the owner's fitted pv1 values are never declared or granted
+    never = {"grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station"}
+    assert not never & declared
+
+
+def test_the_real_project_is_clean():
+    assert fc.check_all(DBT) == []
+
+
+def _project(tmp_path, sources_tables=("canonical.mesh_substation_allocation",), sql="select 1", inputs_tables=()):
+    (tmp_path / "models").mkdir()
+    for name, tables in (("sources.yml", sources_tables), ("sources_inputs.yml", inputs_tables)):
+        by_schema = {}
+        for rel in tables:
+            schema, tbl = rel.split(".")
+            by_schema.setdefault(schema, []).append({"name": tbl})
+        doc = {"version": 2, "sources": [{"name": sc, "schema": sc, "tables": t} for sc, t in by_schema.items()]}
+        (tmp_path / "models" / name).write_text(yaml.safe_dump(doc), encoding="utf-8")
+    (tmp_path / "models" / "m.sql").write_text(sql, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_clean_planted_project_passes_so_the_breakages_below_mean_something(tmp_path):
+    assert fc.check_all(_project(tmp_path)) == []
+
+
+def test_a_forbidden_declared_source_is_caught(tmp_path):
+    for rel in ("validation.flow_lt_truth", "public_data.occto_supply_demand", "proprietary.utility_flow",
+                "validation.some_new_table_nobody_listed"):
+        d = tmp_path / rel.replace(".", "_")
+        d.mkdir()
+        problems = fc.check_sources(_project(d, (rel,)))
+        assert problems and rel.split(".")[1] in problems[0], rel
+
+
+def test_a_forbidden_source_planted_in_the_inputs_file_is_caught_too(tmp_path):
+    """The self-test of the second file: a check that read sources.yml only would pass these, and the planted project below proves the check bites there."""
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    assert fc.check_all(_project(clean, inputs_tables=("canonical.v_station_key_master",))) == []
+    for rel in ("validation.station_key_map_truth_rows", "validation.flow_lt_truth", "proprietary.utility_flow", "public_data.occto_supply_demand"):
+        d = tmp_path / ("inputs_" + rel.replace(".", "_"))
+        d.mkdir()
+        problems = fc.check_sources(_project(d, inputs_tables=(rel,)))
+        assert problems and problems[0].startswith("sources_inputs.yml:") and rel.split(".")[1] in problems[0], rel
+
+
+def test_a_forbidden_source_planted_in_a_published_dataset_file_is_caught_too(tmp_path):
+    """models/published/*.yml declares the published datasets: the firewall reads every file there, so a forbidden table planted in one is caught."""
+    p = _project(tmp_path)
+    (p / "models" / "published").mkdir()
+    doc = {"version": 2, "sources": [{"name": "pgdt_pub", "schema": "validation", "tables": [{"name": "flow_lt_truth"}]}]}
+    (p / "models" / "published" / "planted.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    problems = fc.check_sources(p)
+    assert problems and problems[0].startswith("published/planted.yml:") and "flow_lt_truth" in problems[0]
+
+
+def test_the_published_datasets_are_sources_of_schema_pub_that_no_model_reads_and_carry_no_dbt_test():
+    """dbt connects to the warehouse database only (profiles.yml), so a published dataset's source is a definition, never a relation dbt reads: it is in schema pub
+    of the publication database (no warehouse schema has that name; metadata.yml alone declares schema metadata, which the warehouse database has too, so the last
+    assertion is what keeps a model from reading the warehouse's), it holds no data test (a test would run against the warehouse database and fail the DAG's build),
+    and no model or test names it. Its grant is the publication database's (db/pub/grants.yml), not grants.yml's."""
+    files = sorted((DBT / "models" / fc.PUBLISHED_DIR).glob("*.yml"))
+    assert files
+    for path in files:
+        doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+        assert set(doc) == {"version", "sources"}, path.name                                   # sources only: no model, macro or exposure here
+        for src in doc["sources"]:
+            assert src["name"] == "pgdt_pub" and src["meta"] == {"served_from": "pgdt_pub"}, path.name
+            assert src["schema"] == "pub" or (path.name, src["schema"]) == ("metadata.yml", "metadata"), path.name   # metadata: the API's build and check tables
+            assert "database" not in src, path.name                                             # dbt-postgres refuses another database in docs generate
+            for t in src["tables"]:
+                assert "data_tests" not in t and "tests" not in t, path.name
+                assert all("data_tests" not in c and "tests" not in c for c in t.get("columns") or []), path.name
+    for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql")):
+        assert "pgdt_pub" not in f.read_text(encoding="utf-8"), f.name
+
+
+def test_the_published_dataset_descriptions_carry_no_typed_count():
+    import re
+    bad = re.compile(r"(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])|when it was written|(?<![\d,])\d+ (?:of|stations|cells|substations)")
+    for path in sorted((DBT / "models" / fc.PUBLISHED_DIR).glob("*.yml")):
+        for where, text in _descriptions(yaml.safe_load(path.read_text(encoding="utf-8"))):
+            assert not bad.search(text), (path.name, where, bad.search(text).group(0))
+
+
+def test_a_hard_coded_forbidden_table_in_sql_is_caught_without_any_source(tmp_path):
+    p = _project(tmp_path, sql="select * from validation.tepco_bank_fy2024 b join canonical.node n on true")
+    problems = fc.check_sql(p)
+    assert len(problems) == 1 and "validation.tepco_bank_fy2024" in problems[0]
+
+
+def test_the_name_bridge_the_firewall_clears_is_not_flagged(tmp_path):
+    p = _project(tmp_path, ("validation.station_key_map",), sql="select * from validation.station_key_map")
+    assert fc.check_all(p) == []
+
+
+def test_a_planted_manifest_is_caught_by_source_code_and_dependency():
+    clean = {"sources": {"source.pgdt.canonical.node": {"schema": "canonical", "identifier": "node", "name": "node"}},
+             "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.canonical.node"]}}}}
+    assert fc.check_manifest(clean) == []
+    bad_source = {"sources": {"source.pgdt.v.t": {"schema": "validation", "identifier": "lt_truth_ts", "name": "t"}},
+                  "nodes": {}}
+    assert any("lt_truth_ts" in p for p in fc.check_manifest(bad_source))
+    bad_code = {"sources": {}, "nodes": {"model.pgdt.m": {"raw_code": "select * from validation.tepco_lt_scalar",
+                                                           "depends_on": {"nodes": []}}}}
+    assert any("tepco_lt_scalar" in p for p in fc.check_manifest(bad_code))
+    bad_dep = {"sources": {"source.pgdt.p.x": {"schema": "proprietary", "identifier": "x", "name": "x"}},
+               "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.p.x"]}}}}
+    problems = fc.check_manifest(bad_dep)
+    assert any("depends on" in p for p in problems) and any("manifest source" in p for p in problems)
+
+
+# --- the guard, rendered (not only read) ----------------------------------------------------------
+
+class _Refused(Exception):
+    pass
+
+
+class _Rows:
+    def __init__(self, value):
+        self.rows = [] if value is None else [(value,)]
+        self.columns = [types.SimpleNamespace(values=lambda v=value: [v])]
+
+
+def _render_guard(port=15432, host="127.0.0.1", schema="dbt_dev", identity=None, execute=True, pins=None, name="dev", environ=None):
+    """Render macros/guards.sql's pgdt_assert_safe_target() with jinja2 and a stand-in dbt context.
+    Returns None when the guard lets the target through; raises _Refused with dbt's message otherwise."""
+    import jinja2
+
+    pinned = {"pinned_port": 15432, "pinned_system_identifier": RECORD_ID,
+              "target_schemas": {"dev": "dbt_dev", "prod": "dbt_prod"}, "prod_dag_id": "pgdt_dbt"}
+    pinned.update(pins or {})
+
+    def raise_compiler_error(msg):
+        raise _Refused(msg)
+
+    env = jinja2.Environment()
+    template = env.from_string(_text("macros/guards.sql") + "{{ pgdt_assert_safe_target() }}")
+    template.render(
+        target=types.SimpleNamespace(host=host, port=port, schema=schema, dbname="lab_database", name=name),
+        var=lambda key: pinned[key],
+        env_var=lambda key, default=None: (environ or {}).get(key, default),
+        execute=execute,
+        run_query=lambda sql: _Rows(identity),
+        exceptions=types.SimpleNamespace(raise_compiler_error=raise_compiler_error),
+    )
+
+
+def test_the_guard_lets_the_warehouse_of_record_through():
+    _render_guard(identity=RECORD_ID)
+
+
+def test_the_guard_refuses_the_frozen_servers_port_even_with_the_records_name_and_host():
+    # frozen_baseline: same host and database name as the warehouse of record, port 55432.
+    with pytest.raises(_Refused, match="port 55432 is not the warehouse of record's"):
+        _render_guard(port=55432, identity=RECORD_ID)
+
+
+def test_the_guard_refuses_a_wrong_server_identity_on_the_right_port():
+    with pytest.raises(_Refused, match="not the warehouse of record's pinned value"):
+        _render_guard(identity=FROZEN_ID)                       # the frozen server's identifier
+
+
+def test_the_guard_refuses_the_frozen_windows_warehouse_by_its_port_and_by_its_identity():
+    # E13: the Windows warehouse is read-only from T0 and dbt_runner is NOLOGIN there; dbt refuses it before it connects for a model.
+    with pytest.raises(_Refused, match="port 5432 is not the warehouse of record's"):
+        _render_guard(port=5432, identity=WINDOWS_ID)
+    with pytest.raises(_Refused, match="not the warehouse of record's pinned value"):
+        _render_guard(identity=WINDOWS_ID)
+
+
+def test_the_guard_refuses_a_server_that_does_not_say_who_it_is():
+    with pytest.raises(_Refused, match="unknown means refuse"):
+        _render_guard(identity=None)
+
+
+def test_the_guard_refuses_a_non_local_host_and_another_schema():
+    with pytest.raises(_Refused, match="not local"):
+        _render_guard(host="10.1.2.3", identity=RECORD_ID)
+    with pytest.raises(_Refused, match="writes only dbt_dev"):
+        _render_guard(schema="canonical", identity=RECORD_ID)
+
+
+AIRFLOW = {"AIRFLOW_CTX_DAG_ID": "pgdt_dbt"}
+
+
+def test_the_guard_lets_the_prod_target_through_only_inside_the_dag():
+    _render_guard(name="prod", schema="dbt_prod", identity=RECORD_ID, environ=AIRFLOW)
+    for environ in (None, {"AIRFLOW_CTX_DAG_ID": ""}, {"AIRFLOW_CTX_DAG_ID": "pgdt_verify"}):     # a manual run, an empty id, another DAG
+        with pytest.raises(_Refused, match="the prod target runs only in the Airflow DAG pgdt_dbt"):
+            _render_guard(name="prod", schema="dbt_prod", identity=RECORD_ID, environ=environ)
+    _render_guard(name="dev", schema="dbt_dev", identity=RECORD_ID)                  # dev needs no Airflow: the agents' manual runs
+
+
+def test_the_guard_refuses_a_target_writing_another_targets_schema_or_an_unknown_target():
+    with pytest.raises(_Refused, match="the target dev writes only dbt_dev"):
+        _render_guard(name="dev", schema="dbt_prod", identity=RECORD_ID)
+    with pytest.raises(_Refused, match="the target prod writes only dbt_prod"):
+        _render_guard(name="prod", schema="dbt_dev", identity=RECORD_ID, environ=AIRFLOW)
+    with pytest.raises(_Refused, match="target 'staging' is not one of dev, prod"):
+        _render_guard(name="staging", schema="dbt_staging", identity=RECORD_ID)
+
+
+def _schema_for(target_name, custom=None, resource_type="model"):
+    """Render macros/guards.sql's generate_schema_name() for one node, as dbt calls it when it parses."""
+    import jinja2
+
+    def raise_compiler_error(msg):
+        raise _Refused(msg)
+
+    pins = yaml.safe_load(_text("dbt_project.yml"))["vars"]
+    template = jinja2.Environment().from_string(_text("macros/guards.sql") + "{{ generate_schema_name(custom, node) }}")
+    return template.render(target=types.SimpleNamespace(name=target_name, schema="ignored"), var=lambda key: pins[key], custom=custom,
+                           node=types.SimpleNamespace(name="substation_pv", resource_type=resource_type),
+                           exceptions=types.SimpleNamespace(raise_compiler_error=raise_compiler_error)).strip()
+
+
+def test_the_schema_of_every_node_is_its_targets_and_no_model_names_its_own():
+    assert _schema_for("dev") == "dbt_dev" and _schema_for("prod") == "dbt_prod"
+    assert _schema_for("prod", custom="dbt_test__audit", resource_type="test") == "dbt_prod"      # stored failures stay in the target's schema
+    with pytest.raises(_Refused, match="a model writes only its target's schema"):
+        _schema_for("prod", custom="canonical")
+    with pytest.raises(_Refused, match="target 'staging' has no schema"):
+        _schema_for("staging")
+
+
+def test_the_identity_is_not_read_when_dbt_only_parses():
+    _render_guard(execute=False, identity=None)                   # parse does not execute on-run-start queries
+
+
+def test_the_rendered_pins_are_the_ones_in_dbt_project_yml():
+    v = yaml.safe_load(_text("dbt_project.yml"))["vars"]
+    _render_guard(pins=v, identity=str(v["pinned_system_identifier"]))
+
+
+# --- the strangler comparison's renderer (the tolerance self-test) ----------------------------------------------
+
+def _render_strangler(test_file):
+    """Render a test that calls the strangler macro, with jinja2 and a stand-in dbt context."""
+    import jinja2
+
+    template = jinja2.Environment().from_string(
+        _text("macros/strangler.sql") + _text("tests/" + test_file))
+    return template.render(
+        config=lambda **kw: "",
+        ref=lambda name: f"dbt_dev.{name}",
+        source=lambda src, name: f"{src}.{name}",
+    )
+
+
+def test_every_column_the_model_selects_is_declared_in_schema_yml_so_the_docs_describe_all_of_them():
+    """The catalogue showed 6 columns for substation_pv while schema.yml declared 5 (Validator, 10-15): n_com_mesh was missing."""
+    sql = re.sub(r"--[^\n]*", "", _text("models/substation_pv.sql"))
+    picked = re.findall(r"\bas\s+(\w+)\s*,?\s*$|^\s*(?:a\.)?(\w+)\s*,\s*$", sql, re.M)
+    selected = {first or second for first, second in picked}
+    declared = {c["name"] for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "substation_pv" for c in m["columns"]}
+    assert selected == {"utility", "station_id", "pv_res_kw", "pv_com_kw", "pv_total_kw", "n_com_mesh"}
+    assert selected == declared, (selected, declared)
+
+
+def _descriptions(node, path=""):
+    """Every `description` text in a dbt properties file, with where it was found."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "description" and isinstance(v, str):
+                yield f"{path}/{k}", v
+            else:
+                yield from _descriptions(v, f"{path}/{k}")
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _descriptions(v, f"{path}[{i}]")
+
+
+def test_no_description_the_docs_site_shows_carries_a_typed_count():
+    """The dbt docs site is reader-visible (data-platform-0.1.0 consistency audit, B1 and S4). A station or cell count typed into a
+    description is a number nobody produced and, for the station-count ladder's internal rungs, a number that must not be printed at all.
+    The basis is described in words ("the substations that have a service-area polygon"), never by its size."""
+    import re
+    bad = re.compile(r"(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])|when it was written|(?<![\d,])\d+ (?:of|stations|cells|substations)")
+    for name in ("sources.yml", "schema.yml"):
+        for where, text in _descriptions(yaml.safe_load(_text(f"models/{name}"))):
+            assert not bad.search(text), (name, where, bad.search(text).group(0))
+    assert list(_descriptions({"a": [{"description": "581,339 cells when it was written"}]}))        # the walker finds nested ones
+    assert bad.search("the 57 stations with no counterpart") and bad.search("6,095 stations when it was written")
+
+
+def test_the_eight_pv_descriptions_say_certified_and_the_overview_replaces_dbts_welcome():
+    """data-platform-0.1.3 (docs/product/copy/data-platform.md): the PV sources are FIT certified capacity, and the catalogue home says what it is."""
+    sources = yaml.safe_load(_text("models/sources.yml"))["sources"]
+    tables = {t["name"]: t for src in sources for t in src.get("tables", [])}
+    described = [tables[n]["description"].split("\n\n{{ doc(")[0] for n in ("pv_mesh_1km", "pv_com_mesh_1km", "pv_capacity_cell", "substation_pv_area_weighted")]      # the readable inputs table (Zetrach-Solution/power-grid-dt-history#902) follows the PM's wording
+    model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "substation_pv")
+    described += [model["description"]] + [c["description"] for c in model["columns"] if c["name"] in ("pv_res_kw", "pv_com_kw", "pv_total_kw")]
+    assert len(described) == 8 and all(d.startswith("Certified ") for d in described), described
+    assert "Strangler of" not in model["description"]
+    overview = _text("models/overview.md")
+    assert "{% docs __overview__ %}" in overview and "{% enddocs %}" in overview
+    assert "Nothing in it is a published figure." in overview and "internal preview: not for publication" in overview
+    # the wording is the PM's, placed as given: every description and the overview text are in docs/product/copy/data-platform.md
+    copy = (REPO / "docs" / "product" / "copy" / "data-platform.md").read_text(encoding="utf-8")
+    for d in described:
+        assert d in copy, d
+    body = overview.split("{% docs __overview__ %}")[1].split("{% enddocs %}")[0]
+    assert [l for l in body.splitlines() if l.strip() and not l.startswith("#")][0].strip() in copy
+
+
+def test_no_error_message_in_a_macro_names_the_frozen_servers_port():
+    """The compiled macros are served in the catalogue (8766 /dbt/); a refusal says what is wrong, not where the frozen baseline is."""
+    for line in _text("macros/guards.sql").splitlines():
+        if "raise_compiler_error" in line:
+            assert "55432" not in line and "frozen baseline is on" not in line, line
+
+
+# --- the scaffold (macros/scaffold.sql), rendered: what it prints is what this project's own rules accept ------------------------------------
+
+def _scaffold(call, guard=lambda: ""):
+    """Render one scaffold macro with jinja2 and a stand-in dbt context; returns {file: block} from its `==> file <==` headers."""
+    import jinja2
+
+    printed = []
+
+    def raise_compiler_error(msg):
+        raise _Refused(msg)
+
+    jinja2.Environment().from_string(_text("macros/scaffold.sql") + "{{ " + call + " }}").render(
+        print=lambda s: printed.append(s) or "", pgdt_assert_safe_target=guard, modules=types.SimpleNamespace(re=re),
+        exceptions=types.SimpleNamespace(raise_compiler_error=raise_compiler_error))
+    assert len(printed) == 1
+    return dict(re.findall(r"^==> (\S+) <==\n(.*?)(?=\n==> |\Z)", printed[0], re.S | re.M))
+
+
+_COLS = "[{'name': 'utility', 'description': 'The utility area.'}, {'name': 'station_id', 'description': 'The station, \"as\" the register names it.'}, "\
+        "{'name': 'peak_mw', 'description': 'Highest net flow, in MW.'}]"
+
+
+def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_writes_them():
+    out = _scaffold(f"scaffold_model('station_peak', 'The peak of each station.', ['lab_data', 'estimated_demand_fy2024'], {_COLS}, ['utility', 'station_id'])")
+    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_key_unique.sql", "tests/station_peak_not_empty.sql"}
+    sql = out["models/station_peak.sql"]
+    assert "{{ source('lab_data', 'estimated_demand_fy2024') }}" in sql                                  # the rules a model is held to
+    assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", re.sub(r"--[^\n]*", "", sql), re.I) and "schema=" not in sql
+    entry = yaml.safe_load("models:\n" + out["models/schema.yml"])["models"]
+    assert [m["name"] for m in entry] == ["station_peak"] and entry[0]["description"] == "The peak of each station."
+    cols = {c["name"]: c for c in entry[0]["columns"]}
+    assert cols["station_id"]["description"] == 'The station, "as" the register names it.' and all(c["description"] for c in cols.values())
+    assert cols["utility"]["data_tests"] == cols["station_id"]["data_tests"] == ["not_null"] and "data_tests" not in cols["peak_mw"]
+    unique = out["tests/station_peak_key_unique.sql"]                                                     # a two-column key: the singular test, as tests/*_key_unique.sql
+    assert "from {{ ref('station_peak') }}" in unique and "group by utility, station_id\nhaving count(*) > 1" in unique
+    assert "not exists (select 1 from {{ ref('station_peak') }})" in out["tests/station_peak_not_empty.sql"]
+
+
+def test_a_one_column_key_is_unique_in_the_entry_and_needs_no_singular_test():
+    out = _scaffold("scaffold_model('mesh_peak', 'The peak of each mesh.', ['canonical', 'mesh_substation_allocation'], "
+                    "[{'name': 'mesh_code', 'description': 'The mesh.'}], ['mesh_code'])")
+    assert set(out) == {"models/mesh_peak.sql", "models/schema.yml", "tests/mesh_peak_not_empty.sql"}
+    assert yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]["columns"][0]["data_tests"] == ["not_null", "unique"]
+
+
+@pytest.mark.parametrize("call, refusal", [
+    ("scaffold_model('peak_v2', 'P.', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], ['k'])", "versions live in tags"),
+    ("scaffold_model('peak_new', 'P.', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], ['k'])", "versions live in tags"),
+    ("scaffold_model('Peak', 'P.', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], ['k'])", "not lower snake case"),
+    ("scaffold_model('peak', ' ', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], ['k'])", "has no description"),
+    ("scaffold_model('peak', 'P.', ['a', 'b'], [{'name': 'k'}], ['k'])", "needs a name and a description"),
+    ("scaffold_model('peak', 'P.', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], ['j'])", "key column j is not one of the columns"),
+    ("scaffold_model('peak', 'P.', ['a', 'b'], [{'name': 'k', 'description': 'K.'}], [])", "key is the list"),
+    ("scaffold_model('peak', 'P.', 'a.b', [{'name': 'k', 'description': 'K.'}], ['k'])", "source is"),
+    ("scaffold_source('lab_data', 'loads', 'L.', [{'name': 'k', 'description': 'K.'}], loaded_at_field='ts')", "loaded_at_field ts"),
+])
+def test_the_scaffold_refuses_what_the_project_would_refuse_later(call, refusal):
+    with pytest.raises(_Refused, match=refusal):
+        _scaffold(call)
+
+
+def test_the_scaffold_proves_its_target_first_as_every_run_does():
+    def refuse():
+        raise _Refused("refusing to run")
+    for call in (f"scaffold_model('peak', 'P.', ['a', 'b'], {_COLS}, ['utility'])", f"scaffold_source('lab_data', 'loads', 'L.', {_COLS})"):
+        with pytest.raises(_Refused, match="refusing to run"):
+            _scaffold(call, guard=refuse)
+
+
+def test_a_source_gets_freshness_on_its_timestamp_its_grant_line_and_in_the_catalogue_its_markers():
+    import catalogue_facts as cf
+
+    stamped = "[{'name': 'utility', 'description': 'U.'}, {'name': 'ingested_at', 'description': 'When the row was loaded.', 'data_type': 'timestamp with time zone'}]"
+    out = _scaffold(f"scaffold_source('lab_data', 'loads', 'The loads.', {stamped})")
+    assert set(out) == {"models/sources_inputs.yml", "grants.yml"} and out["grants.yml"].strip() == "- lab_data.loads"
+    table = yaml.safe_load("tables:\n" + out["models/sources_inputs.yml"])["tables"][0]
+    assert table["loaded_at_field"] == "ingested_at" and table["freshness"] == {"warn_after": {"count": 7, "period": "day"}, "error_after": {"count": 30, "period": "day"}}
+    plain = yaml.safe_load("tables:\n" + _scaffold(f"scaffold_source('lab_data', 'loads', 'L.', {_COLS})")["models/sources_inputs.yml"])["tables"][0]
+    assert "freshness" not in plain and "loaded_at_field" not in plain                                    # no timestamp, no freshness block
+    served = _scaffold(f"scaffold_source('lab_data', 'loads', 'The loads.', {stamped}, catalogue=true)")["models/sources.yml"]
+    lines = served.splitlines()
+    assert cf.BEGIN.match(lines[1])["table"] == "lab_data.loads" and cf.END.match(lines[2])                # catalogue_facts.py --write fills the block
+    assert cf.description_refers_to_doc("sources:\n  - name: lab_data\n    tables:\n" + served, "lab_data.loads")              # the check --check runs
+    assert yaml.safe_load("tables:\n" + served)["tables"][0]["description"].startswith("The loads.\n\n")
+
+
+def test_the_readme_gives_the_scaffolds_commands():
+    readme = _text("README.md")
+    assert "dbt run-operation scaffold_model --args" in readme and "dbt run-operation scaffold_source --args" in readme
+
+
+# --- the lock: a run that connects does not start while the development database's lock is held -------------------
+
+@pytest.mark.parametrize("status", [1, 2, 3])
+def test_a_dbt_task_that_connects_refuses_unless_the_database_lock_is_free(tmp_path, monkeypatch, status):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    (tmp_path / ".venv" / "bin" / "python").write_bytes(f"#!/bin/bash\nexit {status}\n".encode())      # dt.db.lock --status: held, stale, unusable
+    pw = tmp_path / "pw.txt"
+    pw.write_bytes(b"a-password\n")
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    tasks = _load_dag()
+    for name in ("dbt_build",):
+        r = _run(tasks[name], tmp_path, bash)
+        assert r.returncode != 0 and "lock is not FREE" in r.stderr
+        assert not (tmp_path / "seen").exists()                                    # dbt never started
+
+
+def test_a_free_lock_lets_the_task_start_and_the_firewall_check_never_asks(tmp_path, monkeypatch):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)                                                           # its python exits 0: FREE
+    pw = tmp_path / "pw.txt"
+    pw.write_bytes(b"a-password\n")
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    tasks = _load_dag()
+    assert _run(tasks["dbt_build"], tmp_path, bash).returncode == 0
+    assert "dt.db.lock" in tasks["dbt_build"].kw["bash_command"]
+    assert "dt.db.lock" not in tasks["firewall_check"].kw["bash_command"]          # parse never connects, so it never waits for the lock
+
+
+# --- after a flow load: the gate `due`, the run's kind and the check after the build (migrate_058) ------------------
+
+def _fake_python(tmp_path, lock, coverage):
+    """The engine's Python as the gate sees it: `-m dt.db.lock --status` exits `lock`, `coverage_refresh.py --check` exits `coverage` and leaves a mark."""
+    py = tmp_path / ".venv" / "bin" / "python"
+    py.write_bytes((f'#!/bin/bash\ncase "$*" in *dt.db.lock*) exit {lock} ;; *coverage_refresh.py*) echo checked >> "$FAKE_SEEN.check"; exit {coverage} ;; esac\n'
+                    'exit 0\n').encode())
+    py.chmod(0o755)
+
+
+@pytest.mark.parametrize("run_id, lock, coverage, code, checked", [
+    ("scheduled__2026-11-28T00:15:00+00:00", 0, 0, 99, True),     # fresh: nothing to build
+    ("scheduled__2026-11-28T00:15:00+00:00", 0, 1, 0, True),      # a load is newer: build
+    ("scheduled__2026-11-28T00:15:00+00:00", 0, 2, 1, True),      # cannot be judged: red, a build would not repair it
+    ("scheduled__2026-11-28T00:15:00+00:00", 1, 1, 99, False),    # a load holds the lock: the next run looks again
+    ("scheduled__2026-11-28T00:15:00+00:00", 2, 1, 1, False),     # a stale lock: red
+    ("", 0, 0, 99, True),                                         # an unknown run id is a scheduled run, never a whole-project build
+    ("manual__2026-11-28T00:20:00+00:00", 0, 0, 0, False),        # a manual run always builds, fresh or not
+    ("manual__2026-11-28T00:20:00+00:00", 1, 0, 1, False),        # but not while the lock is held
+])
+def test_due_builds_only_after_a_newer_load_or_by_hand_and_waits_for_the_lock(tmp_path, monkeypatch, run_id, lock, coverage, code, checked):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    _fake_python(tmp_path, lock, coverage)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    task = _load_dag()["due"]
+    r = _run(task, tmp_path, bash, extra={"AIRFLOW_CTX_DAG_RUN_ID": run_id} if run_id else None)
+    assert r.returncode == code, (r.stdout, r.stderr)
+    assert (tmp_path / "seen.check").exists() is checked
+    assert not (tmp_path / "seen").exists()                                        # dbt is never started by the gate
+
+
+@pytest.mark.parametrize("run_id, selected", [
+    ("manual__2026-11-28T00:20:00+00:00", "build"),
+    ("scheduled__2026-11-28T00:15:00+00:00", "build --select source:public_data.flow_estimation_input+"),
+    ("", "build --select source:public_data.flow_estimation_input+"),
+])
+def test_a_scheduled_build_selects_what_reads_the_flow_input_and_a_manual_one_the_whole_project(tmp_path, monkeypatch, run_id, selected):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    pw = tmp_path / "pw.txt"
+    pw.write_bytes(b"a-password\n")
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    r = _run(_load_dag()["dbt_build"], tmp_path, bash, extra={"AIRFLOW_CTX_DAG_RUN_ID": run_id} if run_id else None)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip().splitlines()[-1] == f"fake dbt {selected} --target prod"        # either kind of run builds the prod target, dbt_prod
+
+
+@pytest.mark.parametrize("coverage, code", [(0, 0), (1, 1), (2, 1)])
+def test_the_run_ends_red_unless_the_coverage_is_fresh_after_the_build(tmp_path, monkeypatch, coverage, code):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    _fake_python(tmp_path, 0, coverage)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    r = _run(_load_dag()["confirm_fresh"], tmp_path, bash)
+    assert (r.returncode == 0) is (code == 0), (r.stdout, r.stderr)
+
+
+def test_the_gate_and_the_check_refuse_without_their_host_setting_and_never_run_through_interop(tmp_path, monkeypatch):
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.delenv("PGDT_DAG_STATE_DIR")
+    tasks = _load_dag()
+    for name in ENGINE_TASKS:
+        r = _run(tasks[name], tmp_path, bash)
+        assert r.returncode == 1 and "PGDT_DAG_STATE_DIR" in r.stderr, name
+    monkeypatch.setenv("PGDT_DAG_STATE_DIR", STAND_IN_STATE_DIR)
+    monkeypatch.setenv("PGDT_PYTHON", (tmp_path / "python.exe").as_posix())            # a Windows program: interop, without a host path literal (C16a)
+    for name in ENGINE_TASKS:
+        r = _run(_load_dag()[name], tmp_path, bash)
+        assert r.returncode == 1 and "interop" in r.stderr, name
+
+
+# --- the relative tolerance for floating-point aggregates (the Lead, 2026-11-19) ---------------------------------
+
+def test_the_tolerance_is_one_literal_1e_12_and_applies_only_to_the_columns_named_as_approximate():
+    # No strangler proof is left (the last was retired with migrate_070), so the self-test's own call of the comparison is the one rendered here: `a` is
+    # named as approximate, `e` is not.
+    sw = _render_strangler("strangler_tolerance_selftest.sql")
+    assert "a.e is distinct from b.e" in sw and "a.e::double" not in sw                # a column not named as approximate is exact
+    assert sw.count("> 1e-12 *") == 1 * 2                                              # a, both directions
+
+
+def test_the_peak_hour_and_the_bridged_key_are_chosen_by_a_rule_in_the_model():
+    # The earliest hour among those that share the maximum, and the smaller of two engine keys that bridge to one station: two builds of the same rows agree.
+    # The model is the one writer of the rows (migrate_063 made canonical.station_features a view over it), so the rule lives here alone.
+    model = _text("models/station_features.sql")
+    assert "    order by product, utility, station_id, demand_net_mw desc, ts\n" in model
+    assert "row_number() over (partition by m.utility || ':' || m.station_id, a.product order by a.station_id) as rn" in model and "where rn = 1" in model
+    assert not (REPO / "dt" / "foundation" / "build_station_features.py").exists()      # the second writer is retired
+
+
+def test_the_tolerance_has_a_self_test_that_a_1e_9_change_fails():
+    t = _text("tests/strangler_tolerance_selftest.sql")
+    assert "1e-9" in t and "1e-13" in t and "strangler_compare" in t
+    assert "tag" not in t.split("\n", 1)[0]                                            # not a strangler-tagged test: it runs with the plain build, reads no table
+
+
+def test_the_dags_state_directory_is_the_one_the_other_dags_pin():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("pgdt_pins_for_test", REPO / "orchestration" / "pgdt_pins.py")
+    pins = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(pins)
+    _load_dag()
+    assert _load_dag.module.STATE_DIR == pins.STATE_DIR
+
+
+def test_the_cell_weight_model_is_the_insert_of_migrate_033():
+    """The model ports step 1 of db/migrate_033_pv_weights.sql. Nothing else ties the two texts together: the sums, the share and the labels written by the
+    model must be the migration's, because grid.pv_cell_weight serves the model's rows under the name migrate_033 created (migrate_069), and its readers
+    were proven against the migration's definition."""
+    sum_expr = re.compile(r"sum\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
+
+    def norm(text):
+        body = re.sub(r"--[^\n]*", "", text)
+        body = re.sub(r"\{\{\s*(?:source\('grid',\s*'(\w+)'\)|ref\('(\w+)'\))\s*\}\}", lambda m: "grid." + (m.group(1) or m.group(2)), body)
+        return re.sub(r"\s+", " ", body)
+    model = norm(_text("models/pv_cell_weight.sql"))
+    mig = (REPO / "db" / "migrate_033_pv_weights.sql").read_text(encoding="utf-8")
+    insert = norm(mig[mig.index("INSERT INTO grid.pv_cell_weight"):mig.index("-- 2. station shares")])
+    assert sorted(re.sub(r"\s+", "", s) for s in sum_expr.findall(model)) == sorted(re.sub(r"\s+", "", s) for s in sum_expr.findall(insert))
+    assert len(sum_expr.findall(model)) == 3
+    for literal in ("'1km'", "'equal_split'", "'undefined_zero_weight'",
+                    "'public_data.pv_mesh_1km + pv_com_mesh_1km (FIT capacity), grid.pv_capacity_cell'"):
+        assert literal in model and literal in insert, literal
+    assert "case when t.total > 0 then i.cap_kw / t.total end" in model.lower()
+    assert "CASE WHEN t.total > 0 THEN i.cap_kw / t.total END" in insert
+
+
+def test_the_utility_area_model_is_the_insert_of_migrate_027():
+    """The model ports the last INSERT of db/migrate_027_grid_crosswalks.sql. Nothing else ties the two texts together: the share, the order that picks
+    the largest one and the tie to the lower name must be the migration's, because grid.crosswalk_utility_area serves the model's rows under the name
+    migrate_027 created (migrate_069), and its readers were proven against the migration's definition."""
+    def norm(text):
+        body = re.sub(r"--[^\n]*", "", text)
+        body = re.sub(r"\{\{\s*source\('grid',\s*'(\w+)'\)\s*\}\}", r"grid.\1", body)
+        body = re.sub(r"\s+", " ", body.lower()).strip().rstrip(";").strip()
+        return re.sub(r"\s*([(),])\s*", r"\1", body)
+    model = norm(_text("models/crosswalk_utility_area.sql"))
+    mig = (REPO / "db" / "migrate_027_grid_crosswalks.sql").read_text(encoding="utf-8")
+    insert = mig[mig.index("INSERT INTO grid.crosswalk_utility_area"):mig.index("CREATE INDEX crosswalk_utility_area_mesh_idx")]
+    head = "INSERT INTO grid.crosswalk_utility_area (mesh_code, utility_area)"
+    assert insert.startswith(head)                                                    # the migration writes the two columns in this order
+    assert model.replace("s.utility as utility_area", "s.utility", 1) == norm(insert[len(head):])
+    assert "order by s.mesh_code,s.share desc,s.utility" in model                    # largest share first, a tie to the lower name
+
+
+def test_the_roll_up_report_model_is_the_insert_of_migrate_031():
+    """The model ports the seven INSERTs of step 3 of db/migrate_031_grid_pv_capacity.sql. Nothing else ties the two texts together: the names, the notes,
+    the sums, the two exclusions and the subtraction must be the migration's, because grid.pv_rollup_report serves the model's rows under the name
+    migrate_031 created (migrate_067), and its readers were proven against the migration's definition."""
+    sum_expr = re.compile(r"sum\(([^()]*(?:\([^()]*\)[^()]*)*)\)")
+    literal = re.compile(r"'((?:[^']|'')*)'")
+
+    def norm(text):
+        body = re.sub(r"--[^\n]*", "", text)
+        body = re.sub(r"\{\{\s*source\('(\w+)',\s*'(\w+)'\)\s*\}\}", r"\1.\2", body)
+        body = re.sub(r"\{\{\s*ref\('(\w+)'\)\s*\}\}", r"grid.\1", body)           # the dbt-built cells and roll-up stand where the grid tables stood
+        body = body.replace("_kids", "kids").replace("_cov", "cov")                 # the migration's temp tables are the model's two CTEs
+        return re.sub(r"\s+", " ", body.lower())
+    model = norm(_text("models/pv_rollup_report.sql"))
+    mig = (REPO / "db" / "migrate_031_grid_pv_capacity.sql").read_text(encoding="utf-8")
+    raw_step3 = mig[mig.index("INSERT INTO grid.pv_rollup_report"):mig.index("-- 4. the movement")]
+    step3 = norm(raw_step3)
+    kids = norm(mig[mig.index("CREATE TEMP TABLE _kids"):mig.index("ALTER TABLE _kids")])
+    cov = norm(mig[mig.index("CREATE TEMP TABLE _cov"):mig.index("ALTER TABLE _cov")])
+    assert sorted(literal.findall(model)) == sorted(literal.findall(step3))       # the seven names, the seven notes and the two rows the loss subtracts
+    assert sorted(re.sub(r"\s+", "", s) for s in sum_expr.findall(model)) == sorted(
+        re.sub(r"\s+", "", s) for s in sum_expr.findall(step3 + cov))
+    assert len(sum_expr.findall(model)) == 13                                        # twelve in the totals, one in cov
+    for clause in ("not exists (select 1 from kids k where k.parent = r.mesh_1km)", "not exists (select 1 from kids k where k.parent = m.mesh_1km)",
+                   "not exists (select 1 from cov c where c.mesh_code = v.mesh_code)",
+                   "from grid.crosswalk_substation s join grid.pv_capacity_cell v using (mesh_code) join grid.cell_500m c using (mesh_code)",
+                   "n.pv_res_kw - r.pv_res_kw, n.pv_com_kw - r.pv_com_kw",
+                   "n.item = 'normalised_rollup' and r.item = 'raw_area_rollup'"):
+        assert clause in model and clause in step3, clause
+    assert "left(mesh_code, 8) as parent, count(*)::bigint as n from grid.cell_500m group by 1" in model and \
+        "left(mesh_code, 8) as parent, count(*)::bigint as n from grid.cell_500m group by 1" in kids
+    items = re.findall(r"SELECT '(\w+)'", raw_step3)
+    declared = next(c for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "pv_rollup_report" for c in m["columns"]
+                    if c["name"] == "item")["data_tests"][1]["accepted_values"]["arguments"]["values"]
+    assert items == declared and len(items) == 7, (items, declared)                  # the names the migration writes, in its order
+    assert "totals as materialized" in model                                          # computed once, so the loss row is exactly its two rows' difference
+
+
+def _cte_body(text, name):
+    """The body of the common table expression `name` in normalised SQL, and where it ends: the text inside the parenthesis that follows `name as`."""
+    start = re.search(rf"\b{name} as\s*(?:materialized\s*)?\(", text).end()
+    depth, i = 1, start
+    while depth:
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+    return text[start:i - 1].strip(), i
+
+
+def test_the_movement_model_is_the_insert_of_migrate_031_with_the_correlated_share_as_a_join():
+    """The model ports step 4 of db/migrate_031_grid_pv_capacity.sql. Nothing else ties the two texts together: the six temp tables, the mesh rows, the
+    five class labels and the sums must be the migration's, because grid.pv_rollup_movement serves the model's rows under the name migrate_031 created
+    (migrate_067), and its readers were proven against the migration's definition. One change of form is
+    allowed and pinned here: the correlated sum over _parent_share becomes a left join on the same three columns, which is the same value because those
+    columns are _parent_share's primary key (the correlated form ran for over 16 minutes on pgdt-db)."""
+    temps = ("kids", "cov", "cell_main", "cell_nsub", "parent_class", "parent_share")
+
+    def norm(text):
+        body = re.sub(r"--[^\n]*", "", text)
+        body = re.sub(r"\{\{\s*source\('(\w+)',\s*'(\w+)'\)\s*\}\}", r"\1.\2", body)
+        body = re.sub(r"\{\{\s*ref\('pv_mesh_1km'\)\s*\}\}", "public_data.pv_mesh_1km", body)   # since migrate_066 that name is a view over the model
+        body = re.sub(r"\b_(" + "|".join(temps) + r")\b", r"\1", body)               # the migration's temp tables are the model's CTEs
+        body = re.sub(r"\s+", " ", body.lower()).strip()
+        return re.sub(r"\s*([(),])\s*", r"\1", body)
+    model = norm(_text("models/pv_rollup_movement.sql"))
+    raw = (REPO / "db" / "migrate_031_grid_pv_capacity.sql").read_text(encoding="utf-8")
+    mig = norm(raw)
+    assert "ALTER TABLE _parent_share ADD PRIMARY KEY (parent, utility, station_id);" in raw   # why the join finds at most one row
+    for name in temps:
+        found = re.search(rf"create temp table {name} on commit drop as (.*?);", mig)
+        assert found and _cte_body(model, name)[0] == found.group(1).strip(), name
+
+    head = mig.index("insert into grid.pv_rollup_movement")
+    insert = mig[head:mig.index(";", mig.index("from m group by 1", head)) + 1]
+    columns = re.match(r"insert into grid\.pv_rollup_movement\(([^)]*)\)", insert).group(1).split(",")
+    mig_m, mig_end = _cte_body(insert, "m")
+    model_m, model_end = _cte_body(model, "m")
+    on = "ps.parent = u.mesh_1km and ps.utility = a.utility and ps.station_id = a.station_id"
+    correlated = f"coalesce((select sum(ps.share)from parent_share ps where {on}),0)as stay"
+    assert correlated in mig_m and mig_m.count(" where exists") == 1
+    assert model_m == mig_m.replace(correlated, "coalesce(ps.share,0)as stay").replace(
+        " where exists", f" left join parent_share ps on {on} where exists")
+
+    tail = model[model_end:].strip()
+    assert re.findall(r"\bas (class|meshes|pv_\w+)\b", tail) == columns == [
+        "class", "meshes", "pv_res_kw", "pv_res_moved", "pv_com_kw", "pv_com_moved"]   # the stored table's columns, in the INSERT's order
+    unaliased = re.sub(r"\s*\bas (?:" + "|".join(columns) + r")\b\s*", " ", tail)    # the INSERT names the columns, the model aliases them
+    assert re.sub(r"\s*([(),])\s*", r"\1", unaliased).strip() == insert[mig_end:].strip().rstrip(";").strip()
+
+    literal = re.compile(r"'((?:[^']|'')*)'")
+    labels = literal.findall(tail)
+    named = re.sub(r"--[^\n]*|\{\{.*?\}\}", "", _text("tests/pv_rollup_movement_class_is_named.sql"))
+    assert len(labels) == 5 and sorted(labels) == sorted(literal.findall(named))     # the singular test admits exactly the five the model writes
+    guard = "class = 'not straddling: every child cell lies wholly in the old station'"
+    assert guard in _text("tests/pv_rollup_movement_moves_nothing_wholly_inside_one_station.sql") and guard in re.sub(r"\s+", " ", raw.lower())
+
+
+# migrate_067: the four relations migrate_031 created on the grid, the readers' names, and their columns in order.
+GRID_ROLLUP_RELATIONS = {
+    "pv_capacity_cell": ("grid.pv_capacity_cell", ["mesh_code", "pv_res_kw", "pv_com_kw"]),
+    "substation_pv_area_weighted": ("grid.substation_pv_area_weighted", ["utility", "station_id", "station_key", "pv_res_kw", "pv_com_kw", "pv_total_kw"]),
+    "pv_rollup_report": ("grid.pv_rollup_report", ["item", "pv_res_kw", "pv_com_kw", "note"]),
+    "pv_rollup_movement": ("grid.pv_rollup_movement", ["class", "meshes", "pv_res_kw", "pv_res_moved", "pv_com_kw", "pv_com_moved"]),
+}
+
+
+def test_the_grid_rollup_models_are_materialized_views_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_067: grid.pv_capacity_cell, grid.substation_pv_area_weighted, grid.pv_rollup_report and grid.pv_rollup_movement are views over the four
+    models in dbt_prod, so each follows input_coverage's two rules (a materialized view a build refreshes in place, --full-refresh off), returns the stored
+    table's columns in its order, and is the only definition: the four strangler proofs and the report of the roll-up's proof are gone, and no model or
+    test reads the four names. The sources stay declared for C43 (dbt_runner's SELECT of migrate_034)."""
+    models = {m["name"]: m for m in yaml.safe_load(_text("models/schema.yml"))["models"]}
+    for name, (stored, columns) in GRID_ROLLUP_RELATIONS.items():
+        assert models[name]["config"] == {"materialized": "materialized_view", "full_refresh": False}, name
+        assert [c["name"] for c in models[name]["columns"]] == columns, name
+        assert "migrate_067" in models[name]["description"] and stored in models[name]["description"], name
+        assert not (DBT / "tests" / f"strangler_{name}_identical.sql").exists(), name
+    assert not (DBT / "tests" / "strangler_substation_pv_area_weighted_report.sql").exists()
+    readers = [f.name for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql"))
+               if re.search(r"source\(\s*'grid'\s*,\s*'(?:" + "|".join(GRID_ROLLUP_RELATIONS) + r")'", f.read_text(encoding="utf-8"))]
+    assert readers == []
+    declared = {t["name"] for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "grid" for t in s["tables"]}
+    assert set(GRID_ROLLUP_RELATIONS) <= declared
+    assert set(f"grid.{n}" for n in GRID_ROLLUP_RELATIONS) <= set(yaml.safe_load(_text("grants.yml"))["select_by_migration"]["034"])
+
+
+def test_a_change_of_the_grid_rollup_sql_is_seen_because_a_build_does_not_apply_it():
+    """As for station_features: an edit of the four models never reaches dbt_prod by a build, so the views of migrate_067 would go on showing the old
+    rows. The SQL, comments and spacing aside, is pinned here: a change takes a migration that drops the views, lets the DAG pgdt_dbt build the new
+    definitions and creates the views again; then these digests move with it."""
+    import hashlib
+    pins = {"models/pv_capacity_cell.sql": "5a95043bbdaa31f7", "models/substation_pv_area_weighted.sql": "c324f926f7d94b89",
+            "models/pv_rollup_report.sql": "50a8929320a2a40e", "models/pv_rollup_movement.sql": "e8c19137e116ddef"}
+    for path, digest in pins.items():
+        body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text(path))).strip()
+        assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == digest, path
+
+
+# migrate_069: the two relations migrate_027 and migrate_033 created on the grid, the readers' names, and their columns in order.
+GRID_AREA_RELATIONS = {
+    "crosswalk_utility_area": ("grid.crosswalk_utility_area", ["mesh_code", "utility_area"]),
+    "pv_cell_weight": ("grid.pv_cell_weight", ["utility_area", "mesh_code", "cap_kw", "w_cell", "native_resolution", "derivation", "basis_source"]),
+}
+
+
+def test_the_utility_area_and_cell_weight_models_are_materialized_views_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_069: grid.crosswalk_utility_area and grid.pv_cell_weight are views over the two models in dbt_prod, so each follows input_coverage's two
+    rules (a materialized view a build refreshes in place, --full-refresh off), returns the stored table's columns in its order, and is the only
+    definition: the two strangler proofs are gone, and no model or test reads the two names. The test of a near tie reads the model and stays. The
+    sources stay declared for C43 (dbt_runner's SELECT of migrate_034)."""
+    models = {m["name"]: m for m in yaml.safe_load(_text("models/schema.yml"))["models"]}
+    for name, (stored, columns) in GRID_AREA_RELATIONS.items():
+        assert models[name]["config"] == {"materialized": "materialized_view", "full_refresh": False}, name
+        assert [c["name"] for c in models[name]["columns"]] == columns, name
+        assert "migrate_069" in models[name]["description"] and stored in models[name]["description"], name
+        assert not (DBT / "tests" / f"strangler_{name}_identical.sql").exists(), name
+    readers = [f.name for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql"))
+               if re.search(r"source\(\s*'grid'\s*,\s*'(?:" + "|".join(GRID_AREA_RELATIONS) + r")'", f.read_text(encoding="utf-8"))]
+    assert readers == []
+    assert "ref('crosswalk_utility_area')" in _text("tests/crosswalk_utility_area_has_no_near_tie.sql")
+    declared = {t["name"] for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "grid" for t in s["tables"]}
+    assert set(GRID_AREA_RELATIONS) <= declared
+    assert set(f"grid.{n}" for n in GRID_AREA_RELATIONS) <= set(yaml.safe_load(_text("grants.yml"))["select_by_migration"]["034"])
+    assert [f.name for f in (DBT / "tests").glob("strangler_*_identical.sql")] == []                                    # the engine's input followed (migrate_070)
+
+
+def test_a_change_of_the_utility_area_or_cell_weight_sql_is_seen_because_a_build_does_not_apply_it():
+    """As for the grid roll-up: an edit of the two models never reaches dbt_prod by a build, so the views of migrate_069 would go on showing the old rows.
+    The SQL, comments and spacing aside, is pinned here: a change takes a migration that drops the views, lets the DAG pgdt_dbt build the new definitions
+    and creates the views again; then these digests move with it."""
+    import hashlib
+    pins = {"models/crosswalk_utility_area.sql": "a49bb1469302f437", "models/pv_cell_weight.sql": "c3bd3799eddfa4b3"}
+    for path, digest in pins.items():
+        body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text(path))).strip()
+        assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == digest, path
+
+
+# migrate_070: the columns of canonical.substation_pv as dt/foundation/build_substation_pv.py created them, in order: the view keeps them.
+SUBSTATION_PV_COLUMNS = ["utility", "station_id", "pv_res_kw", "pv_com_kw", "pv_total_kw", "n_com_mesh"]
+
+
+def test_the_substation_pv_model_is_a_materialized_view_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_070: canonical.substation_pv, the engine's PV input, is a view over dbt_prod.substation_pv, so the model follows input_coverage's two rules
+    (a materialized view a build refreshes in place, --full-refresh off), returns the builder's six columns in its order, and is the only writer: the
+    hand-run builder, the strangler proof and its report of known differences are gone. The model's own tests read the model; the source keeps the view
+    declared for C43 (dbt_runner's SELECT of migrate_030), and no model or test reads it."""
+    model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "substation_pv")
+    assert model["config"] == {"materialized": "materialized_view", "full_refresh": False}
+    assert [c["name"] for c in model["columns"]] == SUBSTATION_PV_COLUMNS
+    assert not (REPO / "dt" / "foundation" / "build_substation_pv.py").exists()
+    assert not (REPO / "tests" / "unit" / "test_build_substation_pv_sums.py").exists()           # its D49 guard reads the model now (test_substation_pv_sums.py)
+    assert not [f.name for f in (DBT / "tests").glob("*.sql") if "substation_pv'" in f.read_text(encoding="utf-8") and "strangler" in f.name]
+    for name in ("substation_pv_key_unique.sql", "substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
+        assert "{{ ref('substation_pv') }}" in _text(f"tests/{name}"), name
+    declared = next(t for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "canonical"
+                    for t in s["tables"] if t["name"] == "substation_pv")
+    assert "migrate_070" in declared["description"] and "no model reads it" in declared["description"]
+    assert [c["name"] for c in declared["columns"]] == SUBSTATION_PV_COLUMNS
+    assert "canonical.substation_pv" in yaml.safe_load(_text("grants.yml"))["select"]
+    assert not [f.name for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql"))
+                if re.search(r"source\(\s*'canonical'\s*,\s*'substation_pv'", f.read_text(encoding="utf-8"))]
+
+
+def test_a_change_of_the_substation_pv_sql_is_seen_because_a_build_does_not_apply_it():
+    """As for station_features: an edit of models/substation_pv.sql never reaches dbt_prod by a build, so canonical.substation_pv, which the engine reads,
+    would go on showing the old rows. The SQL, comments and spacing aside, is pinned here: a change of it takes a migration that drops the view of
+    migrate_070, lets the DAG pgdt_dbt build the new definition and creates the view again; then this digest moves with it."""
+    import hashlib
+    body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text("models/substation_pv.sql"))).strip()
+    assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == "5c56f3e237574634"
+
+
+INPUT_COVERAGE_COLUMNS = ["utility", "fiscal_year", "n_rows", "n_devices", "min_ts", "max_ts", "loaded_at", "refreshed_at"]
+
+
+def test_the_input_coverage_is_a_materialized_view_dbt_never_replaces_and_its_proof_is_retired():
+    """migrate_058 and 062: public_data.input_coverage is a view over dbt_prod.input_coverage. dbt-postgres replaces a relation with DROP ... CASCADE, which would drop
+    that view, so the model is a materialized view that a build refreshes in place, and --full-refresh is switched off for it. The strangler proof compared the
+    model with the stored copy that migrate_058 removes (its last run is inside the migration), so it is gone; the source keeps the view declared for C43."""
+    model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "input_coverage")
+    assert model["config"] == {"materialized": "materialized_view", "full_refresh": False}
+    assert [c["name"] for c in model["columns"]] == INPUT_COVERAGE_COLUMNS
+    assert all(c.get("data_tests") == ["not_null"] for c in model["columns"])
+    assert not (DBT / "tests" / "strangler_input_coverage_identical.sql").exists()
+    assert not [f.name for f in (DBT / "tests").glob("*.sql") if "input_coverage" in f.read_text(encoding="utf-8") and "strangler" in f.name]
+    declared = next(t for s in yaml.safe_load(_text("models/sources_inputs.yml"))["sources"] if s["name"] == "public_data_coverage"
+                    for t in s["tables"] if t["name"] == "input_coverage")
+    assert [c["name"] for c in declared["columns"]] == INPUT_COVERAGE_COLUMNS
+    assert "migrate_058" in declared["description"] and "migrate_062" in declared["description"] and "no model reads it" in declared["description"]
+    assert not [f.name for f in (DBT / "models").glob("*.sql") if "public_data_coverage" in f.read_text(encoding="utf-8")]
+
+
+# The columns of canonical.station_features as migrate_006 created them, in order: the view of migrate_063 keeps them, so the model returns them.
+STATION_FEATURES_COLUMNS = ["node_id", "utility", "station_key", "fiscal_year", "product", "run_id", "mean_mw", "peak_mw", "peak_ts", "min_mw", "load_factor",
+                            "summer_peak_mw", "winter_peak_mw", "peak_month", "min_day_load_mw", "gross_peak_mw", "pv_mean_mw", "pv_peak_mw", "reverse_hours",
+                            "reverse_max_mw", "src", "confidence", "n_hours", "computed_at"]
+
+
+def test_the_station_features_are_a_materialized_view_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_063: canonical.station_features is a view over dbt_prod.station_features, so the model follows input_coverage's two rules (a materialized view a
+    build refreshes in place, --full-refresh off), returns the table's 24 columns in its order, and is the only writer: the hand-run builder and the strangler
+    proof that compared the two are gone. The source keeps the view declared for C43, and no model reads it."""
+    model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "station_features")
+    assert model["config"] == {"materialized": "materialized_view", "full_refresh": False}
+    assert [c["name"] for c in model["columns"]] == STATION_FEATURES_COLUMNS
+    body = re.sub(r"--[^\n]*", "", _text("models/station_features.sql"))
+    final = body[body.rindex("\nselect "):]
+    assert re.findall(r"\bas (\w+)", final) == STATION_FEATURES_COLUMNS                 # the final select names the 24 columns, in the table's order
+    assert "now() as computed_at" in final
+    assert not (REPO / "dt" / "foundation" / "build_station_features.py").exists()
+    assert not [f.name for f in (DBT / "tests").glob("*.sql") if "station_features" in f.read_text(encoding="utf-8") and "strangler" in f.name]
+    declared = next(t for s in yaml.safe_load(_text("models/sources_inputs.yml"))["sources"] if s["name"] == "canonical_inputs"
+                    for t in s["tables"] if t["name"] == "station_features")
+    assert "migrate_063" in declared["description"] and "no model reads it" in declared["description"]
+    assert not [f.name for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql"))
+                if re.search(r"source\(\s*'canonical_inputs'\s*,\s*'station_features'", f.read_text(encoding="utf-8"))]
+
+
+def test_a_change_of_the_station_features_sql_is_seen_because_a_build_does_not_apply_it():
+    """A materialized view is refreshed with its stored definition, so an edit of models/station_features.sql never reaches dbt_prod by a build, and
+    canonical.station_features would go on showing the old rows without a word. The SQL, comments and spacing aside, is pinned here: a change of it takes a
+    migration that drops the view of migrate_063, lets the DAG pgdt_dbt build the new definition and creates the view again; then this digest moves with it."""
+    import hashlib
+    body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text("models/station_features.sql"))).strip()
+    assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == "b68ad725ea8d3e60"
+
+
+# The columns of canonical.substation_mesh as dt/foundation/build_mesh_foundation.py created them, in order: the view of migrate_064 keeps them.
+SUBSTATION_MESH_COLUMNS = ["utility", "station_id", "mesh_1km", "mesh_500m"]
+
+
+def test_the_substation_mesh_is_a_materialized_view_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_064: canonical.substation_mesh is a view over dbt_prod.substation_mesh, so the model follows input_coverage's two rules (a materialized view a
+    build refreshes in place, --full-refresh off), returns the table's four columns in its order, and is the only writer: the hand-run builder, its unit test
+    and the strangler proof that compared the two are gone. The source keeps the view declared for C43, and no model reads it."""
+    model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "substation_mesh")
+    assert model["config"] == {"materialized": "materialized_view", "full_refresh": False}
+    assert [c["name"] for c in model["columns"]] == SUBSTATION_MESH_COLUMNS
+    body = re.sub(r"--[^\n]*", "", _text("models/substation_mesh.sql"))
+    assert re.findall(r"\b(utility|station_id|as \w+)\b", body[:body.index("\nfrom")]) == ["utility", "station_id", "as mesh_1km", "as mesh_500m"]
+    assert not (REPO / "dt" / "foundation" / "build_mesh_foundation.py").exists()
+    assert not (REPO / "tests" / "unit" / "test_build_mesh_foundation.py").exists()
+    assert not [f.name for f in (DBT / "tests").glob("*.sql") if "substation_mesh" in f.read_text(encoding="utf-8") and "strangler" in f.name]
+    declared = next(t for s in yaml.safe_load(_text("models/sources_inputs.yml"))["sources"] if s["name"] == "canonical_mesh"
+                    for t in s["tables"] if t["name"] == "substation_mesh")
+    assert "migrate_064" in declared["description"] and "no model reads it" in declared["description"]
+    assert not [f.name for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql"))
+                if re.search(r"source\(\s*'canonical_mesh'\s*,\s*'substation_mesh'", f.read_text(encoding="utf-8"))]
+
+
+def test_a_change_of_the_substation_mesh_sql_is_seen_because_a_build_does_not_apply_it():
+    """As for station_features: an edit of models/substation_mesh.sql never reaches dbt_prod by a build, so canonical.substation_mesh would go on showing the
+    old rows. The SQL, comments and spacing aside, is pinned here: a change of it takes a migration that drops the view of migrate_064, lets the DAG pgdt_dbt
+    build the new definition and creates the view again; then this digest moves with it."""
+    import hashlib
+    body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text("models/substation_mesh.sql"))).strip()
+    assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == "a3d330b6bde74b48"
+
+
+# migrate_066: the three relations dt/foundation/build_pv_mesh_dasymetric.py wrote, the readers' names, and their columns in order.
+PV_MESH_RELATIONS = {
+    "mesh_city_map": ("canonical.mesh_city_map", ["mesh_1km", "city_code", "city_key", "method"]),
+    "fit_pv_city_solar": ("staging.fit_pv_city_solar", ["city_key", "res_kw", "com_kw", "res_cnt", "com_cnt"]),
+    "pv_mesh_1km": ("public_data.pv_mesh_1km", ["mesh_1km", "pv_res_kw", "city_key", "method"]),
+}
+
+
+def test_the_pv_mesh_models_are_materialized_views_dbt_never_replaces_with_one_writer_and_no_proof():
+    """migrate_066: canonical.mesh_city_map, staging.fit_pv_city_solar and public_data.pv_mesh_1km are views over the three models in dbt_prod, so each follows
+    input_coverage's two rules (a materialized view a build refreshes in place, --full-refresh off), returns the stored table's columns in its order, and is the
+    only writer: the hand-run builder and the three strangler proofs that compared the two are gone. The models that read the residential PV name the model
+    by ref, so dbt orders them after it; canonical.v_fit_pv_city_solar, which only a proof read, is declared nowhere."""
+    models = {m["name"]: m for m in yaml.safe_load(_text("models/schema.yml"))["models"]}
+    for name, (_stored, columns) in PV_MESH_RELATIONS.items():
+        assert models[name]["config"] == {"materialized": "materialized_view", "full_refresh": False}, name
+        assert [c["name"] for c in models[name]["columns"]] == columns, name
+        assert not (DBT / "tests" / f"strangler_{name}_identical.sql").exists(), name
+    final = re.sub(r"--[^\n]*", "", _text("models/pv_mesh_1km.sql"))
+    final = final[final.rindex("select a.mesh_1km"):]
+    assert re.findall(r"\bas (\w+)\b", final[:final.index("\nfrom")]) == ["pv_res_kw", "method"]
+    assert "{{ fit_label('pv_mesh_1km_method') }}::text as method" in final
+    assert "'pv_mesh_1km_method':" in _text("macros/fit_labels.sql")
+    assert not (REPO / "dt" / "foundation" / "build_pv_mesh_dasymetric.py").exists()
+    for name in ("substation_pv", "pv_capacity_cell", "pv_rollup_movement", "pv_rollup_report"):
+        assert "source('public_data', 'pv_mesh_1km')" not in _text(f"models/{name}.sql"), name
+    assert "v_fit_pv_city_solar" not in _text("models/sources_inputs.yml") + _text("grants.yml")
+
+
+def test_a_change_of_the_pv_mesh_sql_is_seen_because_a_build_does_not_apply_it():
+    """As for station_features: an edit of the three models or of the labels they use never reaches dbt_prod by a build, so the views of migrate_066 would go
+    on showing the old rows. The SQL, comments and spacing aside, is pinned here: a change takes a migration that drops the views, lets the DAG pgdt_dbt build
+    the new definitions and creates the views again; then these digests move with it."""
+    import hashlib
+    pins = {"models/mesh_city_map.sql": "7b2064b79d71a395", "models/fit_pv_city_solar.sql": "120832050039d0d6", "models/pv_mesh_1km.sql": "16a0c15c0113ac7d"}
+    for path, digest in pins.items():
+        body = re.sub(r"\s+", " ", re.sub(r"--[^\n]*", "", _text(path))).strip()
+        assert hashlib.sha256(body.encode("utf-8")).hexdigest()[:16] == digest, path
+    labels = re.sub(r"\s+", " ", re.sub(r"\{#.*?#\}", "", _text("macros/fit_labels.sql"), flags=re.S)).strip()
+    assert hashlib.sha256(labels.encode("utf-8")).hexdigest()[:16] == "c4294cd8f597f862"
+
+
+def test_the_input_coverage_model_is_the_defining_query_of_migrate_054():
+    """The model is the defining query of the materialized view in db/migrate_054_input_coverage_stored.sql, refreshed_at included, and its readers read it
+    through migrate_058's view. The grouping, the two counts, the first and last hour, loaded_at as max(ingested_at) and refreshed_at as now() must stay the
+    migration's: they are what the readers and C15 were proven against. A change of this SQL is not applied by a build (a materialized view is refreshed with
+    its stored definition) and takes a migration; this test is where such a change is seen. migrate_035's view, which 054 replaced, is the same query
+    without refreshed_at."""
+    def norm(text):
+        body = re.sub(r"--[^\n]*", "", text)
+        body = re.sub(r"\{\{\s*source\('(\w+)',\s*'(\w+)'\)\s*\}\}", r"\1.\2", body)
+        body = re.sub(r"\s+", " ", body.lower()).strip()
+        return re.sub(r"\s*([(),])\s*", r"\1", body)
+
+    def query(path, head, end):
+        text = (REPO / "db" / path).read_text(encoding="utf-8")
+        start = text.index(head) + len(head)
+        return text, norm(text[start:text.index(end, start)])
+    model = norm(_text("models/input_coverage.sql"))
+    mig, stored = query("migrate_054_input_coverage_stored.sql", "CREATE MATERIALIZED VIEW public_data.input_coverage AS", "WITH DATA;")
+    refresh = ",now()as refreshed_at"
+    assert model == stored and model.count(refresh) == 1 and model.index(refresh) < model.index(" from ")    # the build time is a selected column of the rows
+    assert "from public_data.flow_estimation_input group by utility,fiscal_year" in model
+    assert "max(ingested_at)as loaded_at" in model                                             # the newest row's load time, as in the migration
+    assert "'utility,fiscal_year,n_rows,n_devices,min_ts,max_ts,loaded_at,refreshed_at'" in mig    # the migration's own column check, in this order
+    assert re.findall(r"\bas (\w+)", model) == INPUT_COVERAGE_COLUMNS[2:]
+    _, view = query("migrate_035_input_coverage.sql", "CREATE OR REPLACE VIEW public_data.input_coverage AS", ";")
+    assert view == model.replace(refresh, "", 1)
+
+
+# The checks of the decision layer that moved here from governance/check_contracts.py (C3, C5, C6, C7, C9, C11) and the drift test of Zetrach-Solution/power-grid-dt-history#1945.
+DECISION_LAYER_TESTS = {
+    "demand_is_one_generation.sql": "C3",
+    "estimation_run_publishes_only_the_current_generation.sql": "C5",
+    "station_features_products_have_equal_counts.sql": "C6",
+    "estimate_names_are_views.sql": "C7 and C11",
+    "hosting_capacity_covers_the_station_features.sql": "C9",
+    "demand_equals_the_estimate.sql": "#1945",
+}
+
+
+def test_the_moved_contracts_are_dbt_tests_now_and_left_the_runner_and_c4_stays_there():
+    """A check of a dataset is a dbt test (decision 0049). Each moved contract is one test file that names where it came from, and its section is gone from the
+    runner. C4 stays: it counts the stations of canonical.demand's valid_tier, which says which stations have a station-level answer key, and dbt_runner never reads it."""
+    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+    heads = set(re.findall(r"^# (C\d+)[  ]", runner, re.M))
+    assert not heads & {"C3", "C5", "C6", "C7", "C9", "C11"} and "C4" in heads
+    for name, origin in DECISION_LAYER_TESTS.items():
+        text = _text(f"tests/{name}")
+        assert (f"formerly contract {origin}" in text or f"formerly contracts {origin}" in text) if origin.startswith("C") else origin in text, name
+        assert "tags=" not in text, name                                                     # not a strangler proof: the build task runs it
+    every = "".join(f.read_text(encoding="utf-8") for f in list(DBT.rglob("*.sql")) + list((DBT / "models").glob("*.yml")) if ".venv" not in f.parts and "target" not in f.parts)
+    assert "valid_tier" not in every                                                         # nothing in the project reads the tier
+
+
+def test_the_drift_test_names_the_champion_runs_by_the_runs_configuration():
+    """demand_equals_the_estimate.sql lists the areas and builds each champion run id by the rule station_features uses; both must stay what conf/run/fy2024.yaml
+    says, or an area drops out of the comparison without a word."""
+    conf = yaml.safe_load((REPO / "conf" / "run" / "fy2024.yaml").read_text(encoding="utf-8"))
+    body = re.sub(r"--[^\n]*", "", _text("tests/demand_equals_the_estimate.sql"))
+    areas = re.findall(r"[(]'([A-Z]+)'[)]", body.split("as u(utility)")[0])
+    assert areas == conf["regions"]
+    assert f"'{conf['run_id_prefix']}' || lower(utility) as run_id" in body
+    assert f"'{conf['run_id_prefix']}'" in _text("models/station_features.sql")
+    assert "source('canonical_checks', 'v_demand_values')" in body and "canonical.demand" not in body       # the decision layer only through the view without the tier

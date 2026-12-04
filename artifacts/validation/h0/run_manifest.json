@@ -1,0 +1,72 @@
+{
+  "ticket": "IWA-67",
+  "generated": "2026-09-11 14:46",
+  "command": "DT_DB_CONTAINER=pgdt-db python dt/validate/h0_rescore.py",
+  "code_commit": "c9ccff3bcf41c538a734bd79d566f6ec571dda69",
+  "code_dirty": false,
+  "runs": {
+    "TEPCO": {
+      "run_id": "stage2_pvaware_fy2024_tepco",
+      "git_commit": "1d94c52"
+    },
+    "KANSAI": {
+      "run_id": "stage2_pvaware_fy2024_kansai",
+      "git_commit": "1d94c52"
+    },
+    "CHUBU": {
+      "run_id": "stage2_pvaware_fy2024_chubu",
+      "git_commit": "1d94c52"
+    },
+    "TOHOKU": {
+      "run_id": "stage2_pvaware_fy2024_tohoku",
+      "git_commit": "1d94c52"
+    },
+    "KYUSHU": {
+      "run_id": "stage2_pvaware_fy2024_kyushu",
+      "git_commit": "1d94c52"
+    },
+    "CHUGOKU": {
+      "run_id": "stage2_pvaware_fy2024_chugoku",
+      "git_commit": "1d94c52"
+    },
+    "HOKKAIDO": {
+      "run_id": "stage2_pvaware_fy2024_hokkaido",
+      "git_commit": "1d94c52"
+    },
+    "HOKURIKU": {
+      "run_id": "stage2_pvaware_fy2024_hokuriku",
+      "git_commit": "1d94c52"
+    },
+    "SHIKOKU": {
+      "run_id": "stage2_pvaware_fy2024_shikoku",
+      "git_commit": "1d94c52"
+    },
+    "OKINAWA": {
+      "run_id": "stage2_pvaware_fy2024_okinawa",
+      "git_commit": "1d94c52"
+    }
+  },
+  "rungs": {
+    "station_scores": "engine id (6,270); tier read from the decision layer (5,964)",
+    "monthly_blind": "sum over every station in the run (engine id, 6,270)"
+  },
+  "stations_scored": {
+    "CHUBU|partial": 28,
+    "CHUGOKU|partial": 35,
+    "HOKURIKU|partial": 12,
+    "KANSAI|partial": 224,
+    "KANSAI|station": 16,
+    "KYUSHU|partial": 47,
+    "OKINAWA|partial": 11,
+    "OKINAWA|station": 12,
+    "SHIKOKU|partial": 16,
+    "TEPCO|station": 1249,
+    "TOHOKU|partial": 26,
+    "TOHOKU|station": 2
+  },
+  "micro_accuracy_rows": 1678,
+  "truth_masked": {
+    "rows": 349,
+    "stations": 180
+  }
+}

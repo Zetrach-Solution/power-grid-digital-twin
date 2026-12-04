@@ -1,0 +1,818 @@
+"""The warehouse database's allowed schemas (every schema but the withheld proprietary, archive and exp_estimation), dumped on the
+Windows host and restored on the ESI server, for one of two profiles. It extends db/archive_warehouse.py's entry point, as the off-site
+copy does, with one verb per profile:
+
+  devdb, the development database on ESI (RUNBOOK.md, "Development database on ESI"): CI's copy, rebuilt by hand in turn on two volumes
+  and swapped in on its check line;
+  record, the warehouse of record on ESI (RUNBOOK.md, "Warehouse of record on ESI"): the same dump, restored once, under the service
+  account, into an empty slot and never swapped (the record profile, at the end of this text).
+
+    python db/archive_warehouse.py devdb --check                # Windows host: Docker answers, the warehouse's container runs; writes nothing
+    python db/archive_warehouse.py devdb dump                   # Windows host: dump, check, print sizes and sha256, remove
+    python db/archive_warehouse.py devdb send --host esi        # Windows host: dump, check, scp to ~/pgdt/setup/devdb/, restore there over ssh
+    python3 ~/pgdt/repo/db/archive_warehouse.py devdb restore   # ESI account: what `send` runs there (--dir, --docker, --jobs)
+    python3 ~/pgdt/repo/db/archive_warehouse.py devdb runner-files   # ESI account: the database runners' two files again, from the secrets
+    python db/archive_warehouse.py record --check               # Windows host: as devdb --check
+    python db/archive_warehouse.py record send --host esi --as pgdt-svc   # Windows host: dump, check, stream into ~pgdt-svc/pgdt/setup/record/
+    python3 ~/pgdt/repo/db/archive_warehouse.py record restore  # ESI, as the service account, by hand: restore into the empty slot
+
+The rule is the warehouse's allowed schemas, every schema but the withheld proprietary (440 MB of paid NDA smart-meter data, which
+never leaves the Windows host: docs/DATA_CONTRACT.md §5), archive and exp_estimation, held as an allowlist: the schemas of
+ALLOWED_SCHEMAS are what leaves, and a schema not named there stays. Both profiles take the same allowlist, the same guard and the same
+checks of the table of contents: what leaves the Windows host is decided once, here, whichever host restores it.
+It is measured, not chosen: over a full gates run the CI read-only role pgdt_ci_ro read 184 relations in 9 schemas, 108.6 GiB once views
+and partitions are followed, and nothing in proprietary. Every step below is a non-zero exit with one line on failure, and every command
+has a timeout and runs from an argument list (archive_warehouse.run; windowless on Windows), but the guard's query, which is dt/db's.
+
+On the Windows host (`dump`, `send`):
+  0. in the warehouse's container (--container, else the deployment's; the frozen baseline is refused, and dt/db must reach the same
+     one), the guard db/dev_database_init/guard.sql, read through dt/db with the allowlists bound by psycopg.sql: a view, materialized
+     view, rule or foreign key outside proprietary on a relation in it, a function outside it whose body names it, a table the data
+     catalog marks proprietary outside it, or a schema or extension in neither allowlist nor proprietary refuses the dump, naming the
+     object;
+  1. archive_warehouse's pg_dump -Fc of the allowed schemas alone (--schema each), the extensions of EXTENSIONS and no large objects,
+     and its pg_dumpall --globals-only --no-role-passwords, into the container's /tmp;
+  2. `pg_restore -l` of that dump, still in the container: a table of contents with no entry, with any entry naming the schema
+     proprietary, or with a table outside the allowlist refuses the copy (check_toc) before a byte is copied out;
+  3. both files copied out into archive_warehouse's private_staging (the backups' plain working copy, under --dir or the host setting
+     DT_BACKUP_DIR), the roles file held to archive_warehouse.check_globals (no PASSWORD clause); the copies in the container are removed
+     whatever happens;
+  4. sizes and sha256 printed; with `send`, ~/pgdt/setup/devdb made (0700) and both files copied there with scp, then `restore` run there
+     over ssh. ssh and scp run with BatchMode, so a missing key is a failure and never a prompt. The working copy is removed whatever happens.
+
+On the ESI account (`restore`, on the host's own python3 and the standard library):
+  1. the newest <db>_dev_<stamp>.dump of --dir (refused when other accounts may enter the folder) and its roles file; Docker answers;
+     the image pgdt-postgis-h3:16-3.4-h3.4.2.2 (the warehouse's) is built from this clone's db/Dockerfile when absent; the network
+     pgdt-dev is made when absent;
+  2. the table of contents is read again (pg_restore -l in a container with no network), and refused as at the dump;
+  3. a new container pgdt-dev-db-next on the volume that is not live (pgdt-dev-db-a and pgdt-dev-db-b in turn, recorded in <secrets>/live:
+     a volume cannot be renamed; what a failed run left of either is removed first, and a removal that fails or leaves either behind
+     stops the run, since the image skips its init files on a volume it finds made), with the dump, the list of its table of contents
+     less the entry that creates the schema public (restore_list), the roles file less its `CREATE ROLE postgres` (the image makes that
+     role), restore.sh and check.sql copied into the image's /docker-entrypoint-initdb.d, so the image's own entrypoint runs them in order
+     at its first start: the roles, restore.sh (createdb of the database from template0, as the warehouse's: owner postgres, UTF8, locale
+     C; then pg_restore --jobs 16 into it with that list, no --create, owners kept; then vacuumdb --analyze-only --jobs 8, since a
+     restore writes no planner statistics), and
+     check.sql (pgdt_ci_ro's password and its own work_mem 512MB; then no schema proprietary, as many tables as the table of contents
+     lists, the extensions, rows in the register, no read-only default on the database; when all pass, the copy's mark pgdt.copy =
+     development on the database, devdb's alone).
+     A failure there ends the entrypoint and the container exits; the server answers on TCP only once all of them passed. The server
+     runs with the Windows warehouse's own tuning (TUNING: shared_buffers 16GB, effective_cache_size 40GB, work_mem 64MB,
+     maintenance_work_mem 2GB, max_parallel_workers_per_gather 4) on its command line, in both profiles; on devdb's copy the role
+     pgdt_ci_ro alone takes work_mem 512MB (ALTER ROLE in check.sql: at 64MB contract C2's count(DISTINCT) spilled 118 GB on ESI);
+  4. only on check.sql's own line in pgdt-dev-db-next's log (`pgdt-dev-db check passed: <n> tables, ...`, n as the table of contents
+     lists; a server that answers is not evidence), the swap: the unit pgdt-dev-db.service stopped when it is active, the old pgdt-dev-db
+     stopped and removed, pgdt-dev-db-next renamed to pgdt-dev-db, `live` and `ci_dsn` written, the container joined to pgdt-dev under
+     that alias, the old volume removed (a failure there is a warning), the unit started when it is enabled, and this run's dump files
+     removed.
+A failure before the swap saves the new container's log to ~/pgdt/logs (0600, passwords cut out), removes only the new container and its
+volume, and leaves the live copy as it was and the dump files for a second try (the setup folder's retention removes them). Without the
+check's line nothing is swapped and pgdt-dev-db-next is left for inspection; the next run removes it.
+
+The container answers as pgdt-dev-db:5432 on pgdt-dev alone: no port is published, since on a shared server a port on 127.0.0.1 is open
+to every account. It has no restart policy: the user unit pgdt-dev-db.service (conf/deploy/host_tasks.yaml, user_host_services) starts it.
+The secrets folder is ~/.config/pgdt/dev-db (PGDT_DEV_DB_DIR names another): mode 0700, each file 0600, nothing in it printed. `superuser`
+(the password of postgres) and `pgdt_ci_ro` are made once and kept across rebuilds; `ci_dsn` is the libpq string a job connects with,
+with no password, which dt/db/client.py refuses in a DSN. A password reaches Docker in the environment of that one command, by name (any
+account of the server can read a command line), and psql binds it from the container's environment.
+
+The runner pool's database runners (label esi-db, orchestration/runners/scaler.py) read the copy as pgdt_ci_ro with two files the swap
+writes into <secrets>/runner, and `devdb runner-files` writes again: `dsn` (ci_dsn's line) and `pgpass` (pgdt-dev-db:5432:*:pgdt_ci_ro:<its
+password>). The scaler mounts that folder, and only it, read-only into those runners. The container's user is not this account (rootless
+Docker maps it to a subordinate id), so the folder is 0755 and its files 0644, the one exception to 0600 here: the secrets folder around
+them, 0700, is what keeps the server's other accounts out, and the scaler refuses the mount when it is not. The runner's entrypoint copies
+`pgpass` to its home with mode 0600, as libpq requires.
+
+The record profile (to-do E13: the warehouse of record moves to ESI under the account pgdt-svc, without proprietary). The dump is the
+devdb dump, step for step, named <db>_record_<stamp>. Its database is DEFAULT_DB (the warehouse's, by the name dt/db/retired_names.py
+gives it until the cut-over), and another is refused. What differs:
+  - `send --as <account>` streams each file into <account>'s ~/pgdt/setup/record (0700) as `ssh <host> "sudo -n -u <account> sh -c
+    'umask 077; cat > <path>.partial'" < <file>` (scp cannot write into another account's home), compares the sha256 of each copy there
+    with the local one, and only then renames them, the roles first, so a dump the restore can pick always has its roles beside it. It
+    runs no restore: the record is restored by hand, as that account (RUNBOOK);
+  - `restore` restores only into an empty slot: the container pgdt-db or the volume pgdt-db-data existing refuses the run before
+    anything is made. There is no second volume, no rename and no swap: no run of this program ever replaces a system of record. A
+    failure before the checks passed saves the log, removes the container and the volume this run made, and the slot is empty again;
+  - the container pgdt-db, on the volume pgdt-db-data and the docker network pgdt-svc, publishes 127.0.0.1:15432 alone and keeps the
+    warehouse's lasting server settings on its command line (RECORD_SETTINGS: docker-compose.yml's command for the warehouse, held
+    equal by a test);
+  - its init files add record_hba.sh first (pg_hba.conf: the local socket as the image made it; over TCP the role dbt_runner alone, by
+    scram-sha-256, and every other role rejected) and record_check.sql last (dbt_runner's password, then the 14 row-security policies of
+    substation_master and estimation_run, row security on both, dbt_runner able to log in, and pg_hba.conf as record_hba.sh wrote it).
+    check.sql runs between them as for devdb, less the CI role's password, its work_mem and the copy's mark, which the record does not set;
+  - the source is the Windows warehouse frozen at T0 (db/e13_freeze.py). The dump of the allowlist carries no database-level setting
+    or comment, so neither the freeze's default_transaction_read_only nor its comment arrives; its roles file carries dbt_runner NOLOGIN,
+    which roles_sql turns to LOGIN. The record is the warehouse that is written to;
+  - the copy is trusted only on both check lines in the container's log; without them the container is stopped and left for inspection,
+    and the slot stays taken until the rollback (RUNBOOK) clears it;
+  - its secrets folder is ~/.config/pgdt/db (PGDT_DB_DIR names another): `superuser` and `dbt_runner`, made once and kept. The user unit
+    pgdt-db.service starts the container after a restart of the server; it is enabled by hand after the restore.
+"""
+import argparse
+import dataclasses
+import hashlib
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+for p in (ROOT, ROOT / "db"):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+import archive_warehouse as w  # noqa: E402  (the backups' run, staging, dump commands and roles check)
+
+from dt.db.client import DEFAULT_DB, ESTIMATES_SCHEMA  # noqa: E402  (standard library only: the warehouse database's and a schema's names)
+
+NDA_SCHEMA = "proprietary"
+# What leaves the Windows host, by name: the warehouse's allowed schemas, every schema but the withheld ones below. pg_dump takes these
+# and nothing else (--schema each), so a schema not named here never leaves; adding one is a code change and its review. The guard
+# (guard.sql) refuses a dump while the database has a schema that is in neither this list nor WITHHELD_SCHEMAS, so a new schema is
+# decided, not missed. staging stays allowed: canonical.v_fit_city_xwalk depends on staging.fit_city_xwalk (checked on the live
+# warehouse), so a copy without staging would not restore. Both profiles take this list: there is one allowlist.
+ALLOWED_SCHEMAS = ("canonical", "dbt_dev", "dbt_prod", "digital_twin", "grid", ESTIMATES_SCHEMA, "metadata", "public", "public_data",
+                   "raw_data", "release", "staging", "validation")
+# The schemas that never leave, by decision: proprietary (the NDA data); archive, the warehouse's quarantine for database assets,
+# empty on 2026-12-03, since what is quarantined there is not for a development copy; and exp_estimation, the experiment tables,
+# on which the CI role has no grant.
+WITHHELD_SCHEMAS = (NDA_SCHEMA, "archive", "exp_estimation")
+# The extensions the copy needs (check.sql asks for each): a dump of named schemas holds none unless named (--extension each).
+EXTENSIONS = ("postgis", "postgis_raster", "h3", "h3_postgis", "pgcrypto", "pg_trgm")
+IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2"       # db/Dockerfile's tag, which docker-compose.yml names for the warehouse
+NEXT = "pgdt-dev-db-next"                        # devdb's new copy, beside the live one until the swap
+CI_ROLE = "pgdt_ci_ro"
+DBT_ROLE = "dbt_runner"                          # dbt's login role: the record's one TCP role, NOLOGIN on a warehouse frozen at T0 (db/e13_freeze.py)
+# The copy's own mark: check.sql sets it on the restored database (ALTER DATABASE ... SET), and only there. Contract C43 reads it to tell the copy
+# from the warehouse (governance/declared_tables.py, on_copy); a test holds check.sql to these two values.
+COPY_SETTING = "pgdt.copy"
+COPY_VALUE = "development"
+RUNNER = "runner"                                # <secrets>/runner: what the database runners get, read-only (orchestration/runners/scaler.py)
+RUNNER_FILES = ("dsn", "pgpass")
+JOBS = 16
+STAMP = "%Y%m%d_%H%M%S"
+LOGS = ("pgdt", "logs")
+INIT = ROOT / "db" / "dev_database_init"
+INITDB = "/docker-entrypoint-initdb.d"
+DUMP_IN = "/var/lib/postgresql/restore.dump"     # the postgres account's home in the image, so restore.sh can remove it
+RESTORE_LIST_IN = "/var/lib/postgresql/restore.list"   # the dump's table of contents less `SCHEMA - public` (restore_list), for restore.sh's
+                                                       # pg_restore --use-list; restore.sh removes it with the dump
+ROLES_INIT = "20_roles.sql"                      # the roles file of the dump, less `CREATE ROLE postgres`, between the profile's init files
+# The server settings of both profiles, on the container's command line, so they hold for as long as the container lives (shared_buffers
+# takes effect only at a start, so ALTER SYSTEM after the restore would not do). TUNING is the Windows warehouse's own, as the comment on
+# docker-compose.yml's command lists them (a test holds them equal): the first CI run on the development copy, with the defaults, took
+# minutes per query (2026-12-03). max_wal_size and max_connections size the restore's WAL and its parallel jobs; parallel query's shared
+# memory is /dev/shm (SHM; 64 MB by default).
+TUNING = ("shared_buffers=16GB", "effective_cache_size=40GB", "work_mem=64MB", "maintenance_work_mem=2GB", "max_parallel_workers_per_gather=4")
+SERVER = (*[a for setting in TUNING for a in ("-c", setting)], "-c", "max_wal_size=16GB", "-c", "max_connections=200")
+# The warehouse's lasting server settings, as docker-compose.yml's command gives them to the Windows warehouse (a test holds them equal):
+# the record keeps them for as long as its container lives.
+RECORD_SETTINGS = ("autovacuum_analyze_scale_factor=0.05", "autovacuum_naptime=30s", "timezone=Asia/Tokyo", "datestyle=ISO,YMD")
+SHM = "4g"
+SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=30")
+TIMEOUT = {"docker": 120, "toc": 600, "build": 3600, "cp": 3600, "ssh": 120, "scp": 7200, "restore": 8 * 3600, "send": 9 * 3600}
+POLL_S = 15
+ACCOUNT = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")   # a Linux account name, so `--as` can go into the remote shell's text unquoted
+FILE_NAME = re.compile(r"^[\w.]+$")                # the dump's and the roles' names: word characters and dots, safe in that text too
+
+# The table of contents of `pg_restore -l`: `<id>; <catalog oid> <oid> <kind> <schema> <name> <owner>`; `;` lines are comments.
+TOC_ENTRY = re.compile(r"^\d+;\s+\d+\s+\d+\s+(.*)$")
+TOC_TABLE = re.compile(r"^TABLE (?!DATA |ATTACH )\S+ ")   # TABLE ATTACH attaches a partition: the partition has its own TABLE entry
+NAMES_NDA = re.compile(rf"\b{NDA_SCHEMA}\b")      # as an entry's schema, a SCHEMA entry's name, or an ACL or COMMENT on it
+TOC_ANY_TABLE = re.compile(r"^TABLE (?:DATA |ATTACH )?(\S+) ")   # a table, its data or a partition's attachment, and its schema
+# The roles file's attributes line of a role, as pg_dumpall writes it after its CREATE ROLE: `ALTER ROLE <role> WITH ... NOLOGIN ...;`.
+ROLE_ATTRIBUTES = re.compile(r"^ALTER ROLE (\w+) WITH ")
+# The entry that creates the schema public: a dump of named schemas (--schema each) holds one for public, owned by pg_database_owner, and
+# no DATABASE entry. The database restore.sh makes from template0 has public already, with its initial privileges.
+TOC_PUBLIC = re.compile(r"^SCHEMA - public \S+$")
+CHECK_PASSED = re.compile(r"^pgdt-dev-db check passed: (\d+) tables, as the table of contents lists; no schema proprietary; "
+                          r"the extensions; [1-9]\d* rows in \S+$")   # the line check.sql prints when every check passed, and only then
+RECORD_PASSED = re.compile(r"^pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; "
+                           r"TCP admits dbt_runner alone, by scram-sha-256$")   # record_check.sql's line, printed when its checks passed
+CHECK_LINE = re.compile(r"pgdt-dev-db check|pgdt-db record check")   # any line of either check, passed or failed
+
+
+@dataclasses.dataclass(frozen=True)
+class Profile:
+    """One target of the dump. Only devdb swaps; the record restores into an empty slot and never replaces anything."""
+    verb: str             # archive_warehouse.py's word for it
+    tag: str              # the dump's name: <db>_<tag>_<stamp>.dump
+    container: str        # the container that serves (devdb: also its alias on the network and the host in ci_dsn)
+    network: str
+    volumes: tuple        # devdb: two, in turn; record: one
+    unit: str             # the user unit that starts the container (conf/deploy/host_tasks.yaml, user_host_services)
+    dir_env: str          # the environment variable that names another secrets folder
+    dir_default: tuple    # the secrets folder, under the account's home
+    dumps: str            # the dump folder, under the ESI account's home
+    label: str
+    swap: bool            # a new copy beside the live one, swapped in on its check line
+    publish: tuple        # docker create's --publish values
+    settings: tuple       # lasting server settings, `-c` each
+    init: tuple           # (file of INIT, its name in INITDB), run by the image's entrypoint in the order of the names
+    passwords: tuple      # (file of the secrets folder, the container's environment variable), each made once and kept
+    checks: tuple         # the lines the log must hold before the copy is trusted; the first carries the number of tables
+    login: tuple = ()     # roles the roles file gives LOGIN whatever the source had (roles_sql): the record's dbt_runner
+
+    @property
+    def dump_name(self):
+        return re.compile(rf"^\w+_{self.tag}_\d{{8}}_\d{{6}}\.dump$")
+
+
+DEVDB = Profile(verb="devdb", tag="dev", container="pgdt-dev-db", network="pgdt-dev", volumes=("pgdt-dev-db-a", "pgdt-dev-db-b"),
+                unit="pgdt-dev-db.service", dir_env="PGDT_DEV_DB_DIR", dir_default=(".config", "pgdt", "dev-db"), dumps="pgdt/setup/devdb",
+                label="pgdt.dev-db=true", swap=True, publish=(), settings=(),
+                init=(("restore.sh", "30_restore.sh"), ("check.sql", "40_check.sql")),
+                passwords=(("superuser", "POSTGRES_PASSWORD"), (CI_ROLE, "PGDT_CI_RO_PASSWORD")), checks=(CHECK_PASSED,))
+RECORD = Profile(verb="record", tag="record", container="pgdt-db", network="pgdt-svc", volumes=("pgdt-db-data",),
+                 unit="pgdt-db.service", dir_env="PGDT_DB_DIR", dir_default=(".config", "pgdt", "db"), dumps="pgdt/setup/record",
+                 label="pgdt.db=true", swap=False, publish=("127.0.0.1:15432:5432",), settings=RECORD_SETTINGS,
+                 init=(("record_hba.sh", "10_record_hba.sh"), ("restore.sh", "30_restore.sh"), ("check.sql", "40_check.sql"),
+                       ("record_check.sql", "50_record_check.sql")),
+                 passwords=(("superuser", "POSTGRES_PASSWORD"), (DBT_ROLE, "PGDT_DBT_RUNNER_PASSWORD")),
+                 checks=(CHECK_PASSED, RECORD_PASSED), login=(DBT_ROLE,))
+PROFILES = {p.verb: p for p in (DEVDB, RECORD)}
+
+
+def check_toc(text):
+    """The number of TABLE entries of a `pg_restore -l` listing. An empty listing, one any entry of which names the schema proprietary,
+    or one with a table in a schema outside ALLOWED_SCHEMAS stops the run; the entries are counted, never printed (their names may be
+    the NDA data's)."""
+    entries = [m.group(1) for m in map(TOC_ENTRY.match, text.splitlines()) if m]
+    if not entries:
+        w.stop("the dump's table of contents has no entry: it is not a dump of the warehouse")
+    named = sum(1 for e in entries if NAMES_NDA.search(e))
+    if named:
+        w.stop(f"the dump's table of contents names the schema {NDA_SCHEMA} in {named} entries: refused, it never leaves the Windows host")
+    outside = [m.group(1) for m in map(TOC_ANY_TABLE.match, entries) if m and m.group(1) not in ALLOWED_SCHEMAS]
+    if outside:
+        w.stop(f"the dump's table of contents has {len(outside)} table entries outside the allowlist of schemas: refused")
+    return sum(1 for e in entries if TOC_TABLE.match(e))
+
+
+def restore_list(text):
+    """The list (pg_restore --use-list) restore.sh restores with: a `pg_restore -l` listing with its `SCHEMA - public` entry commented out
+    (`;`). A dump of named schemas has no DATABASE entry, so restore.sh makes the database itself, from template0, and that database has
+    public already: its CREATE SCHEMA public would stop the restore (`schema "public" already exists`, a record restore,
+    2026-12-04). public's comment and grants stay in the list and apply to that schema; pg_dump writes its grants as changes from the
+    initial privileges, which template0's public has (dropping public for the dump to make it again would lose those). A listing with
+    more than one such entry stops the run."""
+    lines = text.splitlines()
+    public = [i for i, line in enumerate(lines) if (m := TOC_ENTRY.match(line)) and TOC_PUBLIC.match(m.group(1))]
+    if len(public) > 1:
+        w.stop(f"the dump's table of contents has {len(public)} entries that create the schema public: refused, nothing was made")
+    return "\n".join(f";{line}" if i in public else line for i, line in enumerate(lines)) + "\n"
+
+
+def check_guard(text):
+    """The rows of guard.sql, `<kind>|<what>` each: any row stops the run, naming every reason (objects outside proprietary only)."""
+    rows = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if rows:
+        w.stop(f"the guard refuses the dump ({len(rows)} reasons; nothing was dumped): " + "; ".join(r.replace("|", ": ", 1) for r in rows))
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+# ---- the Windows host: dump, send
+
+
+def source(args, profile=DEVDB):
+    """The warehouse's container, database and role, from the arguments or the deployment; the frozen baseline is refused, and so is
+    a record of another database than the warehouse's."""
+    from dt import config, paths
+    database = config.deploy().get("database", {})
+    container = args.container or database.get("container")
+    if not container:
+        w.stop("no container is named (--container, DT_DB_CONTAINER or database.container in conf/deploy)")
+    if container.endswith("_frozen"):
+        w.stop(f"refusing container {container}: the frozen baseline is not the warehouse")
+    try:
+        folder = None if args.check else pathlib.Path(args.dir or paths.setting(w.DIR_SETTING))
+    except paths.Unset as e:
+        w.stop(f"{e} (--dir names another folder for one run)")
+    db = args.database or database.get("name") or DEFAULT_DB
+    if not profile.swap and db != DEFAULT_DB:
+        w.stop(f"the warehouse of record is the database {DEFAULT_DB}, not {db}")
+    return {"container": container, "db": db, "user": args.user or database.get("user") or "postgres", "folder": folder}
+
+
+def preflight(s):
+    w.run(["docker", "version", "--format", "{{.Server.Version}}"], w.TIMEOUT["docker version"], "docker version (the Docker daemon does not answer)")
+    state = w.run(["docker", "inspect", "--format", "{{.State.Running}}", s["container"]], w.TIMEOUT["docker inspect"],
+                  f"docker inspect {s['container']} (the container is missing or does not answer)").strip()
+    if state != "true":
+        w.stop(f"the container {s['container']} is not running (state {state or 'unknown'})")
+
+
+def guard_query():
+    """guard.sql with its three placeholders bound by psycopg.sql, each list as one comma-separated literal."""
+    from psycopg import sql
+    lists = {"allowed": ALLOWED_SCHEMAS, "withheld": WITHHELD_SCHEMAS, "extensions": EXTENSIONS}
+    return sql.SQL((INIT / "guard.sql").read_text(encoding="utf-8")).format(**{k: sql.Literal(",".join(v)) for k, v in lists.items()})
+
+
+def guard(s):
+    """guard.sql, read through dt/db (its docker route, as its own role, which reads the catalogs and metadata and nothing of
+    proprietary); any row it returns, or its failure, stops the run before pg_dump. dt/db reaches the server DT_DB_CONTAINER names, so
+    a run whose container or database is another, or a session with DT_DSN set, is refused: the guard reads the database pg_dump dumps."""
+    from dt import db
+    from dt.db import client, retired_names
+    reached = "DT_DSN" if db.dsn() else f"{db.container()} ({client.database()})"
+    if db.dsn() or db.container() != retired_names.live(s["container"]) or client.database() != s["db"]:
+        w.stop(f"the guard reads through dt/db, which reaches {reached}, not {s['container']} ({s['db']}): name the warehouse's "
+               f"container in DT_DB_CONTAINER and leave DT_DSN unset")
+    try:
+        found = db.text(guard_query())
+    except SystemExit as e:                                          # dt/db ends the process on a failed query; here it fails the run
+        w.stop(f"the guard (guard.sql) failed: {e}")
+    check_guard(found)
+
+
+def dump(s, work, name, log):
+    """Steps 1 to 3 of the Windows host into `work`. Returns (dump, roles), both checked."""
+    container, user, db = s["container"], s["user"], s["db"]
+    in_dump, in_roles = f"/tmp/{name}.dump", f"/tmp/{name}{w.GLOBALS_SUFFIX}"
+    dump_file, roles_file = work / f"{name}.dump", work / f"{name}{w.GLOBALS_SUFFIX}"
+    guard(s)
+    try:
+        w.run(w.dump_argv(container, user, db, in_dump, schemas=ALLOWED_SCHEMAS, extensions=EXTENSIONS), w.TIMEOUT["pg_dump"], "pg_dump")
+        tables = check_toc(w.run(["docker", "exec", container, "pg_restore", "-l", in_dump], TIMEOUT["toc"], "pg_restore -l (the table of contents)"))
+        w.run(w.globals_argv(container, user, db, in_roles), w.TIMEOUT["pg_dumpall"], "pg_dumpall --globals-only (the roles)")
+        w.run(["docker", "cp", f"{container}:{in_roles}", str(roles_file)], w.TIMEOUT["docker cp"], "docker cp of the roles")
+        roles = w.check_globals(roles_file)
+        w.run(["docker", "cp", f"{container}:{in_dump}", str(dump_file)], w.TIMEOUT["docker cp"], "docker cp of the dump")
+    finally:
+        try:
+            w.run(["docker", "exec", container, "rm", "-f", in_dump, in_roles], w.TIMEOUT["rm"], "removing the dump and the roles inside the container")
+        except w.Failure as e:
+            log(f"warning: {e}", err=True)
+    w.at_least(dump_file, 1, "the dump")
+    log(f"dump of {len(ALLOWED_SCHEMAS)} allowed schemas: {tables} tables in its table of contents, no entry of {NDA_SCHEMA}; roles: {roles} {w.ROLE_STATEMENT}, no passwords")
+    for f in (dump_file, roles_file):
+        log(f"  {f.name}: {f.stat().st_size:,} bytes, sha256 {sha256(f)}")
+    return dump_file, roles_file
+
+
+def send(host, files, log, repo="pgdt/repo"):
+    """devdb's step 4 of the Windows host: the files to the host's dump folder, then `restore` there."""
+    ssh, dumps = ["ssh", *SSH_OPTIONS, host], DEVDB.dumps
+    w.run([*ssh, "mkdir", "-p", dumps, "&&", "chmod", "700", dumps], TIMEOUT["ssh"], f"ssh {host} mkdir {dumps}")
+    w.run(["scp", *SSH_OPTIONS, *[str(f) for f in files], f"{host}:{dumps}/"], TIMEOUT["scp"], f"scp to {host}:{dumps}")
+    log(f"copied to {host}:~/{dumps}; restoring there")
+    out = w.run([*ssh, "python3", f"{repo}/db/archive_warehouse.py", "devdb", "restore", "--dir", dumps], TIMEOUT["send"],
+                f"ssh {host} archive_warehouse.py devdb restore")
+    for line in out.splitlines():
+        log(f"  {host}: {line}")
+
+
+def send_as(host, account, files, log, profile=RECORD):
+    """The record's step 4 of the Windows host: each file streamed into `account`'s dump folder through `sudo -n -u <account>` (scp
+    cannot write into another account), as <name>.partial; the sha256 of each copy there compared with the local one; then both renamed,
+    the roles first. No restore: the record is restored by hand, as that account. sudo -n fails rather than asks for a password."""
+    if not ACCOUNT.match(account):
+        w.stop(f"--as {account!r} is not an account name")
+    for f in files:
+        if not FILE_NAME.match(f.name):
+            w.stop(f"{f.name!r} is not a dump's name")
+    ssh, folder = ["ssh", *SSH_OPTIONS, host], f"~{account}/{profile.dumps}"
+
+    def as_account(script, what, **kw):
+        return w.run([*ssh, f"sudo -n -u {account} sh -c '{script}'"], kw.pop("timeout", TIMEOUT["ssh"]), f"ssh {host} sudo -u {account} {what}", **kw)
+
+    as_account(f"umask 077; mkdir -p {folder} && chmod 700 {folder}", f"mkdir {folder}")
+    for f in files:
+        with open(f, "rb") as stream:
+            as_account(f"umask 077; cat > {folder}/{f.name}.partial", f"cat > {f.name}.partial", stdin=stream, timeout=TIMEOUT["scp"])
+    out = as_account(f"cd {folder} && sha256sum {' '.join(f.name + '.partial' for f in files)}", "sha256sum")
+    there = {name: digest for digest, name in (ln.split(None, 1) for ln in out.splitlines() if ln.strip())}
+    for f in files:
+        if there.get(f"{f.name}.partial") != sha256(f):
+            w.stop(f"the copy of {f.name} in {host}:{folder} is not the dump that was sent (sha256 differs): it stays as {f.name}.partial, "
+                   f"which no restore reads; send again")
+    renames = " && ".join(f"mv {f.name}.partial {f.name}" for f in sorted(files, key=lambda f: f.suffix == ".dump"))
+    as_account(f"cd {folder} && {renames}", "mv")
+    log(f"streamed to {host}:{folder} as {account}, the sha256 of each file the same there; restore it there as {account} "
+        f"(RUNBOOK, \"Warehouse of record on ESI\")")
+
+
+# ---- the ESI account: restore
+
+
+def other_volume(live, volumes=DEVDB.volumes):
+    """devdb's volume for the next copy: the one of `volumes` that is not `live` (the first when nothing is live)."""
+    if live not in (None, *volumes):
+        w.stop(f"the live volume is recorded as {live!r}, which is not one of {volumes}: fix or remove the record `live`")
+    return volumes[1] if live == volumes[0] else volumes[0]
+
+
+def roles_sql(text, login=()):
+    """The roles file less `CREATE ROLE postgres;` (the image makes its bootstrap superuser, and the entrypoint's psql stops on any
+    error), with LOGIN for each role of `login` in its attributes line, where the source may have NOLOGIN: the E13 freeze makes
+    dbt_runner NOLOGIN on the Windows warehouse (db/e13_freeze.py), and the record's dbt_runner must log in. No role is added or
+    removed; a role of `login` the file does not hold stops the run."""
+    out, given = [], set()
+    for ln in text.splitlines(keepends=True):
+        if ln.strip() == "CREATE ROLE postgres;":
+            continue
+        m = ROLE_ATTRIBUTES.match(ln)
+        if m and m.group(1) in login:
+            ln = re.sub(r"\bNOLOGIN\b", "LOGIN", ln)
+            given.add(m.group(1))
+        out.append(ln)
+    missing = [r for r in login if r not in given]
+    if missing:
+        w.stop(f"the roles file has no role {', '.join(missing)} to give LOGIN: refused, nothing was made")
+    return "".join(out)
+
+
+def secrets_dir(profile=DEVDB, environ=None, home=None):
+    environ = os.environ if environ is None else environ
+    return pathlib.Path(environ.get(profile.dir_env) or pathlib.Path(home or pathlib.Path.home()).joinpath(*profile.dir_default))
+
+
+def private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.chmod(path, 0o700)                         # mkdir's mode is cut by the umask, and a folder that exists keeps its own
+    return path
+
+
+def write_private(path, text, mode=0o600):
+    """Writes `text` to `path` with `mode` (0600 unless the runner's files, 0644) from its first byte, through a temporary file renamed over it."""
+    tmp = path.with_name(path.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def runner_files(keys, log):
+    """<secrets>/runner/dsn and pgpass, the read-only role's two files for the database runners (the module's docstring), written from
+    ci_dsn and the role's password; nothing is printed. Refused while the secrets folder lets other accounts in, since it is all that keeps
+    them from these 0644 files, and before a first restore has made ci_dsn."""
+    if os.name == "posix" and keys.stat().st_mode & 0o077:
+        w.stop(f"{keys} has mode {keys.stat().st_mode & 0o777:o}, which lets other accounts in: chmod 700 it before the runner's files go in it")
+    dsn_file = keys / "ci_dsn"
+    if not dsn_file.is_file() or not (keys / CI_ROLE).is_file():
+        w.stop(f"{keys} holds no ci_dsn or {CI_ROLE}: a restore makes both (`devdb restore`)")
+    dsn = (dsn_file.read_text(encoding="utf-8").splitlines() or [""])[0].strip()
+    secret = (keys / CI_ROLE).read_text(encoding="utf-8").strip()     # never made here: a new one would not be the server's
+    if not dsn or not secret:
+        w.stop(f"ci_dsn or {CI_ROLE} in {keys} is empty: a restore writes both")
+    secret = secret.replace("\\", "\\\\").replace(":", "\\:")         # pgpass's own escapes
+    folder = keys / RUNNER
+    folder.mkdir(exist_ok=True)
+    os.chmod(folder, 0o755)
+    write_private(folder / RUNNER_FILES[0], dsn + "\n", 0o644)
+    write_private(folder / RUNNER_FILES[1], f"{DEVDB.container}:5432:*:{CI_ROLE}:{secret}\n", 0o644)
+    extra = sorted(p.name for p in folder.iterdir() if p.name not in RUNNER_FILES)
+    if extra:
+        log(f"warning: {folder} holds {len(extra)} other entries; the scaler refuses to mount it until only {' and '.join(RUNNER_FILES)} are left", err=True)
+    log(f"the database runners' files are in {folder} ({' and '.join(RUNNER_FILES)}; the scaler mounts the folder read-only)")
+
+
+def password(path):
+    """The password in `path`, made and written (0600) when there is none."""
+    if path.is_file() and path.read_text(encoding="utf-8").strip():
+        os.chmod(path, 0o600)
+        return path.read_text(encoding="utf-8").strip()
+    value = secrets.token_urlsafe(32)
+    write_private(path, value + "\n")
+    return value
+
+
+def dump_pair(folder, profile=DEVDB):
+    """The newest <db>_<tag>_<stamp>.dump of `folder`, its roles file beside it, and the database's name its file name carries."""
+    dumps = sorted(p for p in folder.glob("*.dump") if profile.dump_name.match(p.name)) if folder.is_dir() else []
+    if not dumps:
+        w.stop(f"no <db>_{profile.tag}_<stamp>.dump in {folder} (`{profile.verb} send` puts it there)")
+    roles = dumps[-1].with_name(dumps[-1].name[:-len(".dump")] + w.GLOBALS_SUFFIX)
+    if not roles.is_file():
+        w.stop(f"{dumps[-1].name} has no roles file {roles.name} beside it")
+    return dumps[-1], roles, dumps[-1].name.rsplit(f"_{profile.tag}_", 1)[0]
+
+
+class Docker:
+    """The account's docker CLI through archive_warehouse.run."""
+
+    def __init__(self, exe):
+        self.exe = exe
+
+    def __call__(self, *args, timeout=TIMEOUT["docker"], what=None, **kw):
+        return w.run([self.exe, *args], timeout, what or f"docker {args[0]}", **kw)
+
+    def ok(self, *args):
+        """True when the command exits 0 (an inspect of what may not exist)."""
+        try:
+            self(*args)
+            return True
+        except w.Failure:
+            return False
+
+    def remove(self, container, volume, log, fatal=False):
+        """Removes `container` and `volume` when they exist: only NEXT and the volume that is not live, or the record's container and
+        volume that this very run made into an empty slot, are ever passed. With `fatal` (before a restore), a removal that fails, or
+        either still there after it, stops the run: a volume that exists would be mounted as it is, and the image's entrypoint skips its
+        init files, and so the checks, on a data folder it finds already made."""
+        for probe, removal in ((("container", "inspect", container), ("rm", "-f", container)), (("volume", "inspect", volume), ("volume", "rm", volume))):
+            if self.ok(*probe) and not self.ok(*removal):
+                if fatal:
+                    w.stop(f"docker {' '.join(removal)} failed: remove it by hand; the live copy is as it was")
+                log(f"warning: docker {' '.join(removal)} failed: remove it by hand", err=True)
+            if fatal and self.ok(*probe):
+                w.stop(f"{probe[0]} {probe[-1]} is still there after its removal: remove it by hand; the live copy is as it was")
+
+
+def systemctl(*args):
+    """True when `systemctl --user <args>` exits 0; False when it fails or there is no systemctl."""
+    exe = shutil.which("systemctl")
+    if not exe:
+        return False
+    try:
+        w.run([exe, "--user", *args], TIMEOUT["docker"], f"systemctl --user {args[0]}")
+        return True
+    except w.Failure:
+        return False
+
+
+def prepare(docker, log, profile=DEVDB):
+    """Docker answers; the image, built from db/Dockerfile when it is absent; the profile's network, made when it is absent."""
+    docker("version", "--format", "{{.Server.Version}}", what="docker version (the Docker daemon does not answer)")
+    if not docker.ok("image", "inspect", IMAGE):
+        log(f"building {IMAGE} from db/Dockerfile")
+        docker("build", "-t", IMAGE, "-f", str(ROOT / "db" / "Dockerfile"), str(ROOT / "db"), timeout=TIMEOUT["build"], what=f"docker build {IMAGE}")
+    if not docker.ok("network", "inspect", profile.network):
+        docker("network", "create", "--label", profile.label, profile.network)
+        log(f"network {profile.network} made")
+
+
+def live_volume(docker, record):
+    """devdb's live volume as `record` holds it; the live container, when there is one, must be mounted on that very volume."""
+    live = record.read_text(encoding="utf-8").strip() if record.is_file() else None
+    if docker.ok("container", "inspect", DEVDB.container):
+        mounted = docker("container", "inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", DEVDB.container).split()
+        if live not in mounted:
+            w.stop(f"{DEVDB.container} is mounted on {mounted}, and {record} records {live!r}: fix the record before a rebuild")
+    return live
+
+
+def empty_slot(docker, profile):
+    """The record's slot is empty: neither its container nor its volume exists. Anything there refuses the run before anything is made,
+    since the record restores only into an empty slot and never replaces or swaps."""
+    taken = [f"the {kind} {name}" for kind, name in (("container", profile.container), ("volume", profile.volumes[0]))
+             if docker.ok(kind, "inspect", name)]
+    if taken:
+        w.stop(f"{' and '.join(taken)} already exist: the warehouse of record restores only into an empty slot, and never swaps; "
+               f"nothing was made (RUNBOOK, \"Warehouse of record on ESI\", the rollback, clears the slot)")
+
+
+def wait_initialised(docker, target=NEXT, sleep=time.sleep, clock=time.monotonic):
+    """Until `target` answers on TCP, which its server does only after every init file passed; an exited container is a failure."""
+    end = clock() + TIMEOUT["restore"]
+    while True:
+        status = docker("container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", target).split()
+        if status[:1] != ["running"]:
+            w.stop(f"the restore in {target} ended ({' '.join(status) or 'no state'}) before its server answered")
+        if docker.ok("exec", target, "pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"):
+            return
+        if clock() > end:
+            w.stop(f"the restore in {target} did not finish in {TIMEOUT['restore']} s")
+        sleep(POLL_S)
+
+
+def logs_dir():
+    return pathlib.Path.home().joinpath(*LOGS)
+
+
+def save_log(docker, hide, log, target=NEXT, profile=DEVDB):
+    """The new container's log (its server and the init files), passwords cut out, into ~/pgdt/logs with mode 0600. Returns its last
+    check line."""
+    if not docker.ok("container", "inspect", target):
+        return ""
+    try:
+        text = docker("logs", target, merge=True)
+    except w.Failure as e:
+        log(f"warning: {e}", err=True)
+        return ""
+    for secret in hide:
+        text = text.replace(secret, "***")
+    folder = logs_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{profile.tag}-db-{time.strftime(STAMP)}.log"
+    write_private(path, text)
+    log(f"the log of {target} is {path}")
+    return next((ln.strip() for ln in reversed(text.splitlines()) if CHECK_LINE.search(ln)), "")
+
+
+def restore(docker, dump_file, roles, db, keys, log, jobs=JOBS, sleep=time.sleep, clock=time.monotonic, profile=DEVDB):
+    """Steps 2 and 3 of the ESI account. devdb: into NEXT on the volume that is not live. record: into the profile's container on its
+    one volume, which must not exist yet. Returns (the container, its volume, the live volume or None, the number of tables). A failure
+    saves the container's log, removes the container and the volume this run made, and raises Failure."""
+    if profile.swap:
+        live = live_volume(docker, keys / "live")
+        target, volume = NEXT, other_volume(live, profile.volumes)
+    else:
+        empty_slot(docker, profile)
+        live, target, volume = None, profile.container, profile.volumes[0]
+    w.check_globals(roles)
+    with open(dump_file, "rb") as f:
+        toc = docker("run", "--rm", "-i", "--network", "none", IMAGE, "pg_restore", "-l", stdin=f, timeout=TIMEOUT["toc"],
+                     what="pg_restore -l (the table of contents)")
+    tables = check_toc(toc)
+    rest_list = restore_list(toc)
+    roles_text = roles_sql(roles.read_text(encoding="utf-8", errors="replace"), profile.login)
+    if profile.swap:
+        docker.remove(NEXT, volume, log, fatal=True)   # what a failed or killed run left; never the live ones
+    env = {name: password(keys / secret) for secret, name in profile.passwords}
+    init_roles = dump_file.with_name("roles.sql")
+    init_roles.write_text(roles_text, encoding="utf-8", newline="\n")
+    rest = dump_file.with_name("restore.list")
+    rest.write_text(rest_list, encoding="utf-8", newline="\n")
+    # The init files are staged beside the dump as well: a checkout made under umask 077 holds them as 0600, docker cp keeps the mode,
+    # and the entrypoint, running as the server's account, then cannot read them (the first run on ESI, 2026-12-03).
+    staged = [(dump_file.with_name(src), name) for src, name in profile.init]
+    for src, _ in profile.init:
+        shutil.copyfile(INIT / src, dump_file.with_name(src))
+    copies = [(dump_file, DUMP_IN), (rest, RESTORE_LIST_IN), (init_roles, f"{INITDB}/{ROLES_INIT}"), *[(f, f"{INITDB}/{name}") for f, name in staged]]
+    for f, _ in copies:
+        os.chmod(f, 0o644)                        # docker cp keeps the mode and makes root the owner; the server's account must read them
+    log(f"restoring {tables} tables into {target} on the volume {volume} " + (f"(live: {live or 'none'})" if profile.swap else "(an empty slot)")
+        + f", pg_restore --jobs {jobs}")
+    try:
+        docker("volume", "create", "--label", profile.label, volume)
+        docker("create", "--name", target, "--label", profile.label, "--network", profile.network,
+               *[a for port in profile.publish for a in ("--publish", port)], "--volume", f"{volume}:/var/lib/postgresql/data",
+               f"--shm-size={SHM}", *[a for name in env for a in ("--env", name)], "--env", f"PGDT_DEV_DB_NAME={db}",
+               "--env", f"PGDT_TOC_TABLES={tables}", "--env", f"PGDT_RESTORE_JOBS={jobs}", IMAGE, "postgres", *SERVER,
+               *[a for setting in profile.settings for a in ("-c", setting)],
+               env={**os.environ, **env}, what=f"docker create {target}")
+        for src, dst in copies:
+            docker("cp", str(src), f"{target}:{dst}", timeout=TIMEOUT["cp"])
+        docker("start", target)
+        wait_initialised(docker, target, sleep, clock)
+        save_log(docker, env.values(), log, target, profile)
+    except BaseException as e:
+        line = save_log(docker, env.values(), log, target, profile)
+        docker.remove(target, volume, log)
+        if isinstance(e, w.Failure) and line:
+            w.stop(f"{e}: {line}; " + ("the live copy is as it was" if profile.swap else "the slot is empty again"))
+        raise
+    finally:
+        for f in (init_roles, rest, *[f for f, _ in staged]):
+            f.unlink(missing_ok=True)
+    return target, volume, live, tables
+
+
+def check_lines(docker, target, tables, profile=DEVDB):
+    """The lines of the profile's checks from `target`'s log, the first for as many tables as the table of contents lists; None when one
+    is missing. A server that answers is not evidence: only these lines are."""
+    text = docker("logs", target, merge=True, what=f"docker logs {target}")
+    found = []
+    for pattern in profile.checks:
+        lines = [m for m in map(pattern.match, (ln.strip() for ln in text.splitlines())) if m]
+        if not lines or (pattern.groups and int(lines[-1].group(1)) != tables):
+            return None
+        found.append(lines[-1].group(0))
+    return found
+
+
+def swap(docker, new, old, keys, db, tables, log):
+    """devdb's step 4 of the ESI account: NEXT becomes the live container on `new`; the old container and volume go. Only on the check's
+    own line in NEXT's log; `live` is written right after the rename, so the record never names a volume no container is on."""
+    live, network, unit = DEVDB.container, DEVDB.network, DEVDB.unit
+    lines = check_lines(docker, NEXT, tables)
+    if lines is None:
+        w.stop(f"the log of {NEXT} has no line `pgdt-dev-db check passed: {tables} tables, ...`: not swapped, the live copy is as it was; "
+               f"{NEXT} is left for inspection (the next run removes it)")
+    log(lines[0])
+    if systemctl("is-active", "--quiet", unit):
+        systemctl("stop", unit)
+    if docker.ok("container", "inspect", live):
+        docker("stop", "--time", "60", live)
+        docker("rm", live)
+    docker("rename", NEXT, live)
+    write_private(keys / "live", new + "\n")
+    write_private(keys / "ci_dsn", f"host={live} port=5432 dbname={db} user={CI_ROLE}\n")
+    docker("network", "disconnect", network, live)
+    docker("network", "connect", "--alias", live, network, live)
+    removed = False
+    if old and old != new:
+        try:
+            docker("volume", "rm", old)
+            removed = True
+        except w.Failure as e:
+            log(f"warning: {e}: {live} is live on {new}; remove {old} by hand", err=True)
+    started = systemctl("is-enabled", "--quiet", unit) and systemctl("start", unit)
+    log(f"{live} is live on {new}" + (f"; {old} removed" if removed else "") + (f"; {unit} started" if started else ""))
+    try:                                          # after the swap: a refusal here leaves the live copy as it is and says how to retry
+        runner_files(keys, log)
+    except w.Failure as e:
+        log(f"warning: {e}; the database runners' files are not written: `devdb runner-files` once that is fixed", err=True)
+
+
+def serve(docker, tables, log, profile=RECORD):
+    """The record's step 4: the copy is trusted only on both check lines in its log. Without them the container is stopped, so it never
+    serves unchecked, and left for inspection; the slot stays taken until the rollback clears it. Nothing is renamed or swapped."""
+    lines = check_lines(docker, profile.container, tables, profile)
+    if lines is None:
+        docker.ok("stop", "--time", "60", profile.container)
+        w.stop(f"the log of {profile.container} lacks a check line (`pgdt-dev-db check passed: {tables} tables, ...` and `pgdt-db record "
+               f"check passed: ...`): {profile.container} is stopped and left for inspection, and a new restore refuses until the rollback "
+               f"(RUNBOOK, \"Warehouse of record on ESI\") clears the slot")
+    for line in lines:
+        log(line)
+
+
+def run_restore(args, log, profile=DEVDB):
+    if hasattr(os, "getuid"):                    # rootless Docker's socket, when the ssh session did not set it
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        os.environ.setdefault("DOCKER_HOST", f"unix://{runtime}/docker.sock")
+    folder = pathlib.Path(args.dir or pathlib.Path.home() / profile.dumps)
+    if os.name == "posix" and folder.is_dir() and folder.stat().st_mode & 0o077:
+        w.stop(f"{folder} has mode {folder.stat().st_mode & 0o777:o}, which lets other accounts in: chmod 700 it (`send` makes it so)")
+    dump_file, roles, db = dump_pair(folder, profile)
+    if not profile.swap and db != DEFAULT_DB:
+        w.stop(f"{dump_file.name} is a dump of {db}; the warehouse of record is the database {DEFAULT_DB}")
+    keys = private_dir(secrets_dir(profile))
+    docker = Docker(args.docker or shutil.which("docker") or str(pathlib.Path.home() / "bin" / "docker"))
+    prepare(docker, log, profile)
+    target, volume, live, tables = restore(docker, dump_file, roles, db, keys, log, args.jobs, profile=profile)
+    if profile.swap:
+        swap(docker, volume, live, keys, db, tables, log)
+    else:
+        serve(docker, tables, log, profile)
+    for p in (dump_file, roles):                  # this run's pair only; another dump in the folder is not this run's to remove
+        p.unlink(missing_ok=True)
+    if profile.swap:
+        return f"{profile.container} serves {db} without {NDA_SCHEMA} on the network {profile.network}; this run's dump files are removed"
+    return (f"{profile.container} serves {db} without {NDA_SCHEMA} on {', '.join(p.rsplit(':', 1)[0] for p in profile.publish)} and the "
+            f"network {profile.network}, TCP for dbt_runner alone; enable {profile.unit} (RUNBOOK); this run's dump files are removed")
+
+
+def main(argv=None, verb="devdb"):
+    profile = PROFILES[verb]
+    commands = ("dump", "send", "restore", *(("runner-files",) if profile.swap else ()))   # the runners' files are devdb's alone
+    ap = argparse.ArgumentParser(prog=f"archive_warehouse.py {verb}", description=__doc__.split("\n")[0])
+    ap.add_argument("command", nargs="?", choices=("dump", "send", "restore", "runner-files"))
+    ap.add_argument("--check", action="store_true", help="preflight of the Windows host only; writes nothing")
+    ap.add_argument("--host", help="send: the ssh alias of the ESI account")
+    ap.add_argument("--as", dest="account", help="record send: the account on that host the files are streamed into, through sudo -n")
+    ap.add_argument("--repo", default="pgdt/repo", help="devdb send: the checkout on that account whose restore runs, under its home (a trial checkout for a branch)")
+    ap.add_argument("--container", help="the warehouse's container (default: the deployment's, DT_DB_CONTAINER wins)")
+    ap.add_argument("--database", help="the database in it (default: database.name in conf/deploy)")
+    ap.add_argument("--user", help="the role pg_dump runs as (default: database.user in conf/deploy)")
+    ap.add_argument("--dir", help=f"dump, send: the folder of the plain working copy (default: the host setting {w.DIR_SETTING}); "
+                                  f"restore: the folder of the dump (default: ~/{profile.dumps})")
+    ap.add_argument("--docker", help="restore: the docker CLI (default: docker on PATH, else ~/bin/docker)")
+    ap.add_argument("--jobs", type=int, default=JOBS, help="restore: pg_restore's parallel jobs")
+    args = ap.parse_args(argv)
+    if not args.check and not args.command:
+        ap.error(f"name {', '.join(commands[:-1])} or {commands[-1]}, or --check")
+    if args.command not in (None, *commands):
+        ap.error(f"{args.command} is devdb's alone: the {verb} profile has no CI role and no database runners")
+    if args.command == "send" and not args.host:
+        ap.error("send needs --host")
+    if args.command == "send" and profile.swap == bool(args.account):
+        ap.error("record send needs --as, the account the warehouse of record runs under" if not profile.swap else
+                 "--as is for record send: devdb copies into the ssh account itself")
+    log = w.Log()
+    for stream in (sys.stdout, sys.stderr):                          # a cp932 console must not turn a path into a crash
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        if args.command == "restore":
+            done = run_restore(args, log, profile)
+        elif args.command == "runner-files":
+            keys = secrets_dir(profile)
+            if not keys.is_dir():
+                w.stop(f"no secrets folder {keys}: a restore makes it (`devdb restore`)")
+            runner_files(keys, log)
+            done = "the database runners' files are written; nothing else changed"
+        else:
+            s = source(args, profile)
+            preflight(s)
+            if args.check:
+                log(f"ok: {s['container']} is running; nothing was written")
+                return 0
+            name = f"{s['db']}_{profile.tag}_{time.strftime(STAMP)}"
+            with w.private_staging(s["folder"], name, rf"{re.escape(s['db'])}_{profile.tag}_\d{{8}}_\d{{6}}", log) as work:
+                files = dump(s, work, name, log)
+                if args.command == "send" and profile.swap:
+                    send(args.host, files, log, args.repo)
+                elif args.command == "send":
+                    send_as(args.host, args.account, files, log, profile)
+            done = ("dump checked" if args.command != "send" else
+                    f"the development database on {args.host} is the new copy" if profile.swap else
+                    f"the dump is in ~{args.account}/{profile.dumps} on {args.host}, not restored yet") + "; the local working copy is removed"
+    except Exception as e:                                           # anything unforeseen is a failure too, never a silent 0
+        log(f"FAILED: {e if isinstance(e, w.Failure) else f'unexpected {type(e).__name__}: {e}'}", err=True)
+        return 1
+    log(f"ok: {done}")
+    return 0

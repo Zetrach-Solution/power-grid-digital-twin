@@ -1,0 +1,316 @@
+"""pgdt_pipeline: the production pipeline of RUNBOOK.md, "The pipeline", as one run, daily at 07:00 Tokyo time (convergence lane D: no class-A production job runs by hand).
+
+It runs every day at 07:00 Tokyo time with the param's default (the estimate skipped), and the Operator triggers it by hand for a run that replaces
+the estimate, instead of typing the pipeline's commands. Each task runs the same command, from the Linux clone's root, in the order the runbook
+gives; a red task skips the ones after it.
+
+1. **sync_clone**: `orchestration/wsl/sync_clone.sh` under the clone's lock (orchestration/pgdt_pins.py), as in pgdt_verify, so the pipeline never runs
+   stale code.
+2. **estimate**: `ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py`, which replaces the published estimate. It runs only when the run's param
+   `estimate` is true; the default is false, and then the task is skipped (exit 99) and the run re-projects the estimate already stored. Take and
+   verify a restore point first (RUNBOOK, "Taking a restore point"): the script replaces the published baseline.
+3. **sync_canonical**: `pipelines/sync_canonical.py`, the projection to canonical. It runs whether `estimate` ran or was skipped.
+4. **publish_capture**: `dt/validate/publish_capture.py`, the published capture percentage (the validation side, after 3).
+5. **pgdt_dbt**: a manual run of the DAG `pgdt_dbt`, triggered and waited for. Its manual run builds the whole dbt project into `dbt_prod`, so it
+   refreshes `dbt_prod.station_features`, which `canonical.station_features` is a view over (migrate_063). This task is green only when that run
+   is green; its tasks stay in `pgdt_dbt`, and none is repeated here.
+6. **monthly_blend**: `dt/validate/stage2_monthly_blend.py`, the blind validation.
+7. **key_numbers**: `dt/publish/gen_key_numbers.py`, the published figures. It reads the publication database (`pgdt_pub`) with the role
+   `pub_api_ro`, from the DSN in PGDT_PUB_DSN_RO (see "The publication database's DSN").
+8. **claims_accounts**: `dt/publish/claims_check.py --render`, the claims accounts (`docs/product/claims/*.md`) rewritten from their templates
+   and the key_numbers.json task 7 wrote. They are views of that file, and a stale one makes contract C19 red (its unit test compares them).
+9. **check_contracts**: `governance/check_contracts.py`, the gates.
+10. **hand_back**: Airflow's teardown of the run, with sync_clone as its setup (`as_teardown(setups=sync)`, trigger rule all_done_setup_success):
+   once every task before it has ended, it runs whatever they did, as long as sync_clone succeeded; after a red sync_clone it does not run and
+   leaves the clone as it is. Tasks 2, 6, 7 and 8 rewrite tracked files of the clone (`artifacts/out/persist_stage2_summary.csv`,
+   `artifacts/out/stage2_*.csv`, `docs/key_numbers.json`, `docs/product/claims/*.md`), and a clone with tracked changes makes every DAG's
+   sync_clone refuse. The task saves the clone's tracked changes as one patch, `$PGDT_STATE_DIR/pgdt_pipeline/<time>_<commit>.patch`, then
+   restores those files to the clone's commit. Nothing is lost: the patch is what reaches main, in a pull request that someone opens by hand
+   from it (RUNBOOK, "The pipeline"); nothing opens one, and the check result below says a patch is waiting. Each patch holds every change
+   still missing from main, since the clone is restored to main after each run, so the newest patch supersedes the ones before it while main
+   has taken none of them.
+   **The generation stamp alone writes no patch.** gen_key_numbers.py stamps `_provenance.generated` with the time it ran, and the claims
+   accounts repeat it, so a run whose figures equal main's still changes those lines. When every changed file equals its version at the clone's
+   commit once the new stamp is put back to the old one (through `git hash-object --path`, so line endings compare as git stores them), the
+   task writes no patch, lists the files in its log as the stamp alone, and restores them: main already holds this run's figures. The manual
+   runs of 2026-11-30 and 2026-12-01 each handed back such a patch.
+   **Each hand-back records a check result**, the row `pipeline.hand_back` (subject `pipeline`, source `probe`, internal) of the check-result table
+   in pgdt_pub, which GET /v1/checks serves: warn when a patch is kept, its detail naming the patch (`pgdt_pipeline/<time>_<commit>.patch` in the
+   state folder) and its measured text the count of changed files; a success when the clone had no tracked change or the stamp alone; a failure
+   when no patch could be written or the clone could not be restored. The callable `dt.publish.check_result:write_hand_back` writes the row and
+   `db/pub/load_check_results.py --apply` appends it, the route of pgdt_check_results; ALLOW_DB_WRITE=1 is set on the loader's command alone, and
+   DT_PUB_CONTAINER is pinned to `pgdt_pub`. GET /v1/checks expects the row daily (P1D, from SCHEDULE), so a run that never reached the hand-back
+   shows as stale there too.
+   It is red only when the patch cannot be written, and then the clone is left as it is, when the clone cannot be restored, or when its check
+   result cannot be recorded.
+
+**The run's state.** Airflow judges a run by its leaves and leaves a teardown out of that judgement (on_failure_fail_dagrun false, the default),
+so the leaf that decides is check_contracts: a red task anywhere makes check_contracts red or upstream_failed, and the run is failed although
+hand_back ran and was green.
+The price: a red hand_back alone does not make the run red. Setting on_failure_fail_dagrun would not fix that: it makes hand_back the only leaf
+again, and a green hand_back would hide a red task once more. A red hand_back leaves the clone with tracked changes, and the next sync_clone of
+every DAG refuses, saying so. Clearing a task to retry it clears its setup and teardown too: sync_clone fast-forwards the clone again first.
+
+**The database lock.** Before each task that writes the development database (2, 3 and 4), `dt.db.lock --status` must say FREE, as before every
+task of pgdt_dbt that connects (RUNBOOK, "The database lock"): a gate, a loader or a migration that holds it makes the task red, and the run does
+not wait. persist_stage2_fy2024.py then takes the lock itself while it writes.
+
+**Which writes are unlocked.** Every task's environment is pgdt_pins.ENV: `pgdt-db`, DT_DSN, ALLOW_DB_WRITE, DT_DB_SUPERUSER and BASH_ENV empty,
+PGDT_STATE_DIR pinned; and PGDT_PUB_DSN_RO empty. ALLOW_DB_WRITE=1 is set on the command line of persist_stage2_fy2024.py alone, as the
+runbook runs it; every other script runs as it runs by hand. The firewall is unchanged: the DAG runs the same scripts, and contract C17 audits them, not this file.
+
+**The publication database's DSN** is read by the key_numbers task itself, at run time, from a file by path: the host setting
+`PGDT_PUB_DSN_RO_FILE` of dt/paths.py, from the environment or the host env file, a file outside the repository with mode 600 whose first
+line is `pub_api_ro`'s DSN. The reader is orchestration/pgdt_pins.py's `read_secret_file`, the one pgdt_dbt reads its password with: the
+value is exported into gen_key_numbers.py's environment, never an argument of any command, never printed, never traced (set +x), and only
+the path is in the task's logged command. A missing, unreadable or empty file stops the task before the script starts, and so does an
+unset setting, which the task names; the other tasks do not need it and run without it. PGDT_PUB_DSN_RO is pinned empty in every task's
+environment and listed in WSLENV, so an inherited value cannot be used; no other task reads the file.
+
+**The run of pgdt_dbt.** Its run id starts with `manual__` (pgdt_dbt reads the run's kind from it: only a manual run builds the whole project).
+A cleared and retried `pgdt_dbt` task here resets that run and waits for it again. pgdt_dbt runs one run at a time, so a scheduled run in progress
+is waited for first.
+
+**Why 07:00.** The clone's lock covers a sync alone, so a run must not overlap pgdt_check_results (04:00 Tokyo time) or pgdt_verify (05:00):
+their sync_clone would move the clone under this run, or refuse while it has tracked changes, and pgdt_verify reads the database this run
+writes. pgdt_verify's task limits add up to 109 minutes (12 + 45 + 20 + 30 + 2), so it ends by 06:49 at the latest, and a 07:00 start never
+meets it; it usually takes about 35 minutes. This run's longest path is the sum of its task limits, sync_clone 12, estimate 90, sync_canonical
+60, publish_capture 15, pgdt_dbt 90, monthly_blend 45, key_numbers 20, claims_accounts 5, check_contracts 45 and hand_back 5: 387 minutes, so
+a run ends by 13:27 at the latest, more than 14 hours before the next 04:00. A scheduled run skips the estimate (the param's default); a
+manual run on 2026-12-01 took about 65 minutes. A manual run starts when nothing else holds the clone: before 04:00 if it can end by then, or
+after this DAG's scheduled run; max_active_runs 1 makes a scheduled run wait for a manual one in progress.
+
+**No Healthchecks ping.** A red or missed run is seen in the Airflow UI, and a missed or stopped hand-back as a stale `pipeline.hand_back` on
+GET /v1/checks; nothing outside the host watches it. The account is at its check limit (orchestration/healthchecks_sync.py,
+ACCOUNT_CHECK_LIMIT), so no check of this DAG's own can be created, and sharing pgdt-verify's would let one DAG's ping hide the other's silence.
+Once a check is free, the ping is `orchestration/liveness_ping.py <name>` after check_contracts, as in pgdt_verify.
+
+**How it runs.** In Ubuntu, in the Linux clone and its Linux project environment, never through WSL interop (decision 0009). A task is judged by
+its command's exit code alone: 0 succeeds, anything else fails, except the estimate task's 99, which skips it.
+"""
+
+import datetime
+import pathlib
+import sys
+
+import pendulum
+from airflow.providers.standard.operators.bash import BashOperator
+from airflow.providers.standard.operators.trigger_dagrun import TriggerDagRunOperator
+from airflow.sdk import DAG, Param
+
+# The pins (checkout, Linux environment, target database, state directory, no WSL interop) are shared with the
+# other DAGs and live in orchestration/pgdt_pins.py, which is not a DAG file.
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+from pgdt_pins import ENV as PINS_ENV  # noqa: E402
+from pgdt_pins import (
+    OWNER,
+    PUB_CONTAINER,
+    PYTHON,
+    REFUSED,
+    SYNC_MINUTES,
+    call,
+    in_repo,
+    paths,
+    read_secret_file,
+    sync_command,
+)
+from pgdt_pins import PINNED as PINS_PINNED
+
+DAG_ID = "pgdt_pipeline"
+DBT_DAG = "pgdt_dbt"
+SKIPPED = 99
+PATCH_DIR = f"$PGDT_STATE_DIR/{DAG_ID}"  # in the pinned state folder, outside the clone
+# Daily at 07:00 Tokyo time (start_date's zone), after pgdt_verify's latest end (06:49); the docstring's "Why 07:00" has both bounds.
+SCHEDULE = "0 7 * * *"
+
+# The DSN key_numbers reads the publication database with (role pub_api_ro), from a file by path: the host setting PGDT_PUB_DSN_RO_FILE. Pinned empty in every
+# task's environment and listed in WSLENV, so an inherited value cannot be used; only the key_numbers command reads the file.
+PUB_DSN_FILE = paths.setting("PGDT_PUB_DSN_RO_FILE", required=False) or ""
+# DT_PUB_CONTAINER is pinned to the publication database for hand_back's load of its check result, as in pgdt_check_results.
+PINNED = tuple(dict.fromkeys(PINS_PINNED + ("PGDT_PUB_DSN_RO", "DT_PUB_CONTAINER")))
+ENV = {
+    **PINS_ENV,
+    "PGDT_PUB_DSN_RO": "",
+    "DT_PUB_CONTAINER": PUB_CONTAINER,
+    "WSLENV": ":".join(PINNED),
+}
+READ_PUB_DSN = (
+    read_secret_file("PGDT_PUB_DSN_RO", PUB_DSN_FILE, "the pub_api_ro DSN")
+    if PUB_DSN_FILE
+    else 'echo "refusing to run: the host setting PGDT_PUB_DSN_RO_FILE is not set, in the environment or in the host env file '
+    '(conf/deploy/host.env.template)" >&2; exit 1'
+)
+
+# The run's param, rendered by Airflow into the estimate task's command: 1 when true, else 0.
+ESTIMATE = "{% if params.estimate %}1{% else %}0{% endif %}"
+# pgdt_dbt builds the whole project only for a run id that starts with manual__ (its RUN_KIND); one per run of this DAG.
+DBT_RUN_ID = f"manual__{DAG_ID}__{{{{ run_id }}}}"
+
+# dt.db.lock --status exits 0 only for FREE (1 held, 2 stale, 3 unusable): anything else stops the task before it writes.
+CHECK_LOCK = (
+    f'"{PYTHON}" -m dt.db.lock --status >&2 || '
+    '{ echo "the development database lock is not FREE; refusing to write" >&2; exit 1; }'
+)
+
+
+def step(task_id, body, minutes, skip=None, trigger_rule="all_success"):
+    """One command from the checkout's root, judged by its exit code; `skip` is the exit code Airflow reads as skipped."""
+    return BashOperator(
+        task_id=task_id,
+        bash_command=in_repo(body),
+        env=ENV,
+        append_env=True,  # keep PATH and HOME; ENV's values win over the caller's
+        skip_on_exit_code=skip,  # None: every non-zero exit fails
+        execution_timeout=datetime.timedelta(minutes=minutes),
+        trigger_rule=trigger_rule,
+    )
+
+
+def script(name, write=False):
+    """A script of the pipeline as the runbook runs it; one that writes the database runs only while the lock is FREE."""
+    return f'{CHECK_LOCK}; "{PYTHON}" {name}' if write else f'"{PYTHON}" {name}'
+
+
+ESTIMATE_BODY = (
+    f'if [ "{ESTIMATE}" != 1 ]; then echo "estimate is false (the default): the stored estimate is kept, and this run re-projects it"; '
+    f"exit {SKIPPED}; fi; "
+    f'{CHECK_LOCK}; ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
+)
+
+# Whether the clone's tracked changes are the generation stamp alone (the docstring's task 10): the stamp of docs/key_numbers.json at the clone's
+# commit and in the file ("YYYY-MM-DD HH:MM", so nothing in it is special to sed), and every changed file equal to its version at the commit once
+# the new stamp is put back to the old. A missing stamp, an unchanged one, or any other change leaves only_stamp 0, and the patch is written.
+STAMP_ONLY = (
+    'stamp() { grep -m 1 -o \'"generated": "[0-9: -]*"\' | cut -d \'"\' -f 4; }; '
+    'old="$(git show HEAD:docs/key_numbers.json 2>/dev/null | stamp)"; new="$(stamp 2>/dev/null < docs/key_numbers.json)"; only_stamp=0; '
+    'if [ -n "$old" ] && [ -n "$new" ] && [ "$old" != "$new" ]; then only_stamp=1; '
+    "while IFS= read -r f; do "
+    '[ "$(sed "s/$new/$old/g" "$f" 2>/dev/null | git hash-object --stdin --path="$f")" = "$(git rev-parse -q --verify "HEAD:$f")" ] '
+    "|| only_stamp=0; done < <(git diff --name-only HEAD); fi; "
+    'if [ "$only_stamp" = 1 ]; then echo "the tracked changes are the generation stamp alone ($old to $new): no patch is written"; '
+    "git diff --stat HEAD; "
+    'git restore --source=HEAD --staged --worktree -- . || { echo "the clone could not be restored" >&2; record --outcome unrestored --files "$n"; exit 1; }; '
+    'echo "the clone is back at its commit, which holds this run\'s figures already"; record --outcome stamp --files "$n" || exit 1; exit 0; fi; '
+)
+
+# The hand-back's check result (the docstring's task 10): one row of pipeline.hand_back, written by the callable HAND_BACK_ROW of the checkout and
+# appended to the check-result table of pgdt_pub by the loader, the route pgdt_check_results takes. The loader alone is given ALLOW_DB_WRITE=1.
+# `record` returns the first non-zero exit code of the two, saying so; Airflow renders the run's id.
+# HAND_BACK_ROW is dt/publish/check_result.py HAND_BACK_PRODUCER; LOADER is db/pub/load_check_results.py, an entry point, run as a module.
+HAND_BACK_ROW = "dt.publish.check_result:write_hand_back"
+LOADER = "db.pub.load_check_results"
+RESULTS_FLAG = "--results-jsonl"  # dt/publish/check_result.py RESULTS_FLAG
+RECORD = (
+    'record() { out="$(mktemp -d)" || return 1; '
+    f'{call(HAND_BACK_ROW)} {RESULTS_FLAG} "$out/rows.jsonl" --run-id "{{{{ run_id }}}}" "$@" '
+    f'&& ALLOW_DB_WRITE=1 {call(LOADER)} "$out/rows.jsonl" --apply; rc=$?; rm -rf "$out"; '
+    'if [ "$rc" != 0 ]; then echo "the check result of the hand-back could not be recorded (exit $rc)" >&2; fi; return "$rc"; }; '
+)
+
+# The tracked changes of the clone, saved and then restored (the docstring's task 10). The patch is checked to be non-empty before anything is restored.
+# Each way out records its outcome (dt/publish/check_result.py HAND_BACK_STATUS) before it exits; n is the count of changed tracked files, and
+# kept the patch named relative to the state folder.
+HAND_BACK = (
+    f"{RECORD}"
+    'changed="$(git status --porcelain --untracked-files=no)"; '
+    'if [ -z "$changed" ]; then echo "the clone has no tracked change: nothing to hand back"; record --outcome clean --files 0 || exit 1; exit 0; fi; '
+    'n="$(git diff --name-only HEAD | wc -l)"; n=$((n)); '
+    f"{STAMP_ONLY}"
+    f'dir="{PATCH_DIR}"; mkdir -p "$dir" || {{ echo "cannot create $dir; the clone is left as it is" >&2; record --outcome unsaved --files "$n"; exit 1; }}; '
+    'patch="$dir/$(date -u +%Y%m%dT%H%M%SZ)_$(git rev-parse --short HEAD).patch"; '
+    f'kept="{DAG_ID}/${{patch##*/}}"; '
+    'if ! git diff --binary HEAD > "$patch" || [ ! -s "$patch" ]; then echo "cannot write $patch; the clone is left as it is" >&2; '
+    'record --outcome unsaved --files "$n"; exit 1; fi; '
+    'echo "tracked files this run changed, saved to $patch:"; git diff --stat HEAD; '
+    'git restore --source=HEAD --staged --worktree -- . || { echo "the patch is saved, but the clone could not be restored" >&2; '
+    'record --outcome unrestored --files "$n" --patch "$kept"; exit 1; }; '
+    'echo "the clone is back at its commit; the changes reach main in a pull request: git apply the patch in a worktree of main (RUNBOOK, The pipeline)"; '
+    'record --outcome kept --files "$n" --patch "$kept"'
+)
+
+
+def dbt_run(minutes):
+    """A manual run of pgdt_dbt, waited for; green only when that run is green."""
+    if REFUSED:
+        return step(DBT_DAG, "", minutes)  # refuses, saying why
+    return TriggerDagRunOperator(
+        task_id=DBT_DAG,
+        trigger_dag_id=DBT_DAG,
+        trigger_run_id=DBT_RUN_ID,
+        reset_dag_run=True,  # a retried task re-runs that same run instead of failing on its id
+        wait_for_completion=True,
+        poke_interval=30,
+        allowed_states=["success"],
+        failed_states=["failed"],
+        execution_timeout=datetime.timedelta(minutes=minutes),
+    )
+
+
+with DAG(
+    dag_id=DAG_ID,
+    description="The production pipeline of RUNBOOK.md, daily at 07:00 JST: the estimate (param, default skipped), canonical, capture, pgdt_dbt, blind validation, published figures, claims accounts, contracts",
+    schedule=SCHEDULE,
+    start_date=pendulum.datetime(2026, 11, 28, tz="Asia/Tokyo"),
+    catchup=False,
+    max_active_runs=1,
+    default_args={"owner": OWNER},
+    params={
+        "estimate": Param(
+            False,
+            type="boolean",
+            description="Replace the published estimate (pipelines/persist_stage2_fy2024.py) first. Take and verify a restore point "
+            "before you set it (RUNBOOK, Taking a restore point). False: re-project the stored estimate.",
+        )
+    },
+    tags=["pgdt", "data-platform", "pipeline"],
+    doc_md=__doc__,
+):
+    sync = (
+        step("sync_clone", "", SYNC_MINUTES)
+        if REFUSED
+        else BashOperator(
+            task_id="sync_clone",
+            bash_command=sync_command(),
+            env=ENV,
+            append_env=True,
+            skip_on_exit_code=None,
+            # the lock wait and a possible environment rebuild (pgdt_pins)
+            execution_timeout=datetime.timedelta(minutes=SYNC_MINUTES),
+        )
+    )
+    estimate = step(
+        "estimate", ESTIMATE_BODY, 90, skip=SKIPPED
+    )  # a full national run took 25 to 40 minutes
+    canonical = step(
+        "sync_canonical",
+        script("pipelines/sync_canonical.py", write=True),
+        60,
+        trigger_rule="none_failed",
+    )  # after a skipped estimate too
+    capture = step("publish_capture", script("dt/validate/publish_capture.py", write=True), 15)
+    dbt = dbt_run(90)  # pgdt_dbt's four task limits add up to 35 minutes
+    blend = step("monthly_blend", script("dt/validate/stage2_monthly_blend.py"), 45)
+    figures = step(
+        "key_numbers", f"{READ_PUB_DSN}; {script('dt/publish/gen_key_numbers.py')}", 20
+    )  # the one task given the DSN
+    claims = step(
+        "claims_accounts", script("dt/publish/claims_check.py --render"), 5
+    )  # no database: views of key_numbers.json
+    contracts = step(
+        "check_contracts", script("governance/check_contracts.py"), 45
+    )  # pgdt_verify's limit for the same command
+    hand_back = step("hand_back", HAND_BACK, 5).as_teardown(
+        setups=sync
+    )  # the docstring's "The run's state"
+    (
+        sync
+        >> estimate
+        >> canonical
+        >> capture
+        >> dbt
+        >> blend
+        >> figures
+        >> claims
+        >> contracts
+        >> hand_back
+    )

@@ -1,0 +1,3 @@
+# The scripts and configs run in Linux containers or Git Bash: a CRLF checkout breaks `bash` (": command not found") and Caddy.
+* text=auto eol=lf
+*.png binary

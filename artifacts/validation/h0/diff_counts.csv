@@ -1,0 +1,14 @@
+﻿item,rung,published,regenerated,note
+validation_entries,"engine id (6,270)",1678,1678,
+T1 keys (mq=station),"engine id (6,270)",1279,1279,"added 0, removed 0"
+valid_tiers.T1_measured,"decision layer (5,964)",1279,1279,derived from the T1 key set; unchanged when that set is unchanged
+capture_fy2024.TEPCO,"engine id (6,270), denominator EGC high+low",108,108,
+capture_fy2024.KANSAI,"engine id (6,270), denominator EGC high+low",109,109,
+capture_fy2024.CHUBU,"engine id (6,270), denominator EGC high+low",106,106,
+capture_fy2024.TOHOKU,"engine id (6,270), denominator EGC high+low",105,105,
+capture_fy2024.KYUSHU,"engine id (6,270), denominator EGC high+low",103,103,
+capture_fy2024.CHUGOKU,"engine id (6,270), denominator EGC high+low",99,99,
+capture_fy2024.HOKKAIDO,"engine id (6,270), denominator EGC high+low",95,95,
+capture_fy2024.HOKURIKU,"engine id (6,270), denominator EGC high+low",97,97,
+capture_fy2024.SHIKOKU,"engine id (6,270), denominator EGC high+low",97,97,
+capture_fy2024.OKINAWA,"engine id (6,270), denominator EGC high+low",126,126,

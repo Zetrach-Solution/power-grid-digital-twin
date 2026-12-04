@@ -1,0 +1,221 @@
+"""The shape of orchestration/dags/ (Reviewer's must-fix on Zetrach-Solution/power-grid-dt-history#218): one DAG per file, no DAG file imports another, and the
+pins every DAG shares live in a module that is not a DAG file. The Airflow-free stubs of the DAG tests cannot show this:
+a real parse of pgdt_heartbeat that imported pgdt_verify would run verify's `with DAG(...)` too.
+
+And the conventions every task holds (orchestration/README.md, "Adding a task"): each DAG file is loaded against stand-ins for Airflow, as
+the per-DAG tests load theirs, and each task it builds is read."""
+import ast
+import importlib.util
+import pathlib
+import re
+import subprocess
+import sys
+import types
+
+import pytest
+
+ORCH = pathlib.Path(__file__).resolve().parents[2] / "orchestration"
+DAGS = sorted((ORCH / "dags").glob("*.py"))
+
+
+def _tree(p):
+    return ast.parse(p.read_text(encoding="utf-8"))
+
+
+def _dag_calls(tree):
+    return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "DAG"]
+
+
+def test_there_are_dag_files_and_each_defines_exactly_one_dag():
+    assert len(DAGS) >= 3
+    for p in DAGS:
+        assert len(_dag_calls(_tree(p))) == 1, p.name
+
+
+def test_no_dag_file_imports_another_dag_file():
+    names = {p.stem for p in DAGS}
+    for p in DAGS:
+        for n in ast.walk(_tree(p)):
+            mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+            for m in mods:
+                assert m.split(".")[0] not in names, f"{p.name} imports the DAG file {m}"
+
+
+def test_the_shared_pins_module_is_not_a_dag_file_and_does_not_import_airflow():
+    pins = ORCH / "pgdt_pins.py"
+    assert pins.exists() and pins.parent.name == "orchestration"
+    for n in ast.walk(_tree(pins)):
+        mods = [a.name for a in n.names] if isinstance(n, ast.Import) else [n.module or ""] if isinstance(n, ast.ImportFrom) else []
+        assert not any(m.split(".")[0] in ("airflow", "pendulum") for m in mods)
+    assert not _dag_calls(_tree(pins))
+
+
+def test_verify_and_heartbeat_sync_the_clone_under_one_lock():
+    for name in [n for n in ("pgdt_verify", "pgdt_heartbeat") if (ORCH / "dags" / f"{n}.py").exists()]:
+        text = (ORCH / "dags" / f"{name}.py").read_text(encoding="utf-8")
+        assert "from pgdt_pins import" in text and "sync_command" in text, name
+    pins = (ORCH / "pgdt_pins.py").read_text(encoding="utf-8")
+    assert "flock -w 300" in pins and "sync_clone.sh" in pins
+
+
+def test_every_sync_task_takes_its_time_limit_from_the_pins():
+    """The sync may rebuild .venv after a lock change (backlog row 59), so its limit is one number, SYNC_MINUTES, in every DAG that syncs."""
+    pins = (ORCH / "pgdt_pins.py").read_text(encoding="utf-8")
+    assert re.search(r"^SYNC_MINUTES = \d+$", pins, re.M)
+    syncing = [p for p in sorted((ORCH / "dags").glob("*.py")) if "sync_command()" in p.read_text(encoding="utf-8")]
+    assert syncing
+    for p in syncing:
+        text = p.read_text(encoding="utf-8")
+        assert text.count("SYNC_MINUTES") >= 2 and not re.search(r'"sync_clone", \d', text), p.name   # imported and used; no number of its own
+
+
+def test_the_night_runs_the_contracts_once_and_gives_them_the_time_they_take():
+    text = (ORCH / "dags" / "pgdt_verify.py").read_text(encoding="utf-8")
+    assert 'step("check_contracts", "governance/check_contracts.py", 45)' in text           # about 24 min in full; 20 killed the 2026-11-05 run
+    assert 'step("verify", "governance/verify.py --no-contracts", 30)' in text              # verify.py's own flag: its contracts stage would run them a second time
+    assert 'step("verify", "governance/verify.py", 30)' not in text
+
+
+# ---- the conventions every task holds (the golden path, backlog row 56; orchestration/README.md, "Adding a task") ---------------------------
+
+class _Dag:
+    current = None
+    made: list = []
+
+    def __init__(self, **kw):
+        self.kw = kw
+        _Dag.made.append(self)
+
+    def __enter__(self):
+        _Dag.current = self
+        return self
+
+    def __exit__(self, *exc):
+        _Dag.current = None
+        return False
+
+
+class _Op:
+    made: list = []
+
+    def __init__(self, task_id, **kw):
+        self.task_id, self.kw, self.dag = task_id, kw, _Dag.current
+        _Op.made.append(self)
+
+    def __rshift__(self, other):
+        return other
+
+    def as_teardown(self, **kw):
+        return self
+
+
+class _Bash(_Op):
+    """The stand-in for BashOperator."""
+
+
+class _Trigger(_Op):
+    """The stand-in for TriggerDagRunOperator: it runs no command and has no environment of its own."""
+
+
+def _load_dag_files(monkeypatch):
+    """{"dag_id.task_id": task} for every task every DAG file builds, and the pins module those files read."""
+    stubs = {
+        "airflow": {}, "airflow.providers": {}, "airflow.providers.standard": {}, "airflow.providers.standard.operators": {},
+        "airflow.providers.standard.operators.bash": {"BashOperator": _Bash},
+        "airflow.providers.standard.operators.trigger_dagrun": {"TriggerDagRunOperator": _Trigger},
+        "airflow.sdk": {"DAG": _Dag, "Param": lambda *a, **k: None},
+        "pendulum": {"datetime": lambda *a, **k: None},
+    }
+    for name, attrs in stubs.items():
+        mod = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        monkeypatch.setitem(sys.modules, name, mod)
+    for name in ("PGDT_REPO", "PGDT_PYTHON", "PGDT_DBT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in (("PGDT_DAG_STATE_DIR", "/srv/pgdt_state"), ("PGDT_DBT_PASSWORD_FILE", "/srv/secrets/dbt.txt"),
+                        ("PGDT_PUB_DSN_RO_FILE", "/srv/secrets/pub_dsn.txt")):       # stand-ins no host has: every task builds its real command
+        monkeypatch.setenv(name, value)
+    monkeypatch.delitem(sys.modules, "pgdt_pins", raising=False)    # the pins are read from the environment at import
+    monkeypatch.syspath_prepend(str(ORCH))
+    import pgdt_pins
+    tasks = {}
+    for p in DAGS:
+        _Op.made, _Dag.made = [], []
+        spec = importlib.util.spec_from_file_location(f"{p.stem}_conventions", p)
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+        (dag,) = _Dag.made
+        tasks.update({f"{dag.kw['dag_id']}.{t.task_id}": t for t in _Op.made})
+    return tasks, pgdt_pins
+
+
+# A Python interpreter given a path to a script, not `-m module` or `-c`.
+SCRIPT_PATH = re.compile(r"""python"?\s+(?!-)[^\s;&|'"]+\.py\b""")
+PINNED_EMPTY_OR_FIXED = ("DT_DB_CONTAINER", "DT_DSN", "ALLOW_DB_WRITE", "DT_DB_SUPERUSER", "PYTHONUTF8", "BASH_ENV")
+IN_WSLENV = {"DT_DB_CONTAINER", "DT_DSN", "ALLOW_DB_WRITE"}
+
+
+def _gaps(t, pins):
+    """The conventions task `t` does not hold, as a sorted tuple."""
+    gaps = []
+    if t.dag is None:
+        gaps.append("outside its DAG")                       # built before `with DAG(...)`: Airflow never runs it
+    if not t.kw.get("execution_timeout"):
+        gaps.append("no time limit")
+    if (t.kw.get("owner") or ((t.dag.kw if t.dag else {}).get("default_args") or {}).get("owner")) != pins.OWNER:
+        gaps.append("no owner")
+    if isinstance(t, _Bash):
+        env = t.kw.get("env") or {}
+        if (any(env.get(k) != pins.ENV[k] for k in PINNED_EMPTY_OR_FIXED) or not IN_WSLENV <= set(env.get("WSLENV", "").split(":"))
+                or t.kw.get("append_env") is not True or "skip_on_exit_code" not in t.kw):
+            gaps.append("environment not pinned")
+        if SCRIPT_PATH.search(t.kw.get("bash_command", "")):
+            gaps.append("runs a script path")
+    return tuple(sorted(gaps))
+
+
+# The tasks that do not yet hold every convention, and what each misses. The list only shrinks: a new task holds them all (build it with
+# pgdt_pins.task), and a task that comes to hold them leaves the list in the same change, or this test fails.
+KNOWN_GAPS = {
+    **{f"pgdt_verify.{t}": ("runs a script path",) for t in ("check_contracts", "golden_check", "verify", "ping_alive")},
+    **{f"pgdt_check_results.{t}": ("runs a script path",) for t in ("freshness", "restore_check", "ping_alive")},
+    **{f"pgdt_dbt.{t}": ("runs a script path",) for t in ("due", "firewall_check", "confirm_fresh")},
+    **{f"pgdt_pipeline.{t}": ("runs a script path",) for t in ("estimate", "sync_canonical", "publish_capture", "monthly_blend", "key_numbers",
+                                                                "claims_accounts", "check_contracts")},
+    # built before `with DAG`, so not attached and never run; attaching it starts weekly Linear posts (Lead backlog row 58)
+    "pgdt_research_compare.weekly_compare": ("no owner", "outside its DAG", "runs a script path"),
+}
+
+
+def test_every_dag_task_holds_the_conventions_or_is_a_known_gap(monkeypatch):
+    tasks, pins = _load_dag_files(monkeypatch)
+    assert len(tasks) >= 20
+    found = {name: gaps for name, t in tasks.items() if (gaps := _gaps(t, pins))}
+    assert found == KNOWN_GAPS
+
+
+def test_the_task_helper_builds_a_task_that_holds_every_convention(monkeypatch):
+    _, pins = _load_dag_files(monkeypatch)
+    with _Dag(default_args={"owner": pins.OWNER}):
+        for run, args in (("dt.publish.example:main", "--fy 2024"), ("dt.db.lock", "--status")):
+            t = _Bash(**pins.task("example", run, 5, args=args))
+            assert _gaps(t, pins) == (), run
+            assert f'"{pins.PYTHON}" ' in t.kw["bash_command"] and t.kw["bash_command"].endswith(args)
+    assert t.kw["bash_command"].endswith(f'"{pins.PYTHON}" -m dt.db.lock --status')   # a module that is an entry point runs as -m
+
+
+def test_the_task_helper_refuses_a_script_path_and_a_task_without_a_time_limit(monkeypatch):
+    _, pins = _load_dag_files(monkeypatch)
+    for run in ("dt/publish/example.py", "dt.publish.example.py", "python dt/x.py", "dt.x:main()", "dt.x:main --fy", ""):
+        with pytest.raises(ValueError):
+            pins.task("example", run, 5)
+    with pytest.raises(ValueError):
+        pins.task("example", "dt.db.lock", 0)
+
+
+def test_a_callable_task_exits_with_what_the_callable_returns(monkeypatch):
+    _, pins = _load_dag_files(monkeypatch)
+    for run, code in (("builtins:int", 0), ("builtins:object", 1)):    # int() returns 0; sys.exit of an object prints it and exits 1
+        cmd = pins.task("example", run, 5)["bash_command"]
+        source = re.search(r"-c '([^']+)'", cmd).group(1)
+        assert subprocess.run([sys.executable, "-c", source], capture_output=True).returncode == code, run

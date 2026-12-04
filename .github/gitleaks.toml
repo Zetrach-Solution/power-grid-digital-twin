@@ -1,0 +1,30 @@
+# The secret scan's settings (.github/workflows/supply_chain.yml). The default rules apply; what is allowed below is
+# test input that looks like a secret on purpose, or third-party text, each checked by hand on 2026-11-22.
+title = "PGDT secret scan"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "planted test values and a minified vendor script"
+paths = [
+  '''^tests/unit/test_api_disclosure\.py$''',
+  '''^tests/unit/test_lineage_datasets\.py$''',
+  '''^tests/unit/test_set_api_passwords\.py$''',
+  '''^tests/unit/test_release_up\.py$''',
+  '''^output/vendor/''',                             # minified third-party scripts
+  '''^web/scripts/strings-from-docs\.mjs$''',     # a pattern that mentions the word Key
+]
+
+# One planted test value in old history, checked by hand (rule, file and shape only; the value is never printed): the redaction self-test's
+# synthetic AWS-shaped key (sequential characters) in orchestration/team_health.py, since deleted, at the commit that added it and at a
+# ruff-format commit on an unmerged branch (2026-12-03, Zetrach-Solution/power-grid-dt-history#2074). Both commit and path must match, so any other finding in those commits,
+# or in that file at another commit, is still reported.
+[[allowlists]]
+description = "the synthetic AWS-shaped key of the team_health.py redaction self-test"
+condition = "AND"
+commits = [
+  "f1b28fdcbf0ad3d13d3305a191288e6fdc6a2122",
+  "d1487112cb3fa4607288a7b14965c294370a6e3c",
+]
+paths = ['''^orchestration/team_health\.py$''']

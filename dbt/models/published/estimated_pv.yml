@@ -1,0 +1,41 @@
+# A published dataset: the single source of its definition (decision 0049). See estimated_net_flow.yml for what this file is and is not.
+version: 2
+
+sources:
+  - name: pgdt_pub
+    schema: pub
+    description: "The publication database's member-safe schema. Declared for the published datasets and for the tables the API reads: no dbt model reads it."
+    meta:
+      served_from: pgdt_pub
+    tables:
+      - name: estimated_pv
+        identifier: station_series
+        description: "Estimated PV generation in each register substation's service area, hour by hour over the fiscal year, in MW."
+        meta:
+          dataset:
+            id: estimated_pv
+            published: true
+            order: 20
+            group: estimate
+            copy: "workbench.Dataset, estimated PV"
+            unit: MW
+            grain: station_hour
+            period: hours
+            areas: register
+            shape: hourly_series
+            variable: pv
+            disclosure_grain: station_hourly
+            csv: zip_by_area
+            file_notes: ["workbench.Series export, title", "workbench.Footer, caveat", "workbench.Series export, terms"]
+        columns:
+          - name: station_key
+            description: "The substation's register key: its utility area and its identifier in the register, joined by a slash. The join key of every dataset here."
+            data_type: text
+          - name: hour_jst
+            description: "The start of the hour, in Japan time. The first hour starts at midnight on 1 April, the start of the fiscal year."
+            data_type: timestamp with time zone
+          - name: estimated_pv_mw
+            description: "Estimated PV generation in the hour, in MW. Empty where the substation has no estimate, never zero."
+            data_type: real
+            meta:
+              unit: MW

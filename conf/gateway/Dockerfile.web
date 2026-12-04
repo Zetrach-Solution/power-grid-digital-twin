@@ -1,0 +1,50 @@
+# syntax=docker/dockerfile:1
+# The web image: Caddy with the built web application and the Caddyfile inside, so the release runs on any Docker host without a host path (Zetrach-Solution/power-grid-dt-history#1649).
+# Build from the repository root, with the glyph folder prepared once outside the build (see below):
+#   docker build -f conf/gateway/Dockerfile.web --build-context glyphs=<glyph folder> -t pgdt-web:<release tag> .
+# What the build context leaves out is in Dockerfile.web.dockerignore beside this file (BuildKit reads <Dockerfile>.dockerignore before a root .dockerignore).
+#
+# Two stages. The builder has both interpreters the web build needs: Python 3.12 with the full requirements_lock.txt (every file checked against its hash:
+# the web build reads the product copy through web/scripts/bundle_rows.py, which imports dt/ and so psycopg, numpy and shapely), and node copied in from the
+# official node image. Both base images are the official ones, pinned by digest like every other third-party image here: a tag can move, a digest cannot.
+# The final stage is Caddy holding only web/dist and the Caddyfile, so the builder's weight never reaches the shipped image.
+#
+# Nothing is fetched but from the pinned package registries. The glyph files (256 files of Noto Sans JP, SIL OFL 1.1, from GSI's optimal_bvmap at one pinned
+# commit) are a build input: web/scripts/fetch-glyphs.mjs checks each against the git blob hash in the committed web/scripts/glyphs.manifest.json and fails the
+# build on any mismatch or, with PGDT_GLYPHS=offline, on any file it would have to download. The folder is made once, on a host with network, by
+# `node web/scripts/fetch-glyphs.mjs`, and handed in as the named build context `glyphs`.
+# The digests are Docker Hub's, read through mirror.gcr.io (Google's public read-through mirror of Docker Hub), because anonymous pulls
+# from Docker Hub are rate-limited (429 on 2026-11-26). A digest names the same bytes on either registry.
+ARG PYTHON_IMAGE=mirror.gcr.io/library/python@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64   # python:3.12-slim-bookworm (3.12.16)
+ARG NODE_IMAGE=mirror.gcr.io/library/node@sha256:873f586f3794f52281bd039bf02c048a0be08fde619338f9941bad1eb6b34530   # node:24.22.3-bookworm-slim (npm 11.19.1)
+ARG CADDY_IMAGE=mirror.gcr.io/library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0   # caddy:2.11-alpine (2.11.9)
+
+FROM ${NODE_IMAGE} AS node
+
+FROM ${PYTHON_IMAGE} AS build
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+WORKDIR /src
+COPY requirements_lock.txt ./
+RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --require-hashes -r requirements_lock.txt
+COPY dt/ dt/
+COPY db/pub/ db/pub/
+COPY docs/product/copy/ docs/product/copy/
+COPY web/package.json web/package-lock.json web/
+RUN cd web && npm ci
+COPY web/ web/
+COPY --from=glyphs . web/public/glyphs/NotoSansJP-Regular/
+# The settings carry no origin: the page resolves them against the address it is served from, so one image serves every origin.
+ENV PGDT_PYTHON=/opt/venv/bin/python \
+    PGDT_GLYPHS=offline \
+    VITE_API_URL=/api \
+    VITE_OIDC_AUTHORITY=/auth/realms/pgdt \
+    VITE_BASEMAP_PMTILES_URL=/basemap/basemap.pmtiles \
+    VITE_PLACE_NAMES_URL=https://cyberjapandata.gsi.go.jp/xyz/optimal_bvmap-v1/optimal_bvmap-v1.pmtiles
+RUN cd web && npm run build
+
+FROM ${CADDY_IMAGE}
+COPY conf/gateway/Caddyfile /etc/caddy/Caddyfile
+COPY --from=build /src/web/dist /srv/web
+EXPOSE 8443

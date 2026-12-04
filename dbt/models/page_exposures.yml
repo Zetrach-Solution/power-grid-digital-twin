@@ -1,0 +1,151 @@
+# The web pages as dbt exposures: the declared tables of the publication database that each page of web/src/pages ends up reading (decision 0049:
+# the manifest records what exists and where it comes from). The block is written by dbt/catalogue_facts.py --write from the API routes each page's
+# code calls, followed through its imports and the hooks of web/src/data/hooks.ts to the API client, and from those routes' x-reads
+# (dbt/api_exposures.py, page_routes); do not edit it by hand: catalogue_facts.py --check and tests/unit/test_api_exposures.py fail when it differs.
+# A page that calls no route, or a route with no exposure, is named in a comment instead.
+version: 2
+
+# catalogue-facts:begin web-pages
+exposures:
+  - name: page_data_module
+    label: "Page DataModule"
+    type: dashboard
+    description: "The web page web/src/pages/DataModule.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/DataModule.tsx", routes: ["/v1/bundle", "/v1/export/series", "/v1/export/stations", "/v1/export/stations/count", "/v1/headroom/map", "/v1/key-numbers", "/v1/service-areas/{buildHash}", "/v1/stations/{key}/headroom", "/v1/stations/{key}/headroom/series"], reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition, pub.product_copy, pub.station_headroom, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'key_number')"
+  - name: page_datasets_page
+    label: "Page DatasetsPage"
+    type: dashboard
+    description: "The web page web/src/pages/DatasetsPage.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/DatasetsPage.tsx", routes: ["/v1/datasets", "/v1/export/dataset"], reads: [pub.station, pub.area, metadata.build_info, metadata.build_definition, pub.station_series, pub.station_headroom, pub.headroom_load, pub.headroom_flags, pub.product_copy]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'product_copy')"
+  - name: page_docs_module
+    label: "Page DocsModule"
+    type: dashboard
+    description: "The web page web/src/pages/DocsModule.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/DocsModule.tsx", routes: ["/v1/bundle", "/v1/key-numbers", "/v1/register-sources", "/v1/version"], reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding], reads_files: ["dt/api/register_sources.json"]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'key_number')"
+  - name: page_map_page
+    label: "Page MapPage"
+    type: dashboard
+    description: "The web page web/src/pages/MapPage.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/MapPage.tsx", routes: ["/v1/aggregate", "/v1/areas/frame", "/v1/bundle", "/v1/export/series", "/v1/frames", "/v1/headroom/export", "/v1/headroom/map", "/v1/key-numbers", "/v1/register-sources", "/v1/service-areas/{buildHash}", "/v1/station-statistics", "/v1/stations/{key}/headroom", "/v1/stations/{key}/headroom/series", "/v1/stations/{key}/series", "/v1/version"], reads: [pub.station, pub.station_series, pub.area, metadata.build_info, metadata.build_definition, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.finding, pub.product_copy, pub.frames, pub.station_headroom, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding], reads_files: ["dt/api/register_sources.json"]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'product_copy')"
+      - "source('pgdt_pub', 'frames')"
+      - "source('pgdt_pub', 'indicative_headroom')"
+      - "source('pgdt_pub', 'key_number')"
+  - name: page_monitoring_module
+    label: "Page MonitoringModule"
+    type: dashboard
+    description: "The web page web/src/pages/MonitoringModule.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/MonitoringModule.tsx", routes: ["/v1/bundle", "/v1/key-numbers"], reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'key_number')"
+  - name: page_overview
+    label: "Page Overview"
+    type: dashboard
+    description: "The web page web/src/pages/Overview.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/Overview.tsx", routes: ["/v1/bundle", "/v1/key-numbers", "/v1/register-sources", "/v1/version"], reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding], reads_files: ["dt/api/register_sources.json"]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'key_number')"
+  - name: page_validation_page
+    label: "Page ValidationPage"
+    type: dashboard
+    description: "The web page web/src/pages/ValidationPage.tsx. Generated from the API routes its code calls and their x-reads."
+    owner: {name: product}
+    meta: {page: "web/src/pages/ValidationPage.tsx", routes: ["/v1/bundle", "/v1/key-numbers"], reads: [pub.station, pub.station_series, pub.headroom_load, pub.service_area, pub.headroom_flags, pub.area, pub.finding, metadata.build_info, metadata.build_definition, pub.key_number], reads_internal: [pub_internal.station_internal, pub_internal.finding]}
+    depends_on:
+      - "source('pgdt_pub', 'station_register')"
+      - "source('pgdt_pub', 'estimated_net_flow')"
+      - "source('pgdt_pub', 'estimated_pv')"
+      - "source('pgdt_pub', 'estimated_total_demand')"
+      - "source('pgdt_pub', 'headroom_load')"
+      - "source('pgdt_pub', 'service_area')"
+      - "source('pgdt_pub', 'headroom_flags')"
+      - "source('pgdt_pub', 'area')"
+      - "source('pgdt_pub', 'finding')"
+      - "source('pgdt_pub', 'build_info')"
+      - "source('pgdt_pub', 'build_definition')"
+      - "source('pgdt_pub', 'key_number')"
+# left out: web/src/pages/AboutPage.tsx: calls no route
+# left out: web/src/pages/DataTabs.tsx: calls no route
+# left out: web/src/pages/MapColoursSection.tsx: calls no route
+# left out: web/src/pages/SourcesPage.tsx: calls no route
+# catalogue-facts:end

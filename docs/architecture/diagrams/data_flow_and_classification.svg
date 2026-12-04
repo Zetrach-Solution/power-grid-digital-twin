@@ -1,0 +1,193 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" font-family="Helvetica, Arial, sans-serif">
+<rect x="0" y="0" width="1600" height="900" fill="#FFFFFF"/>
+<rect x="30" y="90" width="170" height="690" fill="#FBFBFC" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="30" y="90" width="170" height="30" fill="#EEF2F7" stroke="#C9D1DA" stroke-width="1"/>
+<text x="115.0" y="109.6" font-size="13" font-weight="bold" fill="#16304F" text-anchor="middle">SOURCES</text>
+<rect x="220" y="90" width="220" height="690" fill="#FBFBFC" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="220" y="90" width="220" height="30" fill="#EBD9C3" stroke="#C9D1DA" stroke-width="1"/>
+<text x="330.0" y="109.6" font-size="13" font-weight="bold" fill="#6E4A22" text-anchor="middle">BRONZE · raw</text>
+<rect x="470" y="90" width="230" height="690" fill="#FBFBFC" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="470" y="90" width="230" height="30" fill="#E3E6EA" stroke="#C9D1DA" stroke-width="1"/>
+<text x="585.0" y="109.6" font-size="13" font-weight="bold" fill="#4E5862" text-anchor="middle">SILVER · conformed</text>
+<rect x="720" y="90" width="510" height="690" fill="#FBFBFC" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="720" y="90" width="510" height="30" fill="#F3E6B5" stroke="#C9D1DA" stroke-width="1"/>
+<text x="975.0" y="109.6" font-size="13" font-weight="bold" fill="#6B560C" text-anchor="middle">GOLD · estimates and the release</text>
+<rect x="1250" y="90" width="320" height="690" fill="#FBFBFC" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1250" y="90" width="320" height="30" fill="#EEF2F7" stroke="#C9D1DA" stroke-width="1"/>
+<text x="1410.0" y="109.6" font-size="13" font-weight="bold" fill="#16304F" text-anchor="middle">EGRESS · leaves the platform</text>
+<rect x="220" y="390" width="780" height="30" rx="0" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<text x="226.0" y="408.8" font-size="11" fill="#FFFFFF" text-anchor="start" font-weight="bold">ENGINE FENCE (C17) · trust boundary: outside TEPCO, nothing below enters the estimate</text>
+<rect x="30" y="790" width="1160" height="100" rx="4" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<rect x="1210" y="790" width="360" height="100" rx="0" fill="#FFFFFF" stroke="#16304F" stroke-width="1.25"/>
+<rect x="40" y="230" width="150" height="90" rx="8" fill="#E3F1E6" stroke="#3C8D50" stroke-width="1.75"/>
+<text x="115.0" y="265.8" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Public sources</text>
+<text x="115.0" y="280.1" font-size="11" fill="#4A6380" text-anchor="middle">utilities, e-Stat, METI, MLIT,</text>
+<text x="115.0" y="293.8" font-size="11" fill="#4A6380" text-anchor="middle">FIT, JMA, JEPX</text>
+<path d="M250,230 A85.0,10 0 0 1 420,230 L420,300 A85.0,10 0 0 1 250,300 Z" fill="#E3F1E6" stroke="#3C8D50" stroke-width="1.75"/>
+<path d="M250,230 A85.0,10 0 0 0 420,230" fill="none" stroke="#3C8D50" stroke-width="1.75"/>
+<text x="335.0" y="266.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">public_data</text>
+<text x="335.0" y="280.9" font-size="11" fill="#4A6380" text-anchor="middle">files as ingested</text>
+<path d="M500,230 A90.0,10 0 0 1 680,230 L680,300 A90.0,10 0 0 1 500,300 Z" fill="#E3EDF8" stroke="#2E6AA6" stroke-width="1.75"/>
+<path d="M500,230 A90.0,10 0 0 0 680,230" fill="none" stroke="#2E6AA6" stroke-width="1.75"/>
+<text x="590.0" y="266.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">canonical</text>
+<text x="590.0" y="280.9" font-size="11" fill="#4A6380" text-anchor="middle">node, demand, roster, mesh</text>
+<path d="M750,180 A105.0,10 0 0 1 960,180 L960,290 A105.0,10 0 0 1 750,290 Z" fill="#E3EDF8" stroke="#2E6AA6" stroke-width="1.75"/>
+<path d="M750,180 A105.0,10 0 0 0 960,180" fill="none" stroke="#2E6AA6" stroke-width="1.75"/>
+<text x="855.0" y="223.0" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Warehouse estimates</text>
+<text x="855.0" y="237.3" font-size="11" fill="#4A6380" text-anchor="middle">estimated_demand; champion = current</text>
+<text x="855.0" y="251.1" font-size="11" fill="#4A6380" text-anchor="middle">run</text>
+<text x="855.0" y="264.8" font-size="10" fill="#4A6380" text-anchor="middle">(today: lab_data)</text>
+<path d="M1030,150 A90.0,10 0 0 1 1210,150 L1210,220 A90.0,10 0 0 1 1030,220 Z" fill="#E3F1E6" stroke="#3C8D50" stroke-width="1.75"/>
+<path d="M1030,150 A90.0,10 0 0 0 1210,150" fill="none" stroke="#3C8D50" stroke-width="1.75"/>
+<text x="1120.0" y="186.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">key_numbers.json</text>
+<text x="1120.0" y="200.9" font-size="11" fill="#4A6380" text-anchor="middle">published figures</text>
+<path d="M1030,270 A90.0,10 0 0 1 1210,270 L1210,360 A90.0,10 0 0 1 1030,360 Z" fill="#E3EDF8" stroke="#2E6AA6" stroke-width="1.75"/>
+<path d="M1030,270 A90.0,10 0 0 0 1210,270" fill="none" stroke="#2E6AA6" stroke-width="1.75"/>
+<text x="1120.0" y="316.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">pgdt_pub</text>
+<text x="1120.0" y="330.9" font-size="11" fill="#4A6380" text-anchor="middle">the sealed run: the release</text>
+<path d="M1030,450 A90.0,10 0 0 1 1210,450 L1210,510 A90.0,10 0 0 1 1030,510 Z" fill="#E3EDF8" stroke="#2E6AA6" stroke-width="1.75"/>
+<path d="M1030,450 A90.0,10 0 0 0 1210,450" fill="none" stroke="#2E6AA6" stroke-width="1.75"/>
+<text x="1120.0" y="481.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Exports</text>
+<text x="1120.0" y="495.9" font-size="11" fill="#4A6380" text-anchor="middle">of the sealed run, logged</text>
+<rect x="1300" y="140" width="250" height="80" rx="8" fill="#999999" stroke="#7F7F7F" stroke-width="1"/>
+<text x="1425.0" y="170.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Paper, slides, map</text>
+<text x="1425.0" y="183.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Publications]</text>
+<text x="1425.0" y="199.2" font-size="11" fill="#FFFFFF" text-anchor="middle">figures from key_numbers only</text>
+<rect x="1300" y="280" width="250" height="140" rx="16" fill="#08427B" stroke="#073763" stroke-width="1"/>
+<text x="1425.0" y="340.4" font-size="13" fill="#FFFFFF" text-anchor="middle" font-weight="bold">Members</text>
+<text x="1425.0" y="353.7" font-size="10" fill="#E3ECF5" text-anchor="middle">[Person]</text>
+<text x="1425.0" y="369.2" font-size="11" fill="#FFFFFF" text-anchor="middle">DER developers, signed in</text>
+<ellipse cx="1425.0" cy="270.0" rx="20.0" ry="20.0" fill="#08427B" stroke="#FFFFFF" stroke-width="2"/>
+<path d="M250,480 A85.0,10 0 0 1 420,480 L420,540 A85.0,10 0 0 1 250,540 Z" fill="#E3F1E6" stroke="#3C8D50" stroke-width="1.75"/>
+<path d="M250,480 A85.0,10 0 0 0 420,480" fill="none" stroke="#3C8D50" stroke-width="1.75"/>
+<text x="335.0" y="511.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">validation</text>
+<text x="335.0" y="525.9" font-size="11" fill="#4A6380" text-anchor="middle">measured flows, statistics</text>
+<path d="M760,480 A90.0,10 0 0 1 940,480 L940,540 A90.0,10 0 0 1 760,540 Z" fill="#FCEBD5" stroke="#C67A1A" stroke-width="1.75"/>
+<path d="M760,480 A90.0,10 0 0 0 940,480" fill="none" stroke="#C67A1A" stroke-width="1.75"/>
+<text x="850.0" y="511.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Answer key</text>
+<text x="850.0" y="525.9" font-size="11" fill="#4A6380" text-anchor="middle">hold-out membership, rules</text>
+<path d="M250,620 A85.0,10 0 0 1 420,620 L420,680 A85.0,10 0 0 1 250,680 Z" fill="#F7DCDC" stroke="#A93226" stroke-width="1.75"/>
+<path d="M250,620 A85.0,10 0 0 0 420,620" fill="none" stroke="#A93226" stroke-width="1.75"/>
+<text x="335.0" y="651.6" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">proprietary</text>
+<text x="335.0" y="665.9" font-size="11" fill="#4A6380" text-anchor="middle">paid NDA smart-meter data</text>
+<rect x="500" y="470" width="180" height="80" rx="8" fill="#FFFFFF" stroke="#5B6B7A" stroke-width="1"/>
+<text x="590.0" y="500.4" font-size="13" fill="#16304F" text-anchor="middle" font-weight="bold">Validator</text>
+<text x="590.0" y="513.7" font-size="10" fill="#4A6380" text-anchor="middle">[Process: dt/validate]</text>
+<text x="590.0" y="529.2" font-size="11" fill="#16304F" text-anchor="middle">scores the estimate</text>
+<rect x="500" y="620" width="300" height="110" rx="6" fill="#FFFFFF" stroke="#C9D1DA" stroke-width="1"/>
+<text x="510.0" y="654.9" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">No egress</text>
+<text x="510.0" y="673.2" font-size="11" fill="#16304F" text-anchor="start">NDA data reaches no release, no third party and no</text>
+<text x="510.0" y="686.9" font-size="11" fill="#16304F" text-anchor="start">engine: C12, C13, dt/disclosure.</text>
+<text x="510.0" y="704.7" font-size="11" fill="#16304F" text-anchor="start">The answer key stays inside the platform.</text>
+<rect x="42.0" y="818" width="34" height="18" rx="4" fill="#E3F1E6" stroke="#3C8D50" stroke-width="1.25"/>
+<rect x="42.0" y="840" width="34" height="18" rx="4" fill="#E3EDF8" stroke="#2E6AA6" stroke-width="1.25"/>
+<rect x="42.0" y="862" width="34" height="18" rx="4" fill="#FCEBD5" stroke="#C67A1A" stroke-width="1.25"/>
+<rect x="422.0" y="818" width="34" height="18" rx="4" fill="#F7DCDC" stroke="#A93226" stroke-width="1.25"/>
+<path d="M422.0,847 A17.0,10 0 0 1 456.0,847 L456.0,851 A17.0,10 0 0 1 422.0,851 Z" fill="#FFFFFF" stroke="#16304F" stroke-width="1.25"/>
+<path d="M422.0,847 A17.0,10 0 0 0 456.0,847" fill="none" stroke="#16304F" stroke-width="1.25"/>
+<rect x="422.0" y="862" width="34" height="18" rx="4" fill="#FFFFFF" stroke="#5B6B7A" stroke-width="1.25"/>
+<rect x="802.0" y="840" width="34" height="18" rx="4" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<rect x="802.0" y="863" width="34" height="16" rx="8" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<text x="819.0" y="874.5" font-size="10" fill="#FFFFFF" text-anchor="middle" font-weight="bold">E1</text>
+<path d="M190,265 L250,265" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M250.0,265.0 L241.0,269.0 L241.0,261.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M420,265 L500,265" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M500.0,265.0 L491.0,269.0 L491.0,261.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M680,240 L750,240" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M750.0,240.0 L741.0,244.0 L741.0,236.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M960,185 L1030,185" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1030.0,185.0 L1021.0,189.0 L1021.0,181.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M960,290 L1030,290" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1030.0,290.0 L1021.0,294.0 L1021.0,286.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1120,370 L1120,440" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1120.0,440.0 L1116.0,431.0 L1124.0,431.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1210,180 L1300,180" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1300.0,180.0 L1291.0,184.0 L1291.0,176.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1210,310 L1300,310" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1300.0,310.0 L1291.0,314.0 L1291.0,306.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1210,480 L1260,480 L1260,390 L1300,390" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1300.0,390.0 L1291.0,394.0 L1291.0,386.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M115,320 L115,510 L250,510" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M250.0,510.0 L241.0,514.0 L241.0,506.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M420,510 L500,510" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M500.0,510.0 L491.0,514.0 L491.0,506.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M760,530 L680,530" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M680.0,530.0 L689.0,526.0 L689.0,534.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M750,270 L735,270 L735,495 L680,495" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M680.0,495.0 L689.0,491.0 L689.0,499.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M335,550 L335,580 L1000,580 L1000,340 L1030,340" fill="none" stroke="#55606B" stroke-width="1.25" stroke-linejoin="miter"/>
+<path d="M1030.0,340.0 L1021.0,344.0 L1021.0,336.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M802.0,827 L836.0,827" fill="none" stroke="#55606B" stroke-width="1.5" stroke-linejoin="miter"/>
+<path d="M836.0,827.0 L827.0,831.0 L827.0,823.0 Z" fill="#55606B" stroke="#55606B" stroke-width="1"/>
+<path d="M1288,790 L1288,890" fill="none" stroke="#C9D1DA" stroke-width="1" stroke-linejoin="miter"/>
+<text x="42.0" y="46.3" font-size="24" fill="#16304F" text-anchor="start" font-weight="bold">Outside the calibration area, nothing on the validation side enters the estimate</text>
+<text x="42.0" y="72.5" font-size="13" fill="#4A6380" text-anchor="start">Data lineage in medallion layers, coloured by data class; the engine fence (C17) as a trust boundary; truth reaches members only through the sealed release (0039) · as of 2026-11-26</text>
+<rect x="194.3" y="250.5" width="51.4" height="29.0" fill="#FFFFFF"/>
+<text x="220.0" y="262.2" font-size="10" fill="#2B3640" text-anchor="middle">Ingest</text>
+<text x="220.0" y="274.7" font-size="10" fill="#4A6380" text-anchor="middle">[dt/ingest]</text>
+<rect x="424.3" y="250.5" width="71.4" height="29.0" fill="#FFFFFF"/>
+<text x="460.0" y="262.2" font-size="10" fill="#2B3640" text-anchor="middle">Conform</text>
+<text x="460.0" y="274.7" font-size="10" fill="#4A6380" text-anchor="middle">[dt/foundation]</text>
+<rect x="687.65" y="225.5" width="54.7" height="29.0" fill="#FFFFFF"/>
+<text x="715.0" y="237.2" font-size="10" fill="#2B3640" text-anchor="middle">Estimate</text>
+<text x="715.0" y="249.7" font-size="10" fill="#4A6380" text-anchor="middle">[dt/engine]</text>
+<rect x="966.825" y="170.5" width="56.35" height="29.0" fill="#FFFFFF"/>
+<text x="995.0" y="182.2" font-size="10" fill="#2B3640" text-anchor="middle">Generate</text>
+<text x="995.0" y="194.7" font-size="10" fill="#4A6380" text-anchor="middle">[dt/publish]</text>
+<rect x="967.95" y="275.5" width="54.1" height="29.0" fill="#FFFFFF"/>
+<text x="995.0" y="287.2" font-size="10" fill="#2B3640" text-anchor="middle">Load, seal</text>
+<text x="995.0" y="299.7" font-size="10" fill="#4A6380" text-anchor="middle">[db/pub]</text>
+<rect x="1101.55" y="390.5" width="36.9" height="29.0" fill="#FFFFFF"/>
+<text x="1120.0" y="402.2" font-size="10" fill="#2B3640" text-anchor="middle">Export</text>
+<text x="1120.0" y="414.7" font-size="10" fill="#4A6380" text-anchor="middle">[API]</text>
+<rect x="1237" y="171" width="36" height="18" rx="9" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<text x="1255.0" y="183.5" font-size="10" fill="#FFFFFF" text-anchor="middle" font-weight="bold">E3</text>
+<rect x="1237" y="301" width="36" height="18" rx="9" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<text x="1255.0" y="313.5" font-size="10" fill="#FFFFFF" text-anchor="middle" font-weight="bold">E1</text>
+<rect x="1242" y="436" width="36" height="18" rx="9" fill="#16304F" stroke="#16304F" stroke-width="1.25"/>
+<text x="1260.0" y="448.5" font-size="10" fill="#FFFFFF" text-anchor="middle" font-weight="bold">E2</text>
+<text x="232.0" y="441.9" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">Validation side: read to score and to publish, never to estimate.</text>
+<text x="232.0" y="455.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">Outside TEPCO, truth never enters the estimate.</text>
+<rect x="85.95" y="405.5" width="58.1" height="29.0" fill="#FFFFFF"/>
+<text x="115.0" y="417.2" font-size="10" fill="#2B3640" text-anchor="middle">Ingest truth</text>
+<text x="115.0" y="429.7" font-size="10" fill="#4A6380" text-anchor="middle">[dt/ingest]</text>
+<rect x="430.15" y="495.5" width="59.7" height="29.0" fill="#FFFFFF"/>
+<text x="460.0" y="507.2" font-size="10" fill="#2B3640" text-anchor="middle">Reads truth</text>
+<text x="460.0" y="519.7" font-size="10" fill="#4A6380" text-anchor="middle">[SQL]</text>
+<rect x="693.225" y="509.25" width="53.55" height="41.5" fill="#FFFFFF"/>
+<text x="720.0" y="521.0" font-size="10" fill="#2B3640" text-anchor="middle">Reads the</text>
+<text x="720.0" y="533.5" font-size="10" fill="#2B3640" text-anchor="middle">key</text>
+<text x="720.0" y="546.0" font-size="10" fill="#4A6380" text-anchor="middle">[SQL]</text>
+<rect x="693.775" y="440.5" width="82.45" height="29.0" fill="#FFFFFF"/>
+<text x="735.0" y="452.2" font-size="10" fill="#2B3640" text-anchor="middle">Reads estimates</text>
+<text x="735.0" y="464.7" font-size="10" fill="#4A6380" text-anchor="middle">[SQL]</text>
+<rect x="758.975" y="565.5" width="202.05" height="29.0" fill="#FFFFFF"/>
+<text x="860.0" y="577.2" font-size="10" fill="#2B3640" text-anchor="middle">Measured flows are member content (0039)</text>
+<text x="860.0" y="589.7" font-size="10" fill="#4A6380" text-anchor="middle">[db/pub]</text>
+<text x="1272.0" y="483.6" font-size="13" fill="#16304F" text-anchor="start" font-weight="bold">Egress points</text>
+<text x="1272.0" y="503.9" font-size="11" fill="#16304F" text-anchor="start">E1 pages and JSON from the sealed run, through the</text>
+<text x="1272.0" y="517.7" font-size="11" fill="#16304F" text-anchor="start">gateway after login</text>
+<text x="1272.0" y="537.4" font-size="11" fill="#16304F" text-anchor="start">E2 downloads: exports of the sealed run, each delivery</text>
+<text x="1272.0" y="551.2" font-size="11" fill="#16304F" text-anchor="start">logged</text>
+<text x="1272.0" y="570.9" font-size="11" fill="#16304F" text-anchor="start">E3 published figures, only from key_numbers.json</text>
+<text x="42.0" y="808.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Key</text>
+<text x="86.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Public: public origin or published</text>
+<text x="86.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Internal: the team and signed-in members</text>
+<text x="86.0" y="874.8" font-size="11" fill="#16304F" text-anchor="start">Restricted: stays inside the platform</text>
+<text x="466.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Confidential NDA</text>
+<text x="466.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Dataset: schema, table or file</text>
+<text x="466.0" y="874.8" font-size="11" fill="#16304F" text-anchor="start">Process</text>
+<text x="846.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Lineage: job [code]</text>
+<text x="846.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Trust boundary: the engine fence</text>
+<text x="846.0" y="874.8" font-size="11" fill="#16304F" text-anchor="start">Egress point</text>
+<text x="1220.0" y="807.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Name</text>
+<text x="1296.0" y="807.3" font-size="11" fill="#16304F" text-anchor="start" font-weight="bold">PGDT data lineage and classes</text>
+<text x="1220.0" y="825.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">View</text>
+<text x="1296.0" y="825.3" font-size="11" fill="#16304F" text-anchor="start">Data flow view, medallion layers</text>
+<text x="1220.0" y="843.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Version</text>
+<text x="1296.0" y="843.3" font-size="11" fill="#16304F" text-anchor="start">1.1 · 2026-11-26</text>
+<text x="1220.0" y="861.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Status</text>
+<text x="1296.0" y="861.3" font-size="11" fill="#16304F" text-anchor="start">Draft for review · owner: Platform</text>
+<text x="1220.0" y="879.0" font-size="10" fill="#4A6380" text-anchor="start" font-weight="bold">Decisions</text>
+<text x="1296.0" y="879.3" font-size="11" fill="#16304F" text-anchor="start">0039, 0049</text>
+</svg>

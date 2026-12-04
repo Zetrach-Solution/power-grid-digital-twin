@@ -1,0 +1,42 @@
+# The reviewer role as a CI job, live mode (pilot; not in use until REVIEWER_MODE is live). Read by `onloop step` in
+# .github/workflows/reviewer.yml from the default branch's copy of this folder, never from a pull request's head.
+# This folder and the workflow are reserved paths: changing them widens a role's authority.
+#
+# The same step as reviewer.shadow.yaml, with the same read-only tools, so the step that goes live is the step the
+# shadow run measured. What differs:
+#   - unanswered_by: a head pgdt-reviewer[bot] has answered (a review on that sha, or a comment with the pgdt-verdict
+#     block and the full sha) is not due again;
+#   - the live prompt: the final text is the comment that is posted, without the block;
+#   - the workflow's next step posts it through governance/as_app.py --identity reviewer (post_review.py). The model
+#     step never has the key.
+
+state_dir: state                        # overridden by --state in the job
+claude: [claude]                        # the runner account's own CLI, on its PATH
+source:
+  type: github
+  repo: Zetrach-Solution/power-grid-digital-twin
+
+roles:
+  - name: reviewer
+    cwd: ../..                          # the repository root: main, as checked out by the job
+    permission_mode: dontAsk            # anything not listed below is denied, never prompted for
+    setting_sources: [user]             # the runner account's user settings only; none from the checkout
+    # No git. Prefix rules cannot make a git subcommand read-only: `git grep -O<cmd>` runs a program, and `git diff`,
+    # `git show` and `git log -p` take --output=<file>, --ext-diff and --textconv. The job writes the head's tree, the
+    # diff and the log as files under .review/ before this step, for Read, Grep and Glob (reviewer.yml).
+    # tests/unit/test_reviewer_tools.py holds this list to exactly these six.
+    allowed_tools: [Read, Grep, Glob, "Bash(gh pr view *)", "Bash(gh pr diff *)", "Bash(gh pr checks *)"]
+    prompt_file: reviewer.live.prompt.md
+    result_schema: reviewer.schema.json
+    result_file: ${item_number}_${item_head_short}.md     # under --out
+    budget: {wall: 30m, turns: 60, silence: 10m}
+    retry: {attempts: 1}
+    triggers:
+      - kind: pr
+        draft: false
+        version: head
+        require: {checks: green, names: ruleset}
+        unanswered_by:
+          login: pgdt-reviewer[bot]
+          review_states: [APPROVED, CHANGES_REQUESTED]
+          comment_marker: "<!-- pgdt-verdict"

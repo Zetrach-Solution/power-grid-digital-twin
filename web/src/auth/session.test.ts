@@ -1,0 +1,133 @@
+import { setupServer } from "msw/node";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApiData, setTokenProvider } from "@/data/api";
+import { leakedIdentifier } from "@/data/identifierGuard";
+import { mockHandlers } from "@/data/mockApi";
+import { audienceOfToken, authSettings, claimsOf, signinArgs } from "./session";
+
+const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const token = (claims: object) => `${b64({ alg: "none" })}.${b64(claims)}.sig`;
+const partner = token({ iss: "https://localhost:18443/auth/realms/pgdt", aud: ["pgdt-api"], audience: "partner" });
+const internal = token({ aud: ["pgdt-api"], audience: "internal" });
+
+describe("reading the token", () => {
+  it("reads the one-value audience claim, and nothing else counts as an audience", () => {
+    expect(audienceOfToken(partner)).toBe("partner");
+    expect(audienceOfToken(internal)).toBe("internal");
+    expect(audienceOfToken(token({ audience: "authenticated" }))).toBe("authenticated");
+    expect(audienceOfToken(token({ aud: ["pgdt-api"] }))).toBeNull(); // an account in no group
+    expect(audienceOfToken(token({ audience: "public" }))).toBeNull(); // there is no public account
+    expect(audienceOfToken(token({ audience: ["internal", "partner"] }))).toBeNull(); // one value only
+    expect(audienceOfToken("not-a-token")).toBeNull();
+    expect(claimsOf("a.%%%.c")).toEqual({});
+  });
+});
+
+describe("the redirect to the identity provider", () => {
+  it("asks for the sign-in page in the language the page is read in: Japanese unless ?lang=en", () => {
+    expect(signinArgs("/headroom?x=1", "")).toEqual({ state: "/headroom?x=1", ui_locales: "ja" });
+    expect(signinArgs("/", "?lang=en")).toEqual({ state: "/", ui_locales: "en" });
+    expect(signinArgs("/", "?lang=ja")).toEqual({ state: "/", ui_locales: "ja" });
+    expect(signinArgs("/", "?lang=fr")).toEqual({ state: "/", ui_locales: "ja" }); // a language the page does not have is the default, never passed on
+    expect(signinArgs("/", "?lang=en&ui_locales=xx").ui_locales).toBe("en"); // nothing but the page's own language reaches the provider
+  });
+});
+
+describe("the login settings", () => {
+  it("are off without an authority, and otherwise code + PKCE for the public client", () => {
+    expect(authSettings({}, "https://x", {} as Storage)).toBeNull();
+    const s = authSettings(
+      { VITE_OIDC_AUTHORITY: "https://localhost:18443/auth/realms/pgdt" },
+      "https://localhost:18443",
+      {} as Storage,
+    )!;
+    expect(s).toMatchObject({
+      client_id: "pgdt-web",
+      response_type: "code",
+      scope: "openid",
+      redirect_uri: "https://localhost:18443/oidc/callback",
+      post_logout_redirect_uri: "https://localhost:18443/",
+    });
+    expect(s).not.toHaveProperty("client_secret");
+  });
+});
+
+// A stand-in for the gateway and the API: it answers from the audience claim of the bearer token, as the API does, and from nothing else.
+describe("the audience comes from the token, and only from the token", () => {
+  const MEMBER = "http://127.0.0.1:18970";
+  const INTERNAL = "http://127.0.0.1:18971";
+  const server = setupServer(...mockHandlers("member", MEMBER), ...mockHandlers("internal", INTERNAL));
+  const gateway: typeof fetch = async (input, init) => {
+    const req = new Request(input, init);
+    const bearer = req.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+    const aud = audienceOfToken(bearer);
+    if (!aud) return new Response("{}", { status: 401 });
+    const target = aud === "internal" ? INTERNAL : MEMBER;
+    return fetch(new Request(req.url.replace("http://gateway", target), req));
+  };
+  beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+  afterAll(() => {
+    server.close();
+    setTokenProvider(() => null);
+  });
+
+  it("a partner token shows the member variant (all content, no identifiers) and an internal token the internal one", async () => {
+    const api = createApiData("http://gateway", gateway);
+    setTokenProvider(() => partner);
+    const m = await api.getBundle();
+    expect(m.audience).toBe("member");
+    expect(JSON.stringify(m)).toMatch(/flagReason/); // decision 0038: a signed-in member is served the designation and the reason
+    expect(await api.getHeadroomMap("load")).not.toBeNull(); // and the load side
+    expect(leakedIdentifier(JSON.stringify([m, await api.getBuild()]))).toBeNull(); // never an identifier
+
+    setTokenProvider(() => internal);
+    const i = await api.getBundle();
+    expect(i.audience).toBe("internal");
+    expect(JSON.stringify(i)).toMatch(/flagReason/);
+    expect(await api.getHeadroomMap("load")).not.toBeNull();
+  });
+  it("an address parameter changes nothing: the client has no audience of its own", async () => {
+    vi.stubGlobal("window", { location: { search: "?audience=internal", pathname: "/map" } });
+    const api = createApiData("http://gateway", gateway);
+    setTokenProvider(() => partner);
+    expect((await api.getBundle()).audience).toBe("member");
+    vi.unstubAllGlobals();
+  });
+  it("no token is a refusal, not a default audience", async () => {
+    const api = createApiData("http://gateway", gateway);
+    setTokenProvider(() => null);
+    await expect(api.getBundle()).rejects.toThrow();
+  });
+});
+
+describe("signing out", () => {
+  it("shows the account (the name, else the email) and ends the session through the identity provider", async () => {
+    vi.resetModules();
+    vi.stubGlobal("window", { location: { pathname: "/" }, history: { replaceState() {} } });
+    const signoutRedirect = vi.fn(async () => undefined);
+    const user = (profile: Record<string, string>) => ({ expired: false, access_token: partner, profile });
+    let current = user({ name: "Test User", email: "person@example.org" });
+    vi.doMock("oidc-client-ts", () => ({
+      WebStorageStateStore: class {},
+      UserManager: class {
+        events = { addUserLoaded() {}, addUserUnloaded() {}, addSilentRenewError() {}, addAccessTokenExpired() {} };
+        getUser = async () => current;
+        signoutRedirect = signoutRedirect;
+      },
+    }));
+    const m = await import("./session");
+    const settings = m.authSettings({ VITE_OIDC_AUTHORITY: "https://idp" }, "https://x", {} as Storage)!;
+    const s = m.createSession(settings);
+    expect(m.getSignedIn()).toBeNull();
+    await s.start("/");
+    expect(m.getSignedIn()?.account).toBe("Test User");
+    await m.getSignedIn()!.signOut();
+    expect(signoutRedirect).toHaveBeenCalledTimes(1);
+    // With no name the provider's email is the account.
+    current = user({ email: "person@example.org" });
+    await m.createSession(settings).start("/");
+    expect(m.getSignedIn()?.account).toBe("person@example.org");
+    vi.doUnmock("oidc-client-ts");
+    vi.unstubAllGlobals();
+  });
+});

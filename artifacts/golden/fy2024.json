@@ -1,0 +1,550 @@
+{
+  "_meta": {
+    "purpose": "Numeric reference frozen before the dt/ restructuring. Every refactor phase must reproduce these values exactly.",
+    "git_commit": "184bf435",
+    "run_prefix": "stage2_pvaware_fy2024_",
+    "tolerance_pct": 0.0,
+    "inputs_hash_rule": "lf",
+    "rehashed": "2026-09-15: inputs_sha256 moved from on-disk bytes to the committed form (IWA-136); every other value is as frozen",
+    "rehash_approval": "the project lead, in chat with the platform session on 2026-09-13 (Approved. Run it only after the lead says the pause is over); pause lifted by the project lead on 2026-09-15",
+    "key_numbers_extended": "2026-10-16: key_numbers gained tiers.register.* and capture.tolerance_* (additive, PR #283); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 §2) before merge.",
+    "key_numbers_extended_headroom": "2026-11-04: key_numbers gained headroom.share_of_hours and display_floor_mw (additive, PR #1008); display_floor_mw was removed on 2026-11-13 with the capacity floor (the project lead's decision that the public-data estimates are open data behind member login); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "key_numbers_extended_n_no_value": "2026-11-04: key_numbers.headroom gained n_no_value = 1922 (additive, PR #1077; counted from the loaded stations of fill1.2026-10-28); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "sums_numeric": "2026-10-28: the regional sums (regions.*.net, gross, pv) are taken as ::numeric inside sum(), exact and the same under every plan; they and capture_pct.* moved (40 values, up to 1.3 percent on a regional sum), every other value is as frozen. Reason: PGDT_state/platform/finding_real_sums_2026-10-28.md (sum over real is plan-dependent and inexact). Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "key_numbers_extended_validation_panel": "2026-11-07: key_numbers gained validation_panel.* (the accuracy panel's figures per area, additive, PR #1172; copied from artifacts/validation/accuracy_panel; the few-comparison station scores sit under validation_panel.station_values, held back from members); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "key_numbers_extended_small_count_below": "2026-11-10: key_numbers.validation_panel gained small_count_below = 20 (one value, additive, PR #1262; the Validator's ruling on #1249, a constant declared in dt/publish/panel_key_numbers.py); every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "key_numbers_extended_freshness": "2026-11-20: key_numbers gained freshness.<UTILITY>.{loaded_through_fy, loaded_on, published_through_fy, checked_on, status} (50 values: 10 utilities by 5; additive, PR #1596; made by dt/publish/freshness_rows.py from public_data.input_coverage and orchestration/freshness_published.yaml; held back in dt/core/disclosure_rules.py); 50 added, 0 changed, 0 removed, every value already in the reference is unchanged. Needs the project lead's approval (decision 0008 section 2) before merge.",
+    "blind_monthly_hokuriku": "2026-11-28: blind_monthly.HOKURIKU.month_cv moved from 0.113 to 0.115 (one value; ratio_med 0.781 unchanged; every other value is as frozen). The Validator traced it to the publisher's corrected Hokuriku line file (ruling D1 of 2026-10-06) and the substation PV rebuild of 2026-10-15. The blind monthly table was rerun at main b286dbd3 after migrate_068 held the ten Chubu backbone lines, so Chubu reproduces its frozen 0.977 and 0.127. Merges on the reviewer's approval with the Validator's READY at the head (decision 0047)."
+  },
+  "regions": {
+    "CHUBU": {
+      "rows": 8015400,
+      "stations": 915,
+      "net": 89993700.28,
+      "gross": 103021231.1,
+      "pv": 13027522.99
+    },
+    "CHUGOKU": {
+      "rows": 4248600,
+      "stations": 485,
+      "net": 36833192.72,
+      "gross": 42756827.04,
+      "pv": 5923632.16
+    },
+    "HOKKAIDO": {
+      "rows": 3276240,
+      "stations": 374,
+      "net": 23323379.27,
+      "gross": 25260219.57,
+      "pv": 1936839.84
+    },
+    "HOKURIKU": {
+      "rows": 1708200,
+      "stations": 195,
+      "net": 18766830.12,
+      "gross": 19941091.26,
+      "pv": 1174260.44
+    },
+    "KANSAI": {
+      "rows": 11133960,
+      "stations": 1271,
+      "net": 102245454.93,
+      "gross": 109505957.6,
+      "pv": 7260495.38
+    },
+    "KYUSHU": {
+      "rows": 5851680,
+      "stations": 668,
+      "net": 64112349.04,
+      "gross": 75687876.79,
+      "pv": 11575521.38
+    },
+    "OKINAWA": {
+      "rows": 989880,
+      "stations": 113,
+      "net": 7622999.23,
+      "gross": 8086205.77,
+      "pv": 463206.19
+    },
+    "SHIKOKU": {
+      "rows": 1918440,
+      "stations": 219,
+      "net": 19375117.43,
+      "gross": 23092108.48,
+      "pv": 3716990.11
+    },
+    "TEPCO": {
+      "rows": 12395400,
+      "stations": 1415,
+      "net": 210622738.85,
+      "gross": 231962807.74,
+      "pv": 21340060.73
+    },
+    "TOHOKU": {
+      "rows": 5387400,
+      "stations": 615,
+      "net": 58329067.0,
+      "gross": 64048604.93,
+      "pv": 5719536.45
+    }
+  },
+  "src_layers": {
+    "z1": 1378,
+    "z1s": 880,
+    "z2": 4012
+  },
+  "tiers": {
+    "T1_measured": 1279,
+    "T2_aggregate": 978,
+    "T3_proxy": 3707
+  },
+  "capture_pct": {
+    "CHUBU": 106.15,
+    "CHUGOKU": 99.03,
+    "HOKKAIDO": 95.22,
+    "HOKURIKU": 96.61,
+    "KANSAI": 108.56,
+    "KYUSHU": 102.97,
+    "OKINAWA": 125.97,
+    "SHIKOKU": 97.03,
+    "TEPCO": 107.81,
+    "TOHOKU": 104.87
+  },
+  "blind_monthly": {
+    "TEPCO": {
+      "ratio_med": 0.949,
+      "month_cv": 0.135
+    },
+    "KANSAI": {
+      "ratio_med": 0.981,
+      "month_cv": 0.125
+    },
+    "CHUBU": {
+      "ratio_med": 0.977,
+      "month_cv": 0.127
+    },
+    "TOHOKU": {
+      "ratio_med": 0.995,
+      "month_cv": 0.136
+    },
+    "KYUSHU": {
+      "ratio_med": 0.915,
+      "month_cv": 0.097
+    },
+    "CHUGOKU": {
+      "ratio_med": 0.945,
+      "month_cv": 0.131
+    },
+    "HOKKAIDO": {
+      "ratio_med": 1.023,
+      "month_cv": 0.097
+    },
+    "HOKURIKU": {
+      "ratio_med": 0.781,
+      "month_cv": 0.115
+    },
+    "SHIKOKU": {
+      "ratio_med": 0.92,
+      "month_cv": 0.103
+    },
+    "OKINAWA": {
+      "ratio_med": 1.122,
+      "month_cv": 0.088
+    }
+  },
+  "inputs_sha256": {
+    "artifacts/out/station_levels_v6.csv": "b754f5f93e541178b7dc6e193511acae59448ef98375e1c70b67424bf5f6e546",
+    "artifacts/out/national_verdict_v5.csv": "ae0d08efdca4c158097813e6a192f69deecc2568d46d9aca9f123e44b96f66e5",
+    "artifacts/out/monthly_factor_tepco.json": "dfc3b582b372610ab96b646f69f039fa98d0f120eb07ccc75c8721c0135b89cb",
+    "artifacts/out/hourshape_factor_tepco.json": "5fb8d195129a72c6649190a0f5c32b763ed08751cf90d897821d005a75196909",
+    "artifacts/out/tepco_edges_raw.csv": "8f48ba7ea1526fe9e53ddfdf483019d4c7f2cc7218a6572a31581747636a6ef0",
+    "artifacts/fit/fit_regional_capacity_202409.csv": "3a40da05c4a8c1026fc8a2e7fd9d34320172243434e9a745e26a24b5d0b87584"
+  },
+  "key_numbers": {
+    "stations": {
+      "registry_daicho": 6378,
+      "estimated": 6270,
+      "daicho_covered": 5968,
+      "decision_layer": 5964,
+      "headline": 5968
+    },
+    "valid_tiers": {
+      "T1_measured": 1279,
+      "T2_aggregate": 978,
+      "T3_proxy": 3707
+    },
+    "src_layers": {
+      "z1": 1378,
+      "z1s": 880,
+      "z2": 4012
+    },
+    "regions": 10,
+    "hours_fy2024": 8760,
+    "data_points": 52279680,
+    "capacity_gw": 211.1,
+    "validation_entries": 1678,
+    "measured_share_pct": 36.0,
+    "model_share_pct": 64.0,
+    "capture_fy2024": {
+      "by_region": {
+        "CHUBU": 106,
+        "CHUGOKU": 99,
+        "HOKKAIDO": 95,
+        "HOKURIKU": 97,
+        "KANSAI": 109,
+        "KYUSHU": 103,
+        "OKINAWA": 126,
+        "SHIKOKU": 97,
+        "TEPCO": 108,
+        "TOHOKU": 105
+      },
+      "within_10pct": 9,
+      "in_band_102_108": 4,
+      "outside_10pct": {
+        "OKINAWA": 126
+      },
+      "note": "沖縄126%=公的統計を推計に入れない原則(C17a)を貫いた素の値。REJECTED.md参照"
+    },
+    "validation_panel": {
+      "whole_station": {
+        "CHUBU": {
+          "n": 0
+        },
+        "CHUGOKU": {
+          "n": 0
+        },
+        "HOKURIKU": {
+          "n": 0
+        },
+        "KANSAI": {
+          "n": 16,
+          "r_median": 0.722,
+          "cv_rmse_median": 115.5
+        },
+        "KYUSHU": {
+          "n": 0
+        },
+        "OKINAWA": {
+          "n": 12,
+          "r_median": 0.784,
+          "cv_rmse_median": 255.8
+        },
+        "SHIKOKU": {
+          "n": 0
+        },
+        "TEPCO": {
+          "n": 1249,
+          "r_median": 0.786,
+          "cv_rmse_median": 42.1
+        },
+        "TOHOKU": {
+          "n": 1
+        }
+      },
+      "partial": {
+        "CHUBU": {
+          "n": 28,
+          "r_median": 0.264,
+          "cv_rmse_median": 116.8
+        },
+        "CHUGOKU": {
+          "n": 35,
+          "r_median": 0.563,
+          "cv_rmse_median": 163.4
+        },
+        "HOKURIKU": {
+          "n": 13,
+          "r_median": 0.428,
+          "cv_rmse_median": 259.2
+        },
+        "KANSAI": {
+          "n": 216,
+          "r_median": 0.671,
+          "cv_rmse_median": 131.6
+        },
+        "KYUSHU": {
+          "n": 47,
+          "r_median": 0.5,
+          "cv_rmse_median": 369.6
+        },
+        "OKINAWA": {
+          "n": 11,
+          "r_median": 0.552,
+          "cv_rmse_median": 1116.0
+        },
+        "SHIKOKU": {
+          "n": 16,
+          "r_median": 0.319,
+          "cv_rmse_median": 497.8
+        },
+        "TOHOKU": {
+          "n": 26,
+          "r_median": 0.686,
+          "cv_rmse_median": 254.4
+        }
+      },
+      "monthly_ratio": {
+        "CHUBU": {
+          "median": 1.039,
+          "min": 0.873,
+          "max": 1.328,
+          "n_months": 12
+        },
+        "CHUGOKU": {
+          "median": 0.966,
+          "min": 0.864,
+          "max": 1.211,
+          "n_months": 12
+        },
+        "HOKKAIDO": {
+          "median": 0.958,
+          "min": 0.852,
+          "max": 1.057,
+          "n_months": 12
+        },
+        "HOKURIKU": {
+          "median": 0.954,
+          "min": 0.839,
+          "max": 1.127,
+          "n_months": 12
+        },
+        "KANSAI": {
+          "median": 1.045,
+          "min": 0.917,
+          "max": 1.359,
+          "n_months": 12
+        },
+        "KYUSHU": {
+          "median": 1.027,
+          "min": 0.877,
+          "max": 1.277,
+          "n_months": 12
+        },
+        "OKINAWA": {
+          "median": 1.255,
+          "min": 1.051,
+          "max": 1.475,
+          "n_months": 12
+        },
+        "SHIKOKU": {
+          "median": 0.939,
+          "min": 0.841,
+          "max": 1.239,
+          "n_months": 12
+        },
+        "TEPCO": {
+          "median": 1.071,
+          "min": 0.905,
+          "max": 1.28,
+          "n_months": 12
+        },
+        "TOHOKU": {
+          "median": 1.037,
+          "min": 0.866,
+          "max": 1.292,
+          "n_months": 12
+        }
+      },
+      "calibration_area": {
+        "CHUBU": false,
+        "CHUGOKU": false,
+        "HOKKAIDO": false,
+        "HOKURIKU": false,
+        "KANSAI": false,
+        "KYUSHU": false,
+        "OKINAWA": false,
+        "SHIKOKU": false,
+        "TEPCO": true,
+        "TOHOKU": false
+      },
+      "station_level_truth": {
+        "CHUBU": true,
+        "CHUGOKU": true,
+        "HOKKAIDO": false,
+        "HOKURIKU": true,
+        "KANSAI": true,
+        "KYUSHU": true,
+        "OKINAWA": true,
+        "SHIKOKU": true,
+        "TEPCO": true,
+        "TOHOKU": true
+      },
+      "station_values": {
+        "whole_station": {
+          "TOHOKU": {
+            "1": {
+              "r": 0.597,
+              "cv_rmse": 31.2
+            }
+          }
+        },
+        "partial": {}
+      },
+      "units": "cv_rmse is the root-mean-square error in percent of the mean",
+      "min_for_median": 5,
+      "small_count_below": 20,
+      "basis": {
+        "monthly_ratio": "every station the estimate covers (the basis of the area capture), not the register basis",
+        "partial": "register stations whose measurement covers only part of their flow",
+        "whole_station": "register stations compared with their own measurement over the year"
+      }
+    },
+    "tiers": {
+      "register": {
+        "total": {
+          "T1": 1278,
+          "T2": 977,
+          "T3": 3695,
+          "none": 18
+        },
+        "by_area": {
+          "CHUBU": {
+            "T1": 0,
+            "T2": 0,
+            "T3": 907,
+            "none": 1
+          },
+          "CHUGOKU": {
+            "T1": 0,
+            "T2": 0,
+            "T3": 473,
+            "none": 1
+          },
+          "HOKKAIDO": {
+            "T1": 0,
+            "T2": 369,
+            "T3": 0,
+            "none": 0
+          },
+          "HOKURIKU": {
+            "T1": 0,
+            "T2": 0,
+            "T3": 174,
+            "none": 0
+          },
+          "KANSAI": {
+            "T1": 16,
+            "T2": 0,
+            "T3": 1079,
+            "none": 15
+          },
+          "KYUSHU": {
+            "T1": 0,
+            "T2": 0,
+            "T3": 589,
+            "none": 0
+          },
+          "OKINAWA": {
+            "T1": 12,
+            "T2": 0,
+            "T3": 93,
+            "none": 0
+          },
+          "SHIKOKU": {
+            "T1": 0,
+            "T2": 0,
+            "T3": 217,
+            "none": 0
+          },
+          "TEPCO": {
+            "T1": 1249,
+            "T2": 0,
+            "T3": 163,
+            "none": 0
+          },
+          "TOHOKU": {
+            "T1": 1,
+            "T2": 608,
+            "T3": 0,
+            "none": 1
+          }
+        },
+        "basis": "register stations with an estimate (5,968); none = no decision-layer node"
+      }
+    },
+    "capture": {
+      "tolerance_band_pct": [
+        90.0,
+        110.0
+      ],
+      "tolerance_lower_pct": 90.0,
+      "tolerance_upper_pct": 110.0
+    },
+    "freshness": {
+      "CHUBU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20261013,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "CHUGOKU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "HOKKAIDO": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "HOKURIKU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20261014,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "KANSAI": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20261013,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "KYUSHU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2024,
+        "checked_on": 20261020,
+        "status": 1
+      },
+      "OKINAWA": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "SHIKOKU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      },
+      "TEPCO": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2024,
+        "checked_on": 20261020,
+        "status": 1
+      },
+      "TOHOKU": {
+        "loaded_through_fy": 2024,
+        "loaded_on": 20260716,
+        "published_through_fy": 2025,
+        "checked_on": 20261020,
+        "status": 2
+      }
+    },
+    "headroom": {
+      "share_of_hours": 90,
+      "n_no_value": 1922
+    }
+  }
+}

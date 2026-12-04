@@ -1,0 +1,543 @@
+version: 2
+
+sources:
+  - name: canonical
+    schema: canonical
+    description: Read only. dbt never writes this schema.
+    tables:
+      - name: mesh_substation_allocation
+        # catalogue-facts:begin canonical.mesh_substation_allocation
+        meta:
+          key: "Key: mesh_code. One row per 1 km mesh cell, with the substation its PV is allocated to."
+          inputs:
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "One 1 km mesh to one substation, weight 1.0 (Voronoi); the PV roll-up's join key.\n\n{{ doc('catalogue_inputs__canonical__mesh_substation_allocation') }}"
+        columns:
+          - name: mesh_code
+            description: "The code of a 1 km mesh. Each mesh is allocated to one station."
+          - name: utility
+            description: "The utility area of the station the mesh is allocated to, as the register names it."
+          - name: station_id
+            description: "The station's identifier within its utility, as the register uses it."
+          - name: weight
+            description: "The share of the mesh given to the station. It is 1.0 for the nearest-station method, which gives a whole mesh to one station."
+          - name: method
+            description: "How the allocation was made, as text. The value voronoi means the mesh goes to the nearest distribution substation. A second value, voronoi-repair-v3, appears on the Hokuriku rows; this catalogue does not describe how it differs."
+          - name: version
+            description: "The allocation version the row belongs to, as text."
+          - name: dist_km
+            description: "The distance in km from the mesh centroid to the allocated station."
+      - name: substation_pv
+        # catalogue-facts:begin canonical.substation_pv
+        meta:
+          key: "Key: utility and station_id. One row per substation; station_id is the project's internal substation id, not the register code members see."
+          built_from: [public_data.pv_mesh_1km, public_data.pv_com_mesh_1km, canonical.mesh_substation_allocation]
+          inputs:
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "The engine's PV input under the name its readers use: a view over dbt_prod.substation_pv, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_070). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it.\n\n{{ doc('catalogue_inputs__canonical__substation_pv') }}"
+        columns:
+          - name: utility
+            description: "The utility area the station belongs to, as the register names it."
+          - name: station_id
+            description: "The station's identifier within its utility, as the register uses it."
+          - name: pv_res_kw
+            description: "Certified residential PV capacity behind the substation, in kW, rounded to 0.1 kW, allocated from the 1 km mesh by the substation's estimated service area."
+          - name: pv_com_kw
+            description: "Certified commercial PV capacity behind the substation, in kW, rounded to 0.1 kW, allocated from the 1 km mesh by the substation's estimated service area."
+          - name: pv_total_kw
+            description: "Certified residential plus commercial PV capacity behind the substation, in kW, rounded to 0.1 kW."
+          - name: n_com_mesh
+            description: "The number of commercial-PV 1 km meshes allocated to the station."
+  - name: public_data
+    schema: public_data
+    tables:
+      - name: flow_estimation_input
+        # catalogue-facts:begin public_data.flow_estimation_input
+        meta:
+          key: "No declared key. It is a view, and the database declares no columns that identify its rows."
+          inputs:
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "not recorded", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "not recorded", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "not recorded", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "not recorded", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "not recorded", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "not recorded", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "not recorded", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "not recorded", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "not recorded", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (published flow files, one set per utility)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "not recorded", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+        # catalogue-facts:end
+        config:
+          meta:
+            # What each utility has published (decision 0049: a fact of the catalogue, held once, here). Per utility, the latest fiscal year whose power-flow
+            # actuals its own page listed when the Control Plane read it, and the day it was read (`checked`; a utility may carry its own). It is a fact
+            # about the publisher's site, not about what was loaded: a utility can publish a year the project has not loaded, so it cannot be derived
+            # from the rows. Read by the freshness check (dt/publish/freshness_rows.py published_through()) and, through it, by the freshness page; no
+            # other file may carry it. The page each year is read on is orchestration/freshness_published.yaml's `page`. Update a year and its date
+            # together, only after looking; a utility's pages may be revised without notice.
+            published_through:
+              checked: "2026-10-20"
+              utilities:
+                HOKKAIDO: {fiscal_year: 2025}
+                TOHOKU: {fiscal_year: 2025}
+                TEPCO: {fiscal_year: 2024}
+                CHUBU: {fiscal_year: 2025}
+                HOKURIKU: {fiscal_year: 2025}
+                KANSAI: {fiscal_year: 2025}
+                CHUGOKU: {fiscal_year: 2025}
+                SHIKOKU: {fiscal_year: 2025}
+                KYUSHU: {fiscal_year: 2024}
+                OKINAWA: {fiscal_year: 2025}
+        description: "The ten utilities' published flow files, one set per utility, as the estimating side reads them. Metadata only here, with no values and no counts.\n\n{{ doc('catalogue_inputs__public_data__flow_estimation_input') }}"
+        columns:
+          - name: utility
+            description: "The utility area the record was published by."
+          - name: fiscal_year
+            description: "The fiscal year of the record, April to March."
+          - name: equipment_type
+            description: "The kind of equipment the flow was measured on, as the utility labels it."
+          - name: equipment_id
+            description: "The equipment's identifier within the utility's published files."
+          - name: ts
+            description: "The hour the value is for."
+          - name: flow_mw
+            description: "The measured flow, in MW. The sign follows flow_positive_dir."
+          - name: equipment_name
+            description: "The equipment's name as the utility publishes it."
+          - name: voltage_kv
+            description: "The voltage of the equipment, in kV. For a transformer, the primary side."
+          - name: voltage_kv_sec
+            description: "The secondary-side voltage of a transformer, in kV."
+          - name: flow_positive_dir
+            description: "The direction the utility counts as positive flow, as it states it."
+          - name: source_file
+            description: "The name of the utility's file the row was read from."
+          - name: source_sha256
+            description: "The checksum of that file."
+          - name: load_batch_id
+            description: "The identifier of the intake batch that loaded the row."
+          - name: ingested_at
+            description: "When the row was loaded."
+      - name: pv_mesh_1km
+        # catalogue-facts:begin public_data.pv_mesh_1km
+        meta:
+          key: "Key: mesh_1km. One row per 1 km mesh cell."
+          inputs:
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+        # catalogue-facts:end
+        description: "Certified residential PV capacity (FIT, published by municipality) per 1 km mesh, placed within each municipality by dasymetric allocation.\n\n{{ doc('catalogue_inputs__public_data__pv_mesh_1km') }}"
+        columns:
+          - name: mesh_1km
+            description: "The code of a 1 km mesh."
+          - name: pv_res_kw
+            description: "Certified residential PV capacity placed in the mesh, in kW, rounded to 0.01 kW. A municipality's certified capacity is spread over its meshes by the share of detached houses."
+          - name: city_key
+            description: "The municipality the mesh belongs to, as the allocation keys it."
+          - name: method
+            description: "How the mesh value was made, as text."
+      - name: pv_com_mesh_1km
+        # catalogue-facts:begin public_data.pv_com_mesh_1km
+        meta:
+          key: "Key: mesh_1km. One row per 1 km mesh cell."
+          inputs:
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+        # catalogue-facts:end
+        description: "Certified commercial PV capacity (FIT, published per facility) per 1 km mesh, placed by the facility's geocoded address.\n\n{{ doc('catalogue_inputs__public_data__pv_com_mesh_1km') }}"
+        columns:
+          - name: mesh_1km
+            description: "The code of a 1 km mesh."
+          - name: pv_com_kw
+            description: "Certified commercial PV capacity placed in the mesh, in kW, by each facility's geocoded address."
+          - name: n_sites
+            description: "The number of facilities placed in the mesh."
+          - name: source
+            description: "How the mesh value was made, as text."
+  # The grid layer (decision 0019 section 5.2). Granted by migration 034, applied in window 2 after 031 to 033; until then
+  # these are declared and NOT YET LOADED for dbt_runner. Public tables only: grid.pv_station_weight, grid.pv_weight_report and
+  # grid.v_pv_generation_station carry the owner's fitted pv1 values and are on the validation firewall's FORBIDDEN list.
+  # Columns of tables built by 031 to 033 are documented once those migrations are on main.
+  # pv_capacity_cell, substation_pv_area_weighted, pv_rollup_report and pv_rollup_movement are, since migrate_067, views over the models of the same
+  # names in dbt_prod, owned by Platform with the readers' grants. They stay declared so the declared-table contract (C43) sees dbt_runner's SELECT of
+  # migrate_034; no model or test reads them (the models read each other by ref). crosswalk_utility_area and pv_cell_weight are the same, since
+  # migrate_069.
+  - name: grid
+    schema: grid
+    description: >
+      The 500 m JIS half-mesh grid registry, its crosswalks, and the PV roll-ups built on it. A new surface, not a projection
+      of the estimate. Read only; dbt never writes this schema.
+    meta: {grant_migration: "034"}
+    tables:
+      - name: cell_500m
+        # catalogue-facts:begin grid.cell_500m
+        meta:
+          key: "Key: mesh_code. One row per 500 m cell."
+          exists_since: "migrate_026 (window 1)"
+          built_from: [canonical.substation_voronoi, public_data.admin_boundaries]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "One row per JIS X0410 level-4 (half-mesh) 500 m cell inside the ten utility areas' combined service-area coverage (migrate_026).\n\n{{ doc('catalogue_inputs__grid__cell_500m') }}"
+        columns:
+          - name: mesh_code
+            description: "The JIS X0410 level-4 (half-mesh) code of the cell, 9 digits."
+          - name: geom
+            description: "The cell rectangle, in coordinate system SRID 4326."
+          - name: area_m2
+            description: "The cell's area in square metres."
+          - name: prefecture_code
+            description: "The prefecture of the municipality that contains the cell centroid. Empty where the centroid is outside every municipality polygon, which is not the same as no data."
+          - name: municipality_code
+            description: "The city code of the municipality that contains the cell centroid. Empty as for the prefecture."
+          - name: h3_r8
+            description: "The H3 cell (resolution 8) that contains the cell's centroid. An index for joins, never a second key."
+          - name: h3_r9
+            description: "The H3 cell (resolution 9) that contains the cell's centroid. A finer index for joins, never a second key."
+          - name: generated_at
+            description: "When the row was generated."
+      - name: crosswalk_substation
+        # catalogue-facts:begin grid.crosswalk_substation
+        meta:
+          key: "Key: mesh_code, utility and station_id. One row per 500 m cell and substation whose service area overlaps it; station_id is the project's internal substation id, not the register code members see, which is station_key, empty where a substation has no register counterpart."
+          exists_since: "migrate_027 (window 1)"
+          built_from: [grid.cell_500m, canonical.substation_voronoi, "register-key bridge (internal table, not served)"]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Area-weighted overlap between each grid cell and each substation's service-area polygon (migrate_027). It covers the substations that have a polygon; that set is an internal basis, not a published count (docs/DATA_CONTRACT.md section 2). A cell near a boundary can split across two stations.\n\n{{ doc('catalogue_inputs__grid__crosswalk_substation') }}"
+        columns:
+          - name: mesh_code
+            description: "The cell's JIS level-4 code."
+          - name: utility
+            description: "The utility area of the station."
+          - name: station_id
+            description: "The station's identifier within its utility."
+          - name: station_key
+            description: "The register code of the station, resolved from the station register on utility and station identifier. Empty where no register code matches; such rows are kept, not dropped."
+          - name: overlap_area_m2
+            description: "The area in square metres where the cell overlaps the station's estimated service area."
+      - name: crosswalk_municipality
+        # catalogue-facts:begin grid.crosswalk_municipality
+        meta:
+          key: "Key: mesh_code and municipality_code. One row per 500 m cell and municipality that overlaps it."
+          exists_since: "migrate_027 (window 1)"
+          built_from: [grid.cell_500m, public_data.admin_boundaries]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Area-weighted overlap between each grid cell and each municipality; exact for cells that straddle a boundary or a coastline (migrate_027).\n\n{{ doc('catalogue_inputs__grid__crosswalk_municipality') }}"
+        columns:
+          - name: mesh_code
+            description: "The cell's JIS level-4 code."
+          - name: municipality_code
+            description: "The city code of the municipality."
+          - name: overlap_area_m2
+            description: "The area in square metres where the cell overlaps the municipality."
+      - name: crosswalk_utility_area
+        # catalogue-facts:begin grid.crosswalk_utility_area
+        meta:
+          key: "Key: mesh_code. One row per 500 m cell, with its utility area."
+          exists_since: "migrate_027 (window 1)"
+          built_from: [grid.crosswalk_substation]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Each cell's utility area, the utility whose service areas cover the largest share of it. One row per cell (migrate_027).\n\n{{ doc('catalogue_inputs__grid__crosswalk_utility_area') }}"
+        columns:
+          - name: mesh_code
+            description: "The cell's JIS level-4 code."
+          - name: utility_area
+            description: "The utility whose stations' estimated service areas cover the largest share of the cell. A tie goes to the lower name."
+      - name: pv_capacity_cell
+        # catalogue-facts:begin grid.pv_capacity_cell
+        meta:
+          key: "Key: mesh_code. One row per 500 m cell."
+          exists_since: "migrate_031 (window 2)"
+          built_from: [grid.cell_500m, public_data.pv_mesh_1km, public_data.pv_com_mesh_1km]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Certified PV capacity per 500 m cell.\n\n{{ doc('catalogue_inputs__grid__pv_capacity_cell') }}"
+        columns:
+          - name: mesh_code
+            description: "The cell's JIS level-4 code."
+          - name: pv_res_kw
+            description: "Certified residential PV capacity assigned to the cell, in kW: each 1 km mesh's capacity divided equally among its 500 m cells."
+          - name: pv_com_kw
+            description: "Certified commercial PV capacity assigned to the cell, in kW, divided in the same way."
+      - name: substation_pv_area_weighted
+        # catalogue-facts:begin grid.substation_pv_area_weighted
+        meta:
+          key: "Key: utility and station_id. One row per substation; station_id is the project's internal substation id, not the register code members see, which is station_key, empty where a substation has no register counterpart."
+          exists_since: "migrate_031 (window 2)"
+          built_from: [grid.pv_capacity_cell, grid.crosswalk_substation]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Certified PV capacity per substation by area-weighted allocation over the grid, for the substations that have a roll-up row.\n\n{{ doc('catalogue_inputs__grid__substation_pv_area_weighted') }}"
+        columns:
+          - name: utility
+            description: "The utility area the station belongs to."
+          - name: station_id
+            description: "The station's identifier within its utility."
+          - name: station_key
+            description: "The register code of the station. Empty where no register code matches."
+          - name: pv_res_kw
+            description: "Certified residential PV capacity rolled up from the cells to the station's estimated service area by overlap area, in kW."
+          - name: pv_com_kw
+            description: "Certified commercial PV capacity rolled up in the same way, in kW."
+          - name: pv_total_kw
+            description: "The residential and commercial capacity together, in kW."
+      - name: pv_rollup_report
+        # catalogue-facts:begin grid.pv_rollup_report
+        meta:
+          key: "Key: item. One row per named total behind the roll-up, with its residential and commercial capacity."
+          exists_since: "migrate_031 (window 2)"
+          built_from: [grid.substation_pv_area_weighted, grid.pv_capacity_cell, grid.crosswalk_substation, grid.cell_500m, public_data.pv_mesh_1km, public_data.pv_com_mesh_1km]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "The roll-up's own report (migrate_031).\n\n{{ doc('catalogue_inputs__grid__pv_rollup_report') }}"
+        columns:
+          - name: item
+            description: "The name of the total the row records. There is one row per total."
+          - name: pv_res_kw
+            description: "The residential PV capacity of that total, in kW."
+          - name: pv_com_kw
+            description: "The commercial PV capacity of that total, in kW."
+          - name: note
+            description: "A short text on what the row is."
+      - name: pv_rollup_movement
+        # catalogue-facts:begin grid.pv_rollup_movement
+        meta:
+          key: "Key: class. One row per class of 1 km mesh, with the capacity the roll-up moved to a different substation."
+          exists_since: "migrate_031 (window 2)"
+          built_from: [public_data.pv_mesh_1km, public_data.pv_com_mesh_1km, canonical.mesh_substation_allocation, grid.crosswalk_substation, grid.cell_500m]
+          inputs:
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "How the area-weighted roll-up moves against the existing one (migrate_031).\n\n{{ doc('catalogue_inputs__grid__pv_rollup_movement') }}"
+        columns:
+          - name: class
+            description: "The class of 1 km mesh the row describes."
+          - name: meshes
+            description: "The number of 1 km meshes in the class."
+          - name: pv_res_kw
+            description: "The residential PV capacity in the class, in kW."
+          - name: pv_res_moved
+            description: "The part of that residential capacity the area-weighted roll-up puts on a different station than the allocation table does, in kW."
+          - name: pv_com_kw
+            description: "The commercial PV capacity in the class, in kW."
+          - name: pv_com_moved
+            description: "The part of that commercial capacity the area-weighted roll-up puts on a different station than the allocation table does, in kW."
+      - name: pv_cell_weight
+        # catalogue-facts:begin grid.pv_cell_weight
+        meta:
+          key: "Key: utility_area and mesh_code. One row per 500 m cell in each utility area."
+          exists_since: "migrate_033 (window 2)"
+          built_from: [grid.crosswalk_substation, grid.pv_capacity_cell]
+          inputs:
+            - {source: "The laboratory's own substation files (not public)", publisher: "The laboratory", page: "none: not a public source", year: "not recorded", terms: "none: not a public source, no terms apply", terms_read: "not applicable", consent: "Not applicable: not a public source"}
+            - {source: "FIT certified capacity by municipality", publisher: "Agency for Natural Resources and Energy (ANRE)", page: "https://www.fit-portal.go.jp/PublicInfoSummary (where the table is taken from this site; the site the stored table was taken from is not recorded)", year: "data month September 2025", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0), where the table is taken from this site; the site the stored table was taken from is not recorded"}
+            - {source: "Administrative boundaries (N03)", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information", page: "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html", year: "not recorded", terms: "https://nlftp.mlit.go.jp/ksj/other/agreement.html", terms_read: "2026-10-16", consent: "Not needed: open terms (CC BY 4.0, as the dataset page marks it)"}
+            - {source: "2020 Population Census, 1 km mesh", publisher: "Statistics Bureau of Japan, through e-Stat", page: "https://www.e-stat.go.jp/", year: "2020", terms: "https://www.e-stat.go.jp/terms-of-use", terms_read: "2026-10-18", consent: "Not needed: open terms (e-Stat terms of use, compatible with CC BY 4.0)"}
+            - {source: "FIT per-facility records", publisher: "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site", page: "https://www.fit-portal.go.jp/publicinfo", year: "file saved 9 June 2026, downloaded 10 July 2026", terms: "https://www.fit-portal.go.jp/Terms", terms_read: "2026-10-16", consent: "Not needed: open terms (Government of Japan Standard Terms of Use 2.0, compatible with CC BY 4.0)"}
+            - {source: "Location reference information, oaza and chome level", publisher: "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)", page: "https://nlftp.mlit.go.jp/isj/", year: "not recorded", terms: "https://nlftp.mlit.go.jp/isj/agreement.html", terms_read: "2026-10-18", consent: "Not needed: free to use, with attribution"}
+            - {source: "Flow records (the substation list)", publisher: "Hokkaido Electric Power Network", page: "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html", year: "updated 29 May 2026 (3 of 24 files are older, back to May 2025)", terms: "https://www.hepco.co.jp/network/using/legal.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Tohoku Electric Power Network", page: "https://nw.tohoku-epco.co.jp/consignment/system/demand/", year: "created 3 July 2026", terms: "https://nw.tohoku-epco.co.jp/leagal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "TEPCO Power Grid", page: "https://www.tepco.co.jp/pg/consignment/system/", year: "created 30 April 2026; system as of 23 April 2026", terms: "https://www.tepco.co.jp/legal/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chubu Electric Power Grid", page: "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/", year: "updated 3 July 2026", terms: "https://powergrid.chuden.co.jp/siteinfo/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Hokuriku Electric Power Transmission & Distribution", page: "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html", year: "updated 8 June 2026", terms: "https://www.rikuden.co.jp/nw_info/termofuse.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kansai Transmission and Distribution", page: "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html", year: "as of 23 June 2026", terms: "https://www.kansai-td.co.jp/siteinfo/index.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Chugoku Electric Power Transmission & Distribution", page: "https://www.energia.co.jp/nw/service/retailer/keitou/access/", year: "updated 26 June 2026", terms: "https://www.energia.co.jp/nw/guide/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Shikoku Electric Power Transmission & Distribution", page: "https://www.yonden.co.jp/nw/line_access/data.html", year: "updated 1 June 2026", terms: "https://www.yonden.co.jp/nw/terms/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Kyushu Electric Power Transmission and Distribution", page: "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html", year: "updated 22 June 2026", terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "Flow records (the substation list)", publisher: "Okinawa Electric Power", page: "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html", year: "data as of the end of May 2026", terms: "https://www.okiden.co.jp/guideline/", terms_read: "2026-10-16", consent: "Not requested"}
+            - {source: "OpenStreetMap", publisher: "OpenStreetMap contributors", page: "https://www.openstreetmap.org/copyright", year: "not recorded", terms: "https://osmfoundation.org/wiki/Terms_of_Use", terms_read: "2026-10-18", consent: "Not needed: open licence (ODbL)"}
+            - {source: "A third party's published web map, not named or linked here because no terms were found", publisher: "A third party", page: "none: not named here", year: "not recorded", terms: "none: no terms were found", terms_read: "not applicable", consent: "Unknown: no terms were found"}
+        # catalogue-facts:end
+        description: "Public PV weight per cell (migrate_033). The station-level weights next to it are not declared here on purpose.\n\n{{ doc('catalogue_inputs__grid__pv_cell_weight') }}"
+        columns:
+          - name: utility_area
+            description: "The utility area the weight is within."
+          - name: mesh_code
+            description: "The cell's JIS level-4 code."
+          - name: cap_kw
+            description: "The PV capacity in kW of the part of the cell inside the utility area."
+          - name: w_cell
+            description: "The cell's share of the area's PV capacity, from 0 to 1. Empty where it is undefined."
+          - name: native_resolution
+            description: "The resolution of the public table the capacity rests on: 100m, 250m, 500m or 1km."
+          - name: derivation
+            description: "How the cell value was derived from that resolution: nested_sum, nested_mean, equal_split, replicated or undefined_zero_weight."
+          - name: basis_source
+            description: "The public source the capacity rests on, as text."

@@ -1,0 +1,14 @@
+# The intended custom labels of each self-hosted runner of this repository (Zetrach-Solution/power-grid-dt-history#1851). GitHub's own labels (self-hosted, Windows, X64) are left out.
+# Checked by tests/unit/test_runner_labels.py (governance/runner_labels.py): no runner with a deploy label (`deploy`, `deploy-staging`) can take a job a
+# pull request reaches, and every label set a workflow selects is held here. CI cannot read the live labels,
+# so the Operator compares them with this file by the read-only command in RUNBOOK, "Runner labels". The accounts and the jobs: docs/architecture/deployment.md.
+# A runner registered, removed or relabelled changes this file in the same pull request. The runner of the logged-on session carries a
+# retired name the repository does not write: it is declared by a placeholder, ${NAME}, that compare resolves from the host setting NAME
+# (conf/deploy/host.env.template).
+
+runners:
+  pgdt-ai-1:           {labels: [pgdt-ai]}              # .\pgdt-ai, the reviewer workflow
+  pgdt-deploy:         {labels: [deploy]}               # NETWORK SERVICE (orchestration/register_deploy_runner.ps1); takes the staging deploy next
+  pgdt-esi-pool:       {labels: [esi]}                  # the runner pool on ESI (E8): one ephemeral container per queued job, named pgdt-esi-<stamp>; every self-hosted job that needs neither the database nor the Windows host (tests/unit/test_runner_labels.py lists the others); runner group esi, this repository only; rootless Docker on the host, none in the container
+  pgdt-esi-db-pool:    {labels: [esi-db]}               # the runner pool on ESI's database runners (E10 step 2): one ephemeral container per queued job labelled esi-db, named pgdt-esi-db-<stamp>, at most two; the gates workflow's database job alone (tests/unit/test_runner_labels.py, DATABASE_JOBS); on the docker network pgdt-dev with the read-only role's files mounted read-only; runner group esi, this repository only
+  ${PGDT_SESSION_RUNNER_2}:  {labels: [deploy-staging]}     # the logged-on session; the image build, the staging deploy and the production records. Live it still carries `unit`, which no job selects, until the Operator's step (RUNBOOK, "Runner labels")

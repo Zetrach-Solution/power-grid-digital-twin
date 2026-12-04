@@ -1,0 +1,48 @@
+# Recorded checksums realigned after a reviewed edit of applied migrations (Flyway's repair, Liquibase's clearCheckSums).
+#
+# One line per version: version|old_sha16|new_sha16|reason. old is the digest metadata.schema_migrations records (sha256 of the file with
+# CRLF read as LF, first 16 hex digits), new the digest of the file as committed now. An edit may land here only when it changes no statement:
+# a comment, or the text of a message the file raises. The pull request that edits the file adds its line, and its review checks both.
+#
+# python db/apply_migrations.py --repair moves a version's recorded digest from old to new only where the database records old and the file
+# hashes to new, every version in one transaction or none, and never on the frozen baseline. Until it has run, --verify and --status show
+# the version as repair pending and --verify exits 1; a difference this file does not explain is tampering, as before. A line stays after
+# the repair: it is the record of what was edited and why (a database restored from an older dump is repaired by the same line).
+# The rules are in db/migration_txn.py (parse_repairs, checksum_state, repair_plan); the procedure is in RUNBOOK.md.
+#
+000|c2d0f4274a423576|ba687fa7410d00f8|comment and message text only: English in the public tree (platform/english-platform-code)
+009|9606f74d5eebdc0e|5952490d818b4ad8|comment and message text only: English in the public tree (platform/english-platform-code)
+010|97372bb54f2f7aed|1aa8e5afe46a8b3d|comment and message text only: English in the public tree (platform/english-platform-code)
+015|f72d39752e2faf15|fc50fb9965cfcf4e|comment and message text only: English in the public tree (platform/english-platform-code)
+018|d92f73f25514d751|0b8215797e9406ce|comment and message text only: a person's name leaves the tree (platform/surname-out)
+020|9af7a567c29fca81|74fba4e9a0242456|comment and message text only: English in the public tree (platform/english-platform-code)
+026|9e5032390593be1d|ee7f5d011848bc25|comment and message text only: English in the public tree (platform/english-platform-code)
+028|226b8d1e0ac529d0|d0cd951f1d5e58d1|comment and message text only: English in the public tree (platform/english-platform-code)
+029|e007c2ef09e397c3|9dc3e943129487da|comment and message text only: English in the public tree (platform/english-platform-code)
+030|51715268cccc6d09|cc8eb11e47535bdb|comment and message text only: a person's name leaves the tree (platform/surname-out)
+034|855855df301f4fb8|c2ff9c29fbfbbaa3|comment and message text only: a person's name leaves the tree (platform/surname-out)
+040|26c4a61c8141daf3|1caf508c0d6e670d|comment and message text only: a person's name leaves the tree (platform/surname-out)
+047|0e420d42e31c25e6|a56ecb2893cd1cc9|comment and message text only: a person's name leaves the tree (platform/surname-out)
+048|a040a0a0f38f03af|5deca5ba437439e4|comment and message text only: a person's name leaves the tree (platform/surname-out)
+049|c5227c65a4bea681|8e9c9b5b25bda202|comment and message text only: a person's name leaves the tree (platform/surname-out)
+050|40517edaca68f204|aa9ff16fce965915|comment and message text only: a person's name leaves the tree (platform/surname-out)
+051|d81d16bd781d4db7|bb2a348061921162|comment and message text only: a person's name leaves the tree (platform/surname-out)
+052|7972b7458d90994b|17594b46c9275486|comment and message text only: a person's name leaves the tree (platform/surname-out)
+054|218c6f98792d9026|5afda002634f2c2b|comment and message text only: a person's name leaves the tree (platform/surname-out)
+055|a84369d823fc96fa|b09d778266f26d98|comment and message text only: a person's name leaves the tree (platform/surname-out)
+056|ea3d178e66eaa18f|ab0796233887484e|comment and message text only: a person's name leaves the tree (platform/surname-out)
+057|8ff916a05747640d|c7019d56454ea1ca|comment and message text only: a person's name leaves the tree (platform/surname-out)
+058|6d7003fa890b3953|ca6403912bed37bb|comment and message text only: a person's name leaves the tree (platform/surname-out)
+059|549abee6aec0792e|49083a32f24e5c20|comment and message text only: a person's name leaves the tree (platform/surname-out)
+061|45b583d8abdf0a9e|a08367e3ed7ed1bd|comment and message text only: a person's name leaves the tree (platform/surname-out)
+062|81fe4c90fbb7b961|b071e8a20da24673|comment and message text only: a person's name leaves the tree (platform/surname-out)
+063|bd81d06b14b5b527|781011cbd6c46b35|comment and message text only: a person's name leaves the tree (platform/surname-out)
+064|c71d6cb152ff7bdc|b927f1f5e2b1eded|comment and message text only: a person's name leaves the tree (platform/surname-out)
+065|861dcb8af9217ee9|501cb702792cf9a3|comment and message text only: a person's name leaves the tree (platform/surname-out)
+066|76ef03baf689a029|13fc216de31413c1|comment and message text only: a person's name leaves the tree (platform/surname-out)
+067|8246396cb42fd3c1|2f45ddd0b6d9e514|comment and message text only: a person's name leaves the tree (platform/surname-out)
+068|06471496e12b2cfd|fc386e115f054981|comment and message text only: a person's name leaves the tree (platform/surname-out)
+069|964a786d26b61362|ba2ad22c92149200|comment and message text only: a person's name leaves the tree (platform/surname-out)
+070|4b0ef807b78ee4f4|7a0f26d12ae176cb|comment and message text only: a person's name leaves the tree (platform/surname-out)
+071|0f068958265155e9|ef750afe506423e8|comment and message text only: a person's name leaves the tree (platform/surname-out)
+072|0ad430ac3ee75eeb|716bace208518070|comment and message text only: a person's name leaves the tree (platform/surname-out)

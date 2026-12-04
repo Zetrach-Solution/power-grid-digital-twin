@@ -1,0 +1,136 @@
+# The agent sandbox: the container every writing agent works in on the shared Linux server, and the one the project lead opens in VS Code.
+#
+#   devcontainer up --workspace-folder .        (or VS Code: "Reopen in Container"; RUNBOOK.md, "Agent sandbox")
+#
+# devcontainer.json beside this file builds its `sandbox` stage with the repository root as the build context; Dockerfile.dockerignore beside
+# it lets in only requirements_lock.txt, the egress allowlist script and the runner pool's entrypoint (the `runner` stage at the end), so no
+# data, no .venv and no secret reaches the build.
+#
+# What it holds: Python 3.12 with the locked environment at /opt/venv (built here from requirements_lock.txt, every file checked against its
+# hash, so a container started for one task starts warm), Node.js 24 and uv copied from their official images, Claude Code at a pinned
+# version, and the tools the egress allowlist script needs. The project itself is installed editable when the container is created
+# (post-create.sh), without its dependencies, as CLAUDE.md does. The image holds no gh and no GitHub credential: a worker hands back a
+# commit, and the Lead pushes. A mounted checkout can still bring one in (RUNBOOK.md, "Limits of the egress allowlist").
+#
+# The user is `dev` (uid 1000), not root. sudo lets `dev` run one command, /usr/local/bin/egress-allowlist.sh, and nothing else: the egress
+# allowlist is set by root at each start, and the agent inside cannot widen it. The script and the sudoers file are root's and read-only.
+#
+# Every base image is pinned by digest: a tag can move, a digest cannot. Raising a pin is a change to this file, reviewed like any other.
+# Python is the same digest as conf/deploy/api.Dockerfile (python:3.12-slim, Debian 13, Python 3.12.16), so the sandbox runs the API's
+# interpreter; the two are raised together. Node.js is on Debian 13 too. The Docker Hub digests are read through mirror.gcr.io, Google's
+# public read-through mirror of Docker Hub, because anonymous pulls from Docker Hub are rate-limited; a digest names the same bytes on
+# either registry. uv's image is Astral's own, on ghcr.io, at the version orchestration/wsl/install_linux_env.sh pins.
+ARG PYTHON_IMAGE=mirror.gcr.io/library/python@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b   # python:3.12-slim (3.12.16, Debian 13)
+ARG NODE_IMAGE=mirror.gcr.io/library/node@sha256:83079001d4ca6bf276035aa1c7b819b9542fc87a858a4fdc52ccc014bbf92143   # node:24.23.0-trixie-slim (also 24-trixie-slim on 2026-12-02)
+ARG UV_IMAGE=ghcr.io/astral-sh/uv@sha256:b485bd65cc2cf1c9a93b3554012c9c3778cf7b1b5fd3d3096ce9e1226c97e1e6   # ghcr.io/astral-sh/uv:0.12.13
+
+FROM ${NODE_IMAGE} AS node
+FROM ${UV_IMAGE} AS uv
+
+FROM ${PYTHON_IMAGE} AS sandbox
+ARG CLAUDE_CODE_VERSION=2.1.334
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends git iptables ipset iproute2 dnsutils curl ca-certificates jq sudo tzdata tmux less \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+COPY --from=uv /uv /uvx /usr/local/bin/
+
+RUN npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && npm cache clean --force
+
+# The user, its sudo rule and the folders a named volume or the editable install will be mounted over or write to. A named volume takes the
+# owner of the image's folder the first time it is mounted, so /home/dev/.claude must exist and be dev's before the volume comes.
+RUN useradd --create-home --uid 1000 --shell /bin/bash dev \
+ && mkdir -p /home/dev/.claude /workspace /opt/venv \
+ && chown dev:dev /home/dev/.claude /workspace /opt/venv
+COPY --chown=root:root --chmod=0755 .devcontainer/egress-allowlist.sh /usr/local/bin/egress-allowlist.sh
+RUN echo "dev ALL=(root) NOPASSWD: /usr/local/bin/egress-allowlist.sh" > /etc/sudoers.d/dev-egress-allowlist \
+ && chmod 0440 /etc/sudoers.d/dev-egress-allowlist \
+ && visudo -cf /etc/sudoers.d/dev-egress-allowlist
+
+ENV TZ=Asia/Tokyo \
+    DT_SKIP_CONTAINER_TESTS=1 \
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    VIRTUAL_ENV=/opt/venv \
+    PATH=/opt/venv/bin:$PATH
+
+# The locked environment, as the user who will later add the editable project to it. Under rootless Docker the mounted checkout's files
+# belong to the host user, who is root inside, so git would refuse /workspace as another user's repository: it is named safe for dev.
+# The lock's sha256 is written beside the environment (/opt/venv/.pgdt-lock-sha256), in the same layer, so it names exactly the lock the
+# environment was built from. The runner pool's jobs read it: .github/actions/setup-pgdt uses /opt/venv when the checkout's lock has that
+# hash, and builds from the lock otherwise. Docker's build cache keys this layer on the lock's content, so a changed lock rebuilds it.
+USER dev
+RUN git config --global --add safe.directory /workspace
+COPY --chown=dev:dev requirements_lock.txt /tmp/requirements_lock.txt
+RUN /usr/local/bin/python3.12 -m venv --without-pip /opt/venv \
+ && uv pip install --no-cache -p /opt/venv/bin/python --require-hashes -r /tmp/requirements_lock.txt \
+ && sha256sum /tmp/requirements_lock.txt | cut -d' ' -f1 > /opt/venv/.pgdt-lock-sha256 \
+ && rm /tmp/requirements_lock.txt
+
+WORKDIR /workspace
+
+# ---- the runner pool's image (RUNBOOK.md, "Runner pool on ESI"): the sandbox with GitHub's Actions runner, one container per job
+#
+#   docker buildx build --load --target runner -t pgdt-runner -f .devcontainer/Dockerfile .
+#
+# devcontainer.json builds the `sandbox` stage (its build target), so this stage changes nothing of the agent sandbox. It adds the official
+# actions/runner Linux x64 release at a pinned version, its sha256 checked before the archive is unpacked, the libraries the runner's .NET
+# needs that the sandbox lacks, and /etc/pgdt/egress-profile, which widens the same egress allowlist by the names GitHub publishes for a
+# self-hosted runner (api.github.com/meta, domains.actions_inbound.full_domains). The file is root's and read-only, as the script is, and
+# the sandbox stage has none, so `dev` cannot widen the sandbox's list. The runner runs as `dev`; no Docker socket is ever mounted into it.
+# RUNNER_SHA256 is the release notes' "BEGIN SHA linux-x64" line of v2.338.2 (published 2026-10-26), the same as the asset's digest that
+# GitHub shows on the release; both read on 2026-12-02. Raise the version and the hash together.
+# The second apt line is what the locked wheels load and the slim base lacks (ldd over site-packages, 2026-12-03): opencv
+# needs libxcb, libGL, glib and the X11 client libraries; check_imports fails on a missing one. The third is the psql client, Debian's own:
+# the gates workflow's database job (label esi-db) reads the development database through dt/db's DSN route, which runs a local psql for
+# the contracts' and the golden reference's queries (dt/db/client.py, psql()), and stops by name when there is none.
+FROM sandbox AS runner
+ARG RUNNER_VERSION=2.338.2
+ARG RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libicu76 libkrb5-3 libgssapi-krb5-2 liblttng-ust1t64 zlib1g \
+    libxcb1 libgl1 libglib2.0-0t64 libsm6 libice6 libx11-6 libxext6 \
+    postgresql-client \
+ && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL --retry 3 -o /tmp/actions-runner.tar.gz \
+      "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
+ && echo "${RUNNER_SHA256}  /tmp/actions-runner.tar.gz" | sha256sum -c - \
+ && mkdir -p /opt/actions-runner \
+ && tar -xzf /tmp/actions-runner.tar.gz -C /opt/actions-runner \
+ && rm /tmp/actions-runner.tar.gz \
+ && chown -R dev:dev /opt/actions-runner
+RUN mkdir -p /etc/pgdt && echo runner > /etc/pgdt/egress-profile && chmod 0644 /etc/pgdt/egress-profile
+# Playwright's headless shell for the e2e jobs (.github/workflows/e2e.yml), at the version web/package-lock.json locks (tests/unit/test_devcontainer.py
+# holds the two equal), with the system libraries and fonts it needs (`--with-deps`: Playwright's own list for this Debian release, Japanese fonts
+# among them). It is installed here, when the image is built, because the runner's egress allowlist does not reach Playwright's download hosts and
+# `dev` cannot run apt. PGDT_PLAYWRIGHT_VERSION tells the job which version the image carries, and the job stops by name when the lock names
+# another: a lock that moves Playwright raises PLAYWRIGHT_VERSION and PLAYWRIGHT_CORE_INTEGRITY here in the same pull request, and the image is
+# rebuilt. The installer is playwright-core, which has no dependencies and carries the `install` command and the browser revisions: its npm
+# tarball is checked against the lock's own integrity (sha512) before it is unpacked or run, as the runner's archive is. The browser archives
+# it then downloads are Playwright's, checked by nothing here beyond TLS. The browsers folder is dev's, because Playwright records there which
+# installations use it.
+ARG PLAYWRIGHT_VERSION=1.65.1
+ARG PLAYWRIGHT_CORE_INTEGRITY=sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PGDT_PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}
+RUN curl -fsSL --retry 3 -o /tmp/playwright-core.tgz \
+      "https://registry.npmjs.org/playwright-core/-/playwright-core-${PLAYWRIGHT_VERSION}.tgz" \
+ && echo "$(printf '%s' "${PLAYWRIGHT_CORE_INTEGRITY#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')  /tmp/playwright-core.tgz" | sha512sum -c - \
+ && mkdir -p /tmp/playwright-core \
+ && tar -xzf /tmp/playwright-core.tgz -C /tmp/playwright-core \
+ && node /tmp/playwright-core/package/cli.js install --with-deps --only-shell chromium \
+ && chown -R dev:dev /opt/ms-playwright \
+ && rm -rf /tmp/playwright-core /tmp/playwright-core.tgz /var/lib/apt/lists/*
+COPY --chown=root:root --chmod=0755 orchestration/runners/entrypoint.sh /usr/local/bin/runner-entrypoint.sh
+USER dev
+WORKDIR /opt/actions-runner
+ENTRYPOINT ["/usr/local/bin/runner-entrypoint.sh"]

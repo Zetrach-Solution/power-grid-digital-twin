@@ -1,0 +1,99 @@
+{
+  "_what": "Everything needed to reproduce this run. See docs/RERUN.md.",
+  "run_id": "stage2_pvaware_fy2024_tepco",
+  "code": {
+    "git_commit": "6b4ec4a",
+    "in_this_repository": true
+  },
+  "parameters": {
+    "model_version": "v6_5"
+  },
+  "inputs": {
+    "model": {
+      "model_version": "v6_5",
+      "model_sha256": "7884f654f411355c"
+    },
+    "files": {
+      "artifacts/out/station_levels_v6.csv": "b754f5f93e541178b7dc6e193511acae59448ef98375e1c70b67424bf5f6e546",
+      "artifacts/out/national_verdict_v5.csv": "ae0d08efdca4c158097813e6a192f69deecc2568d46d9aca9f123e44b96f66e5",
+      "artifacts/out/monthly_factor_tepco.json": "dfc3b582b372610ab96b646f69f039fa98d0f120eb07ccc75c8721c0135b89cb",
+      "artifacts/out/hourshape_factor_tepco.json": "5fb8d195129a72c6649190a0f5c32b763ed08751cf90d897821d005a75196909",
+      "artifacts/out/tepco_edges_raw.csv": "8f48ba7ea1526fe9e53ddfdf483019d4c7f2cc7218a6572a31581747636a6ef0",
+      "artifacts/fit/fit_regional_capacity_202409.csv": "3a40da05c4a8c1026fc8a2e7fd9d34320172243434e9a745e26a24b5d0b87584"
+    },
+    "data": {
+      "present": true,
+      "file_count": "3727",
+      "sha256": "044fc60bfd8fef73"
+    },
+    "tables": {
+      "canonical.haihen_roster": {
+        "rows": 6622,
+        "latest": null
+      },
+      "canonical.mesh_substation_allocation": {
+        "rows": 388753,
+        "latest": null
+      },
+      "canonical.substation_pv": {
+        "rows": 6105,
+        "latest": null
+      },
+      "lab_data.substation_master": {
+        "rows": 9567,
+        "latest": null
+      },
+      "lab_data.pv_regional_gen": {
+        "rows": 87600,
+        "latest": "2025-03-31 23:00:00"
+      },
+      "public_data.census_mesh_1km": {
+        "rows": 176963,
+        "latest": null
+      },
+      "public_data.econ_census_mesh_1km": {
+        "rows": 134409,
+        "latest": null
+      },
+      "public_data.flow_estimation_input": {
+        "rows": 94029326,
+        "latest": "2025-04-01 00:00:00+09"
+      }
+    },
+    "file_hash_rule": "lf",
+    "digest": "812ba66568307085"
+  },
+  "derived": {
+    "_meta": {
+      "model_version": "v6_5",
+      "updated": "2026-08-01 12:45:44"
+    },
+    "LF_REAL": {
+      "value": 0.40578,
+      "how": "sum(truth) / sum(loaded capacity) over the purified TEPCO roster",
+      "inputs": {
+        "loaded_stations": 1196,
+        "phantom_stations": 219,
+        "loaded_capacity_mw": 56757.0,
+        "truth_mw": 23030.9
+      }
+    },
+    "PLOAD_SCALE": {
+      "value": 1.038297,
+      "how": "loaded capacity / classifier sum(cap*p) in the calibration area; closes the model total onto the truth total",
+      "inputs": {
+        "loaded_capacity_mw": 56757.0,
+        "classifier_sum_cap_p": 54663.5,
+        "transfer_assumption": "the classifier's aggregate under-count is the same size in every area"
+      }
+    }
+  },
+  "_rehashed": {
+    "on": "2026-09-15",
+    "ticket": "IWA-136",
+    "from_rule": "bytes",
+    "old_digest": "b493ad567defb482",
+    "note": "files re-described in their committed form; every other value as recorded",
+    "approval": "the project lead, in chat with the platform session on 2026-09-13 (Approved. Run it only after the lead says the pause is over); pause lifted by the project lead on 2026-09-15"
+  }
+}

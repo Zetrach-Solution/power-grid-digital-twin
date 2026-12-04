@@ -1,0 +1,66 @@
+# The agent job's smoke test (migration to-do row E6: agents as jobs on the runner pool on ESI). One job on a runner labelled esi asks
+# Claude Code for one word and passes only when the reply holds it. It proves three things a later agent job needs, and nothing more:
+#   - the pool's image carries the CLI (.devcontainer/Dockerfile, CLAUDE_CODE_VERSION);
+#   - the egress allowlist lets the CLI reach api.anthropic.com (.devcontainer/egress-allowlist.sh, ALLOWED_NAMES; its self-check
+#     probes that name at every container start);
+#   - the repository secret CLAUDE_CODE_OAUTH_TOKEN (the subscription token from `claude setup-token`, the one reviewer.yml passes)
+#     authenticates the CLI in a container that has no Claude login of its own.
+#
+# It writes nothing: the job's GitHub token reads only, the job checks nothing out, the CLI runs with no tools, no MCP server and no saved session,
+# and the container is removed with the job. It prints the CLI's version and the reply, never the token or the environment.
+#
+# By hand only (RUNBOOK.md, "Runner pool on ESI"): `gh workflow run agent_smoke.yml`. Each run uses the project's one subscription, which
+# the desktop sessions share, so no event starts it. GitHub offers workflow_dispatch only for a workflow on the default branch.
+
+name: agent smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: agent-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    name: agent job smoke (claude -p on the runner pool)
+    # Every self-hosted job ends its `if` with the same-repository clause (tests/unit/test_runner_labels.py); a manual run has no pull request.
+    if: ${{ (github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi]
+    timeout-minutes: 5
+    steps:
+      - name: ask Claude Code for one word
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          set -euo pipefail
+          # The CLI prefers these to the subscription token: whatever the runner's environment holds, the step has none.
+          unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
+            echo "::error::the repository secret CLAUDE_CODE_OAUTH_TOKEN is empty or not set; the runner pool has no Claude login of its own"
+            exit 1
+          fi
+          echo "claude: $(claude --version)"
+          status=0
+          reply="$(timeout 180 claude -p "Reply with the single word READY." --max-turns 1 --tools "" --strict-mcp-config \
+              --no-session-persistence --output-format text)" || status=$?
+          # The reply is the model's text: workflow commands are off while it is printed, so a line of it cannot act as one.
+          stop="$(cat /proc/sys/kernel/random/uuid)"
+          echo "::stop-commands::${stop}"
+          printf 'reply: %s\n' "$reply"
+          echo "::${stop}::"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::claude exited with status ${status} (124 is the 180 s limit)"
+            exit 1
+          fi
+          case "$reply" in
+            *READY*) echo "agent job smoke: passed" ;;
+            *) echo "::error::the reply does not contain READY"; exit 1 ;;
+          esac

@@ -1,0 +1,72 @@
+# What each role of the publication database (pgdt_pub) may touch. Decision 0033, design note sections 2, 13 and 14.
+# db/pub/migrate_pub_003_grants.sql is GENERATED from this file by db/pub/generate_pub_003.py; a unit test fails if the two disagree,
+# and others fail if migrate_pub_002 creates a table this file does not list (or the reverse).
+# No role has a password in the repository: they are created LOGIN with none, and the deployment sets one out of band.
+#
+# Two schemas of read models, by who may see them (Lead ruling 2026-10-22, defence in depth enforced by the database):
+#   pub           what the member view reads. Readable by pub_api_ro, which serves the member view. Since migrate_pub_006 (decision 0038 point 2) it
+#                 also holds headroom_load and headroom_flags: the load side of headroom, the basis marker and the full reason, which a signed-in member sees.
+#   pub_internal  everything that can single out a held-back station and is still internal: the validation tier, the series basis, the engine layer, the
+#                 strict ranking and eligibility, the internal opening finding. Readable ONLY by pub_api_internal, which dt/api uses for
+#                 internal-audience requests alone. pub_api_ro has no USAGE on this schema, so a bug in the middleware cannot expose it.
+# The wall is the schema: whatever pub_api_ro reads is in pub, and a table is moved only by a migration that cites the decision that opened it.
+# migrate_pub_003 is generated from the state BEFORE the move (see `moved` below) and stays byte-identical; this file describes the state after the latest migration.
+
+pub_tables:            # the member-safe read models, all in schema pub, all carrying run_id
+  - area
+  - finding
+  - frames
+  - headroom_flags
+  - headroom_load
+  - key_number
+  - product_copy
+  - service_area
+  - station
+  - station_headroom
+  - station_mean
+  - station_rank
+  - station_series
+  - station_typical
+  - area_series
+  - lens_frame
+  - lens_unit
+
+pub_internal_tables:   # in schema pub_internal, all carrying run_id
+  - finding
+  - station_internal
+  - station_rank_strict
+
+moved:                 # tables that migrate_pub_002 created in pub_internal and a later migration moved to pub; migrate_pub_003 was written before the move
+  version: pub_006
+  decision: "0038 point 2"
+  tables: [headroom_flags, headroom_load]
+
+added:                 # tables a later migration created in pub; migrate_pub_003 was written before they existed
+  version: pub_009
+  tables: [lens_frame, lens_unit]
+
+added_metadata:        # tables a later migration created in metadata; migrate_pub_003 was written before they existed
+  version: pub_011
+  tables: [check_result]
+
+roles:
+  pub_owner:           # owns every object; used by migrations only, never by a running service
+    login: false
+  pub_api_ro:          # the API, member view: reads the member-safe read models and the reference tables, nothing else
+    login: true
+    usage: [pub, metadata]
+    select: ["pub.*", metadata.build_info, metadata.metric_catalogue, metadata.build_definition, metadata.check_result]      # check_result: migrate_pub_011; row-level security shows this role only audience = member rows
+  pub_api_internal:    # the API, internal view: the same, plus pub_internal
+    login: true
+    usage: [pub, metadata, pub_internal]
+    select: ["pub.*", "pub_internal.*", metadata.build_info, metadata.metric_catalogue, metadata.build_definition, metadata.check_result]
+  pub_log_w:           # the gate's refusal log: insert only
+    login: true
+    usage: [metadata]
+    insert: [metadata.access_log]
+  pub_log_r:           # the Operator's reports: read the log, nothing else
+    login: true
+    usage: [metadata]
+    select: [metadata.access_log]
+
+absent_schemas: [proprietary, validation, lab_data, grid, canonical]    # the closing assertion: none of these exists in this database

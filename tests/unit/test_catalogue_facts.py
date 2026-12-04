@@ -1,0 +1,422 @@
+"""The catalogue's source facts (dbt/catalogue_facts.yml, written into dbt/models/sources.yml as `meta` by dbt/catalogue_facts.py).
+
+Reads files only: no dbt, no database. What keeps the facts true: the generated file is exactly what the register produces; every declared table
+has a block and a register entry, and every input carries the four facts (page, year, terms, consent); and the publishers' names and links are the
+ones in the product manager's register copy, so they cannot drift from it unnoticed.
+"""
+import pathlib
+import re
+import sys
+
+import pytest
+import yaml
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "dbt"))
+import catalogue_facts as cf  # noqa: E402
+
+COPY = REPO / "docs" / "product" / "copy" / "register-sources.md"
+@pytest.fixture(scope="module")
+def reg_fresh():
+    return cf.load()
+
+
+def _declared():
+    d = yaml.safe_load(cf.SOURCES.read_text(encoding="utf-8"))
+    return {f"{s['name']}.{t['name']}": t for s in d["sources"] for t in s["tables"]}
+
+
+def test_sources_yml_is_exactly_what_the_register_produces(reg_fresh):
+    reg, fresh = reg_fresh
+    text = cf.SOURCES.read_text(encoding="utf-8")
+    assert cf.apply(text, reg, fresh) == text, "run dbt/catalogue_facts.py --write"
+
+
+def test_every_declared_table_has_a_register_entry_and_a_block_and_the_other_way_round(reg_fresh):
+    reg, _ = reg_fresh
+    declared = set(_declared())
+    marked = {m["table"] for m in (cf.BEGIN.match(l) for l in cf.SOURCES.read_text(encoding="utf-8").split("\n")) if m}
+    assert declared == set(reg["tables"]) == marked
+
+
+def test_every_input_of_every_table_carries_the_four_facts():
+    for name, t in _declared().items():
+        inputs = t["meta"]["inputs"]
+        assert inputs, f"{name} rests on no source"
+        for f in inputs:
+            for k in cf.FOUR + ("publisher", "source", "terms_read"):
+                assert isinstance(f.get(k), str) and f[k].strip(), (name, f.get("publisher"), k)
+
+
+def test_consent_is_what_the_register_supports_for_each_kind_of_input_not_one_constant(reg_fresh):
+    """Review of Zetrach-Solution/power-grid-dt-history#703 by the Validator: the evidence (the freshness page, D52) covers the ten utilities only."""
+    reg, _ = reg_fresh
+    note = COPY.read_text(encoding="utf-8")
+    seen = {}
+    for _name, t in _declared().items():
+        for f in t["meta"]["inputs"]:
+            seen.setdefault(f["publisher"], set()).add(f["consent"])
+    assert all(len(v) == 1 for v in seen.values())                      # one answer per publisher, whichever table asks
+    for key, name in reg["utilities"].items():
+        assert seen[name] == {"Not requested"}, key                       # the ten, whose terms need prior consent
+    for pid in ("fit_city", "fit_facility", "n03", "census_2020", "isj", "osm"):
+        p = reg["publishers"][pid]
+        assert seen[p["name"]] == {p["consent"]} and p["consent"].startswith("Not needed"), pid
+        assert "Not requested" not in p["consent"], pid                  # an open licence is not an open request
+    assert seen[reg["publishers"]["lab_files"]["name"]] == {"Not applicable: not a public source"}
+    assert seen[reg["publishers"]["third_party_map"]["name"]] == {"Unknown: no terms were found"}
+    pub = reg["publishers"]
+    for pid in ("fit_city", "fit_facility"):                                   # the reason is the register's own terms, not "the register records none"
+        assert "Standard Terms of Use 2.0" in pub[pid]["consent"] and "compatible with CC BY 4.0" in pub[pid]["consent"], pid
+        assert "Government of Japan Standard Terms of Use, version 2.0, compatible with CC BY 4.0" in note
+    assert "is not recorded" in pub["fit_city"]["consent"] and "is not recorded" not in pub["fit_facility"]["consent"]
+    assert "CC BY 4.0" in pub["n03"]["consent"] and "compatible" not in pub["n03"]["consent"]       # the register says CC BY 4.0 for N03
+    assert "compatible with CC BY 4.0" in pub["census_2020"]["consent"]                             # and "compatible" only for e-Stat
+    assert not any("register records no" in p["consent"] for p in pub.values())
+    assert "ODbL" in reg["publishers"]["osm"]["consent"] and "ODbL" in note and "CC BY 4.0" in note        # the licence words come from the register's own copy
+    for pid, p in reg["publishers"].items():
+        assert p["consent"].strip(), pid
+
+
+def test_lineage_names_what_the_validator_found_the_builders_read(reg_fresh):
+    reg, fresh = reg_fresh
+    t, n = reg["tables"], reg["nodes"]
+    assert "validation.station_key_map" in t["grid.crosswalk_substation"]["built_from"]                       # migrate_027, l.86-88
+    assert {"grid.crosswalk_substation", "grid.cell_500m"} <= set(t["grid.pv_rollup_report"]["built_from"])   # migrate_031, l.114-115, 128-129
+    assert "canonical.substation_pv" not in t["grid.pv_rollup_report"]["built_from"]                          # and it still does not read this one
+    assert set(n["canonical.substation_voronoi"]["built_from"]) == {"canonical.substation_pv", "canonical.japan_land"}   # the builder
+    assert n["canonical.japan_land"]["built_from"] == ["public_data.admin_boundaries"]                         # dissolved from N03 by the same builder
+    # so the FIT and census sources are inputs of the cells and both crosswalks, as DATA_CONTRACT.md says
+    for rel in ("grid.cell_500m", "grid.crosswalk_substation", "grid.crosswalk_municipality", "grid.crosswalk_utility_area"):
+        names = {f["publisher"] for f in cf.inputs_of(reg, fresh, rel)}
+        assert reg["publishers"]["census_2020"]["name"] in names and reg["publishers"]["fit_city"]["name"] in names, rel
+
+
+def test_the_fit_municipality_table_keeps_the_register_s_caveat_about_where_it_was_taken_from(reg_fresh):
+    reg, _ = reg_fresh
+    page = reg["publishers"]["fit_city"]["page"]
+    assert page.startswith("https://www.fit-portal.go.jp/PublicInfoSummary") and "is not recorded" in page
+    assert "The site the stored table was taken from is not recorded" in COPY.read_text(encoding="utf-8")
+
+
+def test_a_year_is_never_inferred_it_is_a_recorded_value_or_not_recorded(reg_fresh):
+    reg, _ = reg_fresh
+    note = COPY.read_text(encoding="utf-8")
+    for pid, p in reg["publishers"].items():
+        if p["year"] == "not recorded":
+            continue
+        # the register's own words for the two FIT sources and the census year; nothing else carries a year
+        assert pid in ("fit_city", "fit_facility", "census_2020"), pid
+    assert "September 2025" in note and "9 June 2026" in note and "10 July 2026" in note and "2020 Population Census" in note
+
+
+def test_each_utility_list_year_is_a_date_with_its_evidence(reg_fresh):
+    """Zetrach-Solution/power-grid-dt-history#1646: every one of the ten areas has an entry; a shown date is a month and a year in words; the evidence names its file."""
+    reg, _ = reg_fresh
+    years = reg["utility_list_years"]
+    assert set(years) == set(reg["utilities"])
+    month = re.compile("(January|February|March|April|May|June|July|August|September|October|November|December).*20[0-9][0-9]")
+    for key, y in years.items():
+        assert set(y) == {"year", "evidence", "link"}, key
+        if y["year"] == "not recorded":
+            continue                                          # an area whose file states no date stays empty, its reason in the evidence
+        assert month.search(y["year"]), (key, y["year"])
+        assert "data/" in y["evidence"], key
+
+
+def test_names_and_links_are_the_product_managers_register_copy(reg_fresh):
+    reg, fresh = reg_fresh
+    note = COPY.read_text(encoding="utf-8")
+    for pid, p in reg["publishers"].items():
+        assert p["name"] in note, (pid, p["name"])
+        assert p["source"].split(" (")[0].split(",")[0] in note or p["source"] in note, (pid, p["source"])
+        for k in ("page", "terms"):
+            if p[k].startswith("http"):
+                assert p[k].split(" (")[0] in note, (pid, p[k])        # a trailing parenthesis is the register's own caveat, pinned by its own test
+    for key, name in reg["utilities"].items():
+        assert name in note, key
+        page, terms = fresh["utilities"][key]["page"], fresh["utilities"][key]["terms"]
+        assert page in note, key
+        assert terms in note, key
+
+
+def test_the_grid_tables_follow_their_builders_and_the_chain_reaches_public_sources(reg_fresh):
+    reg, fresh = reg_fresh
+    # read from db/migrate_026, 027, 031, 033: no grid table is built from a utility's flow values
+    assert reg["tables"]["grid.pv_rollup_movement"]["built_from"][2] == "canonical.mesh_substation_allocation"
+    for name in _declared():
+        for f in cf.inputs_of(reg, fresh, name):
+            if "flow" in f["source"].lower():
+                if name == "public_data.flow_estimation_input":
+                    assert f["source"] == reg["utility_flow_source"], (name, f["source"])        # the published flow files themselves, this table only
+                else:
+                    assert f["source"] == "Flow records (the substation list)", (name, f["source"])    # only the substation list, never flow values
+
+
+def test_the_check_bites_a_dropped_fact_a_missing_block_and_an_unknown_table(reg_fresh, tmp_path):
+    reg, fresh = reg_fresh
+    text = cf.SOURCES.read_text(encoding="utf-8")
+    assert cf.apply(text, reg, fresh) == text
+    assert cf.apply(text.replace('year: "not recorded"', 'year: ""', 1), reg, fresh) != text.replace('year: "not recorded"', 'year: ""', 1)   # a hand edit is rewritten
+    with pytest.raises(SystemExit):
+        cf.apply(text.replace("        # catalogue-facts:end\n", "", 1), reg, fresh)
+    with pytest.raises(KeyError):
+        cf.apply(text.replace("catalogue-facts:begin canonical.substation_pv", "catalogue-facts:begin canonical.nowhere", 1), reg, fresh)
+
+
+FLOW_TABLE = "public_data.flow_estimation_input"
+# Validator, 2026-10-21: what the catalogue must never name or carry. The answer-key table, the held-back devices, the masking column, the truth views
+# and the whole validation and proprietary schemas but the name bridge (a name bridge with no measured values, firewall_scope.NOT_TRUTH).
+NEVER_NAMED = ("flow_measured", "flow_input_hold", "is_lt_truth", "flow_truth", "flow_lt_truth", "lt_truth_ts", "tepco_bank", "truth_completeness", "proprietary.",
+               "answer key")
+
+
+def test_the_measured_flow_table_is_in_the_catalogue_with_one_published_flow_file_set_per_utility(reg_fresh):
+    reg, fresh = reg_fresh
+    t = _declared()[FLOW_TABLE]
+    inputs = t["meta"]["inputs"]
+    assert [f["publisher"] for f in inputs] == list(reg["utilities"].values())                 # the ten, in the register's order, nothing else
+    assert {f["source"] for f in inputs} == {reg["utility_flow_source"]} and {f["consent"] for f in inputs} == {"Not requested"}
+    for f, key in zip(inputs, reg["utilities"], strict=False):
+        assert f["page"] == fresh["utilities"][key]["page"] and f["terms"] == fresh["utilities"][key]["terms"], key
+    assert "built_from" not in t["meta"]                                                       # no lineage through other relations: the files are the source
+    grants = yaml.safe_load(cf.GRANTS.read_text(encoding="utf-8"))
+    assert FLOW_TABLE in grants["select_by_migration"]["040"] and FLOW_TABLE not in grants["select"]      # granted by migration 040, after 030
+
+
+def test_no_catalogue_file_names_the_answer_key_the_held_back_devices_or_the_masking_column():
+    """The view's body names the answer-key table and the masking column, so neither its body nor its description may appear here. Byte search, as the Validator will."""
+    for path in (cf.REGISTER, cf.SOURCES, cf.DOCS, cf.HERE / "catalogue_facts.py", cf.HERE / "models" / "overview.md"):
+        text = path.read_text(encoding="utf-8").lower()
+        for word in NEVER_NAMED:
+            assert word not in text, (path.name, word)
+    t = _declared()[FLOW_TABLE]
+    assert "device" not in str(t).lower() and "where" not in str(t.get("description", "")).lower()
+    assert "validation." not in (cf.SOURCES.read_text(encoding="utf-8").lower().replace("validation.station_key_map", ""))      # the name bridge is the one exception
+
+
+KEYS_COPY = REPO / "docs" / "product" / "copy" / "data-platform.md"
+
+
+def test_every_column_of_every_catalogue_table_is_described_and_never_the_masking_column():
+    for name, t in _declared().items():
+        cols = t.get("columns") or []
+        assert cols, f"{name} documents no columns"
+        names = [c["name"] for c in cols]
+        assert len(names) == len(set(names)), name
+        for c in cols:
+            assert isinstance(c.get("description"), str) and len(c["description"].split()) >= 4, (name, c["name"])
+    assert "is_lt_truth" not in {c["name"] for c in _declared()[FLOW_TABLE]["columns"]}
+
+
+def test_every_table_states_its_key_as_the_product_managers_line_and_the_key_columns_exist(reg_fresh):
+    reg, _ = reg_fresh
+    section = KEYS_COPY.read_text(encoding="utf-8")
+    section = section[section.index("## 6. The catalogue's stated key per table"):]
+    lines = {}
+    for line in section.splitlines():
+        if line.startswith("| Key, "):
+            _, label, text, _ = (c.strip() for c in line.split("|"))
+            lines[label[len("Key, "):]] = text
+    assert set(lines) == set(_declared()) == set(reg["keys"])                     # fourteen lines, one per table, no other
+    for name, t in _declared().items():
+        assert t["meta"]["key"] == lines[name], name                              # exactly as written
+        assert "stable" not in t["meta"]["key"].lower(), name                      # stability is the Validator's check, not a claim here
+        cols = {c["name"] for c in t["columns"]}
+        if t["meta"]["key"].startswith("Key: "):
+            named = t["meta"]["key"][len("Key: "):].split(". ")[0].replace(" and ", ", ").split(", ")
+            assert named and set(named) <= cols, (name, named)
+        else:
+            assert t["meta"]["key"].startswith("No declared key."), name
+    assert "internal substation id, not the register code" in lines["canonical.substation_pv"]
+    assert "station_key" in lines["grid.crosswalk_substation"] and "register counterpart" in lines["grid.crosswalk_substation"]
+
+    assert "validation." not in cf.SOURCES.read_text(encoding="utf-8").lower()                                              # no served-bound file names the schema, the bridge included
+
+
+# ---- the register-key bridge is kept in the register and never served (the Lead's ruling, 2026-10-22) -------------------------------------
+
+BRIDGE = "validation.station_key_map"
+LABEL = "register-key bridge (internal table, not served)"
+
+
+def test_the_served_lineage_shows_the_label_and_the_register_still_names_the_real_table(reg_fresh):
+    reg, fresh = reg_fresh
+    meta = _declared()["grid.crosswalk_substation"]["meta"]
+    assert LABEL in meta["built_from"] and not any("validation" in str(x) for x in meta["built_from"])
+    assert reg["unserved"] == {BRIDGE: LABEL}                                                  # the internal note: the real name, not served
+    assert BRIDGE in reg["tables"]["grid.crosswalk_substation"]["built_from"] and BRIDGE in reg["nodes"]
+
+
+def test_an_unserved_relation_adds_no_input_and_the_rest_of_the_lineage_is_unchanged(reg_fresh):
+    reg, fresh = reg_fresh
+    bare = {**reg, "unserved": {}}
+    assert cf.inputs_of(reg, fresh, "grid.crosswalk_substation") == cf.inputs_of(bare, fresh, "grid.crosswalk_substation")      # lab_files still arrives through the Voronoi nodes
+    only = {"publishers": reg["publishers"], "utilities": reg["utilities"], "tables": {"t": {"built_from": [BRIDGE]}}, "nodes": {BRIDGE: {"publishers": ["lab_files"]}},
+            "unserved": {BRIDGE: LABEL}, "keys": {}}
+    assert cf.inputs_of(only, fresh, "t") == []
+    assert [f["publisher"] for f in cf.inputs_of({**only, "unserved": {}}, fresh, "t")] == [reg["publishers"]["lab_files"]["name"]]      # the mutant: unserved forgotten
+
+
+def test_the_check_bites_when_the_name_is_served_again(reg_fresh):
+    reg, fresh = reg_fresh
+    leaked = cf.apply(cf.SOURCES.read_text(encoding="utf-8"), {**reg, "unserved": {}}, fresh)
+    assert BRIDGE in leaked and "validation." in leaked.lower()                                     # what the register would write without the label
+
+
+# ---- the readable inputs (Zetrach-Solution/power-grid-dt-history#902): each table's description ends with a doc block that shows the same facts as a table --------------------------------
+
+def _doc_rows(docs, relation):
+    block = docs.split("{% docs " + cf.doc_name(relation) + " %}")[1].split("{% enddocs %}")[0]
+    return [l for l in block.splitlines() if l.startswith("| ")][1:]          # the first table line is the header
+
+
+def test_the_inputs_doc_file_is_exactly_what_the_register_produces(reg_fresh):
+    reg, fresh = reg_fresh
+    assert cf.DOCS.read_text(encoding="utf-8") == cf.docs_text(reg, fresh), "run dbt/catalogue_facts.py --write"
+
+
+def test_every_description_ends_with_the_call_to_its_doc_block(reg_fresh):
+    reg, _ = reg_fresh
+    text = cf.SOURCES.read_text(encoding="utf-8")
+    assert [r for r in reg["tables"] if not cf.description_refers_to_doc(text, r)] == []
+
+
+def test_each_table_has_one_row_per_input_with_the_same_facts_as_meta_and_no_json(reg_fresh):
+    reg, fresh = reg_fresh
+    docs = cf.DOCS.read_text(encoding="utf-8")
+    assert '{"' not in docs and "[{" not in docs                                                    # the point of Zetrach-Solution/power-grid-dt-history#902: no raw JSON
+    declared = _declared()
+    for relation in reg["tables"]:
+        facts = cf.inputs_of(reg, fresh, relation)
+        rows = _doc_rows(docs, relation)
+        assert len(rows) == len(facts) == len(declared[relation]["meta"]["inputs"]), relation
+        for row, f in zip(rows, facts, strict=False):
+            cells = [c.strip() for c in row.strip("| ").split(" | ")]
+            assert len(cells) == len(reg["inputs_table"]["columns"]), row
+            for key in ("source", "publisher", "year", "terms_read", "consent"):
+                assert f[key].replace("|", "\\|") in row, (relation, key)
+            for key in ("page", "terms"):
+                url = f[key].split(" ")[0]
+                if url.startswith("http"):
+                    assert f"]({url})" in row, (relation, key)                                     # a link to the very address meta carries
+                else:
+                    assert f[key] in row, (relation, key)
+
+
+def test_the_labels_are_the_registers_wording_and_the_heading_leads_each_block(reg_fresh):
+    reg, fresh = reg_fresh
+    labels = reg["inputs_table"]
+    block = cf.render_doc(reg, fresh, "grid.pv_capacity_cell")
+    assert block[1] == f"**{labels['heading']}**"
+    assert block[3] == "| " + " | ".join(labels["columns"].values()) + " |"
+    renamed = {**reg, "inputs_table": {**labels, "columns": {**labels["columns"], "consent": "Where consent stands"}}}
+    assert "Where consent stands" in cf.render_doc(renamed, fresh, "grid.pv_capacity_cell")[3]      # a change of wording is a change in the register only
+
+
+def test_the_check_bites_a_stale_doc_file_and_a_description_without_its_call(reg_fresh, tmp_path, monkeypatch, capsys):
+    reg, fresh = reg_fresh
+    src = tmp_path / "sources.yml"
+    docs = tmp_path / "catalogue_inputs.md"
+    sources_text = cf.SOURCES.read_text(encoding="utf-8")
+    monkeypatch.setattr(cf, "SOURCES", src)
+    monkeypatch.setattr(cf, "DOCS", docs)
+
+    def run(s, d):
+        src.write_text(s, encoding="utf-8", newline="\n")
+        docs.write_text(d, encoding="utf-8", newline="\n")
+        return cf.main(["--check"])
+
+    good = cf.docs_text(reg, fresh)
+    assert run(sources_text, good) == 0
+    assert run(sources_text, good.replace("not recorded", "2020", 1)) == 1                          # a stale doc file
+    assert "catalogue_inputs.md is not what" in capsys.readouterr().err
+    assert run(sources_text.replace("\\n\\n{{ doc('catalogue_inputs__grid__pv_capacity_cell') }}", "", 1), good) == 1      # a description that lost its call
+    assert "does not end with" in capsys.readouterr().err
+
+
+# ---- the year of each utility's flow files (Zetrach-Solution/power-grid-dt-history#902) ----------------------------------------------------------------------------------------------
+
+def test_the_flow_year_is_what_the_years_file_records_with_its_date_else_not_recorded(reg_fresh):
+    reg, fresh = reg_fresh
+    recorded = {"recorded": "2026-10-28", "not_loaded": "none loaded yet", "utilities": {"TEPCO": "FY2024, whole year", "OKINAWA": "none loaded yet"}}
+    with_file = {**reg, "flow_years": recorded}
+    assert cf.flow_year(with_file, "TEPCO") == "FY2024, whole year (as of 2026-10-28)"
+    assert cf.flow_year(with_file, "OKINAWA") == "none loaded yet"                                       # the statement stands, with no date
+    assert cf.flow_year(with_file, "KANSAI") == reg["utility_flow_year"]                               # a utility the file has no line for
+    assert cf.flow_year({**reg, "flow_years": None}, "TEPCO") == reg["utility_flow_year"]              # no file yet: the register's words
+    by_pub = {f["publisher"]: f for f in cf.inputs_of(with_file, fresh, FLOW_TABLE)}
+    assert by_pub[reg["utilities"]["TEPCO"]]["year"].startswith("FY2024")                              # and it reaches the facts the table shows
+
+
+def test_a_year_is_derived_not_typed_and_the_years_file_is_never_a_tracked_file(reg_fresh):
+    assert "FY2024" not in cf.REGISTER.read_text(encoding="utf-8") and "FY2025" not in cf.REGISTER.read_text(encoding="utf-8")
+    assert not (REPO / "orchestration" / "flow_loaded_years.yaml").exists()          # a derived value kept as a tracked file is the PLOAD_SCALE pattern
+    reg, _ = cf.load()
+    assert reg["flow_years"] is None                                                 # without --years the register's own words stand
+
+
+def _years_file(path, page=None, text="FY2024, whole year"):
+    """A years file as freshness.py writes it, recording the sha256 of `page` (a path) when one is given."""
+    import hashlib
+    sha = hashlib.sha256(pathlib.Path(page).read_bytes()).hexdigest() if page else "0" * 64
+    path.write_text(f"recorded: 2026-10-28\nview: v\npage_sha256: {sha}\nnot_loaded: none loaded yet\nutilities:\n  TEPCO: {text!r}\n", encoding="utf-8")
+    return path
+
+
+def test_load_reads_a_years_file_written_with_this_page_and_refuses_any_other_state(tmp_path):
+    page = tmp_path / "freshness.html"
+    page.write_text("page", encoding="utf-8")
+    years = _years_file(tmp_path / "years.yaml", page)
+    reg, _ = cf.load(years, page)
+    assert cf.flow_year(reg, "TEPCO") == "FY2024, whole year (as of 2026-10-28)"
+    page.write_text("the page was rebuilt without the years file", encoding="utf-8")        # a page the years file was not written with
+    with pytest.raises(SystemExit, match="was not written with the freshness page"):
+        cf.load(years, page)
+    with pytest.raises(SystemExit, match="does not exist"):
+        cf.load(tmp_path / "nowhere.yaml", page)
+    with pytest.raises(SystemExit, match="freshness page .* does not exist"):
+        cf.load(years, tmp_path / "no_page.html")
+
+
+def test_a_years_file_without_a_page_is_refused_so_the_guard_cannot_be_left_out(tmp_path):
+    page = tmp_path / "freshness.html"
+    page.write_text("page", encoding="utf-8")
+    years = _years_file(tmp_path / "years.yaml", page)
+    with pytest.raises(SystemExit, match="--years needs --page"):
+        cf.load(years)
+    with pytest.raises(SystemExit, match="--years needs --page"):
+        cf.main(["--check", "--years", str(years)])
+
+
+def test_the_page_and_terms_links_of_a_row_are_not_the_same_words(reg_fresh):
+    reg, fresh = reg_fresh
+    row = _doc_rows(cf.docs_text(reg, fresh), FLOW_TABLE)[0]
+    assert "(source page)](" in row and "(terms)](" in row
+
+
+def test_write_with_a_years_file_changes_the_flow_year_in_meta_and_in_the_table(tmp_path, monkeypatch):
+    src, docs = tmp_path / "sources.yml", tmp_path / "catalogue_inputs.md"
+    src.write_text(cf.SOURCES.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+    monkeypatch.setattr(cf, "SOURCES", src)
+    monkeypatch.setattr(cf, "DOCS", docs)
+    page = tmp_path / "freshness.html"
+    page.write_text("page", encoding="utf-8")
+    years = _years_file(tmp_path / "years.yaml", page)
+    assert cf.main(["--write", "--years", str(years), "--page", str(page)]) == 0
+    assert "FY2024, whole year (as of 2026-10-28)" in src.read_text(encoding="utf-8")
+    assert "FY2024, whole year (as of 2026-10-28)" in docs.read_text(encoding="utf-8")
+
+
+def test_a_pipe_in_a_fact_is_escaped_so_it_cannot_add_a_column(reg_fresh):
+    """The planted case: a publisher name that holds the table separator must stay one cell. Without the escape the row has an extra column."""
+    reg, fresh = reg_fresh
+    assert cf._cell("a | b") == "a \\| b"
+    planted = {**reg, "publishers": {**reg["publishers"], "osm": {**reg["publishers"]["osm"], "name": "OpenStreetMap | contributors"}}}
+    rows = [r for r in cf.render_doc(planted, fresh, "canonical.mesh_substation_allocation") if r.startswith("| ")]
+    header, body = rows[0], rows[2:]
+    n = len(planted["inputs_table"]["columns"])
+    assert header.count(" | ") == n - 1
+    planted_row = next(r for r in body if "OpenStreetMap \\| contributors" in r)
+    assert planted_row.replace("\\|", "").count(" | ") == n - 1
+

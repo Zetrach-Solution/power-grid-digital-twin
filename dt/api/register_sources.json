@@ -1,0 +1,1090 @@
+{
+  "source": "docs/product/copy/register-sources.md",
+  "sourceSha256": "87ea76a66e4e78dd598940dab6b85f49bb12333efdc7830b3651a68bd600fda6",
+  "rows": [
+    {
+      "key": "Hokkaido",
+      "group": "utility",
+      "pageUrl": "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html",
+      "termsUrl": "https://www.hepco.co.jp/network/using/legal.html",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.hepco.co.jp/network/using/legal.html"
+          }
+        ],
+        "publisher": "Hokkaido Electric Power Network",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; all rights reserved. Copying, modification, transmission and distribution need the company's prior consent. Past flows may be revised",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.hepco.co.jp/network/con_service/public_document/bid_info.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.hepco.co.jp/network/using/legal.html"
+          }
+        ],
+        "publisher": "北海道電力ネットワーク",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。著作権は同社等に帰属し、複製・改変・送信・頒布等には事前の同意が必要です。過去の潮流は遡って修正されることがあります。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Tohoku",
+      "group": "utility",
+      "pageUrl": "https://nw.tohoku-epco.co.jp/consignment/system/demand/",
+      "termsUrl": "https://nw.tohoku-epco.co.jp/leagal/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://nw.tohoku-epco.co.jp/consignment/system/demand/"
+          },
+          {
+            "label": "terms",
+            "url": "https://nw.tohoku-epco.co.jp/leagal/"
+          }
+        ],
+        "publisher": "Tohoku Electric Power Network",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; reuse needs the company's prior consent. Past data may be revised without notice",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://nw.tohoku-epco.co.jp/consignment/system/demand/"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://nw.tohoku-epco.co.jp/leagal/"
+          }
+        ],
+        "publisher": "東北電力ネットワーク",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。利用には事前の同意が必要です。過去のデータは予告なく修正されることがあります。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "TEPCO",
+      "group": "utility",
+      "pageUrl": "https://www.tepco.co.jp/pg/consignment/system/",
+      "termsUrl": "https://www.tepco.co.jp/legal/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.tepco.co.jp/pg/consignment/system/"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.tepco.co.jp/legal/"
+          }
+        ],
+        "publisher": "TEPCO Power Grid",
+        "provides": "Hourly flow records; the substation list; the primary voltage of its substations, from its system diagrams and its actual-results system diagram",
+        "terms": "No licence named; reuse, as is or modified, needs prior written consent",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.tepco.co.jp/pg/consignment/system/"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.tepco.co.jp/legal/"
+          }
+        ],
+        "publisher": "東京電力パワーグリッド",
+        "provides": "潮流実績(時間別);配変の一覧;同社の系統構成図と実績系統図による配変の一次電圧",
+        "terms": "ライセンスの明示なし。そのまま又は改変して利用するには、事前の書面による同意が必要です。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Chubu",
+      "group": "utility",
+      "pageUrl": "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/",
+      "termsUrl": "https://powergrid.chuden.co.jp/siteinfo/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/"
+          },
+          {
+            "label": "grid map",
+            "url": "https://gridmap.powergrid.chuden.co.jp/"
+          },
+          {
+            "label": "terms",
+            "url": "https://powergrid.chuden.co.jp/siteinfo/"
+          }
+        ],
+        "publisher": "Chubu Electric Power Grid",
+        "provides": "Hourly flow records; the substation list; coordinates for most of its substations, from its grid map",
+        "terms": "No licence named; use beyond private use, including derived works, needs permission",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/"
+          },
+          {
+            "label": "系統マップ",
+            "url": "https://gridmap.powergrid.chuden.co.jp/"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://powergrid.chuden.co.jp/siteinfo/"
+          }
+        ],
+        "publisher": "中部電力パワーグリッド",
+        "provides": "潮流実績(時間別);配変の一覧;同社の系統マップによる、大半の配変の座標",
+        "terms": "ライセンスの明示なし。私的利用を超える利用(派生物の作成を含む)には許諾が必要です。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Hokuriku",
+      "group": "utility",
+      "pageUrl": "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html",
+      "termsUrl": "https://www.rikuden.co.jp/nw_info/termofuse.html",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.rikuden.co.jp/nw_info/termofuse.html"
+          }
+        ],
+        "publisher": "Hokuriku Electric Power Transmission & Distribution",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; copying, modification and other reuse need permission, except private copying and quotation under copyright law. The company asks to be told before its site is linked",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.rikuden.co.jp/nw_info/termofuse.html"
+          }
+        ],
+        "publisher": "北陸電力送配電",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。複製・改変・転用等には許諾が必要です(私的複製と著作権法上の引用を除く)。同社サイトへのリンクの前に連絡を求めています。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Kansai",
+      "group": "utility",
+      "pageUrl": "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html",
+      "termsUrl": "https://www.kansai-td.co.jp/siteinfo/index.html",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.kansai-td.co.jp/siteinfo/index.html"
+          }
+        ],
+        "publisher": "Kansai Transmission and Distribution",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; reuse only under a licence obtained beforehand, which may be refused. With a licence, the company's copyright notice must be shown unchanged",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.kansai-td.co.jp/siteinfo/index.html"
+          }
+        ],
+        "publisher": "関西電力送配電",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。事前に得た許諾の範囲でのみ利用でき、許諾されない場合があります。許諾を得た場合は、同社の著作権表示を改変せずに表示します。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Chugoku",
+      "group": "utility",
+      "pageUrl": "https://www.energia.co.jp/nw/service/retailer/keitou/access/",
+      "termsUrl": "https://www.energia.co.jp/nw/guide/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.energia.co.jp/nw/service/retailer/keitou/access/"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.energia.co.jp/nw/guide/"
+          }
+        ],
+        "publisher": "Chugoku Electric Power Transmission & Distribution",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; copying and distribution need the company's prior consent",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.energia.co.jp/nw/service/retailer/keitou/access/"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.energia.co.jp/nw/guide/"
+          }
+        ],
+        "publisher": "中国電力ネットワーク",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。複製・頒布には事前の同意が必要です。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Shikoku",
+      "group": "utility",
+      "pageUrl": "https://www.yonden.co.jp/nw/line_access/data.html",
+      "termsUrl": "https://www.yonden.co.jp/nw/terms/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.yonden.co.jp/nw/line_access/data.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.yonden.co.jp/nw/terms/"
+          }
+        ],
+        "publisher": "Shikoku Electric Power Transmission & Distribution",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; copying, adaptation and other reuse need the company's prior consent",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.yonden.co.jp/nw/line_access/data.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.yonden.co.jp/nw/terms/"
+          }
+        ],
+        "publisher": "四国電力送配電",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。複製・改編・転用等には事前の同意が必要です。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Kyushu",
+      "group": "utility",
+      "pageUrl": "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html",
+      "termsUrl": "https://www.kyuden.co.jp/td/sitepolicy/rule.html",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.kyuden.co.jp/td/sitepolicy/rule.html"
+          }
+        ],
+        "publisher": "Kyushu Electric Power Transmission and Distribution",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; copying, quotation and reposting need prior permission. Mechanical collection of published data, such as scraping, needs prior approval",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.kyuden.co.jp/td/service/wheeling/disclosure.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.kyuden.co.jp/td/sitepolicy/rule.html"
+          }
+        ],
+        "publisher": "九州電力送配電",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。複製・引用・転載には事前の許可が必要です。スクレイピング等による公開データの機械的な収集には事前の承認が必要です。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Okinawa",
+      "group": "utility",
+      "pageUrl": "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html",
+      "termsUrl": "https://www.okiden.co.jp/guideline/",
+      "en": {
+        "source": "Flow records",
+        "links": [
+          {
+            "label": "Flow records",
+            "url": "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.okiden.co.jp/guideline/"
+          }
+        ],
+        "publisher": "Okinawa Electric Power",
+        "provides": "Hourly flow records; the substation list",
+        "terms": "No licence named; copying, transmission, distribution and modification need the company's prior consent. Past data may be revised without notice",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "潮流実績",
+        "links": [
+          {
+            "label": "潮流実績",
+            "url": "https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html"
+          },
+          {
+            "label": "利用条件",
+            "url": "https://www.okiden.co.jp/guideline/"
+          }
+        ],
+        "publisher": "沖縄電力",
+        "provides": "潮流実績(時間別);配変の一覧",
+        "terms": "ライセンスの明示なし。複製・送信・頒布・改変には事前の同意が必要です。過去のデータは予告なく修正されることがあります。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "Census",
+      "group": "other",
+      "pageUrl": "https://www.e-stat.go.jp/",
+      "termsUrl": "https://www.e-stat.go.jp/terms-of-use",
+      "en": {
+        "source": "2020 Population Census, 1 km mesh",
+        "links": [
+          {
+            "label": "2020 Population Census, 1 km mesh",
+            "url": "https://www.e-stat.go.jp/"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.e-stat.go.jp/terms-of-use"
+          }
+        ],
+        "publisher": "Statistics Bureau of Japan, through e-Stat",
+        "provides": "Population and detached houses per 1 km mesh: inputs of the estimate and of the residential PV placement",
+        "terms": "e-Stat terms of use: free use, commercial use included. Name the source, and say when the data was edited or processed; do not present the result as made by the government. Compatible with CC BY 4.0. Numeric data and simple tables are not copyrighted",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "2020年国勢調査 1kmメッシュ",
+        "links": [
+          {
+            "label": "2020年国勢調査 1kmメッシュ",
+            "url": "https://www.e-stat.go.jp/"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://www.e-stat.go.jp/terms-of-use"
+          }
+        ],
+        "publisher": "総務省統計局(e-Stat)",
+        "provides": "1kmメッシュ別の人口と一戸建て住宅数(推計と住宅用太陽光の配置に使用)",
+        "terms": "e-Stat利用規約。商用を含め自由に利用できます。出典を記載し、編集・加工した場合はその旨を記載します。国が作成したかのように公表しないこと。CC BY 4.0と互換。数値データや簡単な表は著作権の対象外です。",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "Economic census",
+      "group": "other",
+      "pageUrl": "https://www.e-stat.go.jp/",
+      "termsUrl": "https://www.e-stat.go.jp/terms-of-use",
+      "en": {
+        "source": "Economic Census for Business Activity, 1 km mesh",
+        "links": [
+          {
+            "label": "Economic Census for Business Activity, 1 km mesh",
+            "url": "https://www.e-stat.go.jp/"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.e-stat.go.jp/terms-of-use"
+          }
+        ],
+        "publisher": "Statistics Bureau of Japan, through e-Stat",
+        "provides": "Establishments and employees per 1 km mesh: an input of the estimate",
+        "terms": "As the row above",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "経済センサス‐活動調査 1kmメッシュ",
+        "links": [
+          {
+            "label": "経済センサス‐活動調査 1kmメッシュ",
+            "url": "https://www.e-stat.go.jp/"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://www.e-stat.go.jp/terms-of-use"
+          }
+        ],
+        "publisher": "総務省統計局(e-Stat)",
+        "provides": "1kmメッシュ別の事業所数と従業者数(推計に使用)",
+        "terms": "上の行と同じ",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "FIT per facility",
+      "group": "other",
+      "pageUrl": "https://www.fit-portal.go.jp/publicinfo",
+      "termsUrl": "https://www.fit-portal.go.jp/Terms",
+      "en": {
+        "source": "FIT per-facility records",
+        "links": [
+          {
+            "label": "FIT per-facility records",
+            "url": "https://www.fit-portal.go.jp/publicinfo"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.fit-portal.go.jp/Terms"
+          }
+        ],
+        "publisher": "Agency for Natural Resources and Energy (ANRE), Renewable Energy Electronic Application site",
+        "provides": "Certified commercial PV, per facility: the commercial part of the PV estimate",
+        "terms": "Government of Japan Standard Terms of Use, version 2.0, compatible with CC BY 4.0. Name the source and say the data was processed; do not imply endorsement",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "事業計画認定情報 公表用",
+        "links": [
+          {
+            "label": "事業計画認定情報 公表用",
+            "url": "https://www.fit-portal.go.jp/publicinfo"
+          },
+          {
+            "label": "ご利用上の注意",
+            "url": "https://www.fit-portal.go.jp/Terms"
+          }
+        ],
+        "publisher": "資源エネルギー庁 再生可能エネルギー電子申請サイト",
+        "provides": "設備ごとの事業用太陽光の認定容量(太陽光推計の事業用部分)",
+        "terms": "政府標準利用規約 第2.0版(CC BY 4.0と互換)。出典と加工した旨を記載し、国が保証しているかのように示さないこと。",
+        "dateRead": "2026-10-16"
+      },
+      "vintage": {
+        "en": {
+          "fit_facility_saved": "9 June 2026",
+          "fit_facility_retrieved": "10 July 2026"
+        },
+        "ja": {
+          "fit_facility_saved": "2026年6月9日",
+          "fit_facility_retrieved": "2026年7月10日"
+        }
+      }
+    },
+    {
+      "key": "FIT by municipality",
+      "group": "other",
+      "pageUrl": "https://www.fit-portal.go.jp/PublicInfoSummary",
+      "termsUrl": "https://www.fit-portal.go.jp/Terms",
+      "en": {
+        "source": "FIT certified capacity by municipality",
+        "links": [
+          {
+            "label": "FIT certified capacity by municipality",
+            "url": "https://www.fit-portal.go.jp/PublicInfoSummary"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.fit-portal.go.jp/Terms"
+          }
+        ],
+        "publisher": "Agency for Natural Resources and Energy (ANRE)",
+        "provides": "Certified residential PV by municipality: the residential part of the PV estimate. Also PV capacity by size band for each utility area at the end of September 2024, summed from Table B, which sets the visible share of PV",
+        "terms": "As the row above, where the table is taken from this site. The site the stored table was taken from is not recorded. The source file of the September 2024 table by utility area is not kept, so that table cannot be rebuilt from the project's files",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "市町村別認定・導入量",
+        "links": [
+          {
+            "label": "市町村別認定・導入量",
+            "url": "https://www.fit-portal.go.jp/PublicInfoSummary"
+          },
+          {
+            "label": "ご利用上の注意",
+            "url": "https://www.fit-portal.go.jp/Terms"
+          }
+        ],
+        "publisher": "資源エネルギー庁",
+        "provides": "市区町村別の住宅用太陽光の認定容量(太陽光推計の住宅用部分)。あわせて、B表をエリアごとに合計した2024年9月末時点の出力区分別の太陽光の容量(太陽光の可見率に使用)",
+        "terms": "このサイトから取得した場合は上の行と同じ。保存している表の取得元サイトは記録されていません。2024年9月末時点のエリア別の表は元のファイルを保存していないため、本プロジェクトのファイルからは作り直せません。",
+        "dateRead": "2026-10-16"
+      },
+      "vintage": {
+        "en": {
+          "fit_city_month": "September 2025"
+        },
+        "ja": {
+          "fit_city_month": "2025年9月"
+        }
+      }
+    },
+    {
+      "key": "MSM",
+      "group": "other",
+      "pageUrl": "http://database.rish.kyoto-u.ac.jp/arch/jmadata/",
+      "termsUrl": "http://database.rish.kyoto-u.ac.jp/",
+      "en": {
+        "source": "MSM numerical weather data",
+        "links": [
+          {
+            "label": "MSM numerical weather data",
+            "url": "http://database.rish.kyoto-u.ac.jp/arch/jmadata/"
+          },
+          {
+            "label": "database notice",
+            "url": "http://database.rish.kyoto-u.ac.jp/"
+          }
+        ],
+        "publisher": "Japan Meteorological Agency, distributed through the Japan Meteorological Business Support Center; archive kept by Kyoto University's Research Institute for Sustainable Humanosphere",
+        "provides": "Hourly weather, including solar radiation: the regional PV output curve",
+        "terms": "The archive states that it provides the data for education and research institutions, and that anyone who needs the data often for business should buy it from the Japan Meteorological Business Support Center. These terms are on the archive's own page, linked as the source. The database's top page, the second link, adds a notice asking that publications and products using the data cite the database; as it asks, this page cites it: \"These data were collected and distributed by Research Institute for Sustainable Humanosphere, Kyoto University (http://database.rish.kyoto-u.ac.jp/index-e.html).\"",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "MSM数値予報データ",
+        "links": [
+          {
+            "label": "MSM数値予報データ",
+            "url": "http://database.rish.kyoto-u.ac.jp/arch/jmadata/"
+          },
+          {
+            "label": "データベースの注意事項",
+            "url": "http://database.rish.kyoto-u.ac.jp/"
+          }
+        ],
+        "publisher": "気象庁(気象業務支援センター経由、京都大学生存圏研究所のアーカイブ)",
+        "provides": "日射量を含む時間別の気象データ(地域の太陽光出力曲線に使用)",
+        "terms": "アーカイブは教育研究機関向けに提供しているとし、企業活動等で頻繁に必要な場合は気象業務支援センターから購入するよう求めています。この条件は出典のリンク先であるアーカイブ自身のページに記載されています。2つ目のリンクのデータベースのトップページには注意事項があり、出版物やプロダクトにデータを利用する場合は所定の文章を引用するよう求めています。これに従い、このページでは次のとおり引用します。「これらのデータは京都大学生存圏研究所が運営する生存圏データベースによって収集・配布されたものです（http://database.rish.kyoto-u.ac.jp）。」",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "N03",
+      "group": "other",
+      "pageUrl": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html",
+      "termsUrl": "https://nlftp.mlit.go.jp/ksj/other/agreement.html",
+      "en": {
+        "source": "Administrative boundaries (N03)",
+        "links": [
+          {
+            "label": "Administrative boundaries (N03)",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information",
+        "provides": "Municipality polygons: the municipality column, the placement of residential PV, and Japan's land area, which the estimated service areas are clipped to",
+        "terms": "Open data, CC BY 4.0, as the dataset page marks it. Name the source and say the data was processed; do not present the result as made by the government",
+        "dateRead": "2026-10-16"
+      },
+      "ja": {
+        "source": "国土数値情報 行政区域(N03)",
+        "links": [
+          {
+            "label": "国土数値情報 行政区域(N03)",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-N03-2024.html"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "国土交通省 国土数値情報",
+        "provides": "市区町村の区域(市区町村の列、住宅用太陽光の配置、推定供給区域を切り取る日本の陸地の範囲に使用)",
+        "terms": "オープンデータ(CC BY 4.0、データのページの表示のとおり)。出典と加工した旨を記載し、国が作成したかのように公表しないこと。",
+        "dateRead": "2026-10-16"
+      }
+    },
+    {
+      "key": "L03-b",
+      "group": "other",
+      "pageUrl": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-L03-b.html",
+      "termsUrl": "https://nlftp.mlit.go.jp/ksj/other/agreement.html",
+      "en": {
+        "source": "Land use subdivision mesh (L03-b), FY2016",
+        "links": [
+          {
+            "label": "Land use subdivision mesh (L03-b), FY2016",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-L03-b.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information",
+        "provides": "Land use per 100 m mesh: features of the 500 m grid, and a layer of the national atlas. Not an input of the estimate",
+        "terms": "The dataset page marks the FY2016 data as open data under the applicable terms, and names no CC BY licence for that year. The terms page applies the Public Data License, version 1.0: name the source, say when the data was edited or processed, and do not present the result as made by the government",
+        "dateRead": "2026-11-01"
+      },
+      "ja": {
+        "source": "国土数値情報 土地利用細分メッシュ(L03-b)平成28年度",
+        "links": [
+          {
+            "label": "国土数値情報 土地利用細分メッシュ(L03-b)平成28年度",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-L03-b.html"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "国土交通省 国土数値情報",
+        "provides": "100mメッシュごとの土地利用(500mグリッドの特徴量と全国アトラスの図層に使用。推計には使っていません)",
+        "terms": "データのページでは、平成28年度のデータは適用する利用規約に基づくオープンデータと表示されており、この年度についてCC BYは示されていません。利用規約は公共データ利用規約(第1.0版)を適用しています。出典を記載し、編集・加工した場合はその旨を記載し、国が作成したかのように公表しないこと。",
+        "dateRead": "2026-11-01"
+      }
+    },
+    {
+      "key": "Future population",
+      "group": "other",
+      "pageUrl": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-mesh1000r6.html",
+      "termsUrl": "https://nlftp.mlit.go.jp/ksj/other/agreement.html",
+      "en": {
+        "source": "1 km mesh future population, 2024 release",
+        "links": [
+          {
+            "label": "1 km mesh future population, 2024 release",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-mesh1000r6.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "Ministry of Land, Infrastructure, Transport and Tourism (MLIT), National Land Numerical Information",
+        "provides": "Projected population per 1 km mesh, every five years from 2025 to 2070, based on the 2020 census: a layer of the national atlas. Not an input of the estimate",
+        "terms": "Open data, CC BY 4.0, as the dataset page marks it. Name the source and say the data was processed; do not present the result as made by the government",
+        "dateRead": "2026-11-01"
+      },
+      "ja": {
+        "source": "国土数値情報 1kmメッシュ別将来推計人口(R6国政局推計)",
+        "links": [
+          {
+            "label": "国土数値情報 1kmメッシュ別将来推計人口(R6国政局推計)",
+            "url": "https://nlftp.mlit.go.jp/ksj/gml/datalist/KsjTmplt-mesh1000r6.html"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://nlftp.mlit.go.jp/ksj/other/agreement.html"
+          }
+        ],
+        "publisher": "国土交通省 国土数値情報",
+        "provides": "1kmメッシュごとの将来推計人口(令和2年国勢調査に基づく2025年から2070年までの5年ごと。全国アトラスの図層に使用。推計には使っていません)",
+        "terms": "オープンデータ(CC BY 4.0、データのページの表示のとおり)。出典と加工した旨を記載し、国が作成したかのように公表しないこと。",
+        "dateRead": "2026-11-01"
+      }
+    },
+    {
+      "key": "ISJ",
+      "group": "other",
+      "pageUrl": "https://nlftp.mlit.go.jp/isj/",
+      "termsUrl": "https://nlftp.mlit.go.jp/isj/agreement.html",
+      "en": {
+        "source": "Location reference information, oaza and chome level",
+        "links": [
+          {
+            "label": "Location reference information, oaza and chome level",
+            "url": "https://nlftp.mlit.go.jp/isj/"
+          },
+          {
+            "label": "terms",
+            "url": "https://nlftp.mlit.go.jp/isj/agreement.html"
+          }
+        ],
+        "publisher": "Ministry of Land, Infrastructure, Transport and Tourism (MLIT)",
+        "provides": "Place coordinates, to locate commercial PV facilities",
+        "terms": "Free to use. When it or a work made from it is reposted or quoted, name the source as the publisher gives it, with the year, the file name and who processed it where possible. Not for surveying or certification",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "位置参照情報(大字・町丁目レベル)",
+        "links": [
+          {
+            "label": "位置参照情報(大字・町丁目レベル)",
+            "url": "https://nlftp.mlit.go.jp/isj/"
+          },
+          {
+            "label": "利用約款",
+            "url": "https://nlftp.mlit.go.jp/isj/agreement.html"
+          }
+        ],
+        "publisher": "国土交通省",
+        "provides": "地点の座標(事業用太陽光の設備の位置づけに使用)",
+        "terms": "無償で利用できます。転載・引用する場合は公表元の示す出典を記載し、できる限り整備年・ファイル名・加工者も併記します。測量や証明には使えません。",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "Curtailment",
+      "group": "other",
+      "pageUrl": null,
+      "termsUrl": null,
+      "en": {
+        "source": "Area supply-and-demand records, curtailment column only",
+        "links": [],
+        "publisher": "Each utility, on its own site",
+        "provides": "Published PV curtailment, subtracted from PV. These records are otherwise kept out of the estimate; the curtailment column is the one documented exception",
+        "terms": "Each utility's site terms, as in its row above; not read separately for these pages",
+        "dateRead": "—"
+      },
+      "ja": {
+        "source": "エリア需給実績(出力抑制の列のみ)",
+        "links": [],
+        "publisher": "各電力会社",
+        "provides": "公表されている太陽光の出力抑制量(太陽光から差し引く)。この記録はほかには推計に使っておらず、出力抑制量の列だけが文書で定めた例外です。",
+        "terms": "上の各電力会社の行と同じサイト規約。これらのページについては個別に確認していません。",
+        "dateRead": "—"
+      }
+    },
+    {
+      "key": "EGC",
+      "group": "other",
+      "pageUrl": "https://www.egc.meti.go.jp/info/business/report/results.html",
+      "termsUrl": null,
+      "en": {
+        "source": "Electricity trading report",
+        "links": [
+          {
+            "label": "Electricity trading report",
+            "url": "https://www.egc.meti.go.jp/info/business/report/results.html"
+          }
+        ],
+        "publisher": "Electricity and Gas Market Surveillance Commission (METI)",
+        "provides": "Sales to high- and low-voltage customers by area: the consistency line only. It never enters the estimate",
+        "terms": "No terms page is linked from the dataset page. The page footer reads \"Copyright Ministry of Economy, Trade and Industry. All Rights Reserved.\"",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "電力取引の状況",
+        "links": [
+          {
+            "label": "電力取引の状況",
+            "url": "https://www.egc.meti.go.jp/info/business/report/results.html"
+          }
+        ],
+        "publisher": "電力・ガス取引監視等委員会(経済産業省)",
+        "provides": "エリア別の高圧・低圧の販売電力量(整合性の確認にのみ使用。推計には使っていません)",
+        "terms": "データのページから利用規約へのリンクはありません。ページ末尾の表示は「Copyright Ministry of Economy, Trade and Industry. All Rights Reserved.」です。",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "OSM",
+      "group": "other",
+      "pageUrl": "https://www.openstreetmap.org/copyright",
+      "termsUrl": "https://osmfoundation.org/wiki/Terms_of_Use",
+      "en": {
+        "source": "OpenStreetMap",
+        "links": [
+          {
+            "label": "OpenStreetMap",
+            "url": "https://www.openstreetmap.org/copyright"
+          },
+          {
+            "label": "OpenStreetMap Foundation Terms of Use",
+            "url": "https://osmfoundation.org/wiki/Terms_of_Use"
+          }
+        ],
+        "publisher": "OpenStreetMap contributors",
+        "provides": "Substation locations and place-name lookups, for some substations, and the basemap's data (see the Protomaps row)",
+        "terms": "Open Database License (ODbL): credit OpenStreetMap and its contributors and say the data is under the ODbL; an adapted database may be shared only under the same licence. The first link, the copyright page, states the data licence (ODbL) and how to credit it, and links the OpenStreetMap Foundation's API, tile and Nominatim (place-name search) usage policies, which govern use of its services. The Foundation's own Terms of Use are the second link",
+        "dateRead": "2026-10-18"
+      },
+      "ja": {
+        "source": "OpenStreetMap",
+        "links": [
+          {
+            "label": "OpenStreetMap",
+            "url": "https://www.openstreetmap.org/copyright"
+          },
+          {
+            "label": "OpenStreetMap財団の利用規約",
+            "url": "https://osmfoundation.org/wiki/Terms_of_Use"
+          }
+        ],
+        "publisher": "OpenStreetMapの貢献者",
+        "provides": "一部の配変の位置と地名の検索、および背景地図のデータ(Protomapsの行を参照)",
+        "terms": "Open Database License(ODbL)。OpenStreetMapとその貢献者を表示し、ODbLで提供されている旨を示します。改変したデータベースは同じライセンスでのみ共有できます。1つ目のリンクの著作権のページには、データのライセンス(ODbL)と表示の方法が記載され、OpenStreetMap財団のAPI・タイル・Nominatim(地名検索)の利用ポリシーへのリンクがあります。これらの利用ポリシーは同財団のサービスの利用に適用されます。同財団の利用規約は2つ目のリンクです。",
+        "dateRead": "2026-10-18"
+      }
+    },
+    {
+      "key": "Protomaps",
+      "group": "other",
+      "pageUrl": "https://docs.protomaps.com/basemaps/downloads",
+      "termsUrl": "https://github.com/protomaps/basemaps/blob/main/LICENSE.md",
+      "en": {
+        "source": "Protomaps basemaps",
+        "links": [
+          {
+            "label": "Protomaps basemaps",
+            "url": "https://docs.protomaps.com/basemaps/downloads"
+          },
+          {
+            "label": "licence",
+            "url": "https://github.com/protomaps/basemaps/blob/main/LICENSE.md"
+          }
+        ],
+        "publisher": "Protomaps",
+        "provides": "The tile schema and build of the basemap file, made from OpenStreetMap data, and the basemap's style. The file is kept on this site's own server; the colours are this project's",
+        "terms": "The downloads page distributes the basemap as an Open Database License Produced Work and requires OpenStreetMap attribution. The code is under the BSD 3-Clause License, the style's visual design under CC0, and the schema is adapted from the Tilezen project. The pages read do not require a Protomaps credit; the map shows one, as Protomaps' own example does",
+        "dateRead": "2026-11-14"
+      },
+      "ja": {
+        "source": "Protomaps basemaps",
+        "links": [
+          {
+            "label": "Protomaps basemaps",
+            "url": "https://docs.protomaps.com/basemaps/downloads"
+          },
+          {
+            "label": "ライセンス",
+            "url": "https://github.com/protomaps/basemaps/blob/main/LICENSE.md"
+          }
+        ],
+        "publisher": "Protomaps",
+        "provides": "OpenStreetMapのデータから背景地図のファイルを作るタイルの形式と作成、および背景地図のスタイル。ファイルはこのサイトのサーバに置き、配色は本プロジェクトのものです。",
+        "terms": "ダウンロードのページでは、背景地図をOpen Database Licenseの派生成果物(Produced Work)として配布しており、OpenStreetMapの表示を求めています。コードはBSD 3条項ライセンス、スタイルの見た目のデザインはCC0で、タイルの形式はTilezenプロジェクトを基にしています。確認したページではProtomapsの表示は求められていませんが、Protomaps自身の例にならい地図に表示しています。",
+        "dateRead": "2026-11-14"
+      }
+    },
+    {
+      "key": "GSI pale map tiles",
+      "group": "other",
+      "pageUrl": "https://maps.gsi.go.jp/development/ichiran.html",
+      "termsUrl": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html",
+      "en": {
+        "source": "GSI Tiles, pale map",
+        "links": [
+          {
+            "label": "GSI Tiles, pale map",
+            "url": "https://maps.gsi.go.jp/development/ichiran.html"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+          }
+        ],
+        "publisher": "Geospatial Information Authority of Japan (GSI)",
+        "provides": "The basemap of a build that has no basemap file, which the viewer's browser loads from GSI's tile server, with the VMAP0 shoreline at small scales. The served map does not draw it",
+        "terms": "GSI content terms of use, which apply the Public Data License, version 1.0 (PDL 1.0). Name the source as \"GSI\" or \"GSI Tiles\", and link the tile list page when the tiles are loaded live; loading them live needs no application. Say so when content is edited, and do not present it as made by GSI. Small-scale tiles also need the VMAP0 shoreline credit",
+        "dateRead": "2026-11-11"
+      },
+      "ja": {
+        "source": "地理院タイル 淡色地図",
+        "links": [
+          {
+            "label": "地理院タイル 淡色地図",
+            "url": "https://maps.gsi.go.jp/development/ichiran.html"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+          }
+        ],
+        "publisher": "国土地理院",
+        "provides": "背景地図のファイルを持たないビルドで描く背景地図(閲覧者のブラウザが国土地理院のタイルサーバから読み込みます。小縮尺ではVMAP0の海岸線を含みます)。現在提供している地図では描いていません",
+        "terms": "国土地理院コンテンツ利用規約(公共データ利用規約 第1.0版を適用)。出典として「国土地理院」または「地理院タイル」等と記載し、リアルタイムで読み込む場合は地理院タイル一覧ページへのリンクを付けます。リアルタイムの読み込みには申請は不要です。編集・加工した場合はその旨を記載し、国土地理院が作成したかのように公表しないこと。小縮尺のタイルにはVMAP0の海岸線の出典も記載します。",
+        "dateRead": "2026-11-11"
+      }
+    },
+    {
+      "key": "GSI vector tiles",
+      "group": "other",
+      "pageUrl": "https://github.com/gsi-cyberjapan/optimal_bvmap",
+      "termsUrl": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html",
+      "en": {
+        "source": "GSI optimal vector tiles",
+        "links": [
+          {
+            "label": "GSI optimal vector tiles",
+            "url": "https://github.com/gsi-cyberjapan/optimal_bvmap"
+          },
+          {
+            "label": "terms",
+            "url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+          }
+        ],
+        "publisher": "Geospatial Information Authority of Japan (GSI)",
+        "provides": "The place names drawn above the estimated service areas, an optional layer that the viewer's browser loads from GSI's server; data as of 1 July 2026",
+        "terms": "GSI content terms of use, as the row above. Name the source as GSI asks, \"GSI optimal vector tiles\". GSI publishes the tiles as a trial: they are not a basic survey product, GSI accepts no liability for loss from their use, and their address and content may change",
+        "dateRead": "2026-11-11"
+      },
+      "ja": {
+        "source": "国土地理院最適化ベクトルタイル",
+        "links": [
+          {
+            "label": "国土地理院最適化ベクトルタイル",
+            "url": "https://github.com/gsi-cyberjapan/optimal_bvmap"
+          },
+          {
+            "label": "利用規約",
+            "url": "https://www.gsi.go.jp/kikakuchousei/kikakuchousei40182.html"
+          }
+        ],
+        "publisher": "国土地理院",
+        "provides": "推定供給区域の上に示す地名(任意の表示で、閲覧者のブラウザが国土地理院のサーバから読み込みます。2026年7月1日時点のデータ)",
+        "terms": "上の行と同じ国土地理院コンテンツ利用規約。出典は国土地理院の求めるとおり「国土地理院最適化ベクトルタイル」と記載します。国土地理院は試験公開としており、基本測量成果ではなく、利用による損失について責任を負いません。URLや内容は変わることがあります。",
+        "dateRead": "2026-11-11"
+      }
+    },
+    {
+      "key": "Noto Sans JP glyphs",
+      "group": "other",
+      "pageUrl": "https://github.com/gsi-cyberjapan/optimal_bvmap/tree/main/glyphs",
+      "termsUrl": "https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE",
+      "en": {
+        "source": "Noto Sans JP glyph files",
+        "links": [
+          {
+            "label": "Noto Sans JP glyph files",
+            "url": "https://github.com/gsi-cyberjapan/optimal_bvmap/tree/main/glyphs"
+          },
+          {
+            "label": "licence",
+            "url": "https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE"
+          }
+        ],
+        "publisher": "The Noto fonts project; the glyph files as packaged in GSI's optimal_bvmap repository",
+        "provides": "Some of the place names' characters, from glyph files this site serves; the browser draws the rest. Both are in the site's own typeface",
+        "terms": "GSI's repository names no licence for the glyph files. The typeface, Noto Sans JP, is published under the SIL Open Font License, version 1.1",
+        "dateRead": "2026-11-11"
+      },
+      "ja": {
+        "source": "Noto Sans JPのグリフファイル",
+        "links": [
+          {
+            "label": "Noto Sans JPのグリフファイル",
+            "url": "https://github.com/gsi-cyberjapan/optimal_bvmap/tree/main/glyphs"
+          },
+          {
+            "label": "ライセンス",
+            "url": "https://github.com/notofonts/noto-cjk/blob/main/Sans/LICENSE"
+          }
+        ],
+        "publisher": "Notoフォントのプロジェクト(国土地理院のoptimal_bvmapリポジトリに収録されたグリフファイル)",
+        "provides": "地名の文字の一部(本サイトのサーバから配信するグリフファイル)。残りの文字はブラウザが描きます。どちらもこのサイトの書体です。",
+        "terms": "国土地理院のリポジトリにはグリフファイルのライセンスの明示がありません。字体のNoto Sans JPはSIL Open Font License 第1.1版で公開されています。",
+        "dateRead": "2026-11-11"
+      }
+    },
+    {
+      "key": "Lab list",
+      "group": "other",
+      "pageUrl": null,
+      "termsUrl": null,
+      "en": {
+        "source": "The laboratory's own substation files (not public)",
+        "links": [],
+        "publisher": "The laboratory",
+        "provides": "Coordinates, for most TEPCO substations",
+        "terms": "Not a public source; no terms apply",
+        "dateRead": "—"
+      },
+      "ja": {
+        "source": "研究室独自の配変ファイル(非公開)",
+        "links": [],
+        "publisher": "研究室",
+        "provides": "東京エリアの大半の配変の座標",
+        "terms": "公開された情報源ではないため、適用される利用条件はありません",
+        "dateRead": "—"
+      }
+    },
+    {
+      "key": "Third-party map",
+      "group": "other",
+      "pageUrl": null,
+      "termsUrl": null,
+      "en": {
+        "source": "A third party's published web map, not named or linked here because no terms were found",
+        "links": [],
+        "publisher": "A third party",
+        "provides": "Coordinates, for most of the register's substations, and line routes",
+        "terms": "No terms found",
+        "dateRead": "—"
+      },
+      "ja": {
+        "source": "第三者が公開しているウェブ地図(利用条件が見つからないため、名称とリンクは載せていません)",
+        "links": [],
+        "publisher": "第三者",
+        "provides": "台帳の大半の配変の座標と線路の経路",
+        "terms": "利用条件は見つかりませんでした",
+        "dateRead": "—"
+      }
+    }
+  ]
+}

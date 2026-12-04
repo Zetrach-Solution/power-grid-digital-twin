@@ -1,0 +1,27 @@
+# Generated from governance/policies/roles.yaml by governance/policy.py --codeowners.
+# Do not edit by hand: C29 fails when this file and roles.yaml disagree.
+
+**/.gitattributes @Zhihua-Zhong
+*.pyc @Zhihua-Zhong
+*.pyd @Zhihua-Zhong
+*.pyo @Zhihua-Zhong
+*.so @Zhihua-Zhong
+/.github/CODEOWNERS @Zhihua-Zhong
+/.github/actions/setup-pgdt/action.yml @Zhihua-Zhong
+/.github/workflows/authority_alert.yml @Zhihua-Zhong
+/.github/workflows/gates.yml @Zhihua-Zhong
+/.github/workflows/guard_diff.yml @Zhihua-Zhong
+__pycache__/ @Zhihua-Zhong
+/conf/model/engines/ @Zhihua-Zhong
+/dt/__init__.py @Zhihua-Zhong
+/dt/engine/__init__.py @Zhihua-Zhong
+/dt/engine/estimate/__init__.py @Zhihua-Zhong
+/dt/engine/estimate/national_estimate.py @Zhihua-Zhong
+/dt/engine/interface.py @Zhihua-Zhong
+/dt/engine/registry.py @Zhihua-Zhong
+/governance/firewall_scope.py @Zhihua-Zhong
+/governance/guard_diff.py @Zhihua-Zhong
+/governance/guarded_paths.py @Zhihua-Zhong
+/governance/policies/guarded_paths.yaml @Zhihua-Zhong
+/governance/policy.py @Zhihua-Zhong
+/orchestration/setup_pgdt_env.ps1 @Zhihua-Zhong

@@ -1,0 +1,747 @@
+"""The user-space host's setup (RUNBOOK, "A user-space host (no sudo)"): orchestration/host/install_user_env.sh and the user units it installs,
+conf/deploy/host_tasks.yaml user_host_timers and user_host_services (the runner pool's scaler, the staging units), and, for --role svc, the
+data platform account pgdt-svc's svc_host_timers and svc_host_services (to-do E13). Nothing here changes an account: --check runs against a temporary HOME, stand-ins for id, uname,
+docker, systemctl and curl, and the host's files under PGDT_HOST_ROOT; the PATH step runs, sourced, in a temporary HOME; --disk-budget measures
+temporary folders. As the WSL installer's tests do, the rest read the script's bytes.
+"""
+import base64
+import hashlib
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+import pytest
+import yaml
+from bash_support import usable_bash
+
+BASH = usable_bash()
+REPO = pathlib.Path(__file__).resolve().parents[2]
+SCRIPT_PATH = REPO / "orchestration" / "host" / "install_user_env.sh"
+SCRIPT = SCRIPT_PATH.read_text(encoding="utf-8")
+sys.path.insert(0, str(REPO / "governance"))
+import host_tasks as ht  # noqa: E402
+
+DECLARED = ht.load(ht.DECLARED)
+HOST_UNITS = {unit: text for unit, (_, text) in ht.user_host_units(DECLARED).items()}
+SERVICE_UNITS = {unit for entry in DECLARED[ht.USER_HOST_SERVICES].values() for unit in entry["units"]}
+SVC_UNITS = {unit: text for unit, (_, text) in ht.user_host_units(DECLARED, "svc").items()}
+SVC_SERVICES = {unit for entry in DECLARED[ht.SVC_HOST_SERVICES].values() for unit in entry["units"]}
+SVC_TIMERS = {unit for entry in DECLARED[ht.SVC_HOST_SECTION].values() for unit in entry["units"] if unit.endswith(".timer")}
+needs_bash = pytest.mark.skipif(BASH is None, reason="no POSIX bash on this host")
+
+
+def _code(text):
+    """The lines a shell runs: comments left out."""
+    return [line for line in text.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+
+
+def _setting(name):
+    m = re.search(rf"^{name}=(\S+)", SCRIPT, re.M)
+    assert m, name
+    return m.group(1)
+
+
+def _role_list(table, role):
+    """The words of `[<role>]="..."` in the script's associative array `table` (ROLE_UNITS, ROLE_TIMERS)."""
+    block = SCRIPT[SCRIPT.index(f"declare -A {table}=("):]
+    block = block[:block.index("\n)\n")]
+    return re.search(rf'^  \[{role}\]="([^"]*)"$', block, re.M).group(1).split()
+
+
+def _sections(text):
+    """A unit file as {section: [(key, value)]}: systemd's form, where a key may repeat (ExecStart). Any other line fails."""
+    out, section = {}, None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"\[(\w+)\]", line)
+        if m:
+            section = m.group(1)
+            out.setdefault(section, [])
+            continue
+        key, sep, value = line.partition("=")
+        assert section and sep and re.fullmatch(r"[A-Z][A-Za-z]+", key), line
+        out[section].append((key, value))
+    return out
+
+
+# ---- the script as written
+
+
+def test_the_script_is_strict_and_runs_no_sudo_itself():
+    code = _code(SCRIPT)
+    assert code[0] == "set -euo pipefail"
+    runs = [line for line in code if not line.lstrip().startswith("admin+=(")]
+    assert not [line for line in runs if re.search(r"(^|[;&|(]\s*|run )sudo\b", line.strip())]           # no line runs sudo
+    commands = [line for line in code if re.search(r"\bsudo (usermod|loginctl|modprobe|tee)\b", line)]
+    assert len(commands) == 4 and all(line.lstrip().startswith("admin+=(") for line in commands), commands   # printed for an administrator
+    assert all("--user" in line for line in code if re.search(r"(^|[;&|(]\s*|run )systemctl\b", line.strip()))
+    for word in ("wsl", "ssh", "powershell", "loginctl", "modprobe", "apt-get", "usermod"):
+        assert not [line for line in code if re.search(rf"(^|[;&|(]\s*|run ){word}\b", line.strip())], word
+    assert 'if [ -n "$host" ] && [ "$mode" != check ]; then echo "PGDT_HOST_ROOT is for --check only"' in SCRIPT
+    assert 'if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi' in SCRIPT
+
+
+def test_every_pinned_tool_has_its_version_checksum_and_source_in_one_table():
+    table = SCRIPT[SCRIPT.index("# ---- the pinned tools"):SCRIPT.index("\nBUDGET_GB=")]
+    assert _setting("BUILDX_VERSION") == "0.39.1"
+    rows = {"BUILDX_SHA256": (64, "checksums.txt"), "UV_SHA256": (64, ".sha256"), "DEVCONTAINER_CLI_SHA512": (128, "dist.integrity"),
+            "SOPS_SHA256": (64, "sops-v3.13.3.checksums.txt"), "AGE_SHA256": (64, "sha256 digest of age-v1.4.0-linux-amd64.tar.gz")}
+    for name, (length, source) in rows.items():
+        m = re.search(rf"^{name}=([0-9a-f]+)\s+# (.*)$", table, re.M)
+        assert m and len(m.group(1)) == length and source in m.group(2), name
+    for name in ("BUILDX_URL", "UV_URL", "DEVCONTAINER_CLI_URL", "SOPS_URL", "AGE_URL"):
+        assert re.search(rf"^{name}=https://\S+$", table, re.M), name
+    assert "buildx-v$BUILDX_VERSION.linux-amd64" in table and "/download/$UV_VERSION/" in table and "cli-$DEVCONTAINER_CLI_VERSION.tgz" in table
+    # sops and age (RUNBOOK, "Staging on ESI"): the official GitHub releases, an exact version each; the checksum's comment names that version
+    assert (_setting("SOPS_VERSION"), _setting("AGE_VERSION")) == ("3.13.3", "1.4.0")
+    assert _setting("SOPS_URL") == "https://github.com/getsops/sops/releases/download/v$SOPS_VERSION/sops-v$SOPS_VERSION.linux.amd64"
+    assert _setting("AGE_URL") == "https://github.com/FiloSottile/age/releases/download/v$AGE_VERSION/age-v$AGE_VERSION-linux-amd64.tar.gz"
+    # rclone (the role svc's off-site copy): the .deb the root installer of the WSL host pins, the same version and the same sha256
+    m = re.search(r"^RCLONE_SHA256=([0-9a-f]{64})\s+# (.*)$", table, re.M)
+    assert m and "SHA256SUMS" in m.group(2) and "rclone-v1.75.2-linux-amd64.deb" in m.group(2)
+    assert _setting("RCLONE_URL") == "https://downloads.rclone.org/v$RCLONE_VERSION/rclone-v$RCLONE_VERSION-linux-amd64.deb"
+    root = (REPO / "orchestration" / "wsl" / "install_dev_prereqs_root.sh").read_text(encoding="utf-8")
+    assert f"\nRCLONE_VERSION={_setting('RCLONE_VERSION')}\n" in root
+    assert f"rclone_deb=rclone-v$RCLONE_VERSION-linux-amd64.deb; rclone_sum={m.group(1)} ;;" in root
+    # 7zz (the role svc's backups): 7-Zip's own GitHub release; the version written once, the asset's name made from it
+    assert _setting("SEVEN_ZIP_VERSION") == "26.06"
+    assert _setting("SEVEN_ZIP_URL") == "https://github.com/ip7z/7zip/releases/download/$SEVEN_ZIP_VERSION/7z${SEVEN_ZIP_VERSION//./}-linux-x64.tar.xz"
+    m = re.search(r"^SEVEN_ZIP_SHA256=([0-9a-f]{64})\s+# (.*)$", table, re.M)
+    assert m and "release asset 7z2606-linux-x64.tar.xz" in m.group(2)
+    assert "TODO" not in table                                                         # every row is pinned
+    # npm publishes the integrity as base64; the table holds it as hex, and its comment quotes the published form's start
+    sri = base64.b64encode(bytes.fromhex(_setting("DEVCONTAINER_CLI_SHA512"))).decode()
+    assert re.search(r"\(sha512-([A-Za-z0-9+/]+)\.\.\.\)", table).group(1) == sri[:len("KrrvqwpO")]
+
+
+def test_each_download_is_checked_before_anything_is_put_in_place():
+    fetch = SCRIPT.split("fetch() {", 1)[1].split("\n}\n", 1)[0]
+    assert '--check --quiet --strict' in fetch and "exit 1" in fetch and "--proto '=https'" in fetch
+    assert fetch.index("curl ") < fetch.index("--check --quiet --strict")
+    tools = SCRIPT.split("install_tools() {", 1)[1].split("\n}\n", 1)[0]
+    for sum_name, placed in (("BUILDX_SHA256", 'run install -D -m 755 "$work/docker-buildx" "$PLUGIN"'),
+                             ("UV_SHA256", 'run install -D -m 755 "$work/uv-x86_64-unknown-linux-gnu/uv" "$LOCAL_BIN/uv"'),
+                             ("SOPS_SHA256", 'run install -D -m 755 "$work/sops" "$SOPS_BIN"'),
+                             ("AGE_SHA256", 'run install -D -m 755 "$work/age/$tool" "$LOCAL_BIN/$tool"'),
+                             ("DEVCONTAINER_CLI_SHA512", 'run mv "$work/cli/package" "$CLI_DIR"')):
+        assert tools.index(f'"${sum_name}"') < tools.index(placed), sum_name
+    backups = SCRIPT.split("backup_tools() {", 1)[1].split("\n}\n", 1)[0]                # the role svc's two
+    for sum_name, placed in (("SEVEN_ZIP_SHA256", 'run install -D -m 755 "$work/7z/7zz" "$SEVEN_ZIP_BIN"'),
+                             ("RCLONE_SHA256", 'run install -D -m 755 "$work/rclone/usr/bin/rclone" "$RCLONE_BIN"')):
+        assert backups.index(f'"${sum_name}"') < backups.index(placed), sum_name
+
+
+def test_the_uv_pin_is_the_wsl_installers_and_the_sandboxs():
+    wsl = (REPO / "orchestration" / "wsl" / "install_linux_env.sh").read_text(encoding="utf-8")
+    dockerfile = (REPO / ".devcontainer" / "Dockerfile").read_text(encoding="utf-8")
+    assert f"\nUV_VERSION={_setting('UV_VERSION')}\n" in wsl
+    assert f"ghcr.io/astral-sh/uv:{_setting('UV_VERSION')}" in dockerfile
+
+
+def test_the_modules_are_the_egress_allowlists():
+    allowlist = (REPO / ".devcontainer" / "egress-allowlist.sh").read_text(encoding="utf-8")
+    assert re.search(r'^MODULES="ip_set xt_set"', SCRIPT, re.M)
+    assert "ip_set and xt_set modules" in allowlist and "ipset create" in allowlist
+
+
+# ---- the units it installs: conf/deploy/host_tasks.yaml user_host_timers and user_host_services
+
+
+def test_each_role_installs_exactly_its_declared_units_and_enables_exactly_the_timers_declared_enabled():
+    for role in ht.HOST_ROLES:
+        assert _role_list("ROLE_UNITS", role) == list(ht.user_host_units(DECLARED, role)), role
+        assert _role_list("ROLE_TIMERS", role) == ht.enabled_host_timers(DECLARED, role), role
+    assert list(SVC_UNITS)[:4] == list(HOST_UNITS)[:4] == ["pgdt-docker-hygiene.service", "pgdt-docker-hygiene.timer",
+                                                            "pgdt-disk-budget.service", "pgdt-disk-budget.timer"]
+    assert not set(SVC_UNITS) & (SERVICE_UNITS | {"pgdt-runner-scaler.service"})          # the user account's services stay its own
+    installer = SCRIPT.split("install_units() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'for unit in ${ROLE_UNITS[$role]}; do' in installer and 'for unit in ${ROLE_TIMERS[$role]}; do' in installer
+
+
+def test_the_script_installs_exactly_the_declared_units_and_each_parses():
+    units = _role_list("ROLE_UNITS", "user")
+    assert units == list(HOST_UNITS)
+    for unit, text in HOST_UNITS.items():
+        parsed = _sections(text)
+        if unit.endswith(".timer"):
+            assert unit[:-len(".timer")] + ".service" in HOST_UNITS, unit
+            timer = dict(parsed["Timer"])
+            assert timer["Persistent"] == "true" and re.fullmatch(r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo", timer["OnCalendar"]), unit
+            assert parsed["Install"] == [("WantedBy", "timers.target")], unit
+        elif unit in SERVICE_UNITS:                                      # a long-running service: restarted on failure, enabled by hand
+            service = parsed["Service"]
+            assert ("Type", "simple") in service and ("Restart", "on-failure") in service, unit
+            assert len([v for k, v in service if k == "ExecStart"]) == 1, unit
+            assert parsed["Install"] == [("WantedBy", "default.target")], unit
+        else:
+            service = parsed["Service"]
+            assert ("Type", "oneshot") in service and [v for k, v in service if k == "ExecStart"], unit
+            assert "Install" not in parsed, unit                        # a service runs from its timer alone
+    for name, timer in DECLARED[ht.USER_HOST_SECTION].items():
+        assert timer["enabled"] is True and timer["healthchecks"] == [], name
+
+
+def test_docker_hygiene_prunes_the_build_cache_to_a_budget_and_dangling_images_by_age_only():
+    service = _sections(HOST_UNITS["pgdt-docker-hygiene.service"])["Service"]
+    runs = [v for k, v in service if k == "ExecStart"]
+    assert runs == ["%h/bin/docker buildx prune --force --max-used-space 50gb", "%h/bin/docker image prune --force --filter until=168h"]
+    assert not [r for r in runs if re.search(r"\s(-a|--all)\b", r)]            # never a tagged image: RUNBOOK keeps every recorded one
+    assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in service
+
+
+def test_the_disk_budget_unit_runs_this_script_with_its_default():
+    service = _sections(HOST_UNITS["pgdt-disk-budget.service"])["Service"]
+    assert ("Environment", f"PGDT_DISK_BUDGET_GB={_setting('BUDGET_GB')}") in service
+    run = dict(service)["ExecStart"]
+    assert run == "/bin/bash %h/pgdt/repo/orchestration/host/install_user_env.sh --disk-budget"
+    assert (REPO / run.split("%h/pgdt/repo/", 1)[1].split()[0]).is_file()
+
+
+# ---- the staging units (RUNBOOK, "Staging on ESI"): user_host_services `staging`
+
+STAGING = ("pgdt-stg-pubdb.service", "pgdt-stg-api.service", "pgdt-stg-web.service")
+SECRETS = ("PUB_DB_PASSWORD", "PUB_API_RO_PASSWORD", "PUB_API_INTERNAL_PASSWORD", "PUB_LOG_W_PASSWORD")
+
+
+def _exec_start(unit):
+    return next(v for k, v in _sections(HOST_UNITS[unit])["Service"] if k == "ExecStart")
+
+
+def test_the_staging_units_run_the_served_files_pins_and_publish_on_the_loopback_only():
+    assert [u for u in HOST_UNITS if u.startswith("pgdt-stg-")] == list(STAGING)
+    assert all(DECLARED[ht.USER_HOST_SERVICES]["staging"]["units"].get(u) for u in STAGING)
+    for unit in STAGING:
+        text, service = HOST_UNITS[unit], _sections(HOST_UNITS[unit])["Service"]
+        assert ("EnvironmentFile", "%h/pgdt/staging/current.env") in service and ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in service
+        run = _exec_start(unit)
+        assert "%h/bin/docker run --pull never --rm --name " + unit[:-len(".service")] + " --network pgdt-stg " in run, unit
+        assert text.count("docker run ") == text.count("docker run --pull never ") == 1, unit             # an image not in the store is an error
+        assert "ExecStop=%h/bin/docker stop --time " in text and f" {unit[:-len('.service')]}\n" in text, unit
+        assert not re.search(r"\bpgdt-(api|web|pubdb):", text) and "build" not in run, unit          # a pin from the served file, never a tag
+        assert "0.0.0.0" not in text and "--network host" not in text and "--privileged" not in text, unit
+        published = re.findall(r"(?:--publish|-p)[ =](\S+)", text)
+        assert published == (["127.0.0.1:18443:8443"] if unit == "pgdt-stg-web.service" else []), unit
+    assert _exec_start("pgdt-stg-web.service").endswith(' "$$PGDT_WEB_IMAGE"\'')
+    web = HOST_UNITS["pgdt-stg-web.service"]
+    assert "ExecStartPre=%h/bin/docker volume inspect $PGDT_STG_BASEMAP_VOLUME\n" in web and '"$$PGDT_STG_BASEMAP_VOLUME":/srv/basemap:ro' in web
+    assert _exec_start("pgdt-stg-api.service").endswith(' "$$PGDT_API_IMAGE"\'') and _exec_start("pgdt-stg-pubdb.service").endswith(' "$$PGDT_PUBDB_IMAGE"\'')
+    pubdb = HOST_UNITS["pgdt-stg-pubdb.service"]
+    assert "ExecStartPre=%h/bin/docker volume inspect $PGDT_STG_PUB_VOLUME\n" in pubdb          # never an empty database on a volume docker would make
+    assert '--volume "$$PGDT_STG_PUB_VOLUME":/var/lib/postgresql/data' in pubdb and "--network-alias pub-db" in pubdb
+
+
+def test_no_secret_is_in_a_staging_units_text_and_each_reaches_docker_by_name_through_sops():
+    for unit in STAGING:
+        text = HOST_UNITS[unit]
+        for name in SECRETS:
+            for m in re.finditer(name, text):
+                before = text[max(0, m.start() - 2):m.start()]
+                assert before == "$$", (unit, name)                                                  # a reference the shell expands, never a value
+        assert not re.search(r"(?i)password\s*=\s*[^$\s\"]", text.replace("password=$$", "")), unit
+        assert not re.search(r"(?m)^Environment=\w*(PASSWORD|DSN|SECRET|TOKEN)", text), unit
+        assert "PGDT_PUB_DSN_RO=" not in text.replace('export PGDT_PUB_DSN_RO="', ""), unit
+    for unit in ("pgdt-stg-pubdb.service", "pgdt-stg-api.service"):
+        run = _exec_start(unit)
+        assert run.startswith("%h/.local/bin/sops exec-env --same-process %h/.config/pgdt/staging.sops.env '"), unit
+        assert ("Environment", "SOPS_AGE_KEY_FILE=%h/.config/sops/age/keys.txt") in _sections(HOST_UNITS[unit])["Service"], unit
+    assert "sops" not in HOST_UNITS["pgdt-stg-web.service"]                                     # the proxy holds no secret
+    api = _exec_start("pgdt-stg-api.service")
+    for env, role in (("PGDT_PUB_DSN_RO", "pub_api_ro"), ("PGDT_PUB_DSN_INTERNAL", "pub_api_internal"), ("PGDT_PUB_DSN_LOG", "pub_log_w")):
+        assert f" --env {env} " in api and f"user={role} password=$$" in api, env
+    assert "--env PGDT_AUDIT_PATH= --env PGDT_EXPORT_DIR=" in api                              # off, as on the Windows host's staging
+
+
+@needs_bash
+def test_the_staging_shells_hand_docker_names_and_keep_the_values_in_its_environment(tmp_path):
+    """What sops exec-env (and, for the proxy, sh) runs, once systemd has made `$$` a `$` and `%h` the home: docker's arguments hold no value,
+    its environment does, and the pins and volumes come from the served file's names."""
+    _stub(tmp_path / "home" / "bin", "docker", 'printf "%s\\n" "$@" > "$HOME/argv"; env > "$HOME/env"\n')
+    values = {name: f"value-{i}-{name.lower()}" for i, name in enumerate(SECRETS)}
+    env = dict(os.environ, HOME=(tmp_path / "home").as_posix(), PGDT_STG_PUB_VOLUME="pgdt-stg-pub-grid-0.7.0",
+               PGDT_STG_BASEMAP_VOLUME="pgdt-stg-basemap-grid-0.7.0", PGDT_WEB_IMAGE="pgdt-web@sha256:" + "c" * 64,
+               PGDT_PUBDB_IMAGE="pgdt-pubdb@sha256:" + "a" * 64, PGDT_API_IMAGE="pgdt-api@sha256:" + "b" * 64, **values)
+    command = shlex.split(_exec_start("pgdt-stg-web.service"))[-1].replace("$$", "$").replace("%h", (tmp_path / "home").as_posix())
+    assert subprocess.run([BASH, "-c", command], capture_output=True, text=True, env=env, timeout=30).returncode == 0
+    argv = (tmp_path / "home" / "argv").read_text(encoding="utf-8").splitlines()
+    assert argv[-1] == env["PGDT_WEB_IMAGE"] and "pgdt-stg-basemap-grid-0.7.0:/srv/basemap:ro" in argv and argv[1:3] == ["--pull", "never"]
+    for unit in ("pgdt-stg-pubdb.service", "pgdt-stg-api.service"):
+        command = shlex.split(_exec_start(unit))[-1].replace("$$", "$").replace("%h", (tmp_path / "home").as_posix())
+        r = subprocess.run([BASH, "-c", command], capture_output=True, text=True, env=env, timeout=30)
+        assert r.returncode == 0, r.stderr
+        argv = (tmp_path / "home" / "argv").read_text(encoding="utf-8").splitlines()
+        seen = (tmp_path / "home" / "env").read_text(encoding="utf-8")
+        assert not [v for v in values.values() if any(v in a for a in argv)], unit
+        assert argv[-1] in (env["PGDT_PUBDB_IMAGE"], env["PGDT_API_IMAGE"]), unit
+        if unit == "pgdt-stg-pubdb.service":
+            assert f"POSTGRES_PASSWORD={values['PUB_DB_PASSWORD']}" in seen and "pgdt-stg-pub-grid-0.7.0:/var/lib/postgresql/data" in argv
+        else:
+            assert f"PGDT_PUB_DSN_LOG=host=pub-db port=5432 dbname=pgdt_pub user=pub_log_w password={values['PUB_LOG_W_PASSWORD']}" in seen
+
+
+def _sops_rule(home, key_mode=None):
+    """sops_rule, sourced, in a temporary HOME whose age-keygen is a stand-in that prints a recipient."""
+    _stub(home / ".local" / "bin", "age-keygen", '[ "$1" = -y ] && echo age1pq1standinrecipient\n')
+    if key_mode is not None:
+        key = home / ".config" / "sops" / "age" / "keys.txt"
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text("AGE-SECRET-KEY-PQ-1STANDIN\n", encoding="utf-8")
+        key.chmod(key_mode)
+    script = f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nsops_rule\nprintf "failed: %s\\n" "${{failed[@]}}"\n'
+    return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+
+@needs_bash
+def test_with_no_age_key_the_installer_writes_no_sops_rule_and_makes_no_key(tmp_path):
+    home = tmp_path / "home"
+    r = _sops_rule(home)
+    assert r.returncode == 0 and "note: no age key at " in r.stdout and "failed: \n" in r.stdout
+    assert not (home / ".config" / "pgdt" / ".sops.yaml").exists() and not (home / ".config" / "sops").exists()
+
+
+@pytest.mark.skipif(os.name != "posix" or BASH is None, reason="file modes are POSIX's")
+def test_the_sops_rule_names_the_keys_public_recipient_and_a_key_others_may_read_is_refused(tmp_path):
+    home = tmp_path / "home"
+    r = _sops_rule(home, 0o644)
+    assert "chmod 600" in r.stdout and not (home / ".config" / "pgdt" / ".sops.yaml").exists()
+    r = _sops_rule(home, 0o600)
+    assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
+    rule = yaml.safe_load((home / ".config" / "pgdt" / ".sops.yaml").read_text(encoding="utf-8"))
+    assert rule == {"creation_rules": [{"path_regex": r"(^|/)[^/]+\.sops\.env$", "age": "age1pq1standinrecipient"}]}
+    assert "AGE-SECRET-KEY" not in (home / ".config" / "pgdt" / ".sops.yaml").read_text(encoding="utf-8")
+    assert re.search(r"(^|/)[^/]+\.sops\.env$", "/home/u/.config/pgdt/staging.sops.env")
+
+
+# ---- --check against a stand-in host
+
+
+def _stub(folder, name, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text("#!/usr/bin/env bash\n" + text, encoding="utf-8", newline="\n")
+    (folder / name).chmod(0o755)
+
+
+def _tree(root):
+    return sorted(p.relative_to(root).as_posix() for p in root.rglob("*"))
+
+
+def _stand_in(tmp_path, linger=True, ids=True, modules=("ip_set",)):
+    """(env, user): a HOME with rootless Docker's binary and uv 0.12.13 in place and nvm's Node 24; stand-ins for id, uname, systemctl (no
+    unit enabled or active; any other call fails the run) and curl (any call fails the run); and the host's files under PGDT_HOST_ROOT."""
+    stubs, home, host = tmp_path / "stubs", tmp_path / "home", tmp_path / "host"
+    _stub(stubs, "id", 'case "$1" in -u) echo 1000 ;; -un) echo dev ;; *) exit 1 ;; esac\n')   # Git Bash puts its own id first: see user
+    _stub(stubs, "uname", 'echo x86_64\n')
+    _stub(stubs, "systemctl", 'case "$2" in is-enabled|is-active) exit 3 ;; esac; echo "systemctl $* was called" >&2; exit 99\n')
+    _stub(stubs, "curl", 'echo "curl $* was called" >&2; exit 99\n')
+    _stub(home / "bin", "docker", 'case "$1" in info) echo \'["name=seccomp,profile=builtin","name=rootless","name=cgroupns"]\' ;; *) exit 1 ;; esac\n')
+    _stub(home / ".local" / "bin", "uv", 'echo "uv 0.12.13"\n')
+    _stub(home / ".nvm" / "versions" / "node" / "v24.11.0" / "bin", "node", "exit 0\n")
+    env = dict(os.environ, HOME=home.as_posix(), PATH=stubs.as_posix() + os.pathsep + os.environ["PATH"], PGDT_HOST_ROOT=host.as_posix(),
+               PGDT_PYTHON=pathlib.Path(sys.executable).as_posix(), XDG_RUNTIME_DIR=(tmp_path / "run").as_posix())
+    env.pop("NVM_DIR", None)
+    env.pop("PGDT_DISK_BUDGET_GB", None)
+    user = subprocess.run([BASH, "-c", "id -un"], capture_output=True, text=True, env=env, timeout=30).stdout.strip()
+    assert user
+    (host / "etc").mkdir(parents=True)
+    if ids:
+        for f in ("subuid", "subgid"):
+            (host / "etc" / f).write_text(f"other:100000:65536\n{user}:165536:65536\n", encoding="utf-8", newline="\n")
+    if linger:
+        (host / "var" / "lib" / "systemd" / "linger").mkdir(parents=True)
+        (host / "var" / "lib" / "systemd" / "linger" / user).write_text("", encoding="utf-8")
+    for m in modules:
+        (host / "sys" / "module" / m).mkdir(parents=True)
+    return env, user
+
+
+def _run(env, *args):
+    return subprocess.run([BASH, SCRIPT_PATH.as_posix(), *args], capture_output=True, text=True, env=env, timeout=180)
+
+
+@needs_bash
+def test_check_reports_every_change_and_makes_none(tmp_path):
+    env, user = _stand_in(tmp_path)
+    home = tmp_path / "home"
+    before = _tree(home)
+    r = _run(env, "--check")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "was called" not in r.stderr                                    # no download, no systemctl but is-enabled and is-active
+    assert _tree(home) == before                                           # nothing written into the account
+    out = r.stdout
+    assert "+ download https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64, then check its sha256" in out
+    assert "+ download https://registry.npmjs.org/@devcontainers/cli/-/cli-0.91.0.tgz, then check its sha512" in out
+    assert "+ download https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64, then check its sha256" in out
+    assert "+ download https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz, then check its sha256" in out
+    assert "note: no age key at " in out and ".sops.yaml" not in out                          # no key, no rule: this script never makes a key
+    assert "ok: uv 0.12.13" in out and "uv-x86_64-unknown-linux-gnu.tar.gz" not in out     # uv is there: never fetched
+    assert "rclone" not in out and "7zz" not in out                                       # the backups' tools are the role svc's
+    assert "summary (check, role user):" in out
+    for unit in HOST_UNITS:
+        assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
+    assert "+ systemctl --user daemon-reload" in out
+    for timer in ("pgdt-docker-hygiene.timer", "pgdt-disk-budget.timer", "systemd-tmpfiles-clean.timer"):
+        assert f"+ systemctl --user enable --now {timer}" in out
+    for service in SERVICE_UNITS:                                          # written, never enabled or started by the installer
+        assert service not in "".join(ln for ln in out.splitlines(keepends=True) if "systemctl" in ln), service
+    assert re.search(r"^\+ mkdir -p \S+/home/pgdt/setup$", out, re.M) and "is not a git clone" in out
+    # the one item missing for an administrator, with its exact commands
+    admin = out[out.index("an administrator must run, once"):].splitlines()[1:3]
+    assert [a.strip() for a in admin] == [
+        "sudo modprobe -a xt_set   # the agent sandbox's egress allowlist makes an ipset; then keep them across a restart:",
+        "printf '%s\\n' xt_set | sudo tee /etc/modules-load.d/pgdt-egress-allowlist.conf"]
+    assert f"ok: linger is on for {user}" in out and f"ok: /etc/subuid has a range for {user}" in out
+    assert re.search(r"^--check: \d+ change\(s\) to make", out, re.M)
+
+
+@needs_bash
+def test_check_names_every_administrator_command_when_nothing_is_there(tmp_path):
+    env, user = _stand_in(tmp_path, linger=False, ids=False, modules=())
+    r = _run(env, "--check")
+    assert r.returncode == 1, r.stdout + r.stderr
+    block = r.stdout[r.stdout.index("an administrator must run, once"):]
+    assert f"sudo usermod --add-subuids <first>-<first+65535> --add-subgids <first>-<first+65535> {user}   # " in block
+    assert f"sudo loginctl enable-linger {user}   # " in block
+    assert "sudo modprobe -a ip_set xt_set" in block and "printf '%s\\n' ip_set xt_set | sudo tee /etc/modules-load.d/" in block
+
+
+@needs_bash
+def test_the_host_root_is_refused_by_a_run_that_changes_and_an_unknown_option_by_every_run(tmp_path):
+    env, _ = _stand_in(tmp_path)
+    home = tmp_path / "home"
+    before = _tree(home)
+    r = _run(env)
+    assert r.returncode == 2 and "PGDT_HOST_ROOT is for --check only" in r.stderr and not r.stdout
+    r = _run(env, "--all")
+    assert r.returncode == 2 and r.stderr.startswith("usage:")
+    assert _tree(home) == before
+
+
+# ---- the tools step, sourced, with a stand-in download
+
+
+def _install_buildx(home, payload, pin):
+    """install_tools in a temporary HOME whose uv and age are in place and whose nvm has no Node; curl, a function here, copies `payload`
+    wherever -o names, and BUILDX_SHA256 (and SOPS_SHA256, the next download of the same kind) is `pin`."""
+    _stub(home / ".local" / "bin", "age", 'echo "v1.4.0"\n')
+    _stub(home / ".local" / "bin", "age-keygen", "exit 0\n")
+    script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nwork="$(mktemp -d)"\nBUILDX_SHA256={pin}\nSOPS_SHA256={pin}\n'
+              f'curl() {{ while [ "$1" != -o ]; do shift; done; cp "{payload.as_posix()}" "$2"; }}\n'
+              "install_tools\n")
+    r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+    return r
+
+
+@needs_bash
+def test_a_download_is_put_in_place_only_when_it_has_the_pinned_checksum_and_then_left_alone(tmp_path):
+    home, payload = tmp_path / "home", tmp_path / "payload"
+    _stub(home / ".local" / "bin", "uv", 'echo "uv 0.12.13"\n')
+    payload.write_bytes(b"a stand-in for the buildx plugin\n")
+    plugin = home / ".docker" / "cli-plugins" / "docker-buildx"
+    r = _install_buildx(home, payload, "0" * 64)
+    assert r.returncode == 1 and "its sha256 is not the pinned one; nothing was installed" in r.stderr and not plugin.exists()
+    pin = hashlib.sha256(payload.read_bytes()).hexdigest()
+    r = _install_buildx(home, payload, pin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert plugin.read_bytes() == payload.read_bytes() and "+ install -D -m 755 " in r.stdout
+    r = _install_buildx(home, payload, pin)
+    assert r.returncode == 0 and "ok: buildx v0.39.1" in r.stdout and "+ download" not in r.stdout
+
+
+# ---- the PATH step, sourced into a temporary HOME
+
+UBUNTU_BASHRC = """\
+# ~/.bashrc: executed by bash(1) for non-login shells.
+
+# If not running interactively, don't do anything
+case $- in
+    *i*) ;;
+      *) return;;
+esac
+
+alias ll='ls -alF'
+"""
+
+
+def _fix_path(home, times=1):
+    env = dict(os.environ, HOME=home.as_posix())
+    script = f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\n' + "fix_path\n" * times
+    r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return r.stdout
+
+
+@needs_bash
+def test_the_path_lines_go_above_the_interactive_return_once_and_a_second_run_changes_nothing(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".bashrc").write_text(UBUNTU_BASHRC, encoding="utf-8", newline="\n")
+    first = _fix_path(home)
+    text = (home / ".bashrc").read_text(encoding="utf-8")
+    begin = next(line for line in text.splitlines() if line.startswith("# >>> pgdt PATH"))
+    assert text.startswith(begin + "\n") and text.count(begin) == 1 and text.count("# <<< pgdt PATH") == 1
+    assert text.index("# <<< pgdt PATH") < text.index("*) return;;") and text.endswith(UBUNTU_BASHRC)
+    assert 'case ":$PATH:" in *":$HOME/bin:"*) ;; *) PATH="$HOME/bin:$PATH" ;; esac' in text
+    assert list(home.glob(".bashrc.before_*")) and "+ cp -p " in first
+    env_d = (home / ".config" / "environment.d" / "50-pgdt-path.conf").read_text(encoding="utf-8")
+    assert re.fullmatch(r"PATH=(\S+/home)/bin:\1/\.local/bin:\$\{PATH\}", env_d.splitlines()[-1])     # the home as bash names it
+    again = _fix_path(home, times=2)
+    assert (home / ".bashrc").read_text(encoding="utf-8") == text and "+ " not in again
+    assert again.count("ok: ") == 4
+
+
+@needs_bash
+def test_a_changed_block_is_replaced_where_it_stands_and_a_missing_bashrc_is_made(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    begin = re.search(r'^BEGIN="(.*)"$', SCRIPT, re.M).group(1).replace("$MARK", "orchestration/host/install_user_env.sh").replace("\\`", "`")
+    old = f"# mine\n{begin}\nexport PATH=$HOME/old:$PATH\n# <<< pgdt PATH\n" + UBUNTU_BASHRC
+    (home / ".bashrc").write_text(old, encoding="utf-8", newline="\n")
+    _fix_path(home)
+    text = (home / ".bashrc").read_text(encoding="utf-8")
+    assert text.startswith("# mine\n" + begin + "\n") and "$HOME/old" not in text and text.count(begin) == 1 and text.endswith(UBUNTU_BASHRC)
+    fresh = tmp_path / "fresh"
+    fresh.mkdir()
+    _fix_path(fresh)
+    assert (fresh / ".bashrc").read_text(encoding="utf-8").startswith(begin + "\n")
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="needs a Linux bash")
+def test_a_non_interactive_shell_gets_both_folders_once(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".bashrc").write_text(UBUNTU_BASHRC, encoding="utf-8", newline="\n")
+    _fix_path(home)
+    r = subprocess.run([shutil.which("bash"), "-c", '. "$HOME/.bashrc"; . "$HOME/.bashrc"; echo "$PATH"'], capture_output=True, text=True,
+                       env={"HOME": home.as_posix(), "PATH": "/usr/bin:/bin"}, timeout=30)
+    assert r.stdout.strip() == f"{home}/bin:{home}/.local/bin:/usr/bin:/bin"
+
+
+# ---- --disk-budget
+
+
+@needs_bash
+def test_the_disk_budget_fails_over_the_budget_and_passes_under_it(tmp_path):
+    home, root = tmp_path / "home", tmp_path / "docker-root"
+    (home / "pgdt" / "setup").mkdir(parents=True)
+    (home / "pgdt" / "setup" / "a").write_bytes(b"x" * 2000)
+    root.mkdir()
+    (root / "b").write_bytes(b"y" * 3000)
+    _stub(home / "bin", "docker", f'[ "$1" = info ] && echo "{root.as_posix()}"\n')
+    env = dict(os.environ, HOME=home.as_posix(), XDG_RUNTIME_DIR=(tmp_path / "run").as_posix())
+    r = _run(dict(env, PGDT_DISK_BUDGET_GB="0"), "--disk-budget")
+    assert r.returncode == 1 and r.stderr.startswith("OVER BUDGET: ") and f"Docker data root {root.as_posix()} " in r.stdout
+    r = _run(dict(env, PGDT_DISK_BUDGET_GB="1"), "--disk-budget")
+    assert r.returncode == 0 and re.search(r"total \d+\.\d GB of 1 GB$", r.stdout.strip()), r.stdout + r.stderr
+    r = _run(dict(env, PGDT_DISK_BUDGET_GB="lots"), "--disk-budget")
+    assert r.returncode == 2 and "not a whole number" in r.stderr
+
+
+# ---- the data platform account pgdt-svc (to-do E13): svc_host_timers and svc_host_services, installed by --role svc
+
+COMPOSE = yaml.safe_load((REPO / "docker-compose.yml").read_text(encoding="utf-8"))
+BACKUPS = {"pgdt-warehouse-backup.service": "pgdt-warehouse-backup-wsl.service", "pgdt-airflow-db-backup.service": "pgdt-airflow-db-backup-wsl.service",
+           "pgdt-offsite-backup.service": "pgdt-offsite-backup-wsl.service"}
+
+
+def _svc_exec(unit):
+    return next(v for k, v in _sections(SVC_UNITS[unit])["Service"] if k == "ExecStart")
+
+
+def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_drill_is_weekly_and_disabled():
+    # To-do E13's cut-over: the three backups of record run here; the restore drill waits for its script. Of the WSL twins only the Airflow
+    # database backup is disabled: the warehouse one backs up the frozen Windows copy, and the off-site copies split the kinds by host.
+    wsl_entries = {u: entry for entry in DECLARED["wsl_timers"].values() for u in entry["units"]}
+    for name, entry in DECLARED[ht.SVC_HOST_SECTION].items():
+        assert entry["enabled"] is (name != "restore drill") and entry["healthchecks"] == [], name
+    assert {twin: wsl_entries[twin]["enabled"] for twin in BACKUPS.values()} == {
+        "pgdt-warehouse-backup-wsl.service": True, "pgdt-airflow-db-backup-wsl.service": False, "pgdt-offsite-backup-wsl.service": True}
+    calendar = {}
+    for unit in sorted(SVC_TIMERS):
+        parsed = _sections(SVC_UNITS[unit])
+        timer = dict(parsed["Timer"])
+        assert timer["Persistent"] == "true" and parsed["Install"] == [("WantedBy", "timers.target")], unit
+        calendar[unit] = timer["OnCalendar"]
+        service = _sections(SVC_UNITS[unit[:-len(".timer")] + ".service"])
+        assert ("Type", "oneshot") in service["Service"] and "Install" not in service, unit
+    assert calendar == {"pgdt-airflow-db-backup.timer": "*-*-* 03:15:00 Asia/Tokyo", "pgdt-offsite-backup.timer": "*-*-* 04:00:00 Asia/Tokyo",
+                        "pgdt-restore-drill.timer": "Sun *-*-* 06:00:00 Asia/Tokyo", "pgdt-warehouse-backup.timer": "*-*-* 02:00:00 Asia/Tokyo"}
+    wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
+    for svc, twin in BACKUPS.items():                                                        # each at its WSL twin's time
+        twin_timer = dict(_sections(wsl[twin.replace(".service", ".timer")])["Timer"])["OnCalendar"]
+        assert calendar[svc.replace(".service", ".timer")] == twin_timer, svc
+
+
+def test_every_svc_unit_reaches_the_accounts_rootless_docker_and_names_no_placeholder_or_setting():
+    for unit, text in SVC_UNITS.items():
+        assert not ht.PLACEHOLDER.search(text) and "0.0.0.0" not in text and "--network host" not in text, unit
+        if unit.endswith(".service") and unit not in HOST_UNITS:
+            assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in _sections(text)["Service"], unit
+            assert set(ht.unit_environment(text)) <= {"DOCKER_HOST", "PGDT_HOME"}, unit          # a host setting comes from the host env file
+
+
+def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_log_in_the_logs_folder():
+    wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
+
+    def args(run):
+        words = run.split()
+        out, skip = [], False
+        for w in words:
+            if skip:
+                skip = False
+            elif w in ("--log", "--healthcheck"):
+                skip = True
+            else:
+                out.append(w)
+        return out
+
+    for svc, twin in BACKUPS.items():
+        run = _svc_exec(svc)
+        twin_run = next(v for k, v in _sections(wsl[twin])["Service"] if k == "ExecStart")
+        assert args(run) == args(twin_run), svc                                                  # the same program and arguments
+        assert re.search(r"--log %h/pgdt/logs/archive_\w+\.log$", run) and "--healthcheck" not in run, svc
+        assert ht.unit_scripts(SVC_UNITS[svc]) == ["db/archive_warehouse.py"] and (REPO / "db" / "archive_warehouse.py").is_file()
+    drill = _svc_exec("pgdt-restore-drill.service")
+    assert drill.endswith("exit 1'") and "no restore drill script yet" in drill               # fails, naming the gap, until a script exists
+
+
+def test_the_svc_databases_are_the_record_profiles_container_and_docker_composes_airflow_db_on_loopback():
+    """pgdt-db.service starts and stops the container db/dev_database.py's profile record made (its one definition: port, network, volume,
+    settings), and neither makes nor removes it; pgdt-airflow-db.service is docker-compose.yml's airflow_db in docker run's words."""
+    sys.path.insert(0, str(REPO / "db"))
+    try:
+        import dev_database as devdb
+    finally:
+        sys.path.remove(str(REPO / "db"))
+    db_unit, airflow_unit = SVC_UNITS["pgdt-db.service"], SVC_UNITS["pgdt-airflow-db.service"]
+    for unit in SVC_SERVICES:
+        service = _sections(SVC_UNITS[unit])["Service"]
+        assert ("Type", "simple") in service and ("Restart", "on-failure") in service, unit
+        assert len([v for k, v in service if k == "ExecStart"]) == 1 and _sections(SVC_UNITS[unit])["Install"] == [("WantedBy", "default.target")]
+    record = devdb.RECORD
+    assert record.unit == "pgdt-db.service" and record.container == "pgdt-db" and record.publish == ("127.0.0.1:15432:5432",)
+    assert _svc_exec("pgdt-db.service") == f"%h/bin/docker start -a {record.container}"
+    assert f"ExecStop=%h/bin/docker stop --time 900 {record.container}\n" in db_unit and "ExecStartPre" not in db_unit
+    assert " run " not in db_unit and " rm " not in db_unit and "PASSWORD" not in db_unit          # the unit never makes or removes it
+    assert record.publish[0].rsplit(":", 1)[0] in db_unit                                          # its description names the port
+    warehouse = COMPOSE["services"]["db"]
+    assert warehouse["stop_grace_period"] == "15m"                                                 # the stop's 900 s, the warehouse's own
+    airflow = COMPOSE["services"]["airflow_db"]
+    run = _svc_exec("pgdt-airflow-db.service")
+    assert run.startswith("/bin/bash -c '. conf/deploy/host_env.sh; ") and ("WorkingDirectory", "%h/pgdt/repo") in _sections(airflow_unit)["Service"]
+    for name, value in airflow["environment"].items():
+        assert f'--env "{name}={value}"' in run if " " in value else f"--env {name}={value}" in run, name
+    assert '--publish "127.0.0.1:$${port:-55434}:5432"' in run and airflow["ports"] == ["127.0.0.1:55434:5432"]
+    assert '--volume "$$secret":/run/secrets/airflow_db_password:ro' in run and " pgdt-postgis-h3:16-3.4-h3.4.2.2'" in run
+    volume = airflow["volumes"][0].split(":", 1)[0]
+    assert f"ExecStartPre=%h/bin/docker volume inspect {volume}\n" in airflow_unit and f"--volume {volume}:/var/lib/postgresql/data" in run
+    assert airflow["image"] == warehouse["image"] == "pgdt-postgis-h3:16-3.4-h3.4.2.2"
+
+
+def test_the_svc_airflow_and_mlflow_units_run_the_wsl_start_scripts_from_the_clone():
+    airflow = _sections(SVC_UNITS["pgdt-airflow.service"])
+    assert _svc_exec("pgdt-airflow.service") == "/bin/bash %h/pgdt/repo/orchestration/wsl/start_airflow.sh"
+    assert ("After", "docker.service pgdt-airflow-db.service") in airflow["Unit"] and ("Wants", "pgdt-airflow-db.service") in airflow["Unit"]
+    assert ("KillMode", "mixed") in airflow["Service"] and ("PrivateTmp", "true") in airflow["Service"]
+    assert _svc_exec("pgdt-mlflow.service") == "/bin/bash %h/pgdt/repo/orchestration/wsl/start_mlflow.sh"
+    for script in ("start_airflow.sh", "start_mlflow.sh"):
+        assert (REPO / "orchestration" / "wsl" / script).is_file()
+
+
+@needs_bash
+def test_the_airflow_db_shell_reads_the_port_and_the_password_file_from_the_host_env_file(tmp_path):
+    """What the unit's ExecStart runs once systemd has made `$$` a `$` and `%h` the home, in the clone (its WorkingDirectory): docker gets
+    the port and the password file's path from the host env file, never the password, and a missing file stops it before docker runs."""
+    home = tmp_path / "home"
+    _stub(home / "bin", "docker", 'printf "%s\\n" "$@" > "$HOME/argv"\n')
+    secret = tmp_path / "airflow_db_password"
+    secret.write_text("not-printed\n", encoding="utf-8")
+    host_env = tmp_path / "host.env"
+    command = shlex.split(_svc_exec("pgdt-airflow-db.service"))[-1].replace("$$", "$").replace("%h", home.as_posix())
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PGDT_AIRFLOW_")}
+    env.update(HOME=home.as_posix(), PGDT_HOST_ENV=host_env.as_posix())
+    for line, port in (("PGDT_AIRFLOW_DB_PORT=55500   # a comment\n", "55500"), ("", "55434")):
+        host_env.write_text(line + f"PGDT_AIRFLOW_DB_PASSWORD_FILE={secret.as_posix()}\n", encoding="utf-8")
+        r = subprocess.run([BASH, "-c", command], capture_output=True, text=True, env=env, cwd=REPO, timeout=30)
+        assert r.returncode == 0, r.stderr
+        argv = (home / "argv").read_text(encoding="utf-8").splitlines()
+        assert f"127.0.0.1:{port}:5432" in argv and f"{secret.as_posix()}:/run/secrets/airflow_db_password:ro" in argv
+        assert argv[-1] == "pgdt-postgis-h3:16-3.4-h3.4.2.2" and not [a for a in argv if "not-printed" in a]
+    (home / "argv").unlink()
+    host_env.write_text(f"PGDT_AIRFLOW_DB_PASSWORD_FILE={(tmp_path / 'missing').as_posix()}\n", encoding="utf-8")
+    r = subprocess.run([BASH, "-c", command], capture_output=True, text=True, env=env, cwd=REPO, timeout=30)
+    assert r.returncode == 1 and "PGDT_AIRFLOW_DB_PASSWORD_FILE names no file" in r.stderr and not (home / "argv").exists()
+
+
+@needs_bash
+def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_timer(tmp_path):
+    env, user = _stand_in(tmp_path, modules=())                       # the svc account needs no kernel module
+    _stub(tmp_path / "stubs", "dpkg-deb", 'echo "dpkg-deb $* was called" >&2; exit 99\n')
+    home = tmp_path / "home"
+    before = _tree(home)
+    r = _run(env, "--check", "--role", "svc")
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "was called" not in r.stderr and _tree(home) == before    # no download, no unpacking, nothing written
+    out = r.stdout
+    assert "+ download https://downloads.rclone.org/v1.75.2/rclone-v1.75.2-linux-amd64.deb, then check its sha256" in out
+    assert re.search(r"^\+ install -D -m 755 \S+/rclone/usr/bin/rclone \S+/home/\.local/bin/rclone$", out, re.M)
+    assert ("+ download https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz, then check its sha256" in out)
+    assert re.search(r"^\+ install -D -m 755 \S+/7z/7zz \S+/home/\.local/bin/7zz$", out, re.M)
+    not_done = out[out.index("not done:"):] if "not done:" in out else ""
+    assert "7zz" not in not_done and "rclone" not in not_done                    # exit 1 only for what --check would change and the clone
+    assert "registry.npmjs.org" not in out and "devcontainer" not in out and "an administrator must run" not in out
+    for unit in SVC_UNITS:
+        assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
+    for unit in set(HOST_UNITS) - set(SVC_UNITS):
+        assert unit not in out, unit                                   # the user account's units are not the data platform account's
+    enabled = re.findall(r"^\+ systemctl --user enable --now (\S+)$", out, re.M)
+    assert sorted(enabled) == ["pgdt-airflow-db-backup.timer", "pgdt-disk-budget.timer", "pgdt-docker-hygiene.timer", "pgdt-offsite-backup.timer",
+                               "pgdt-warehouse-backup.timer", "systemd-tmpfiles-clean.timer"]
+    assert "pgdt-restore-drill.timer" not in enabled
+    assert "summary (check, role svc):" in out and "pgdt-restore-drill written, disabled until its script" in out
+    again = _run(env, "--role", "svc", "--check")                     # the options in either order
+    assert again.returncode == 1 and "summary (check, role svc):" in again.stdout and _tree(home) == before
+    for bad in (["--role"], ["--role", "dev"], ["--check", "--disk-budget"]):
+        r = _run(env, *bad)
+        assert r.returncode == 2 and r.stderr.startswith("usage:"), bad
+
+
+def _backup_tools(home, payloads, seven_pin, rclone_pin):
+    """backup_tools, sourced with the role svc, in a temporary HOME. curl, a function, copies the payload of the file -o names (7z.tar.xz,
+    rclone.deb) there and records it; tar and dpkg-deb, functions, unpack a stand-in 7zz and rclone that print the pinned versions (the
+    host's xz is not needed). SEVEN_ZIP_SHA256 and RCLONE_SHA256 are the pins given; the URLs and versions are the script's."""
+    script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nrole=svc\nwork="$(mktemp -d)"\n'
+              f'SEVEN_ZIP_SHA256={seven_pin}\nRCLONE_SHA256={rclone_pin}\n'
+              f'curl() {{ while [ "$1" != -o ]; do shift; done; case "$2" in *7z.tar.xz) cp "{payloads["7z"].as_posix()}" "$2" ;; '
+              f'*) cp "{payloads["rclone"].as_posix()}" "$2" ;; esac; echo "$2" >> "$HOME/fetched"; }}\n'
+              'tar() { mkdir -p "$4"; printf \'#!/bin/sh\\necho "7-Zip (z) 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov"\\n\' > "$4/7zz"; }\n'
+              'dpkg-deb() { mkdir -p "$3/usr/bin"; printf \'#!/bin/sh\\necho "rclone v1.75.2"\\n\' > "$3/usr/bin/rclone"; }\n'
+              'backup_tools\nprintf "failed: %s\\n" "${failed[@]}"\n')
+    return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+
+@needs_bash
+def test_7zz_and_rclone_are_put_in_place_only_with_their_pinned_checksums_and_then_left_alone(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    payloads = {"7z": tmp_path / "7z.tar.xz", "rclone": tmp_path / "rclone.deb"}
+    payloads["7z"].write_bytes(b"a stand-in for 7-Zip's archive\n")
+    payloads["rclone"].write_bytes(b"a stand-in for the rclone package\n")
+    pins = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in payloads.items()}
+    seven, rclone = home / ".local" / "bin" / "7zz", home / ".local" / "bin" / "rclone"
+    r = _backup_tools(home, payloads, "0" * 64, pins["rclone"])
+    assert r.returncode == 1 and "7z.tar.xz: its sha256 is not the pinned one; nothing was installed" in r.stderr
+    assert not seven.exists() and not rclone.exists()
+    r = _backup_tools(home, payloads, pins["7z"], "0" * 64)
+    assert r.returncode == 1 and "rclone.deb: its sha256 is not the pinned one" in r.stderr and seven.is_file() and not rclone.exists()
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"])
+    assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
+    assert seven.is_file() and rclone.is_file() and "ok: 7zz 26.06" in r.stdout and "+ install -D -m 755 " in r.stdout
+    fetched = [pathlib.PurePosixPath(f).name for f in (home / "fetched").read_text(encoding="utf-8").splitlines()]
+    assert fetched == ["7z.tar.xz", "7z.tar.xz", "rclone.deb", "rclone.deb"]
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"])
+    assert r.returncode == 0 and "ok: 7zz 26.06" in r.stdout and "ok: rclone 1.75.2" in r.stdout and "+ download" not in r.stdout
+    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 4                 # in place: nothing fetched again

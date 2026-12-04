@@ -1,0 +1,185 @@
+# Which layer may write where.
+#
+# Two reasons this is worth declaring now rather than when it hurts.
+#
+# First, it is already true and already checkable. Sixty-six modules write to six
+# schemas, and until this file existed there was no statement anywhere of which
+# combinations were intended. "The estimation pipeline writes into the evidence
+# schema" is either a considered exception or an accident, and nothing could tell
+# them apart.
+#
+# Second, it is the tenancy seam. When users can run their own scenarios, their
+# code writes to tenant schemas and must never write to ours. Retrofitting that
+# boundary onto a codebase that never had one is expensive; declaring it while
+# there is still exactly one tenant costs a file.
+
+schemas:
+  public_data:
+    role: source
+    means: raw public data as ingested, plus derived reference tables
+    writers: [dt.ingest, dt.foundation]
+    exceptions:
+      - who: dt.grid.rebuild_mesh_1km
+        writes: public_data.landuse_mesh_1km
+        why: &d28_rebuild >
+          D28 (IWA-154): the land-use table was built by an ingest that counted every file twice (n100 = 200 on all
+          486,800 rows; found by the A2 check). The rebuild replaces the counts with the raw files' own, in one
+          transaction, only when every stored value is exactly twice the rebuilt one. A released window, ALLOW_DB_WRITE=1,
+          the database lock, a fresh backup. C23 reads module source text and this write is built from a table-name
+          constant, so the scan cannot see it; it is declared because it is real.
+      - who: dt.grid.rebuild_mesh_1km
+        writes: public_data.census_dwelling_mesh_1km
+        why: *d28_rebuild
+
+  lab_data:
+    role: core
+    means: the single source of truth for estimates, and the run registry
+    writers: [pipelines.persist_stage2_fy2024, pipelines.sync_canonical, dt.foundation, dt.calib, dt.ingest]
+    exceptions:
+      - who: dt.validate.publish_capture
+        writes: lab_data.estimation_run
+        why: >
+          Issue Zetrach-Solution/power-grid-dt-history#1751. Writes t2_capture_pct, the published capture percentage, on the champion run and the
+          v5r_reconciled_fy2024_% runs of each area, from coverage_reconcile (EGC sales, an examiner statistic).
+          It moved here from pipelines/sync_canonical.py so that the estimating side no longer reaches the
+          examiner statistics (contract C17). That one column only, by the module's own statement; C23 checks
+          module and table, and this file cannot pin a column.
+      - who: dt.validate.apply_h0_registry
+        writes: lab_data.estimation_run
+        why: >
+          Decision 0004, point 4 (IWA-81). Replaces the four monthly_blind_* keys in
+          metrics on the ten published runs with the H0 re-score of the stored runs.
+          Only with --apply and ALLOW_DB_WRITE=1, in one atomic statement that
+          refuses unless exactly ten rows still hold the backed-up values; the values
+          replaced are kept in artifacts/validation/h0/registry_superseded_<date>.csv.
+          The metrics column only, by the module's own guard: C23 checks module and
+          table, and this file cannot pin a column.
+      - who: dt.registry.runs
+        writes: lab_data.run_registration
+        why: &run_registry >
+          The run registry (IWA-75, db/migrate_019): code, data and model versions
+          of every run, appended beside estimation_run. The database refuses
+          updates and deletes, so appending is all this writer can do.
+      - who: dt.registry.runs
+        writes: lab_data.run_input
+        why: *run_registry
+      - who: dt.registry.runs
+        writes: lab_data.champion
+        why: >
+          Each area's champion run. Written only by an explicit promote; the
+          database allows no change but retiring the current row.
+
+  canonical:
+    role: core
+    means: the projection consumed by the map and by validation
+    writers: [pipelines.sync_canonical, dt.foundation, dt.validate]
+    append_only_from_anywhere:
+      - canonical.correction_log
+    # correction_log is an audit trail: every layer appends to it, by design. An
+    # audit table that only privileged code may write to records less than it should.
+
+  validation:
+    role: evidence
+    means: >
+      measured truth and the naming bridge. This is the answer key. Loading truth
+      is the ingest layer's job; the estimating side has no business writing here.
+    writers: [dt.ingest]
+    exceptions:
+      - who: pipelines.sync_canonical
+        writes: validation.station_key_map
+        why: >
+          Completes the naming bridge (utility, kind, src_name, key) for stations
+          that appear in canonical but are not yet in the map. Four columns, no
+          measurements — it is identity, not evidence. Recorded here because an
+          undeclared write into the evidence schema is indistinguishable from an
+          accident, and because if this ever grows to write anything with a value
+          in it, that must fail rather than pass unnoticed.
+
+  proprietary:
+    role: restricted
+    means: paid NDA smart-meter assets
+    writers: []          # nothing in this repository writes here, by design
+
+  grid:
+    role: core
+    means: >
+      the 500 m grid platform (decision 0019 phase 1, IWA-154): the registry, the crosswalks to substations,
+      municipalities and utility areas, and the feature and comparison tables built on them (PV capacity, the
+      area-weighted roll-up, census, dwelling, land-use and climate features, each row labelled with where its value
+      came from). Feature and comparison tables only: nothing the engine reads. The agent roles may read it and write
+      nothing; the loader writes it in a released window. Declared 2026-10-08, when dt.grid.features became the first
+      Python module to write it (until then only migrations did, and C23 reads Python). The writer is named, not the
+      package: dt.grid also holds pure functions (rollup, aggregate, jis_mesh) and the D28 rebuild, which write nothing
+      here, and a future module that does must be declared on purpose.
+    writers: [dt.grid.features]       # the one module that writes it; a new dt/grid module that writes grid must be added here, in review
+
+  exp_estimation:
+    role: sandbox
+    means: >
+      the estimation scientist's experiment schema (db/migrate_018, IWA-63).
+      Candidates are built and compared here, never in lab_data; promotion to the
+      estimate goes through review. Nothing here is published or read by the map.
+      The database role pgdt_estimation may write here and nowhere else.
+    # pipelines.persist_stage2_fy2024: trial runs (DT_RUN_PREFIX=trial_...) write their
+    # rows to exp_estimation.estimated_demand and never to lab_data (IWA-79, PR Zetrach-Solution/power-grid-dt-history#27).
+    writers: [dt.engine, dt.calib, dt.foundation, pipelines.persist_stage2_fy2024]
+
+  staging:
+    role: scratch
+    means: intermediate tables, safe to drop
+    writers: ["*"]
+
+  metadata:
+    role: registry
+    means: migration ledger, table catalogue, sensitivity labels
+    writers: [dt.ingest, db.apply_migrations]   # was scripts.apply_migrations; scripts/ dissolved 2026-08-01
+    exceptions:
+      - who: dt.grid.rebuild_mesh_1km
+        writes: metadata.table_catalog
+        why: >
+          D28 (IWA-154): refreshes the catalog rows of the two tables it rebuilds (usage reference, the doubling warning
+          removed) in the same transaction as the rebuild, so the catalog never describes data that is not there.
+      - who: dt.api.store
+        writes: metadata.access_log
+        why: >
+          G1 of Zetrach-Solution/power-grid-dt-history#1136: the disclosure middleware's access log, one insert per request. The table is in the pgdt_pub database,
+          not lab_database, and the connection is the insert-only role pub_log_w (no SELECT, UPDATE or DELETE; the module
+          refuses any other role by asking current_user before it writes). The write is the API's own audit trail; nothing
+          else in dt.api writes.
+
+  raw_data:
+    role: source
+    means: pre-normalisation landing area
+    writers: [dt.ingest]
+
+  release:
+    role: delivery
+    means: >
+      tables handed outward, frozen at delivery. The three v63_* tables are the
+      v5R delivery product; the code that wrote them predates this repository
+      (governance/provenance_debt.txt). Declared 2026-08-05 — until then this was
+      the one schema whose write direction was not stated, and the delivery layer
+      is the last place an undeclared writer should go unnoticed.
+    writers: []          # nothing in this repository may write here without amending this file
+
+# Not created yet. Declared so the naming is settled before the first one exists,
+# and so a contract can assert the direction from the day it does.
+future:
+  tenant_scenario:
+    role: tenant
+    means: user-defined scenarios and their jobs
+    writers: [platform.worker]
+    rule: tenant code may read core schemas and must never write to them
+
+known_issues:
+  - what: pipelines.sync_canonical created public_data._t1_tmp
+    why_wrong: >
+      A throwaway table living in a permanent source schema — how a scratch table
+      becomes something a downstream query quietly depends on.
+    status: fixed 2026-08-01, moved to staging
+    note: >
+      A real TEMP table is not an option here. Each query runs through a fresh psql
+      process, so a temporary table does not survive to the next call. The permanent
+      table was a constraint, not an oversight. The dead `CREATE TEMP TABLE _t1`
+      line sitting next to it — which had never done anything for the same reason —
+      was removed at the same time.

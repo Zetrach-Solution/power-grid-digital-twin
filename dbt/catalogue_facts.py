@@ -1,0 +1,283 @@
+"""Write the catalogue's source facts into dbt/models/sources.yml as `meta`, from dbt/catalogue_facts.yml.
+
+    python dbt/catalogue_facts.py            # print the file it would produce (nothing is written)
+    python dbt/catalogue_facts.py --check    # exit 1 if dbt/models/sources.yml or an exposure file is not what the register, the routes and the pages produce
+    python dbt/catalogue_facts.py --write    # rewrite dbt/models/sources.yml, exposures.yml and page_exposures.yml
+    ... --years Y --page P        # take the flow table's year from the untracked file Y written in the same run as page P (a serve run, in the clone only)
+
+Each declared table in sources.yml carries a marked block:
+
+    # catalogue-facts:begin <schema.table>
+    meta: ...
+    # catalogue-facts:end
+
+and only the lines between the markers are ever replaced. Reads files only; touches no database. For each table the block lists, from the
+register, the public sources that table rests on, followed through `built_from` to the sources: their name, page, the year of the file we hold,
+the terms page, the date the terms were read, and where consent stands.
+
+dbt/models/exposures.yml has one marked block of the same kind, `api-routes`: the API's read-only routes as dbt exposures, from each route's own
+`x-reads` (dbt/api_exposures.py). dbt/models/page_exposures.yml has one, `web-pages`: the web pages as dbt exposures, from the routes each page's
+code calls.
+"""
+import argparse
+import hashlib
+import pathlib
+import re
+import sys
+
+import yaml
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parent
+REGISTER = HERE / "catalogue_facts.yml"
+SOURCES = HERE / "models" / "sources.yml"
+DOCS = HERE / "models" / "catalogue_inputs.md"
+GRANTS = HERE / "grants.yml"
+BEGIN = re.compile(r"^(?P<indent> *)# catalogue-facts:begin (?P<table>\S+)\s*$")
+END = re.compile(r"^ *# catalogue-facts:end\s*$")
+FOUR = ("page", "year", "terms", "consent")
+
+sys.path.insert(0, str(REPO / "orchestration"))
+import api_exposures  # noqa: E402  the API routes as dbt exposures, beside this file
+import freshness  # noqa: E402  the utilities' pages and terms, read by the freshness page's own loader
+
+
+def load(years=None, page=None):
+    """The register and the published facts. `years` names a file written by orchestration/freshness.py --years-out in the same run that wrote the
+    freshness page `page`; it is derived data, so it is never a tracked file. The years file records the sha256 of the page it was written with, and
+    it is refused unless `page` has exactly that content (timestamps do not survive a copy; a derived value read without being regenerated is the
+    PLOAD_SCALE pattern). `years` without `page` is refused. Without `years`, the register's own words stand."""
+    reg = yaml.safe_load(REGISTER.read_text(encoding="utf-8"))
+    fresh = {"utilities": freshness.load_published()[1]}        # page and terms_read from freshness_published.yaml, terms from data/flow_sources.yaml
+    reg["flow_years"] = None
+    if years:
+        years = pathlib.Path(years)
+        if page is None:
+            raise SystemExit("--years needs --page: the freshness page written in the same run, so the years file can be checked against it")
+        if not years.exists():
+            raise SystemExit(f"the years file {years} does not exist: run orchestration/freshness.py --years-out in the same run, before this")
+        recorded = yaml.safe_load(years.read_text(encoding="utf-8"))
+        if not pathlib.Path(page).exists():
+            raise SystemExit(f"the freshness page {page} does not exist")
+        if recorded.get("page_sha256") != hashlib.sha256(pathlib.Path(page).read_bytes()).hexdigest():
+            raise SystemExit(f"the years file {years} was not written with the freshness page {page} (its page_sha256 differs): regenerate both in one run")
+        reg["flow_years"] = recorded
+    return reg, fresh
+
+
+def publisher_facts(reg, fresh, pid):
+    """The facts of one publisher id as a dict with the four needed facts and the rest."""
+    if pid in reg["publishers"]:
+        p = reg["publishers"][pid]
+        return {"publisher": p["name"], "source": p["source"], "page": p["page"], "year": p["year"],
+                "terms": p["terms"], "terms_read": p["terms_read"], "consent": p["consent"]}
+    raise KeyError(f"publisher {pid!r} is not in the register")
+
+
+def utility_facts(reg, fresh, key):
+    u = fresh["utilities"][key]
+    return {"publisher": reg["utilities"][key], "source": reg["utility_list_source"], "page": u["page"],
+            "year": reg["utility_list_years"][key]["year"], "terms": u["terms"], "terms_read": u["terms_read"], "consent": reg["utility_list_consent"]}
+
+
+def flow_year(reg, key):
+    """The years loaded for one utility's flow files, as orchestration/flow_loaded_years.yaml records them (derived from the loaded rows, never typed here);
+    the register's `not recorded` while that file is absent or has no line for the utility."""
+    recorded = reg.get("flow_years")
+    text = ((recorded or {}).get("utilities") or {}).get(key)
+    if not text:
+        return reg["utility_flow_year"]
+    return text if text == recorded.get("not_loaded") else f"{text} (as of {recorded['recorded']})"
+
+
+def utility_flow_facts(reg, fresh, key):
+    u = fresh["utilities"][key]
+    return {"publisher": reg["utilities"][key], "source": reg["utility_flow_source"], "page": u["page"],
+            "year": flow_year(reg, key), "terms": u["terms"], "terms_read": u["terms_read"], "consent": reg["utility_list_consent"]}
+
+
+def inputs_of(reg, fresh, relation, seen=None):
+    """Ordered, de-duplicated list of the source facts a relation rests on, following built_from and nodes to the sources."""
+    seen = seen if seen is not None else set()
+    if relation in seen:
+        return []
+    seen.add(relation)
+    node = reg["tables"].get(relation) or reg["nodes"].get(relation)
+    if node is None:
+        raise KeyError(f"{relation} is in neither `tables` nor `nodes` of the register")
+    out = []
+    for pid in node.get("publishers", []):
+        if pid == "utility_lists":
+            out.extend(utility_facts(reg, fresh, k) for k in reg["utilities"])
+        elif pid == "utility_flow":
+            out.extend(utility_flow_facts(reg, fresh, k) for k in reg["utilities"])
+        else:
+            out.append(publisher_facts(reg, fresh, pid))
+    for dep in node.get("built_from", []):
+        if dep in (reg.get("unserved") or {}):
+            continue          # an internal relation: it is shown as a label, and nothing it rests on is shown as an input of this table
+        out.extend(inputs_of(reg, fresh, dep, seen))
+    unique, keys = [], set()
+    for f in out:
+        k = (f["publisher"], f["source"], f["page"])
+        if k not in keys:
+            keys.add(k)
+            unique.append(f)
+    return unique
+
+
+def _q(v):
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render(reg, fresh, relation, indent):
+    """The lines of one table's block (without the markers), at `indent` spaces."""
+    node = reg["tables"][relation]
+    pad = " " * indent
+    lines = [f"{pad}meta:"]
+    if reg["keys"].get(relation):
+        lines.append(f"{pad}  key: {_q(reg['keys'][relation])}")
+    if node.get("exists_since"):
+        lines.append(f"{pad}  exists_since: {_q(node['exists_since'])}")
+    if node.get("built_from"):
+        unserved = reg.get("unserved") or {}
+        shown = [_q(unserved[d]) if d in unserved else d for d in node["built_from"]]
+        lines.append(f"{pad}  built_from: [{', '.join(shown)}]")
+    lines.append(f"{pad}  inputs:")
+    for f in inputs_of(reg, fresh, relation):
+        lines.append(f"{pad}    - {{" + ", ".join(f"{k}: {_q(f[k])}" for k in ("source", "publisher", "page", "year", "terms", "terms_read", "consent")) + "}")
+    return lines
+
+
+def doc_name(relation):
+    """The dbt doc block that holds a table's readable inputs (doc names allow letters, digits and underscores only)."""
+    return "catalogue_inputs__" + relation.replace(".", "__")
+
+
+def doc_call(relation):
+    return "{{ doc('" + doc_name(relation) + "') }}"
+
+
+def _cell(text, role=None):
+    """One table cell: a leading address becomes a link named by its host and, when given, its role in brackets (so the page and the terms links of
+    one row are not the same words); any text after the address stays; the pipe is escaped."""
+    text = str(text).replace("|", "\\|")
+    if text.startswith("http"):
+        url, _, rest = text.partition(" ")
+        host = url.split("//", 1)[1].split("/", 1)[0]
+        return f"[{host}{f' ({role})' if role else ''}]({url})" + (f" {rest}" if rest else "")
+    return text
+
+
+def render_doc(reg, fresh, relation):
+    """The doc block of one table: the heading and the inputs as a table, from the same facts as `meta.inputs`, with the labels of the register."""
+    labels = reg["inputs_table"]
+    cols = labels["columns"]
+    roles = labels.get("link_roles") or {}
+    lines = ["{% docs " + doc_name(relation) + " %}", f"**{labels['heading']}**", "", "| " + " | ".join(cols.values()) + " |", "|" + "---|" * len(cols)]
+    for f in inputs_of(reg, fresh, relation):
+        lines.append("| " + " | ".join(_cell(f[k], roles.get(k)) for k in cols) + " |")
+    lines.append("{% enddocs %}")
+    return lines
+
+
+def docs_text(reg, fresh):
+    """dbt/models/catalogue_inputs.md: one doc block per declared table, in the register's order."""
+    out = ["<!-- Written by dbt/catalogue_facts.py from dbt/catalogue_facts.yml. Do not edit by hand. -->", ""]
+    for relation in reg["tables"]:
+        out.extend(render_doc(reg, fresh, relation))
+        out.append("")
+    return "\n".join(out)
+
+
+def description_refers_to_doc(sources_text, relation):
+    """True if the declared table's `description` ends with the call to its doc block."""
+    schema, table = relation.split(".", 1)
+    d = yaml.safe_load(sources_text)
+    for s in d["sources"]:
+        if s["name"] == schema:
+            for t in s["tables"]:
+                if t["name"] == table:
+                    return str(t.get("description", "")).rstrip().endswith(doc_call(relation))
+    return False
+
+
+def apply(text, reg, fresh, block=None):
+    """sources.yml text with every marked block replaced by what the register produces, or by `block(name, indent)` when given (the lines of the
+    block named `name`). Raises if a marker is unmatched."""
+    out, lines, i = [], text.split("\n"), 0
+    while i < len(lines):
+        m = BEGIN.match(lines[i])
+        out.append(lines[i])
+        i += 1
+        if not m:
+            continue
+        j = i
+        while j < len(lines) and not END.match(lines[j]):
+            if BEGIN.match(lines[j]):
+                raise SystemExit(f"catalogue-facts:begin {m['table']} is followed by another begin before any end")
+            j += 1
+        if j == len(lines):
+            raise SystemExit(f"catalogue-facts:begin {m['table']} has no end marker")
+        out.extend(block(m["table"], len(m["indent"])) if block else render(reg, fresh, m["table"], len(m["indent"])))
+        i = j
+    return "\n".join(out)
+
+
+def exposures_texts():
+    """[(file, its text, the text with its one marked block rewritten from the code as it is now)] for dbt/models/exposures.yml (`api-routes`, from
+    the routes) and dbt/models/page_exposures.yml (`web-pages`, from the pages)."""
+    ax = api_exposures
+    served, tables = ax.routes(), ax.declared()
+    blocks = {ax.BLOCK: lambda indent: ax.render(served, tables, indent=indent),
+              ax.PAGE_BLOCK: lambda indent: ax.render_pages(ax.page_routes(), served, tables, indent=indent)}
+    out = []
+    for path, own in ((ax.EXPOSURES, ax.BLOCK), (ax.PAGE_EXPOSURES, ax.PAGE_BLOCK)):
+        text = path.read_text(encoding="utf-8")
+
+        def block(name, indent, path=path, own=own):
+            if name != own:
+                raise SystemExit(f"dbt/models/{path.name} has a block {name!r}; its one block is {own!r}")
+            return blocks[own](indent)
+
+        out.append((path, text, apply(text, None, None, block)))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    g = ap.add_mutually_exclusive_group()
+    g.add_argument("--check", action="store_true")
+    g.add_argument("--write", action="store_true")
+    ap.add_argument("--years", help="the file orchestration/freshness.py --years-out wrote in this run (untracked); the flow table's year is read from it")
+    ap.add_argument("--page", help="the freshness page written by that same run; --years older than it is refused")
+    a = ap.parse_args(argv)
+    reg, fresh = load(a.years, a.page)
+    text = SOURCES.read_text(encoding="utf-8")
+    new = apply(text, reg, fresh)
+    docs = docs_text(reg, fresh)
+    exposures = exposures_texts()
+    if a.write:
+        SOURCES.write_text(new, encoding="utf-8", newline="\n")
+        DOCS.write_text(docs, encoding="utf-8", newline="\n")
+        for path, _, new_exposures in exposures:
+            path.write_text(new_exposures, encoding="utf-8", newline="\n")
+        return 0
+    if a.check:
+        bad = []
+        if new != text:
+            bad.append("dbt/models/sources.yml is not what dbt/catalogue_facts.yml produces")
+        if not DOCS.exists() or DOCS.read_text(encoding="utf-8") != docs:
+            bad.append("dbt/models/catalogue_inputs.md is not what dbt/catalogue_facts.yml produces")
+        bad.extend(f"dbt/models/{path.name} is not what the API routes' x-reads and the pages' calls produce"
+                   for path, old, new_exposures in exposures if new_exposures != old)
+        bad.extend(f"the description of {r} does not end with {doc_call(r)}" for r in reg["tables"] if not description_refers_to_doc(text, r))
+        for b in bad:
+            print(b + "; run dbt/catalogue_facts.py --write (a description is edited by hand to end with the doc call)", file=sys.stderr)
+        return 1 if bad else 0
+    sys.stdout.write(new)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

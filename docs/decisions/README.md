@@ -1,0 +1,114 @@
+# Decision records
+
+Rulings that bind the project are recorded here, one file each, numbered: the
+professor's rulings on methodology, and the project lead's decisions that change
+direction. A ruling that lives only in a meeting or a conversation is lost the same
+way a calibration constant that lived only in a commit message was lost.
+
+## Rules
+
+- The lead assistant drafts the record. Whoever made the decision confirms the
+  wording. The project lead merges it.
+- An accepted record is never edited to change what was decided. A later decision
+  supersedes it with a new record, and the old one gets a line pointing forward.
+  A later decision that changes only part of a record amends it the same way: a new
+  record that names the part it changes, and a forward pointer on the old record's
+  status line.
+- A record states the decision, not the discussion. The discussion belongs in the
+  context section, briefly.
+
+## Format
+
+```
+# NNNN. Title in a few words
+
+- Date:
+- Decided by:
+- Status: accepted | accepted, amended by NNNN (what it changes) | superseded by NNNN
+- Amends: (only on an amending record) NNNN §n, and what it changes
+
+## Context
+What made a decision necessary.
+
+## Decision
+What was decided, in terms someone could check.
+
+## Mainstream equivalent
+The standard tool or practice for this, and why it is or is not used (from 0023 on).
+
+## Consequences
+What this commits the project to, and what it rules out.
+
+## Evidence
+Pull requests, tickets, measurements.
+```
+
+## Index
+
+A number marked *(pgdt-ops)* is a record that lives with the agents' operating space in the
+private repository `pgdt-ops`, at `$PGDT_OPS/docs/decisions/` under the same file name. Its
+number stays taken here.
+
+| # | Decision | Date | By |
+|---|---|---|---|
+| 0001 (pgdt-ops) | Adopt the project charter | 2026-09-11 | Project lead |
+| 0002 (pgdt-ops) | Delegate low-risk merges to the lead assistant | 2026-09-11 | Project lead |
+| [0003](0003-truth-for-analysis.md) | The estimation scientist may read truth for analysis | 2026-09-11 | Project lead |
+| [0004](0004-scoring-protocol.md) | Scoring protocol: a full-year window, one CV definition, no unbacked daily or hourly claims | 2026-09-11 | Project lead |
+| 0005 (pgdt-ops) | The lead assistant may merge pull requests that only strengthen a check | 2026-09-11 | Project lead |
+| [0006](0006-pv-curtailment-exception.md) | PV curtailment from the area supply-demand files is a documented exception | 2026-09-11 | Project lead |
+| [0007](0007-technology-adoption.md) | Technology adoption: need-driven in PGDT, a public showcase for the rest, and a person who can run each tool | 2026-09-12 | Project lead |
+| 0008 (pgdt-ops) | The lead assistant merges by default, and the project lead keeps a reserved list | 2026-09-12 | Project lead |
+| [0009](0009-airflow-on-this-host.md) | Airflow runs on this host now, Linux-native in WSL2, in parallel with Windows | 2026-09-13 | Project lead |
+| 0010 (pgdt-ops) | The lead assistant merges every pull request except two reserved classes | 2026-09-13 | Project lead |
+| [0011](0011-published-figures-from-key-numbers.md) | Published figures are corrected from key_numbers.json, or removed | 2026-09-13 | Project lead |
+| [0012](0012-c17-publication-reads-and-bare-roots.md) | C17 accepts one publication read, and skips a bare root only when it is joined further | 2026-09-13 | Project lead |
+| [0013](0013-integrated-methods-reproduced-faithfully.md) | A method another researcher owns is reproduced faithfully, and its validity is theirs to claim | 2026-09-13 | Project lead |
+| [0014](0014-two-new-key-numbers.md) | Two new key numbers: TEPCO H0 full-year accuracy and the monthly CV under sample SD | 2026-09-13 | Project lead |
+| 0015 (pgdt-ops) | Agents act under their own identity, merges go through a program, and every framework change is measured | 2026-09-15 | Project lead |
+| [0016](0016-scores-on-the-validation-side-and-a-standing-validator.md) | Scores live on the validation side, three open questions are settled, and the validator becomes a standing role | 2026-09-15 | Project lead |
+| [0017](0017-platform-first.md) | The platform comes first, and the estimation workflow is re-orchestrated on it later | 2026-09-15 | Project lead |
+| 0018 (pgdt-ops) | The merge gate goes live, and three residual risks are ruled on | 2026-09-15 | Project lead |
+| [0019](0019-spatio-temporal-grid-platform.md) | PGDT becomes a spatio-temporal grid data platform, with a research lane and a reviewer identity | 2026-09-15 | Project lead |
+| [0020](0020-sensitivity-and-role-are-separate.md) | A table's sensitivity and its usage are separate properties, and truth-set membership is derived by rule | 2026-10-06 | Project lead |
+| 0021 (pgdt-ops) | The team's state lives in files, and each session is started, sized and checked against a registry | 2026-10-06 | Project lead |
+| 0022 (pgdt-ops) | The control plane: the gate batches and fast-tracks, holds stop blocking the team, and the lead assistant works from events inside a written envelope | 2026-10-06 | Project lead |
+| 0023 (pgdt-ops) | Mainstream by default: build from standard tools, enforce with technical controls, and invent only where the project makes its contribution | 2026-10-06 | Project lead |
+| 0024 (pgdt-ops) | Approval by risk class: the project lead approves what moves claims or authority, and the reviewer approves the rest | 2026-10-08 | Project lead |
+| 0025 (pgdt-ops) | A product manager role, three doors by function, and a weekly delivery cadence built around the human meeting | 2026-10-08 | Project lead |
+| [0026](0026-versions-baselines-and-changelogs.md) | One way to version: semantic versions on releases, run ids for experiments, one baseline for every comparison | 2026-10-09 | Project lead |
+| 0027 (pgdt-ops) | Decisions by size: the project lead decides what is destructive, irreversible or outward-facing, and the lead assistant decides the rest | 2026-10-10 | Project lead |
+| 0028 (pgdt-ops) | Every ask of the project lead goes through the Lead session, and execution keeps no clock | 2026-10-14 | Project lead |
+| 0029 (pgdt-ops) | Authority moves to the agent team by earned levels, and the guardrails stay outside the agents' reach | 2026-10-15 | Project lead |
+| [0030](0030-release-pages-open-to-the-iis-network.md) | The grid product's release pages are open, read-only, to the IIS internal network | 2026-10-20 | Project lead |
+| 0032 (pgdt-ops) | The housekeeping sweep may quarantine leftovers it did not make | 2026-10-20 | Project lead |
+| [0033](0033-phase-1-starts-now.md) | Phase 1 starts now: a publication database, a read-only API and identity | 2026-10-22 | Project lead |
+| [0034](0034-the-model-is-a-component-and-work-runs-in-lanes.md) | The estimation model is a pluggable component, and the work runs in lanes that route around a blocked one | 2026-10-22 | Project lead |
+| 0035 (pgdt-ops) | New roles and decision records are approved by the reviewer, not the project lead | 2026-10-22 | Project lead |
+| [0036](0036-the-answer-key-is-a-registered-hold-out-and-engines-have-classes.md) | The answer key is a registered hold-out, and engines have classes | 2026-10-23 | Project lead |
+| [0037](0037-an-engine-is-rebuilt-behind-the-interface-not-copied-in.md) | A new engine is rebuilt behind the engine interface, not copied in | 2026-10-24 | Project lead |
+| [0038](0038-members-see-all-content.md) | Members see all content, per-substation values included | 2026-10-27 | Project lead |
+| [0039](0039-members-see-measured-flows.md) | Members see measured flows; the data is the product | 2026-11-02 | Project lead |
+| 0040 (pgdt-ops) | The queue starts the gate when a pull request is ready; light changes need the Reviewer only | 2026-11-04 | Project lead |
+| [0041](0041-owasp-asvs-5-level-2-is-the-security-target.md) | OWASP ASVS 5.0 level 2 is the security target for the platform | 2026-11-06 | Project lead |
+| 0042 (pgdt-ops) | The project lead approves envelopes, not pull requests | 2026-11-09 | Project lead |
+| 0043 (pgdt-ops) | An envelope can cover class 6 for the member exports it names | 2026-11-12 | Project lead |
+| [0044](0044-the-member-product-may-order-stations-by-value.md) | The member product may order stations by value | 2026-11-18 | Project lead |
+| [0045](0045-apache-iceberg-for-versioned-analytical-data.md) | Apache Iceberg for versioned analytical data | 2026-11-18 | Project lead |
+| 0046 (pgdt-ops) | Merging is GitHub-native; the merge gate retires | 2026-11-22 | Project lead |
+| [0047](0047-the-agents-approve-claims-and-the-firewall.md) | The agents approve claims and the firewall documents; `owners` is advisory | 2026-11-22 | Project lead |
+| [0048](0048-the-owners-check-is-removed.md) | The `owners` check and the owner-OK rule are removed | 2026-11-24 | Lead (project lead merges) |
+| [0049](0049-one-source-for-each-kind-of-fact.md) | One source for each kind of fact: the target architecture of the data platform | 2026-11-24 | Project lead (one orchestrator, Airflow, and the declared-table contract; the dataset version members see) and Lead (the rest of the table) |
+| [0050](0050-the-research-lane-reads-every-dataset.md) | The research lane reads every dataset, and a result is promoted by forward scoring | 2026-11-25 | Project lead (open access, no sealed hold-out, NDA rows through the AI provider) and Lead (the production defaults) |
+| [0051](0051-build-once-and-promote-the-same-digest.md) | Build once per merge and promote the same digest: dev, staging and prod | 2026-11-25 | Lead (project lead's GO by hash for slices 4, 6, 7 and 8) |
+| [0052](0052-keycloak-joins-the-canonical-archive-programs.md) | Keycloak joins the canonical archive programs of the backups concern | 2026-11-26 | Lead |
+| [0053](0053-the-members-site-keycloak-store-is-saved-nightly-encrypted.md) | The members' site Keycloak backup is nightly and encrypted (amends 0052 point 6) | 2026-11-27 | Lead |
+| [0054](0054-encrypted-archives-go-off-site-to-the-project-leads-drive.md) | Encrypted backup archives go off-site to the project lead's OneDrive (amends the proprietary rule of CLAUDE.md, encrypted archives only) | 2026-12-01 | Project lead |
+| [0055](0055-deletion-under-a-committed-retention-rule-is-the-agents.md) | Deletion under a committed retention rule is the agents' work (amends hard stop 2 of the charter) | 2026-12-01 | Project lead |
+| [0056](0056-the-code-is-public-under-apache-2-0-the-data-stay-private.md) | The code is public under Apache-2.0 in one repository; the data stay private; the public repository starts from a fresh root (its licence replaced by 0057) | 2026-12-02 | Project lead |
+| [0057](0057-the-code-is-source-available-under-polyform-shield.md) | The code is source-available under PolyForm Shield 1.0.0; other uses by agreement with the licensor; Apache-2.0 after ten years without maintenance | 2026-12-02 | Project lead |
+
+Earlier rulings, such as the choice of register coverage as the published headline
+(2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
+are recorded in `CLAUDE.md` and in older notes but not here. Backfilling them is a
+ticket for the lead assistant.

@@ -1,0 +1,301 @@
+"""The application and the hand contract (dt/api/openapi.yaml) agree: the contract is the one API document, and the web application's typed client is generated from it.
+
+Three things are checked against `app.openapi()` read live, never against a committed copy:
+  1. the routes: the app serves exactly the contract's paths except the ones on the to-come list of test_api_contract;
+  2. the parameters: the same names and locations, and the same required flag (a required query parameter that the handler itself refuses with the fixed
+     400, so that FastAPI's own 422 never appears, is proved by calling the route without it);
+  3. the response bodies: what each implemented route answers a member and an internal caller, in the unit tests' fixtures, validates against that route's 200 schema.
+A changed parameter or a renamed field makes the mutant tests at the end fail, so the checks are shown to bite.
+"""
+import copy
+import json
+import pathlib
+import re
+import sys
+
+import yaml
+from jsonschema import Draft202012Validator
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "tests" / "unit"))
+
+
+def test_the_reasons_the_contract_names_are_the_reasons_the_loader_can_write():
+    """Zetrach-Solution/power-grid-dt-history#1097: the enum lacked no-covariates, which 50 units of the real run carry. The contract's two reason enums are the loader's own constants (dt/publish/headroom.py), which the
+    database CHECK of migrate_pub_005 repeats; a reason added in one place and not the others fails here."""
+    from dt.publish import headroom
+    written = {headroom.NO_CAPACITY, headroom.SERIES_SHARED, headroom.NO_COVARIATES, headroom.NEGATIVE_DEMAND, headroom.NO_PUBLISHED_FLOW}
+    spec = yaml.safe_load((REPO / "dt" / "api" / "openapi.yaml").read_text(encoding="utf-8"))["components"]["schemas"]
+    assert set(spec["HeadroomMap"]["properties"]["reasons"]["items"]["enum"]) == written | {None}
+    assert set(spec["Error"]["properties"]["reason"]["enum"]) == written
+    check = (REPO / "db" / "pub" / "migrate_pub_005_no_covariates.sql").read_text(encoding="utf-8")
+    assert all(f"'{r}'" in check.split("headroom_flags_reason_check CHECK")[-1] for r in written)
+import test_api_aggregate as agg  # noqa: E402
+import test_api_area_frame as frame  # noqa: E402
+import test_api_checks as checks  # noqa: E402
+import test_api_files as files  # noqa: E402
+import test_api_frames as frames  # noqa: E402
+import test_api_lens as lens  # noqa: E402
+import test_api_series as series  # noqa: E402
+import test_api_station_search as search  # noqa: E402
+import test_api_store as store  # noqa: E402
+import test_service_areas as geo  # noqa: E402
+from test_api_contract import SPEC, TO_COME  # noqa: E402
+from test_api_disclosure import call, resolve  # noqa: E402
+
+from dt.api import app as api  # noqa: E402
+
+AUDIENCES = ("partner", "internal")
+# every required query parameter with a valid value, per route that refuses a missing one with its own 400
+BASELINE = {"/v1/areas/frame": "hour=0&variable=net", "/v1/aggregate": "variable=net", "/v1/stations": "q=a"}
+
+
+def document():
+    """The document the application produces, with FastAPI's `{key:path}` written as the contract writes it."""
+    return api.create_app(object()).openapi()
+
+
+def contract_parameters(spec, path):
+    out = {}
+    for p in spec["paths"][path]["get"].get("parameters", []):
+        if "$ref" in p:
+            p = spec["components"]["parameters"][p["$ref"].rsplit("/", 1)[1]]
+        out[(p["name"], p["in"])] = bool(p.get("required"))
+    return out
+
+
+def app_parameters(doc, path):
+    return {(p["name"], p["in"]): bool(p.get("required")) for p in doc["paths"][path]["get"].get("parameters", [])}
+
+
+def refuses_missing_with_400(path, name):
+    """The route, called without the parameter, answers the fixed 400 itself (so the 422 of FastAPI is never what a caller sees)."""
+    query = "&".join(part for part in BASELINE[path].split("&") if not part.startswith(name + "="))
+    got = call(api.create_app(object(), resolve=resolve), path, audience="partner", query=query)
+    return got["status"] == 400 and json.loads(got["body"])["code"] == "bad-request"
+
+
+def parameter_problems(spec, doc, proves_missing_400=refuses_missing_with_400):
+    problems = []
+    for path in sorted(doc["paths"]):
+        want, have = contract_parameters(spec, path), app_parameters(doc, path)
+        for key in sorted(set(have) - set(want)):
+            problems.append(f"{path}: the app takes {key[0]} ({key[1]}), the contract does not name it")
+        for key in sorted(set(want) - set(have)):
+            problems.append(f"{path}: the contract names {key[0]} ({key[1]}), the app does not take it")
+        for key in sorted(set(want) & set(have)):
+            if have[key] and not want[key]:
+                problems.append(f"{path}: {key[0]} is required in the app and optional in the contract")
+            if want[key] and not have[key] and not proves_missing_400(path, key[0]):
+                problems.append(f"{path}: {key[0]} is required in the contract and the app neither requires it nor answers its absence with the fixed 400")
+    return problems
+
+
+def schema_of(spec, path, status="200"):
+    response = spec["paths"][path]["get"]["responses"].get(status)
+    if response is None or "$ref" in response:
+        return None
+    return ((response.get("content") or {}).get("application/json") or {}).get("schema")
+
+
+def body_problems(spec, path, status, body):
+    """Why `body`, answered with `status` by `path`, is not what the contract promises (empty when it is)."""
+    responses = spec["paths"][path]["get"]["responses"]
+    if str(status) not in responses and "default" not in responses:
+        return [f"{path}: status {status} is not in the contract"]
+    schema = schema_of(spec, path, str(status))
+    if schema is None:
+        return []
+    root = {"components": spec["components"], "allOf": [schema]}
+    return [f"{path}: {'/'.join(map(str, e.absolute_path)) or 'body'}: {e.message}" for e in Draft202012Validator(root).iter_errors(body)]
+
+
+def export_app():
+    import test_api_series_export as ex
+
+    from dt.api import store as pubstore
+    return api.create_app(pubstore.PubStore(ex.Fake(), "0.4.1"), resolve=resolve)
+
+
+def switched_on_export():
+    """The series export is off until the deployment gives it a kept audit location and a size limit; the agreement case switches it on for one call."""
+    import contextlib
+    import tempfile
+    from unittest import mock
+
+    from dt import disclosure
+
+    @contextlib.contextmanager
+    def cm():
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {disclosure.AUDIT_ENV: str(pathlib.Path(d) / "audit.jsonl")}):
+            real = disclosure.policy()
+            with mock.patch.object(disclosure, "policy", lambda: dict(real, series_export={"max_stations": 10}, station_list_export={"max_stations": 10})):
+                yield
+    return cm()
+
+
+def answers():
+    """(path, audience, status, body) for every implemented route, in the fixtures of the route's own unit tests."""
+    out = []
+    real = api.create_app(store.make_store()[1], resolve=resolve)                             # the real PubStore over the store tests' fake database
+    stores = [("/v1/version", "/v1/version", "", real), ("/v1/headroom/map", "/v1/headroom/map", "kind=reverse", real),
+              ("/v1/stations/{key}/headroom", "/v1/stations/A/1/headroom", "kind=reverse", real),
+              ("/v1/areas/frame", "/v1/areas/frame", "hour=0&variable=net", frame.make()[1]),
+              ("/v1/aggregate", "/v1/aggregate", "variable=net&from=0&to=1", agg.make()[1]),
+              ("/v1/stations", "/v1/stations", "q=TEPCO", search.make()[1]),
+              ("/v1/frames", "/v1/frames", "hour=3", series.make()[1]), ("/v1/stations/{key}/series", "/v1/stations/A/1/series", "", series.make()[1]),
+              ("/v1/stations/{key}/typical", "/v1/stations/A/1/typical", "", series.make()[1]),
+              ("/v1/station-statistics", "/v1/station-statistics", "variable=net&stat=max", series.make()[1]),
+              ("/v1/stations/{key}/duration", "/v1/stations/A/1/duration", "variable=net", series.make()[1]),
+              ("/v1/stations/{key}/headroom/series", "/v1/stations/A/1/headroom/series", "kind=reverse", series.make()[1]),
+              ("/v1/copy", "/v1/copy", "", real), ("/v1/key-numbers", "/v1/key-numbers", "", real),
+              ("/v1/bundle", "/v1/bundle", "", real), ("/v1/findings/opening", "/v1/findings/opening", "", real),
+              ("/v1/register-sources", "/v1/register-sources", "", real)]
+    for audience in AUDIENCES:
+        got = call(real, "/v1/stations/A/2/headroom", audience=audience, query="kind=reverse")                  # a station with no value: the no-record answer
+        out.append(("/v1/stations/{key}/headroom", audience, got["status"], json.loads(got["body"])))
+        for path, url, query, app in stores:
+            got = call(app, url, audience=audience, query=query)
+            out.append((path, audience, got["status"], json.loads(got["body"])))
+        _, app = geo.geo_app()
+        where = geo.current(app, audience)[1]
+        out.append(("/v1/service-areas", audience, 307, None))
+        got = call(app, where, audience=audience)
+        out.append(("/v1/service-areas/{buildHash}", audience, got["status"], json.loads(got["body"])))
+    for audience in AUDIENCES:
+        app = frames.make()[1]
+        got = call(app, "/v1/frames/columns", audience=audience)
+        out.append(("/v1/frames/columns", audience, got["status"], json.loads(got["body"])))
+        got = call(app, "/v1/frames/file", audience=audience, headers={"range": "bytes=0-5"})                  # bytes: no JSON schema to hold it to
+        out.append(("/v1/frames/file", audience, 200 if got["status"] == 206 else got["status"], None))
+    for audience in AUDIENCES:
+        app = lens.make()[1]
+        for path, url in (("/v1/lens/{lens}", "/v1/lens/municipality"), ("/v1/lens/{lens}/geometry", "/v1/lens/municipality/geometry")):
+            got = call(app, url, audience=audience)
+            out.append((path, audience, got["status"], json.loads(got["body"])))
+        got = call(app, "/v1/lens/municipality/frame", audience=audience, headers={"range": "bytes=0-5"})          # bytes: no JSON schema to hold it to
+        out.append(("/v1/lens/{lens}/frame", audience, 200 if got["status"] == 206 else got["status"], None))
+    for audience in AUDIENCES:
+        got = call(checks.make()[1], "/v1/checks", audience=audience)
+        out.append(("/v1/checks", audience, got["status"], json.loads(got["body"])))
+        got = call(files.make()[1], "/v1/files", audience=audience)
+        out.append(("/v1/files", audience, got["status"], json.loads(got["body"])))
+    for audience in AUDIENCES:
+        got = call(series.make()[1], "/v1/stations/A/1/series.bin", audience=audience)                          # bytes: no JSON schema to hold it to
+        out.append(("/v1/stations/{key}/series.bin", audience, got["status"], None))
+        got = call(real, "/v1/headroom/export", audience=audience, query="kind=reverse")                       # a CSV file: no JSON schema to hold it to
+        out.append(("/v1/headroom/export", audience, got["status"], None))
+    with switched_on_export():
+        for audience in AUDIENCES:
+            got = call(export_app(), "/v1/export/series", audience=audience, query="scope=station&key=A/1")           # a CSV file: no JSON schema to hold it to
+            out.append(("/v1/export/series", audience, got["status"], None))
+    with switched_on_export():
+        import test_api_station_list_export as sl
+
+        from dt.api import store as pubstore
+        listing = api.create_app(pubstore.PubStore(sl.Fake(), "0.4.1"), resolve=resolve)
+        for audience in AUDIENCES:
+            got = call(listing, "/v1/export/stations", audience=audience, query="scope=area&area=A")                        # a CSV file: no JSON schema to hold it to
+            out.append(("/v1/export/stations", audience, got["status"], None))
+            got = call(listing, "/v1/export/stations/count", audience=audience, query="scope=area&area=A")
+            out.append(("/v1/export/stations/count", audience, got["status"], json.loads(got["body"])))
+    with switched_on_datasets() as datasets_app:
+        for audience in AUDIENCES:
+            got = call(datasets_app, "/v1/datasets", audience=audience)
+            out.append(("/v1/datasets", audience, got["status"], json.loads(got["body"])))
+            got = call(datasets_app, "/v1/export/dataset", audience=audience, query="dataset=station_register&format=csv")      # a file: no JSON schema to hold it to
+            out.append(("/v1/export/dataset", audience, got["status"], None))
+    got = call(real, "/healthz")
+    out.append(("/healthz", "none", got["status"], json.loads(got["body"])))
+    return out
+
+
+def switched_on_datasets():
+    """The dataset catalogue and files over test_api_datasets' fixture manifest and fake store, with the files already built, in a folder of their own."""
+    import contextlib
+    import tempfile
+    from unittest import mock
+
+    import test_api_datasets as ds
+
+    from dt import disclosure
+    from dt.api import dataset_export, datasets
+
+    @contextlib.contextmanager
+    def cm():
+        with tempfile.TemporaryDirectory() as d:
+            folder = pathlib.Path(d)
+            settings = {datasets.MANIFEST_ENV: str(ds.write_manifest(folder / "manifest.json", ds.NET, ds.REGISTER, ds.HEADROOM)),
+                        dataset_export.EXPORT_ENV: str(folder / "exports"), disclosure.AUDIT_ENV: str(folder / "audit.jsonl")}
+            with mock.patch.dict("os.environ", settings):
+                app = api.create_app(ds.FakeStore(), resolve=resolve)
+                for found in datasets.load():
+                    app.state.dataset_files.ensure(ds.RUN, found)
+                yield app
+    return cm()
+
+
+def test_the_app_serves_exactly_the_contract_paths_that_are_not_on_the_to_come_list():
+    assert set(document()["paths"]) == set(SPEC["paths"]) - TO_COME
+
+
+def test_every_route_takes_the_parameters_the_contract_names_with_the_required_flag_it_gives():
+    problems = parameter_problems(SPEC, document())
+    assert not problems, problems
+
+
+def test_the_required_parameters_the_handlers_check_themselves_are_all_in_the_baseline():
+    """A route whose contract-required parameter is optional in FastAPI's eyes must be in BASELINE, or refuses_missing_with_400 cannot prove it."""
+    doc = document()
+    for path in doc["paths"]:
+        for key, required in contract_parameters(SPEC, path).items():
+            if required and not app_parameters(doc, path).get(key, True):
+                assert path in BASELINE and re.search(rf"(^|&){key[0]}=", BASELINE[path]), (path, key)
+
+
+def test_what_each_implemented_route_answers_a_member_and_an_internal_caller_is_what_its_200_schema_says():
+    seen = answers()
+    assert {path for path, *_ in seen} == set(document()["paths"])                                   # every implemented route has a case
+    problems = [p for path, _, status, body in seen for p in body_problems(SPEC, path, status, body)]
+    assert not problems, problems
+    assert all(schema_of(SPEC, path) is not None for path in document()["paths"] if path not in ("/v1/service-areas", "/v1/frames/file", "/v1/lens/{lens}/frame", "/v1/stations/{key}/series.bin", "/v1/headroom/export", "/v1/export/series", "/v1/export/stations", "/v1/export/dataset"))      # no 200 is passed for want of a schema
+    assert {(path, status) for path, _, status, _ in seen if status == 200} >= {(p, 200) for p in document()["paths"] if p not in ("/v1/service-areas",)}
+
+
+# ---- the checks bite --------------------------------------------------------------------------------------------------------------------------
+def test_an_extra_parameter_in_the_app_a_missing_one_and_a_flipped_required_flag_are_each_a_problem():
+    doc = document()
+    extra = copy.deepcopy(doc)
+    extra["paths"]["/v1/stations"]["get"]["parameters"].append({"name": "prefecture", "in": "query", "required": False, "schema": {"type": "string"}})
+    assert any("prefecture" in p for p in parameter_problems(SPEC, extra))
+    short = copy.deepcopy(SPEC)
+    short["paths"]["/v1/aggregate"]["get"]["parameters"].append({"name": "areaGroup", "in": "query", "schema": {"type": "string"}})
+    assert any("areaGroup" in p for p in parameter_problems(short, doc))
+    strict = copy.deepcopy(doc)
+    for p in strict["paths"]["/v1/aggregate"]["get"]["parameters"]:
+        if p["name"] == "areas":
+            p["required"] = True
+    assert any("areas is required in the app and optional" in p for p in parameter_problems(SPEC, strict))
+    assert any("variable" in p for p in parameter_problems(SPEC, doc, proves_missing_400=lambda path, name: False))      # no proof, no pass
+
+
+def test_a_renamed_field_a_dropped_field_and_a_wrong_type_are_each_caught_in_a_body():
+    status, body = next((s, b) for path, aud, s, b in answers() if path == "/v1/stations" and aud == "partner")
+    assert status == 200 and body_problems(SPEC, "/v1/stations", status, body) == []
+    renamed = copy.deepcopy(body)
+    renamed["results"][0]["primaryKV"] = renamed["results"][0].pop("primaryKv")
+    assert body_problems(SPEC, "/v1/stations", 200, renamed)
+    dropped = copy.deepcopy(body)
+    del dropped["truncated"]
+    assert any("truncated" in p for p in body_problems(SPEC, "/v1/stations", 200, dropped))
+    wrong = copy.deepcopy(body)
+    wrong["limit"] = "ten"
+    assert body_problems(SPEC, "/v1/stations", 200, wrong)
+    assert body_problems(SPEC, "/v1/stations", 500, body) == ["/v1/stations: status 500 is not in the contract"]
+
+
+def test_the_contract_file_is_the_one_document_and_there_is_no_second_committed_copy():
+    assert not (REPO / "dt" / "api" / "openapi.json").exists()
+    assert yaml.safe_load((REPO / "dt" / "api" / "openapi.yaml").read_text(encoding="utf-8")) == SPEC
+    assert pathlib.Path(__file__).exists()

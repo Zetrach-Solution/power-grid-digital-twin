@@ -1,0 +1,80 @@
+/*
+ * Design tokens: the ONLY place a colour, radius, shadow or font is chosen. Look A, Paper (chosen by the project lead 2026-10-22; frozen in
+ * docs/design/tokens.reference.css). Colours are HSL channels so Tailwind can add alpha. Net flow keeps its diverging pair (--neg, --pos) with --mid
+ * as the zero colour; neither is reused for a variable. The accent never appears inside a data layer.
+ */
+:root {
+  --bg: 216 26% 96%;
+  --surface: 0 0% 100%;
+  --surface-2: 214 26% 95%;
+  --ink: 215 32% 12%;
+  --mute: 216 13% 41%;
+  --line: 217 22% 88%;
+  --accent: 216 74% 44%;
+  --accent-ink: 0 0% 100%;
+  --neg: 216 67% 51%;
+  --pos: 5 64% 53%;
+  --mid: 0 0% 96%;
+  --sea: 215 29% 92%;
+  --notice-bg: 214 26% 95%;
+  --notice-ink: 217 19% 33%;
+  --notice-dot: 35 83% 42%;
+  --ok: 154 63% 33%;
+  --rail-bg: 216 36% 14%;
+  --rail-ink: 217 26% 83%;
+  --rail-on: 216 32% 24%;
+  --rail-on-ink: 0 0% 100%;
+
+  /* Variables: one colour per variable wherever it is drawn. Net flow is ink, not the accent. */
+  --var-net: var(--ink);
+  --var-pv: 40 66% 50%;
+  --var-demand: 280 28% 46%;
+
+  /* Categorical series, checked under normal vision and three colour-vision types. */
+  --series-1: 202 100% 35%;
+  --series-2: 41 100% 45%;
+  --series-3: 164 100% 31%;
+  --series-4: 327 45% 64%;
+  --series-5: 202 77% 63%;
+  --series-6: 26 100% 42%;
+  --series-7: 0 0% 42%;
+  --series-8: 10 30% 42%;
+  --series-9: 0 0% 11%;
+  --series-10: 56 85% 60%;
+
+  --radius-card: 10px;
+  --radius-ctl: 8px;
+  --shadow-float: 0 6px 24px hsl(215 30% 12% / 0.14), 0 1px 2px hsl(215 30% 12% / 0.08);
+  /* The scrim under a modal sheet, with its alpha: black, so it dims in either theme (the frame's values, src/styles/control.css). */
+  --scrim: 0 0% 0% / 0.4;
+  --font-sans: "Noto Sans JP", system-ui, sans-serif;
+  --touch: 44px;
+
+  /*
+   * The basemap's colours (src/lib/basemapStyle.ts reads them): a ground for the stations, quiet under the fills. Light follows the Paper ground; the dark values are
+   * the dark theme's, applied under :root[data-theme="dark"] below. The Designer's values replace these; the names stay.
+   */
+  --map-water: 215 29% 92%;
+  --map-land: 216 20% 96%;
+  --map-park: 150 18% 92%;
+  --map-road: 0 0% 100%;
+  --map-road-casing: 216 15% 87%;
+  --map-boundary: 217 14% 72%;
+  --map-label: 215 32% 18%;
+  --map-label-halo: 216 26% 96%;
+  --map-label-water: 217 24% 46%;
+}
+
+/* The dark theme's basemap colours; the rest of the dark tokens arrive with the restyle. */
+:root[data-theme="dark"] {
+  --map-water: 215 30% 8%;
+  --map-land: 215 22% 13%;
+  --map-park: 160 14% 15%;
+  --map-road: 215 14% 22%;
+  --map-road-casing: 215 20% 10%;
+  --map-boundary: 215 12% 36%;
+  --map-label: 215 20% 82%;
+  --map-label-halo: 215 25% 10%;
+  --map-label-water: 215 18% 58%;
+  --scrim: 0 0% 0% / 0.5;
+}

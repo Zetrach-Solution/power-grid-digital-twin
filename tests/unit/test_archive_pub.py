@@ -1,0 +1,256 @@
+"""The publication database's backup (db/pub/archive_pub.py). The pure parts run everywhere; the end-to-end test runs the real thing against a throwaway Postgres container
+and a real 7-Zip, and is skipped where Docker, the image or 7-Zip is missing (the CI unit job has none of them)."""
+import functools
+import hashlib
+import json
+import os
+import pathlib
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+sys.path.insert(0, str(REPO / "db" / "pub"))
+import apply_pub  # noqa: E402
+import archive_pub as b  # noqa: E402
+import archive_warehouse as w  # noqa: E402  (the one place a backup writes plain files: private_staging)
+
+ROLES = {"pub_owner", "pub_api_ro", "pub_api_internal", "pub_log_w", "pub_log_r"}
+
+
+def test_the_roles_come_from_grants_yml_with_no_password():
+    sql = b.roles_sql()
+    created = {line.split()[2] for line in sql.splitlines() if line.startswith("CREATE ROLE")}
+    assert created == ROLES and "CREATE ROLE pub_owner NOLOGIN;" in sql and "CREATE ROLE pub_api_ro LOGIN;" in sql
+    assert "PASSWORD" not in sql.replace("No passwords", "").replace("PASSWORD ...", "")
+
+
+def test_the_key_is_read_like_backup_ps1_and_a_missing_one_stops(tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("# c\nPOSTGRES_USER=x\n  BACKUP_ENCRYPT_PASSWORD = s3cret value \nBACKUP_KEEP_DAILY=7\n", encoding="utf-8")
+    assert b.read_password(env) == "s3cret value"
+    env.write_text("BACKUP_ENCRYPT_PASSWORD=\n", encoding="utf-8")
+    with pytest.raises(SystemExit, match="no unencrypted fallback"):
+        b.read_password(env)
+    with pytest.raises(SystemExit, match="does not exist"):
+        b.read_password(tmp_path / "missing.env")
+
+
+def test_only_archives_of_the_pattern_and_beyond_the_newest_fourteen_are_deleted():
+    names = [f"pgdt_pub_202610{d:02d}_020000.7z" for d in range(1, 21)] + ["lab_database_20260101_020000.7z", "pgdt_pub_20261001_020000.7z.partial", "notes.txt", "pgdt_pub_x.7z"]
+    gone = b.to_delete(names)
+    assert gone == [f"pgdt_pub_202610{d:02d}_020000.7z" for d in range(6, 0, -1)] and len(gone) == 6
+    assert b.to_delete(names[:3]) == []
+    with pytest.raises(SystemExit):
+        b.to_delete(names, keep=0)
+
+
+def test_a_failing_command_names_the_step_and_never_the_key(tmp_path):
+    with pytest.raises(SystemExit) as stop:
+        b.run([sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(3)", "-pTOPSECRET"], 30, "7z a", secret=True)
+    assert "7z a failed (exit 3)" in str(stop.value) and "TOPSECRET" not in str(stop.value) and "boom" not in str(stop.value)
+    with pytest.raises(SystemExit, match="boom"):
+        b.run([sys.executable, "-c", "import sys; sys.stderr.write('boom'); sys.exit(3)"], 30, "docker x")
+    with pytest.raises(SystemExit, match="did not finish"):
+        b.run([sys.executable, "-c", "import time; time.sleep(30)"], 1, "slow step")
+
+
+def test_it_refuses_the_development_database_before_touching_anything(monkeypatch):
+    for container in ("pgdt-db", "frozen_baseline", "other"):
+        monkeypatch.setenv("DT_PUB_CONTAINER", container)
+        with pytest.raises(SystemExit, match="refusing container"):
+            b.main(["--check"])
+
+
+def test_a_folder_that_cannot_be_written_is_a_one_line_refusal_before_docker_is_asked(tmp_path, monkeypatch):
+    """A backup folder that is not writable (a missing mount: its mount point is root's) stops the run with one line, as
+    archive_warehouse.py's preflight does, never a traceback, and before Docker is asked anything."""
+    calls = []
+    monkeypatch.setattr(b, "run", lambda cmd, *a, **k: calls.append(cmd) or b"true")
+    blocked = tmp_path / "a_file"
+    blocked.write_text("x", encoding="ascii")                                  # mkdir of a folder below a file fails on every system
+    with pytest.raises(b.BackupStop) as stop:
+        b.preflight("pgdt_pub", "7z", tmp_path / ".env", blocked / "pgdt_pub_wsl")
+    message = str(stop.value)
+    assert message.startswith(f"backup stopped: the backup folder {blocked / 'pgdt_pub_wsl'} cannot be written: ") and "\n" not in message
+    assert calls == []
+
+
+# ---- the plain files go only into the private working copy (archive_warehouse.private_staging) ----------------------------------------------
+
+@pytest.fixture
+def faked(tmp_path, tmp_path_factory, monkeypatch):
+    """main() with Docker, the database and 7-Zip faked: `7z a` writes the partial archive and records the folder it was handed, `7z t` fails
+    when `fail` says so. The POSIX working copy goes to a temp folder of its own, beside tmp_path."""
+    temp = tmp_path_factory.mktemp("temp")
+    monkeypatch.setattr(w.tempfile, "tempdir", str(temp))
+    monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub")
+    env = tmp_path / ".env"
+    env.write_text("BACKUP_ENCRYPT_PASSWORD=k3y\n", encoding="utf-8")
+    monkeypatch.setattr(b, "find_seven_zip", lambda: "7z")
+    monkeypatch.setattr(b, "preflight", lambda container, seven, key_file, folder: folder.mkdir(parents=True, exist_ok=True) or "7z")   # makes the folder, as the real one does
+    monkeypatch.setattr(b, "dump_to", lambda container, target: target.write_bytes(b"plain dump"))
+    monkeypatch.setattr(b.apply_pub, "psql", lambda container, sql: "001|abc\n")
+    state = {"fail": None, "handed": None, "sevens": []}
+
+    def run(cmd, timeout, what, stdout=None, stdin=None, secret=False, feed=None):
+        if cmd[:2] == ["docker", "inspect"]:
+            return b"pgdt-postgis-h3:16\n"
+        return b""
+    monkeypatch.setattr(b, "run", run)
+
+    def sub_run(cmd, **kw):                         # archive_warehouse.run: 7-Zip (archive_warehouse.encrypt), and icacls of the Windows working copy
+        if cmd[0] == "7z":
+            state["sevens"].append((list(cmd), kw))
+            if cmd[1] == "a":
+                state["handed"] = pathlib.Path(kw["cwd"])
+                pathlib.Path(cmd[5]).write_bytes(b"z" * 100)
+            if cmd[1] == "t" and state["fail"]:
+                return subprocess.CompletedProcess(cmd, 2, b"", b"Wrong password")
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+    monkeypatch.setattr(w.subprocess, "run", sub_run)
+    folder = tmp_path / "out"
+    return {"args": ["--dir", str(folder), "--env-file", str(env)], "folder": folder, "temp": temp, "state": state}
+
+
+def plain_under(*roots):
+    return [p for r in roots for p in pathlib.Path(r).rglob("*") if p.suffix in (".dump", ".sql", ".json")]
+
+
+def test_a_good_run_writes_the_archive_into_the_folder_and_no_plain_file_anywhere(faked):
+    assert b.main(faked["args"]) == 0
+    names = [p.name for p in faked["folder"].iterdir()]
+    assert len(names) == 1 and b.ARCHIVE.fullmatch(names[0]), names
+    handed = faked["state"]["handed"]
+    assert handed.name == ".staging_" + names[0][:-len(".7z")] and not handed.exists()
+    if os.name != "nt":
+        assert faked["folder"] not in handed.parents and faked["temp"] in handed.parents, "under POSIX the plain files never touch the folder"
+    assert not plain_under(faked["folder"], faked["temp"]) and not list(faked["temp"].iterdir())
+
+
+def test_the_key_reaches_7zip_on_its_standard_input_and_never_on_a_command_line(faked):
+    assert b.main(faked["args"]) == 0
+    sevens = faked["state"]["sevens"]
+    assert [cmd[1] for cmd, _ in sevens] == ["a", "t"] and not [cmd for cmd, _ in sevens if any("k3y" in a for a in cmd)]
+    assert all(kw["input"] == b"k3y\nk3y\n" for _, kw in sevens)
+    assert sorted(pathlib.Path(a).suffix for a in sevens[0][0][6:]) == [".dump", ".json", ".sql"], "the dump, the manifest and the roles"
+
+
+def test_a_failed_run_leaves_no_plain_file_and_no_partial(faked):
+    faked["state"]["fail"] = True
+    with pytest.raises(SystemExit, match="7z t"):
+        b.main(faked["args"])
+    assert list(faked["folder"].iterdir()) == [] and not list(faked["temp"].iterdir())
+
+
+def test_a_working_copy_that_is_not_private_stops_the_run_before_the_dump(faked, monkeypatch):
+    monkeypatch.setattr(b, "private_staging", functools.partial(b.private_staging, windows=False))
+    monkeypatch.setattr(w, "dir_mode", lambda path: 0o777)
+    monkeypatch.setattr(b, "dump_to", lambda *a: pytest.fail("the dump must not be taken"))
+    with pytest.raises(SystemExit, match="has mode 777, not 700"):
+        b.main(faked["args"])
+    assert not list(faked["temp"].iterdir())
+
+
+def test_the_leftover_working_copy_of_the_layout_before_is_removed(faked):
+    old = faked["folder"] / ".staging_20261101_024500"
+    old.mkdir(parents=True)
+    (old / "pgdt_pub_20261101_024500.dump").write_bytes(b"plain")
+    other = faked["folder"] / ".staging_lab_database_20261101_020000"
+    other.mkdir()
+    assert b.main(faked["args"]) == 0
+    assert not old.exists() and other.exists()
+
+
+# ---- end to end on a throwaway container -------------------------------------------------------------------------------------------------------
+IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2"
+# one container per run: CI runs on two self-hosted runners that share one Docker host, so a fixed name let a second run remove the first run's container (duplicate pub_001 key)
+def container_name():
+    return f"pgdt_pub_backup_test_{os.getpid()}_{secrets.token_hex(4)}"
+
+
+def docker_ready():
+    if not shutil.which("docker") or os.environ.get("DT_SKIP_CONTAINER_TESTS") == "1":
+        return False
+    r = subprocess.run(["docker", "image", "inspect", IMAGE], capture_output=True, timeout=60)
+    return r.returncode == 0
+
+
+def seven_zip():
+    for c in (shutil.which("7z"), os.path.join(os.environ.get("ProgramFiles", ""), "7-Zip", "7z.exe")):
+        if c and os.path.isfile(c):
+            return c
+    return None
+
+
+@pytest.mark.skipif(not (docker_ready() and seven_zip()), reason="needs Docker, the pgdt-postgis-h3 image and 7-Zip")
+def test_a_real_backup_opens_with_the_key_holds_dump_roles_and_manifest_and_leaves_nothing_plain(tmp_path, monkeypatch):
+    password = secrets.token_hex(8)
+    name = container_name()
+    monkeypatch.setenv("DT_PUB_CONTAINER", name)
+    subprocess.run(["docker", "run", "-d", "--rm", "--name", name, "-e", f"POSTGRES_PASSWORD={secrets.token_hex(8)}", "-e", "POSTGRES_DB=pgdt_pub", IMAGE],
+                   capture_output=True, check=True, timeout=300)
+    try:
+        for _ in range(60):
+            time.sleep(2)
+            logs = subprocess.run(["docker", "logs", name], capture_output=True)
+            if (logs.stdout + logs.stderr).count(b"ready to accept connections") >= 2:
+                break
+        for f in sorted((REPO / "db" / "pub").glob("migrate_pub_*.sql")):
+            r = subprocess.run(["docker", "exec", "-i", name, "psql", "-U", "postgres", "-d", "pgdt_pub", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-1"],
+                               input=apply_pub.migration_input(f), capture_output=True, timeout=300)
+            assert r.returncode == 0, r.stderr[-300:]
+        env = tmp_path / ".env"
+        env.write_text(f"BACKUP_ENCRYPT_PASSWORD={password}\n", encoding="utf-8")
+        folder = tmp_path / "out"
+        args = ["--dir", str(folder), "--env-file", str(env), "--keep", "2"]
+        assert b.main(args + ["--check"]) == 0 and list(folder.iterdir()) == []
+        for _ in range(3):
+            assert b.main(args) == 0
+            time.sleep(1.2)
+        archives = sorted(p.name for p in folder.iterdir())
+        assert len(archives) == 2 and all(b.ARCHIVE.fullmatch(n) for n in archives), archives          # three runs, keep 2; no staging folder, no partial, no plain dump
+        archive = folder / archives[-1]
+        seven = seven_zip()
+        assert subprocess.run([seven, "t", f"-p{password}", str(archive)], capture_output=True).returncode == 0
+        assert subprocess.run([seven, "t", "-pwrong", str(archive)], capture_output=True).returncode != 0
+        assert b"pgdt_pub_" not in archive.read_bytes()[:4096].replace(archive.name.encode(), b"")[100:], "file names must be encrypted"
+        out = tmp_path / "x"
+        assert subprocess.run([seven, "x", f"-p{password}", f"-o{out}", str(archive)], capture_output=True).returncode == 0
+        manifest = json.loads((out / "manifest.json").read_text(encoding="utf-8"))
+        dump = out / manifest["dump"]
+        assert hashlib.sha256(dump.read_bytes()).hexdigest() == manifest["dump_sha256"] and manifest["dump_bytes"] == dump.stat().st_size > 0
+        assert manifest["schemas"] == ["pub", "pub_internal", "metadata", "tenancy"] and manifest["roles"] == sorted(ROLES, key=manifest["roles"].index) and set(manifest["roles"]) == ROLES
+        # the migrations applied above are the ones in the checkout, so the manifest must list exactly those (a new migrate_pub_NNN file needs no edit here)
+        expected = ["pub_" + f.name.split("_")[2] for f in sorted((REPO / "db" / "pub").glob("migrate_pub_*.sql"))]
+        assert [m.split("|")[0] for m in manifest["migrations"]] == expected and expected[:3] == ["pub_001", "pub_002", "pub_003"]
+        assert {line.split()[2] for line in (out / "roles.sql").read_text(encoding="utf-8").splitlines() if line.startswith("CREATE ROLE")} == ROLES
+        # a container that is not there, and a key that is not set, each fail loudly and leave nothing new behind
+        before = sorted(p.name for p in folder.iterdir())
+        env.write_text("POSTGRES_USER=x\n", encoding="utf-8")
+        with pytest.raises(SystemExit, match="no unencrypted fallback"):
+            b.main(args)
+        assert sorted(p.name for p in folder.iterdir()) == before
+        env.write_text(f"BACKUP_ENCRYPT_PASSWORD={password}\n", encoding="utf-8")
+        subprocess.run(["docker", "stop", name], capture_output=True, timeout=120)
+        with pytest.raises(SystemExit):
+            b.main(args)
+        assert sorted(p.name for p in folder.iterdir()) == before
+    finally:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=120)
+
+
+def test_an_archive_cut_short_stops_the_run_so_the_wrapper_and_the_unit_ping_fail(faked):
+    faked["folder"].mkdir(parents=True)
+    older = faked["folder"] / "pgdt_pub_20261130_024500.7z"
+    older.write_bytes(b"z" * 10_000)                                         # the fake's new archive is 100 bytes
+    t = older.stat().st_mtime - 86400
+    os.utime(older, (t, t))
+    with pytest.raises(SystemExit, match="of the one before"):
+        b.main(faked["args"])
+    assert len(list(faked["folder"].glob("pgdt_pub_*.7z"))) == 2

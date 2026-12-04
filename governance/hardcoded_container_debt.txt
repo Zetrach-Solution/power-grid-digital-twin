@@ -1,0 +1,16 @@
+# Modules that hardcode the container name and ignore DT_DB_CONTAINER.
+#
+# This is a safety gap, not untidiness. CLAUDE.md says the frozen Paper A baseline
+# must never be written to, and the protection assumed is DT_DB_CONTAINER. For the
+# files below that protection does not exist: point the environment at the frozen
+# database and they still reach for the development one.
+#
+# Contract C25 is a ratchet — a file may leave this list, never join it. Moving a
+# module onto dt/db removes the hardcoding as a side effect, so this list and
+# db_migration_debt.txt shrink together.
+#
+# Remaining: 0. The list is empty; C25 keeps it empty.
+# 2026-12-03 platform (P12): the last entry, dt/validate/examiner_wedge.py, was deleted with the other dead scripts.
+# 2026-11-22 platform: four read-only validator files converted with the db_migration_debt batch (lf_transfer_verdict, national_verdict_v4, t2_capture, tepco_tier1_fullyear_validate).
+# 2026-09-11 IWA-62: the 21 dt/ingest modules left.
+# 2026-09-11 PR Zetrach-Solution/power-grid-dt-history#10 (estimation, batch 2): dt/calib and dt/foundation left.

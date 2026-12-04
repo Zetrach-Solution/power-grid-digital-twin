@@ -1,0 +1,1185 @@
+# The declared expectation for the raw measured-flow sources: which files each utility publishes
+# for each fiscal year, under the publisher's own filenames, and where they come from.
+#
+# This is the ONE declaration. Two other records are checked against it and never edited to
+# agree with it:
+#   data/MANIFEST.yaml                what is on disk (path, size, sha256)      governance/data_manifest.py
+#   metadata.source_catalog           what was loaded (its URLs; in the database)
+# and data/flow_retrievals.csv is the append-only log of fetch events (name, sha256, retrieved_at),
+# which is how a silent revision shows up: one publisher filename, two different hashes. A
+# publisher's version token (the `_05` below) is a publication token, not a revision counter, so the
+# filename cannot detect a revision; the hash plus the retrieval time can.
+#
+# data/MANIFEST.yaml pins this file and data/flow_retrievals.csv by hash, so every pull request that edits
+# either of them must regenerate the manifest in the same change (python governance/data_manifest.py --write,
+# then review that only the expected entries moved); otherwise the disk check fails on the next run.
+# Checked by governance/check_flow_sources.py. Fetched by dt/ingest/fetch_flow_sources.py, which
+# keeps each filename verbatim. Adding a utility is adding a block here, then fetching.
+#
+# `held_as` is the path under data/ of the copy we hold today. For HOKURIKU those copies were saved
+# by an untracked step under names with the publisher's prefix and version stripped
+# (local02_line.csv for jisseki_local02_line_2024_05.csv). They are kept as they are and listed here
+# as the held revision; the current publication is fetched under its verbatim name into
+# <raw_dir>/fy2024/, so both revisions stay on record. Which one the loader reads is a separate
+# decision (a reload), not made by this file.
+#
+# HOKURIKU, corrected files (project lead's ruling D1, 2026-10-06): the publisher's current
+# jisseki_local02_line_2024_05.csv and jisseki_local03_tr_2024_05.csv differ from the held copies
+# (the held local02_line.csv sha256 e73d1229..., local03_tr.csv 35070464...). The corrected files
+# are held verbatim under <fetch_dir>, as every fetched file is, and the same bytes sit under the
+# held names in <raw_dir>, which is where the loader reads. The two replaced copies are kept, not
+# deleted, as <raw_dir>/superseded/<name>.<first 8 hex of their sha256>. The retrieval log rows for
+# the two corrected files are the retrieval events (curl, before fetch_flow_sources.py existed).
+# After a reload under the guard the database's source_file for these two is the held name.
+#
+# Years other than FY2024 (2026-10-30). Each year is a block of its own, declared from the 2026-10-29 collection
+# (D:/pgdt_scratch/data_engineer/flow_collection_2026-10-29/manifest.csv) and from the year's metadata.source_catalog
+# row (tso_flow_<utility>_fy<year>, written 2026-10-29, whose official_url is the block's official_page). Their files are
+# held verbatim and under no other name, so raw_dir is fetch_dir, and the retrieval log carries each file's provenance.
+# A publisher archive that spans years (Hokkaido's tide_results zips, FY2021 to FY2025; Chugoku's tyouryuujisseki2024
+# files, FY2018 or FY2022 to FY2024, by their dates) is held once, in a directory named for the span of its bytes, and
+# declared by every year other than FY2024 it carries, with one retrieval row per year. Both spans include FY2024, which
+# is loaded from <utility>/raw/fy2024: a per-year load from an archive filters on time, and never counts FY2024 twice. A file's
+# own download_base is used where the publisher serves one year from two directories. `same_bytes_as` names a copy that
+# was already on disk under another name with the same bytes; it is not declared and nothing loads it, and the entry
+# is its provenance. Each of these years carries a `hold`: it is collected, logged and pinned, and
+# dt/ingest/flow_declaration.files_for refuses to load it until a pull request lifts the hold. A lifted year names the
+# authority for its load in `load_authority` instead. That lifts the load hold only: whether a loaded year opens to
+# the engine is the Validator's declaration, and needs the year's device crosswalk first (the Lead, 2026-10-30).
+version: 1
+sources:
+  - utility: HOKURIKU
+    fiscal_year: 2024
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw
+    fetch_dir: hokuriku/raw/fy2024
+    # the publisher's naming scheme for flow files, matched against the whole filename
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2024_[0-9]{2}\.csv$'
+    files:
+      - {tier: kikan01, kind: line, filename: jisseki_kikan01_line_2024_05.csv, held_as: hokuriku/raw/kikan01_line.csv}
+      - {tier: kikan01, kind: tr,   filename: jisseki_kikan01_tr_2024_05.csv,   held_as: hokuriku/raw/kikan01_tr.csv}
+      - {tier: local01, kind: line, filename: jisseki_local01_line_2024_05.csv, held_as: hokuriku/raw/local01_line.csv}
+      - {tier: local01, kind: tr,   filename: jisseki_local01_tr_2024_05.csv,   held_as: hokuriku/raw/local01_tr.csv}
+      - {tier: local02, kind: line, filename: jisseki_local02_line_2024_05.csv, held_as: hokuriku/raw/local02_line.csv}
+      - {tier: local02, kind: tr,   filename: jisseki_local02_tr_2024_05.csv,   held_as: hokuriku/raw/local02_tr.csv}
+      - {tier: local03, kind: line, filename: jisseki_local03_line_2024_05.csv, held_as: hokuriku/raw/local03_line.csv}
+      - {tier: local03, kind: tr,   filename: jisseki_local03_tr_2024_05.csv,   held_as: hokuriku/raw/local03_tr.csv}
+      - {tier: local04, kind: line, filename: jisseki_local04_line_2024_05.csv, held_as: hokuriku/raw/local04_line.csv}
+      - {tier: local04, kind: tr,   filename: jisseki_local04_tr_2024_05.csv,   held_as: hokuriku/raw/local04_tr.csv}
+    # files in raw_dir that are deliberately not flow sources; nothing under raw_dir may be undeclared
+    excluded:
+      - {held_as: hokuriku/raw/capa_kikan_line.csv, reason: "capacity table, not measured flow; the loader excludes it by name (capa|sys_capa)"}
+      - {held_as: hokuriku/raw/capa_kikan_tr.csv,   reason: "capacity table, not measured flow; the loader excludes it by name (capa|sys_capa)"}
+
+  - utility: TOHOKU
+    fiscal_year: 2020
+    publisher: 東北電力ネットワーク
+    official_page: https://nw.tohoku-epco.co.jp/consignment/system/demand/
+    download_base: https://nw.tohoku-epco.co.jp/consignment/system/demand/data/
+    raw_dir: tohoku/raw/fy2020
+    fetch_dir: tohoku/raw/fy2020
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^ju-sohai_0[23]-02[.]csv$'
+    files:
+      - {filename: ju-sohai_02-02.csv}
+      - {filename: ju-sohai_03-02.csv}
+
+  - utility: TOHOKU
+    fiscal_year: 2021
+    publisher: 東北電力ネットワーク
+    official_page: https://nw.tohoku-epco.co.jp/consignment/system/demand/
+    download_base: https://nw.tohoku-epco.co.jp/consignment/system/demand/data/
+    raw_dir: tohoku/raw/fy2021
+    fetch_dir: tohoku/raw/fy2021
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^ju-sohai_0[23]-2021[.]csv$'
+    files:
+      - {filename: ju-sohai_02-2021.csv}
+      - {filename: ju-sohai_03-2021.csv}
+
+  - utility: TOHOKU
+    fiscal_year: 2022
+    publisher: 東北電力ネットワーク
+    official_page: https://nw.tohoku-epco.co.jp/consignment/system/demand/
+    download_base: https://nw.tohoku-epco.co.jp/consignment/system/demand/data/
+    raw_dir: tohoku/raw/fy2022
+    fetch_dir: tohoku/raw/fy2022
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2022_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan01_line_2022_02.csv}
+      - {filename: jisseki_kikan01_tr_2022_02.csv}
+      - {filename: jisseki_local01_line_2022_02.csv}
+      - {filename: jisseki_local01_tr_2022_02.csv}
+      - {filename: jisseki_local02_line_2022_02.csv}
+      - {filename: jisseki_local02_tr_2022_02.csv}
+      - {filename: jisseki_local03_line_2022_02.csv}
+      - {filename: jisseki_local03_tr_2022_02.csv}
+      - {filename: jisseki_local04_line_2022_02.csv}
+      - {filename: jisseki_local04_tr_2022_02.csv}
+      - {filename: jisseki_local05_line_2022_02.csv}
+      - {filename: jisseki_local05_tr_2022_02.csv}
+      - {filename: jisseki_local06_line_2022_02.csv}
+      - {filename: jisseki_local06_tr_2022_02.csv}
+      - {filename: jisseki_local07_line_2022_02.csv}
+      - {filename: jisseki_local07_tr_2022_02.csv}
+
+  - utility: TOHOKU
+    fiscal_year: 2023
+    publisher: 東北電力ネットワーク
+    official_page: https://nw.tohoku-epco.co.jp/consignment/system/demand/
+    download_base: https://nw.tohoku-epco.co.jp/consignment/system/demand/data/
+    raw_dir: tohoku/raw/fy2023
+    fetch_dir: tohoku/raw/fy2023
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2023_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan01_line_2023_02.csv}
+      - {filename: jisseki_kikan01_tr_2023_02.csv}
+      - {filename: jisseki_local01_line_2023_02.csv}
+      - {filename: jisseki_local01_tr_2023_02.csv}
+      - {filename: jisseki_local02_line_2023_02.csv}
+      - {filename: jisseki_local02_tr_2023_02.csv}
+      - {filename: jisseki_local03_line_2023_02.csv}
+      - {filename: jisseki_local03_tr_2023_02.csv}
+      - {filename: jisseki_local04_line_2023_02.csv}
+      - {filename: jisseki_local04_tr_2023_02.csv}
+      - {filename: jisseki_local05_line_2023_02.csv}
+      - {filename: jisseki_local05_tr_2023_02.csv}
+      - {filename: jisseki_local06_line_2023_02.csv}
+      - {filename: jisseki_local06_tr_2023_02.csv}
+      - {filename: jisseki_local07_line_2023_02.csv}
+      - {filename: jisseki_local07_tr_2023_02.csv}
+
+  - utility: TOHOKU
+    fiscal_year: 2025
+    publisher: 東北電力ネットワーク
+    official_page: https://nw.tohoku-epco.co.jp/consignment/system/demand/
+    download_base: https://nw.tohoku-epco.co.jp/consignment/system/demand/data/
+    raw_dir: tohoku/raw/fy2025
+    fetch_dir: tohoku/raw/fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    rows_from_other_years:
+      - from_fiscal_year: 2024
+        ts_from: "2025-04-01 00:00"
+        ts_to: "2025-04-01 00:00"
+        rows: 1262
+        files:
+          - jisseki_kikan01_line_2024_02.csv
+          - jisseki_kikan01_tr_2024_02.csv
+          - jisseki_local01_line_2024_02.csv
+          - jisseki_local01_tr_2024_02.csv
+          - jisseki_local02_line_2024_02.csv
+          - jisseki_local02_tr_2024_02.csv
+          - jisseki_local03_line_2024_02.csv
+          - jisseki_local03_tr_2024_02.csv
+          - jisseki_local04_line_2024_02.csv
+          - jisseki_local04_tr_2024_02.csv
+          - jisseki_local05_line_2024_02.csv
+          - jisseki_local05_tr_2024_02.csv
+          - jisseki_local06_line_2024_02.csv
+          - jisseki_local06_tr_2024_02.csv
+          - jisseki_local07_line_2024_02.csv
+          - jisseki_local07_tr_2024_02.csv
+        evidence: "The FY2024 files stamp the hour ending. Their last row, 3/31 24:00, is kept as written, 2025-04-01 00:00, and the leaf, cut by timestamp, places it in FY2025. 1,262 rows in 16 files, one per device, batch source tso_flow_tohoku_fy2024; counted read-only on 2026-10-31 (PGDT_state/data_engineer/held_leaf_rows_2026-10-31/read_held_leaf_rows.out)"
+        validator_ruling: "accepted, 2026-10-30, PGDT_state/validator/fy_declarations_ruling_2026-10-30.md: a FY2025 reload keeps the FY2024 files' spill rows that already sit in the FY2025 leaf (their 2025-04-01 00:00 hour), unchanged, device by device"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2025_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan01_line_2025_02.csv}
+      - {filename: jisseki_kikan01_tr_2025_02.csv}
+      - {filename: jisseki_local01_line_2025_02.csv}
+      - {filename: jisseki_local01_tr_2025_02.csv}
+      - {filename: jisseki_local02_line_2025_02.csv}
+      - {filename: jisseki_local02_tr_2025_02.csv}
+      - {filename: jisseki_local03_line_2025_02.csv}
+      - {filename: jisseki_local03_tr_2025_02.csv}
+      - {filename: jisseki_local04_line_2025_02.csv}
+      - {filename: jisseki_local04_tr_2025_02.csv}
+      - {filename: jisseki_local05_line_2025_02.csv}
+      - {filename: jisseki_local05_tr_2025_02.csv}
+      - {filename: jisseki_local06_line_2025_02.csv}
+      - {filename: jisseki_local06_tr_2025_02.csv}
+      - {filename: jisseki_local07_line_2025_02.csv}
+      - {filename: jisseki_local07_tr_2025_02.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2019
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2019
+    fetch_dir: hokuriku/raw/fy2019
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(choryu|juyou)2019[.]csv$'
+    files:
+      - {filename: choryu2019.csv}
+      - {filename: juyou2019.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2020
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2020
+    fetch_dir: hokuriku/raw/fy2020
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(choryu|juyou)2020[.]csv$'
+    files:
+      - {filename: choryu2020.csv}
+      - {filename: juyou2020.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2021
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2021
+    fetch_dir: hokuriku/raw/fy2021
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(choryu|juyou)2021[.]csv$'
+    files:
+      - {filename: choryu2021.csv}
+      - {filename: juyou2021.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2022
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2022
+    fetch_dir: hokuriku/raw/fy2022
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(choryu|juyou)2022[.]csv$'
+    files:
+      - {filename: choryu2022.csv}
+      - {filename: juyou2022.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2023
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2023
+    fetch_dir: hokuriku/raw/fy2023
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^jisseki_(154ijou|local_(fukui|ishikawa|toyama))_(line|tr)_2023[.]csv$'
+    files:
+      - {filename: jisseki_154ijou_line_2023.csv}
+      - {filename: jisseki_154ijou_tr_2023.csv}
+      - {filename: jisseki_local_fukui_line_2023.csv}
+      - {filename: jisseki_local_fukui_tr_2023.csv}
+      - {filename: jisseki_local_ishikawa_line_2023.csv}
+      - {filename: jisseki_local_ishikawa_tr_2023.csv}
+      - {filename: jisseki_local_toyama_line_2023.csv}
+      - {filename: jisseki_local_toyama_tr_2023.csv}
+
+  - utility: HOKURIKU
+    fiscal_year: 2025
+    publisher: 北陸電力送配電
+    official_page: https://www.rikuden.co.jp/nw_notification/U_154seiyaku.html
+    download_base: https://www.rikuden.co.jp/nw_notification/attach/
+    raw_dir: hokuriku/raw/fy2025
+    fetch_dir: hokuriku/raw/fy2025
+    load_authority: "class A of PGDT_state/data_engineer/flow_load_plan_2026-10-30 (SHA256SUMS 673962ee), the Lead's GO by hash of 2026-10-30; loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2025_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan01_line_2025_05.csv}
+      - {filename: jisseki_kikan01_tr_2025_05.csv}
+      - {filename: jisseki_local01_line_2025_05.csv}
+      - {filename: jisseki_local01_tr_2025_05.csv}
+      - {filename: jisseki_local02_line_2025_05.csv}
+      - {filename: jisseki_local02_tr_2025_05.csv}
+      - {filename: jisseki_local03_line_2025_05.csv}
+      - {filename: jisseki_local03_tr_2025_05.csv}
+      - {filename: jisseki_local04_line_2025_05.csv}
+      - {filename: jisseki_local04_tr_2025_05.csv}
+
+  - utility: SHIKOKU
+    fiscal_year: 2019
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2019
+    fetch_dir: shikoku/raw/fy2019
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(line|tr)_chouryu_2019[.]csv$'
+    files:
+      - {filename: line_chouryu_2019.csv}
+      - {filename: tr_chouryu_2019.csv}
+
+  - utility: SHIKOKU
+    fiscal_year: 2020
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2020
+    fetch_dir: shikoku/raw/fy2020
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(line|tr)_chouryu_2020[.]csv$'
+    files:
+      - {filename: line_chouryu_2020.csv}
+      - {filename: tr_chouryu_2020.csv}
+
+  - utility: SHIKOKU
+    fiscal_year: 2021
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2021
+    fetch_dir: shikoku/raw/fy2021
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(line|tr)_chouryu_2021[.]csv$'
+    files:
+      - {filename: line_chouryu_2021.csv}
+      - {filename: tr_chouryu_2021.csv}
+
+  - utility: SHIKOKU
+    fiscal_year: 2022
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2022
+    fetch_dir: shikoku/raw/fy2022
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^(line|tr)_chouryu(_(kagawa|ehime|tokushima|kochi))?_2022(04-11|12-03)?[.]csv$'
+    files:
+      - {filename: line_chouryu_2022.csv}
+      - {filename: line_chouryu_ehime_2022.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_kagawa_2022.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_kochi_2022.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_tokushima_202204-11.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_tokushima_202212-03.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_2022.csv}
+      - {filename: tr_chouryu_ehime_2022.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_kochi_2022.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+    # January to March 2023 dated as 2022 by the publisher (the Lead's ruling, 2026-10-30: a declared correction,
+    # applied by the loader and recorded in the batch; see flow_declaration.date_corrections). 994,824 rows in all.
+    # The Validator's ruling, 2026-10-30 (PGDT_state/validator/shikoku_fy2022_date_corrections_ruling_2026-10-30.md):
+    # the line files on values and file names; the transformer files on structure (the in-file label back-step, the
+    # same release defect, exact day counts, no copy of FY2021 rows), since their columns are flat or laid out
+    # differently from FY2023. Conditions: each corrected column hourly after the shift with no gap or repeat
+    # (correct_dates checks it); the load reports the 994,824 rows and the entries in load_spec; SHIKOKU FY2022 only;
+    # the year stays held until the Validator declares it, after its crosswalk.
+    date_corrections:
+      - file: line_chouryu_ehime_2022.csv
+        from: "2022/1/1 0:00"
+        to: "2022/3/31 23:00"
+        shift_years: 1
+        rows: 453600
+        evidence: &shikoku_fy2022_dates "Five prefecture files run April to December 2022, then January to March dated 2022 (fiscal 2021) where 2023 belongs: line_chouryu_tokushima_202212-03.csv is named for December 2022 to March 2023, and line_chouryu_kagawa_2022.csv dates the same months 2023. The values agree, as the mean absolute change across the columns with values (2026-10-30): in line_chouryu_ehime_2022.csv (39 columns) the row labelled 2022/1/1 0:00 differs from 2022/12/31 23:00 by 1.06 MW, and the row labelled 2022/3/31 23:00 differs from the FY2023 file's 2023/4/1 0:00 by 1.35 MW but from this file's own 2022/4/1 0:00 by 8.21 MW; for scale, one daytime hour (2022/6/15 12:00 to 13:00) changes by 2.08 MW, and the mean hour-to-hour change over the same columns is 3.36 MW (the Validator). line_chouryu_kochi_2022.csv: 4.05 MW into FY2023 against 9.49 MW from its own start, 2.15 MW into January. line_chouryu_tokushima_202212-03.csv (the Validator): 2.59 MW into FY2023 against 8.6 MW from its own start, 2.77 MW into January. The two transformer files carry the same release defect, but their values cannot tell the readings apart (see their rulings)."
+        validator_ruling: "accepted, 2026-10-30, values and file names agree"
+      - file: line_chouryu_kochi_2022.csv
+        from: "2022/1/1 0:00"
+        to: "2022/3/31 23:00"
+        shift_years: 1
+        rows: 265680
+        evidence: *shikoku_fy2022_dates
+        validator_ruling: "accepted, 2026-10-30, values and file names agree"
+      - file: line_chouryu_tokushima_202212-03.csv
+        from: "2022/1/1 0:00"
+        to: "2022/3/31 23:00"
+        shift_years: 1
+        rows: 265680
+        evidence: *shikoku_fy2022_dates
+        validator_ruling: "accepted, 2026-10-30, values and file names agree"
+      - file: tr_chouryu_ehime_2022.csv
+        from: "2022/1/1 0:00"
+        to: "2022/3/31 23:00"
+        shift_years: 1
+        rows: 8640
+        evidence: *shikoku_fy2022_dates
+        validator_ruling: "accepted on structure, 2026-10-30; value continuity not testable"
+      - file: tr_chouryu_kochi_2022.csv
+        from: "2022/2/9 0:00"
+        to: "2022/3/31 23:00"
+        shift_years: 1
+        rows: 1224
+        evidence: *shikoku_fy2022_dates
+        validator_ruling: "accepted on structure, 2026-10-30; value continuity not testable"
+
+  - utility: SHIKOKU
+    fiscal_year: 2023
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2023
+    fetch_dir: shikoku/raw/fy2023
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    rows_from_other_years:
+      - from_fiscal_year: 2024
+        ts_from: "2023-04-01 00:00"
+        ts_to: "2023-04-01 00:00"
+        rows: 7
+        files:
+          - jisseki_local04_tr_2024_08.csv
+        evidence: "jisseki_local04_tr_2024_08.csv labels its first data row 2023/4/1 0:00; the next row is 2024/4/1 1:00, a step of 366 days and 1 hour, and the file is otherwise hourly to 2025/3/31 23:00 (8,760 rows). FY2024 holds no 2024-04-01 00:00 row from this file. So the row is FY2024's first hour with its year mistyped, kept as written in the raw layer (migrate_004's precedent). 7 rows in 1 files, one per device, batch source tso_flow_shikoku_fy2024; counted read-only on 2026-10-31 (PGDT_state/data_engineer/held_leaf_rows_2026-10-31/read_held_leaf_rows.out)"
+        validator_ruling: "accepted: jisseki_local04_tr_2024_08.csv first row, 7 rows labelled 2023/4/1 0:00, is FY2024's first hour with the year mistyped (the file has 8,760 distinct hour-beginning labels; one step of 366 d 1 h, all others 1 h; the corrected label completes the FY2024 grid); kept as written in the held FY2023 leaf; Validator 2026-10-31"
+    naming: '^(line|tr)_chouryu(_(kagawa|ehime|tokushima|kochi))?_2023[.]csv$'
+    files:
+      - {filename: line_chouryu_2023.csv}
+      - {filename: line_chouryu_ehime_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_kagawa_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_kochi_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: line_chouryu_tokushima_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_2023.csv}
+      - {filename: tr_chouryu_ehime_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_kagawa_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_kochi_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+      - {filename: tr_chouryu_tokushima_2023.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/}
+
+  - utility: SHIKOKU
+    fiscal_year: 2025
+    publisher: 四国電力送配電
+    official_page: https://www.yonden.co.jp/nw/line_access/data.html
+    download_base: https://www.yonden.co.jp/nw/assets/line_access/main/
+    raw_dir: shikoku/raw/fy2025
+    fetch_dir: shikoku/raw/fy2025
+    load_authority: "class A of PGDT_state/data_engineer/flow_load_plan_2026-10-30 (SHA256SUMS 673962ee), the Lead's GO by hash of 2026-10-30; loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2025_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan01_line_2025_08.csv, same_bytes_as: shikoku/raw/kikan01_line.csv}
+      - {filename: jisseki_kikan01_tr_2025_08.csv, same_bytes_as: shikoku/raw/kikan01_tr.csv}
+      - {filename: jisseki_local01_line_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local01_line.csv}
+      - {filename: jisseki_local01_tr_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local01_tr.csv}
+      - {filename: jisseki_local02_line_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local02_line.csv}
+      - {filename: jisseki_local02_tr_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local02_tr.csv}
+      - {filename: jisseki_local03_line_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local03_line.csv}
+      - {filename: jisseki_local03_tr_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local03_tr.csv}
+      - {filename: jisseki_local04_line_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local04_line.csv}
+      - {filename: jisseki_local04_tr_2025_08.csv, download_base: https://www.yonden.co.jp/nw/assets/line_access/local/, same_bytes_as: shikoku/raw/local04_tr.csv}
+
+  - utility: OKINAWA
+    fiscal_year: 2019
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2019
+    fetch_dir: okinawa/raw/fy2019
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyoryujisseki_[0-9]{6}[.]xlsx$'
+    files:
+      - {filename: tyoryujisseki_200501.xlsx}
+
+  - utility: OKINAWA
+    fiscal_year: 2020
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2020
+    fetch_dir: okinawa/raw/fy2020
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyoryujisseki_2020[.]xlsx$'
+    files:
+      - {filename: tyoryujisseki_2020.xlsx}
+
+  - utility: OKINAWA
+    fiscal_year: 2021
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2021
+    fetch_dir: okinawa/raw/fy2021
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyoryujisseki_2021[.]xlsx$'
+    files:
+      - {filename: tyoryujisseki_2021.xlsx}
+
+  - utility: OKINAWA
+    fiscal_year: 2022
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2022
+    fetch_dir: okinawa/raw/fy2022
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyoryu(jisseki)?_2022[.]xlsx$'
+    files:
+      - {filename: tyoryu_2022.xlsx, download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/, same_bytes_as: okinawa/raw/tyoryu_2022.xlsx}
+      - {filename: tyoryujisseki_2022.xlsx}
+
+  - utility: OKINAWA
+    fiscal_year: 2023
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2023
+    fetch_dir: okinawa/raw/fy2023
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyoryu(jisseki)?_2023[.]xlsx$'
+    files:
+      - {filename: tyoryu_2023.xlsx, download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/, same_bytes_as: okinawa/raw/tyoryu_2023.xlsx}
+      - {filename: tyoryujisseki_2023.xlsx}
+
+  - utility: OKINAWA
+    fiscal_year: 2025
+    publisher: 沖縄電力
+    official_page: https://www.okiden.co.jp/business-support/service/juyo-and-sohaiden/index.html
+    download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/
+    raw_dir: okinawa/raw/fy2025
+    fetch_dir: okinawa/raw/fy2025
+    load_authority: "class A of PGDT_state/data_engineer/flow_load_plan_2026-10-30 (SHA256SUMS 673962ee), the Lead's GO by hash of 2026-10-30; loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^tyoryu(jisseki)?_2025_[12][.]csv$'
+    files:
+      - {filename: tyoryu_2025_1.csv, download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/}
+      - {filename: tyoryu_2025_2.csv, download_base: https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/}
+      - {filename: tyoryujisseki_2025_1.csv}
+      - {filename: tyoryujisseki_2025_2.csv}
+
+  - utility: CHUBU
+    fiscal_year: 2018
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2018
+    fetch_dir: chubu/raw/fy2018
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_29.xlsx}
+      - {filename: rule_30.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2019
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2019
+    fetch_dir: chubu/raw/fy2019
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_41.xlsx}
+      - {filename: rule_42.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2020
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2020
+    fetch_dir: chubu/raw/fy2020
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_44.xlsx}
+      - {filename: rule_45.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2021
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2021
+    fetch_dir: chubu/raw/fy2021
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_48.xlsx}
+      - {filename: rule_49.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2022
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2022
+    fetch_dir: chubu/raw/fy2022
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_59.xlsx}
+      - {filename: rule_60.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2023
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2023
+    fetch_dir: chubu/raw/fy2023
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_71.xlsx, same_bytes_as: chubu/raw/rule_71_trunk_line_FY2023.xlsx}
+      - {filename: rule_72.xlsx, same_bytes_as: chubu/raw/rule_72_trunk_tr_FY2023.xlsx}
+      - {filename: rule_74.xlsx, same_bytes_as: chubu/raw/rule_74_local_line_FY2023.xlsx}
+      - {filename: rule_75.xlsx, same_bytes_as: chubu/raw/rule_75_local_tr_FY2023.xlsx}
+
+  - utility: CHUBU
+    fiscal_year: 2025
+    publisher: 中部電力パワーグリッド
+    official_page: https://powergrid.chuden.co.jp/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    download_base: https://powergrid.chuden.co.jp/resource/goannai/hatsuden_kouri/takuso_kyokyu/rule/
+    raw_dir: chubu/raw/fy2025
+    fetch_dir: chubu/raw/fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^rule_[0-9]{2}[.](xlsx|xlsm)$'
+    files:
+      - {filename: rule_88.xlsm}
+      - {filename: rule_89.xlsm}
+      - {filename: rule_91.xlsx}
+      - {filename: rule_92.xlsx}
+
+  # The tyouryuujisseki2024 files are dated 2018-04-01 (the regional ones 2022-04-01) to 2025-03-31: FY2024 is in them too.
+  - utility: CHUGOKU
+    fiscal_year: 2018
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2019
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2020
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2021
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2022
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_line_hiro.csv}
+      - {filename: tyouryuujisseki2024_line_oka.csv}
+      - {filename: tyouryuujisseki2024_line_shima.csv}
+      - {filename: tyouryuujisseki2024_line_tori.csv}
+      - {filename: tyouryuujisseki2024_line_yama.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+      - {filename: tyouryuujisseki2024_tr_hiro.csv}
+      - {filename: tyouryuujisseki2024_tr_oka.csv}
+      - {filename: tyouryuujisseki2024_tr_shima.csv}
+      - {filename: tyouryuujisseki2024_tr_tori.csv}
+      - {filename: tyouryuujisseki2024_tr_yama.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2023
+    publisher: 中国電力ネットワーク
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/data_past.html
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2018-fy2024
+    fetch_dir: chugoku/raw/fy2018-fy2024
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tyouryuujisseki2024_(line|tr)(_(tori|shima|oka|hiro|yama))?[.]csv$'
+    files:
+      - {filename: tyouryuujisseki2024_line.csv}
+      - {filename: tyouryuujisseki2024_line_hiro.csv}
+      - {filename: tyouryuujisseki2024_line_oka.csv}
+      - {filename: tyouryuujisseki2024_line_shima.csv}
+      - {filename: tyouryuujisseki2024_line_tori.csv}
+      - {filename: tyouryuujisseki2024_line_yama.csv}
+      - {filename: tyouryuujisseki2024_tr.csv}
+      - {filename: tyouryuujisseki2024_tr_hiro.csv}
+      - {filename: tyouryuujisseki2024_tr_oka.csv}
+      - {filename: tyouryuujisseki2024_tr_shima.csv}
+      - {filename: tyouryuujisseki2024_tr_tori.csv}
+      - {filename: tyouryuujisseki2024_tr_yama.csv}
+
+  - utility: CHUGOKU
+    fiscal_year: 2025
+    publisher: 中国電力ネットワーク
+    # the system access page, which links the FY2025 files; data_past.html, named by the years before, carries only the
+    # FY2024-and-earlier archive (the 2026-10-29 collection's snapshots of both pages)
+    official_page: https://www.energia.co.jp/nw/service/retailer/keitou/access/
+    download_base: https://www.energia.co.jp/nw/service/retailer/keitou/access/csv/
+    raw_dir: chugoku/raw/fy2025
+    fetch_dir: chugoku/raw/fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    rows_from_other_years:
+      - from_fiscal_year: 2024
+        ts_from: "2025-04-01 00:00"
+        ts_to: "2025-04-01 00:00"
+        rows: 777
+        files:
+          - jisseki_kikan00_line_2024_07.csv
+          - jisseki_kikan00_tr_2024_07.csv
+          - jisseki_local10_line_2024_07.csv
+          - jisseki_local10_tr_2024_07.csv
+          - jisseki_local20_line_2024_07.csv
+          - jisseki_local20_tr_2024_07.csv
+          - jisseki_local30_line_2024_07.csv
+          - jisseki_local30_tr_2024_07.csv
+          - jisseki_local40_line_2024_07.csv
+          - jisseki_local40_tr_2024_07.csv
+          - jisseki_local50_line_2024_07.csv
+          - jisseki_local50_tr_2024_07.csv
+        evidence: "The FY2024 files stamp the hour ending. Their last row, 3/31 24:00, is kept as written, 2025-04-01 00:00, and the leaf, cut by timestamp, places it in FY2025. 777 rows in 12 files, one per device, batch source tso_flow_chugoku_fy2024; counted read-only on 2026-10-31 (PGDT_state/data_engineer/held_leaf_rows_2026-10-31/read_held_leaf_rows.out)"
+        validator_ruling: "accepted, 2026-10-30, PGDT_state/validator/fy_declarations_ruling_2026-10-30.md: a FY2025 reload keeps the FY2024 files' spill rows that already sit in the FY2025 leaf (their 2025-04-01 00:00 hour), unchanged, device by device"
+    naming: '^jisseki_(kikan|local)[0-9]{2}_(line|tr)_2025_[0-9]{2}[.]csv$'
+    files:
+      - {filename: jisseki_kikan00_line_2025_07.csv, same_bytes_as: chugoku/raw/kikan00_line.csv}
+      - {filename: jisseki_kikan00_tr_2025_07.csv, same_bytes_as: chugoku/raw/kikan00_tr.csv}
+      - {filename: jisseki_local10_line_2025_07.csv, same_bytes_as: chugoku/raw/local10_line.csv}
+      - {filename: jisseki_local10_tr_2025_07.csv, same_bytes_as: chugoku/raw/local10_tr.csv}
+      - {filename: jisseki_local20_line_2025_07.csv, same_bytes_as: chugoku/raw/local20_line.csv}
+      - {filename: jisseki_local20_tr_2025_07.csv, same_bytes_as: chugoku/raw/local20_tr.csv}
+      - {filename: jisseki_local30_line_2025_07.csv, same_bytes_as: chugoku/raw/local30_line.csv}
+      - {filename: jisseki_local30_tr_2025_07.csv, same_bytes_as: chugoku/raw/local30_tr.csv}
+      - {filename: jisseki_local40_line_2025_07.csv, same_bytes_as: chugoku/raw/local40_line.csv}
+      - {filename: jisseki_local40_tr_2025_07.csv, same_bytes_as: chugoku/raw/local40_tr.csv}
+      - {filename: jisseki_local50_line_2025_07.csv, same_bytes_as: chugoku/raw/local50_line.csv}
+      - {filename: jisseki_local50_tr_2025_07.csv, same_bytes_as: chugoku/raw/local50_tr.csv}
+
+  - utility: HOKKAIDO
+    fiscal_year: 2021
+    publisher: 北海道電力ネットワーク
+    official_page: https://www.hepco.co.jp/network/con_service/public_document/bid_info.html
+    download_base: https://www.hepco.co.jp/network/con_service/public_document/zip/
+    raw_dir: hokkaido/raw/fy2021-fy2025
+    fetch_dir: hokkaido/raw/fy2021-fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tide_results_(transmission|transformer|trans_[0-9]{2})[.]zip$'
+    files:
+      - {filename: tide_results_transformer.zip, same_bytes_as: hokkaido/raw/tide_results_transformer.zip}
+      - {filename: tide_results_transmission.zip, same_bytes_as: hokkaido/raw/tide_results_transmission.zip}
+
+  - utility: HOKKAIDO
+    fiscal_year: 2022
+    publisher: 北海道電力ネットワーク
+    official_page: https://www.hepco.co.jp/network/con_service/public_document/bid_info.html
+    download_base: https://www.hepco.co.jp/network/con_service/public_document/zip/
+    raw_dir: hokkaido/raw/fy2021-fy2025
+    fetch_dir: hokkaido/raw/fy2021-fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tide_results_(transmission|transformer|trans_[0-9]{2})[.]zip$'
+    files:
+      - {filename: tide_results_transformer.zip, same_bytes_as: hokkaido/raw/tide_results_transformer.zip}
+      - {filename: tide_results_transmission.zip, same_bytes_as: hokkaido/raw/tide_results_transmission.zip}
+
+  - utility: HOKKAIDO
+    fiscal_year: 2023
+    publisher: 北海道電力ネットワーク
+    official_page: https://www.hepco.co.jp/network/con_service/public_document/bid_info.html
+    download_base: https://www.hepco.co.jp/network/con_service/public_document/zip/
+    raw_dir: hokkaido/raw/fy2021-fy2025
+    fetch_dir: hokkaido/raw/fy2021-fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tide_results_(transmission|transformer|trans_[0-9]{2})[.]zip$'
+    files:
+      - {filename: tide_results_trans_01.zip, same_bytes_as: hokkaido/raw/tide_results_trans_01.zip}
+      - {filename: tide_results_trans_02.zip, same_bytes_as: hokkaido/raw/tide_results_trans_02.zip}
+      - {filename: tide_results_trans_03.zip, same_bytes_as: hokkaido/raw/tide_results_trans_03.zip}
+      - {filename: tide_results_trans_04.zip, same_bytes_as: hokkaido/raw/tide_results_trans_04.zip}
+      - {filename: tide_results_trans_05.zip, same_bytes_as: hokkaido/raw/tide_results_trans_05.zip}
+      - {filename: tide_results_trans_06.zip, same_bytes_as: hokkaido/raw/tide_results_trans_06.zip}
+      - {filename: tide_results_trans_07.zip, same_bytes_as: hokkaido/raw/tide_results_trans_07.zip}
+      - {filename: tide_results_trans_08.zip, same_bytes_as: hokkaido/raw/tide_results_trans_08.zip}
+      - {filename: tide_results_trans_09.zip, same_bytes_as: hokkaido/raw/tide_results_trans_09.zip}
+      - {filename: tide_results_trans_10.zip, same_bytes_as: hokkaido/raw/tide_results_trans_10.zip}
+      - {filename: tide_results_trans_11.zip, same_bytes_as: hokkaido/raw/tide_results_trans_11.zip}
+      - {filename: tide_results_trans_12.zip, same_bytes_as: hokkaido/raw/tide_results_trans_12.zip}
+      - {filename: tide_results_trans_13.zip, same_bytes_as: hokkaido/raw/tide_results_trans_13.zip}
+      - {filename: tide_results_trans_14.zip, same_bytes_as: hokkaido/raw/tide_results_trans_14.zip}
+      - {filename: tide_results_trans_15.zip, same_bytes_as: hokkaido/raw/tide_results_trans_15.zip}
+      - {filename: tide_results_trans_16.zip, same_bytes_as: hokkaido/raw/tide_results_trans_16.zip}
+      - {filename: tide_results_trans_17.zip, same_bytes_as: hokkaido/raw/tide_results_trans_17.zip}
+      - {filename: tide_results_trans_18.zip, same_bytes_as: hokkaido/raw/tide_results_trans_18.zip}
+      - {filename: tide_results_trans_19.zip, same_bytes_as: hokkaido/raw/tide_results_trans_19.zip}
+      - {filename: tide_results_trans_20.zip, same_bytes_as: hokkaido/raw/tide_results_trans_20.zip}
+      - {filename: tide_results_trans_21.zip, same_bytes_as: hokkaido/raw/tide_results_trans_21.zip}
+      - {filename: tide_results_trans_22.zip, same_bytes_as: hokkaido/raw/tide_results_trans_22.zip}
+      - {filename: tide_results_trans_23.zip, same_bytes_as: hokkaido/raw/tide_results_trans_23.zip}
+      - {filename: tide_results_trans_24.zip, same_bytes_as: hokkaido/raw/tide_results_trans_24.zip}
+      - {filename: tide_results_transformer.zip, same_bytes_as: hokkaido/raw/tide_results_transformer.zip}
+      - {filename: tide_results_transmission.zip, same_bytes_as: hokkaido/raw/tide_results_transmission.zip}
+
+  - utility: HOKKAIDO
+    fiscal_year: 2025
+    publisher: 北海道電力ネットワーク
+    official_page: https://www.hepco.co.jp/network/con_service/public_document/bid_info.html
+    download_base: https://www.hepco.co.jp/network/con_service/public_document/zip/
+    raw_dir: hokkaido/raw/fy2021-fy2025
+    fetch_dir: hokkaido/raw/fy2021-fy2025
+    hold: "not loaded: a fiscal year other than FY2024 enters public_data.flow_measured only after every consumer filters on it (charter section 3; #885, #887)"
+    naming: '^tide_results_(transmission|transformer|trans_[0-9]{2})[.]zip$'
+    files:
+      - {filename: tide_results_trans_01.zip, same_bytes_as: hokkaido/raw/tide_results_trans_01.zip}
+      - {filename: tide_results_trans_02.zip, same_bytes_as: hokkaido/raw/tide_results_trans_02.zip}
+      - {filename: tide_results_trans_03.zip, same_bytes_as: hokkaido/raw/tide_results_trans_03.zip}
+      - {filename: tide_results_trans_04.zip, same_bytes_as: hokkaido/raw/tide_results_trans_04.zip}
+      - {filename: tide_results_trans_05.zip, same_bytes_as: hokkaido/raw/tide_results_trans_05.zip}
+      - {filename: tide_results_trans_06.zip, same_bytes_as: hokkaido/raw/tide_results_trans_06.zip}
+      - {filename: tide_results_trans_07.zip, same_bytes_as: hokkaido/raw/tide_results_trans_07.zip}
+      - {filename: tide_results_trans_08.zip, same_bytes_as: hokkaido/raw/tide_results_trans_08.zip}
+      - {filename: tide_results_trans_09.zip, same_bytes_as: hokkaido/raw/tide_results_trans_09.zip}
+      - {filename: tide_results_trans_10.zip, same_bytes_as: hokkaido/raw/tide_results_trans_10.zip}
+      - {filename: tide_results_trans_11.zip, same_bytes_as: hokkaido/raw/tide_results_trans_11.zip}
+      - {filename: tide_results_trans_12.zip, same_bytes_as: hokkaido/raw/tide_results_trans_12.zip}
+      - {filename: tide_results_trans_13.zip, same_bytes_as: hokkaido/raw/tide_results_trans_13.zip}
+      - {filename: tide_results_trans_14.zip, same_bytes_as: hokkaido/raw/tide_results_trans_14.zip}
+      - {filename: tide_results_trans_15.zip, same_bytes_as: hokkaido/raw/tide_results_trans_15.zip}
+      - {filename: tide_results_trans_16.zip, same_bytes_as: hokkaido/raw/tide_results_trans_16.zip}
+      - {filename: tide_results_trans_17.zip, same_bytes_as: hokkaido/raw/tide_results_trans_17.zip}
+      - {filename: tide_results_trans_18.zip, same_bytes_as: hokkaido/raw/tide_results_trans_18.zip}
+      - {filename: tide_results_trans_19.zip, same_bytes_as: hokkaido/raw/tide_results_trans_19.zip}
+      - {filename: tide_results_trans_20.zip, same_bytes_as: hokkaido/raw/tide_results_trans_20.zip}
+      - {filename: tide_results_trans_21.zip, same_bytes_as: hokkaido/raw/tide_results_trans_21.zip}
+      - {filename: tide_results_trans_22.zip, same_bytes_as: hokkaido/raw/tide_results_trans_22.zip}
+      - {filename: tide_results_trans_23.zip, same_bytes_as: hokkaido/raw/tide_results_trans_23.zip}
+      - {filename: tide_results_trans_24.zip, same_bytes_as: hokkaido/raw/tide_results_trans_24.zip}
+      - {filename: tide_results_transformer.zip, same_bytes_as: hokkaido/raw/tide_results_transformer.zip}
+      - {filename: tide_results_transmission.zip, same_bytes_as: hokkaido/raw/tide_results_transmission.zip}
+
+  - utility: KANSAI
+    fiscal_year: 2018
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2018
+    fetch_dir: kansai/raw/fy2018
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2018|jisseki_kikan_line_2018_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2018.csv}
+      - {filename: jisseki_kikan_line_2018_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2019
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2019
+    fetch_dir: kansai/raw/fy2019
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2019|jisseki_kikan_line_2019_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2019.csv}
+      - {filename: jisseki_kikan_line_2019_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2020
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2020
+    fetch_dir: kansai/raw/fy2020
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2020|jisseki_kikan_line_2020_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2020.csv}
+      - {filename: jisseki_kikan_line_2020_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2021
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2021
+    fetch_dir: kansai/raw/fy2021
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2021|jisseki_kikan_line_2021_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2021.csv}
+      - {filename: jisseki_kikan_line_2021_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2022
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2022
+    fetch_dir: kansai/raw/fy2022
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2022(_154more)?|jisseki_(kikan|local)_line_2022_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2022.csv}
+      - {filename: 01_chouryu_Tr_2022_154more.csv}
+      - {filename: jisseki_kikan_line_2022_06.csv}
+      - {filename: jisseki_local_line_2022_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2023
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2023
+    fetch_dir: kansai/raw/fy2023
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2023(_154more)?|jisseki_(kikan|local)_line_2023_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2023.csv}
+      - {filename: 01_chouryu_Tr_2023_154more.csv}
+      - {filename: jisseki_kikan_line_2023_06.csv}
+      - {filename: jisseki_local_line_2023_06.csv}
+
+  - utility: KANSAI
+    fiscal_year: 2025
+    publisher: 関西電力送配電
+    official_page: https://www.kansai-td.co.jp/consignment/disclosure/distribution-equipment/index.html
+    download_base: https://www.kansai-td.co.jp/consignment/disclosure/csv/
+    raw_dir: kansai/raw/fy2025
+    fetch_dir: kansai/raw/fy2025
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^(01_chouryu_Tr_2025(_154more)?|jisseki_(kikan|local)_line_2025_06)[.]csv$'
+    files:
+      - {filename: 01_chouryu_Tr_2025.csv}
+      - {filename: 01_chouryu_Tr_2025_154more.csv}
+      - {filename: jisseki_kikan_line_2025_06.csv}
+      - {filename: jisseki_local_line_2025_06.csv}
+
+  - utility: KYUSHU
+    fiscal_year: 2021
+    publisher: 九州電力送配電
+    official_page: https://www.kyuden.co.jp/td/service/wheeling/disclosure.html
+    download_base: https://www.kyuden.co.jp/var/rev0/0925/
+    raw_dir: kyushu/raw/fy2021
+    fetch_dir: kyushu/raw/fy2021
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^td_[A-Za-z0-9]{8}[.](xlsx|csv)$'
+    files:
+      - {filename: td_e8qvsn63.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8804/}
+      - {filename: td_y5hk8vd7.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8805/}
+
+  - utility: KYUSHU
+    fiscal_year: 2022
+    publisher: 九州電力送配電
+    official_page: https://www.kyuden.co.jp/td/service/wheeling/disclosure.html
+    download_base: https://www.kyuden.co.jp/var/rev0/0925/
+    raw_dir: kyushu/raw/fy2022
+    fetch_dir: kyushu/raw/fy2022
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    naming: '^td_[A-Za-z0-9]{8}[.](xlsx|csv)$'
+    files:
+      - {filename: td_B9wAnNWV.csv, download_base: https://www.kyuden.co.jp/var/rev0/0925/8801/, same_bytes_as: kyushu/raw/flows_hist/8929_td_B9wAnNWV.csv}
+      - {filename: td_Vh56bf7v.csv, download_base: https://www.kyuden.co.jp/var/rev0/0925/8802/, same_bytes_as: kyushu/raw/flows_hist/8930_td_Vh56bf7v.csv}
+      - {filename: td_w4fvnxys.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8799/}
+      - {filename: td_x3yzegud.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8798/}
+
+  - utility: KYUSHU
+    fiscal_year: 2023
+    publisher: 九州電力送配電
+    official_page: https://www.kyuden.co.jp/td/service/wheeling/disclosure.html
+    download_base: https://www.kyuden.co.jp/var/rev0/0925/
+    raw_dir: kyushu/raw/fy2023
+    fetch_dir: kyushu/raw/fy2023
+    load_authority: "the Kansai and Kyushu batch of PGDT_state/data_engineer/flow_load_kansai_kyushu_2026-11-01 (SHA256SUMS 66e1a2c0), the Lead's GO by hash of 2026-11-01 (PGDT_state/lead/go_flow_load_kansai_kyushu_2026-11-01.md); loaded as a year the Validator declares held, which keeps it out of the estimation input and the answer key (#874)"
+    rows_from_other_years:
+      - from_fiscal_year: 2024
+        ts_from: "2024-01-01 00:00"
+        ts_to: "2024-02-28 21:00"
+        rows: 675892
+        files:
+          - jisseki_local00_line_2024_09.csv
+          - jisseki_local00_tr_2024_09.csv
+        evidence: "Kyushu's FY2024 files label FY2024's January and February 2025 hours with the year 2024. The raw layer keeps them as written (migrate_004's precedent), so by timestamp they sit in the FY2023 leaf, and the view re-dates them by one year. jisseki_local00_line_2024_09.csv 551,460 rows over 390 devices, jisseki_local00_tr_2024_09.csv 124,432 rows over 88 devices; 675,892 rows in 2 files, batch source tso_flow_kyushu_fy2024; counted read-only on 2026-10-31 (PGDT_state/data_engineer/held_leaf_rows_2026-10-31/read_held_leaf_rows.out); ruling PGDT_state/validator/kyushu_fy2023_other_year_rows_ruling_2026-10-31.md"
+        validator_ruling: "accepted, 2026-10-31: jisseki_local00_line_2024_09.csv and jisseki_local00_tr_2024_09.csv carry FY2024's January and February 2025 hours labelled 2024/1/1 0:00 to 2024/2/28 21:00 (1,414 h x 390 and x 88 devices); the file is hourly 2024/4/1 to 2025/3/31 with the block moved a year later (8,760 h, no gap), values continuous at both seams; kept as written in the held FY2023 leaf; the view's one-year re-date (migrate_004) is the existing treatment; Validator"
+    naming: '^td_[A-Za-z0-9]{8}[.](xlsx|csv)$'
+    files:
+      - {filename: td_Ey9tYLVG.csv, download_base: https://www.kyuden.co.jp/var/rev0/0925/8796/, same_bytes_as: kyushu/raw/flows_hist/8924_td_Ey9tYLVG.csv}
+      - {filename: td_Ym5Wshft.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8792/}
+      - {filename: td_cY5dWLDa.csv, download_base: https://www.kyuden.co.jp/var/rev0/0925/8795/, same_bytes_as: kyushu/raw/flows_hist/8923_td_cY5dWLDa.csv}
+      - {filename: td_t2PJhcyF.xlsx, download_base: https://www.kyuden.co.jp/var/rev0/0925/8793/}
+    # January 1 to February 28 21:00, 2024, dated 2023 by the publisher in the local line file, the defect Kyushu's own
+    # FY2024 files carry (migrate_004): a declared correction (the Lead's ruling (b), 2026-10-30, as for Shikoku FY2022),
+    # 1,414 hours x 390 lines = 551,460 rows. The Validator's ruling, 2026-10-30
+    # (PGDT_state/validator/kyushu_fy2023_date_correction_ruling_2026-10-30.md): accepted. Conditions: each column hourly
+    # from 2023/4/1 0:00 to 2024/3/31 23:00 after the shift, 8,784 hours (correct_dates checks it); the load reports the
+    # 551,460 re-dated rows; this file only; the year stays held.
+    date_corrections:
+      - file: td_cY5dWLDa.csv
+        from: "2023/1/1 0:00"
+        to: "2023/2/28 21:00"
+        shift_years: 1
+        rows: 551460
+        evidence: "td_cY5dWLDa.csv (FY2023, local lines, 390 columns) runs hourly from 2023/4/1 0:00 to 2023/12/31 23:00, then 1,414 hours labelled 2023/1/1 0:00 to 2023/2/28 21:00, then 2024/2/28 22:00 to 2024/3/31 23:00: 8,784 rows, no label repeated, and no hour of January 2024 or of February 2024 before the 28th 22:00 under its own year. The values join the labels' true year, as the mean absolute change across the columns with values (2026-10-30): the row labelled 2023/12/31 23:00 to the row labelled 2023/1/1 0:00, 1.04 MW (385 columns); the row labelled 2023/2/28 21:00 to the row labelled 2024/2/28 22:00, 2.36 MW; for scale, the mean hour-to-hour change over April to December of the same file is 2.85 MW. The 1,414 hours are not a copy of the real January and February 2023 (the Validator): their equality with the FY2022 file td_B9wAnNWV.csv at the same label, 3.7%, is the same as at offsets of 24, 168, -24 and 336 hours, which is chance. The local substation file of the same year, td_Ey9tYLVG.csv, dates the same months 2024."
+        validator_ruling: "accepted, 2026-10-30, values and the same year's substation file agree; not a copy of FY2022 (chance-level equality at every offset)"
+
+# Whether a program may collect each utility's flow files (data-engineer charter section 3: terms come before
+# download). Read from each utility's site terms on 2026-10-24; the reading, with quotes and addresses, is
+# PGDT_state/data_engineer/flow_years_2026-10-24/dossiers.md. dt/ingest/flow_declaration.py refuses every
+# utility whose status is not `allowed`, before a single request, and a utility missing here is not allowed.
+#   allowed    a program may collect the utility's public files under SO-1 (docs/charter/standing_orders.md): the
+#              listed files only, once per year, under dt/ingest/polite_http.py's rules; untracked under data/ and
+#              pinned in the manifest.
+#   forbidden  the terms forbid it, and no order covers it.
+# `allowed` is about collection. Loading, showing, serving and redistribution follow SO-5, one rule for every utility
+# and every year. Licences stay the project lead's for every utility alike (decision 0027).
+#   hold       loading, reuse and redisplay of that utility's files wait on the decision it names.
+#              dt/ingest/flow_declaration.files_for refuses every year other than FY2024 for a utility with a hold.
+#              No utility carries one today.
+# Each entry records the terms as read on 2026-10-29: the page, the read time, the sha256 of the snapshot, and the
+# governing clause verbatim (`clause`, the publisher's own text, kept as data) with its English (`clause_en`).
+# dt/ingest/flow_declaration.licence builds metadata.source_catalog.license from these fields; a loader never
+# writes a licence of its own.
+collection:
+  HOKKAIDO:
+    status: allowed
+    terms: "https://www.hepco.co.jp/network/using/legal.html"
+    terms_read: "2026-10-29T12:22:16+09:00"
+    terms_sha256: 0da6094b28a9225747075bc179fee9946c1058810fd4380c75433d387eb74385
+    clause:
+      - "個人の私的利用を目的とする場合、または著作権法等により認められる場合を除き、当ウェブサイトのデータについて、権利者の事前の承諾を得ることなく、複製、改変、送信、頒布、切除等を行うことは著作権法等により固く禁じられております。"
+    clause_en: "Without the rights holder's prior consent, the data may not be copied, modified, transmitted or distributed, except for private use or where copyright law permits."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  TOHOKU:
+    status: allowed
+    terms: "https://nw.tohoku-epco.co.jp/leagal/"
+    terms_read: "2026-10-29T12:22:33+09:00"
+    terms_sha256: f6a164c49aaa19884da7764469a940b609df9828b346891ddbfb6e2a1464be19
+    clause:
+      - "個人の私的利用を目的とする場合、その他著作権法等の法令により認められる場合を除き、事前に当社または原著作者その他の権利者の承諾を得ることなく、当ウェブサイトで提供している情報等を複製、送信、頒布、改変、切除等することはできません。"
+    clause_en: "Except for private use or where the law permits, the information may not be copied, transmitted, distributed or modified without prior consent."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  TEPCO:
+    status: allowed
+    terms: "https://www.tepco.co.jp/legal/"
+    terms_read: "2026-10-29T12:22:49+09:00"
+    terms_sha256: 648a0772683c1cec22b117147d1026ec7a610ba9ebb4d1ff1fcb88dcf1801708
+    clause:
+      - "当社グループからの事前の書面による承諾を得ることなく、個人の私的利用を超えてこれらを使用することや、これらをそのまま、あるいは改変して、転用、複製等をすることは、メディア、手段の如何を問わず禁止します。"
+    clause_en: "Use beyond private use, and reuse as is or modified, needs the group's prior written consent."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  CHUBU:
+    status: allowed
+    terms: "https://powergrid.chuden.co.jp/siteinfo/"
+    terms_read: "2026-10-29T12:23:05+09:00"
+    terms_sha256: a37a53748b03d01dd7584d6fc25a44c719d04b2904b93210e26876135e1606d5
+    clause:
+      - "利用者は、それらの権利者からあらかじめ承諾を得るか、または中部電力パワーグリッドホームページ上に明示的に許諾されている場合を除き、中部電力パワーグリッドホームページ上の個々の文章、絵、デザイン、写真などを私的使用以外の目的で、複製・頒布・送信・派生物の作成その他の二次的利用をすることはできません。"
+    clause_en: "Without prior consent, or explicit permission on the site, content may not be copied, distributed, transmitted, made into derived works or otherwise reused for any purpose other than private use."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  HOKURIKU:
+    status: allowed
+    terms: "https://www.rikuden.co.jp/nw_info/termofuse.html"
+    terms_read: "2026-10-29T12:23:22+09:00"
+    terms_sha256: 8975c281c6df1012fd5ff3ea301249d3fcd1508870731a21d8bb1f66228d37ff
+    clause:
+      - "「私的使用のための複製」や「引用」など著作権法上認められた場合を除き、無断で複製・改変・転用することはできません。"
+    clause_en: "No copying, modification or reuse without permission, except private copying and quotation under copyright law."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  KANSAI:
+    status: allowed
+    terms: "https://www.kansai-td.co.jp/siteinfo/index.html"
+    terms_read: "2026-10-29T12:23:38+09:00"
+    terms_sha256: ce2b0da64db26bb515ff6faa487cc6797c8b3bbabbf057372cba9700e42220b1
+    clause:
+      - "事前に当社にご連絡の上、使用許諾を得ていただきますようお願いいたします。なお、内容によりまして使用をお断りする場合もございます。"
+      - "当社の許諾を得てコンテンツを利用する場合、当社指定の著作権表示を行ってください。当社の事前の了承なく、著作権表示を変更、削除することはできません。"
+    clause_en: "Beyond private use and what copyright law permits, use needs the company's licence, obtained beforehand by contacting it; the licence may be refused, and licensed use shows the copyright notice unchanged."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  CHUGOKU:
+    status: allowed
+    terms: "https://www.energia.co.jp/nw/guide/"
+    terms_read: "2026-10-29T12:23:54+09:00"
+    terms_sha256: 83986202a4b7b8e73de86969889568ca2a98ac3626182f67b1eabf0cc150bea0
+    clause:
+      - "それらの権利者の事前の承諾を得ることなく、個人の私的利用を超えて使用することや、これらの複製、頒布等をすることは禁じられています。"
+    clause_en: "Use beyond private use, and copying and distribution, without prior consent are prohibited."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  SHIKOKU:
+    status: allowed
+    terms: "https://www.yonden.co.jp/nw/terms/"
+    terms_read: "2026-10-29T12:24:19+09:00"
+    terms_sha256: bf0b82f350a496dad9be9c61ebb7d5470bb20e9da520932d8cb79c2637a6e578
+    clause:
+      - "当社ホームページ上で承諾されている場合を除き、当社からの事前の承諾を得ることなく、これらの一部または全部を、個人の私的利用を超えて使用することや、いかなる形式または手段によっても複製・改編・転用することを禁止します。"
+    clause_en: "Without prior consent, use beyond private use, and copying, adaptation or reuse in any form, are prohibited."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  KYUSHU:
+    status: allowed
+    terms: "https://www.kyuden.co.jp/td/sitepolicy/rule.html"
+    terms_read: "2026-10-29T12:56:12+09:00"
+    terms_sha256: 3a9f0b1f1ca5b09744d3491a50fa75f14235f49a6ff44ea8e22b86e905f08b58
+    clause:
+      - "著作権について当社ホームページに掲載されている個々の文章、写真、イラスト、ロゴ、デザイン、音声、映像に関する著作権、その他の権利は当社または原著作者その他の権利者に帰属します。"
+      - "禁止事項当社ＨＰに掲載しているデータを、プログラム等を用いて機械的に取得する行為（スクレイピング等）について、システムに過度の負荷がかかり、安定したサービス提供に支障をきたす恐れがあることから禁止しています。ただし、当社が事前に許可をしている場合は除きます。"
+    clause_en: "Rights belong to the company or the original authors; copying, quoting or reposting without permission is prohibited beyond personal use and what copyright law permits. Mechanical acquisition of the site's data by a program (scraping and similar) is prohibited unless the company has given prior permission."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+  OKINAWA:
+    status: allowed
+    terms: "https://www.okiden.co.jp/guideline/"
+    terms_read: "2026-10-29T12:24:35+09:00"
+    terms_sha256: 50988d0bc8cffeb3c3b86546ce39272a8870726ba69da5c8d78b1a30f381fda3
+    clause:
+      - "それらの権利者の事前の承諾を得ることなく、これらの情報等を個人の私的利用を超えて使用することや、複製・送信・頒布・改変・切除等することはできません。"
+    clause_en: "Without prior consent, use beyond private use, and copying, transmission, distribution or modification, are not allowed."
+    basis: "SO-1 (docs/charter/standing_orders.md): public files collected under its conditions"
+
+# Flow files found on disk on 2026-10-24 with no recorded retrieval: they were not fetched by any tracked script,
+# they are in no source block above, and nothing loads them. Listed so they are not mistaken for declared
+# sources and not deleted (the lead assistant, 2026-10-24: they are the project lead's data). The sha256 is of
+# the bytes on disk that day, and equals data/MANIFEST.yaml's.
+unprovenanced:
+  found: "2026-10-24"
+  note: "provenance unknown; not loaded; not to be loaded until its retrieval is re-established from the publisher under a declaration"
+  files:
+    - {path: hokkaido/raw/ex/jisseki_kikan01_line_2021_01.csv,   sha256: dd0251d93b5a15831ae8134b4c3df2194d08d25ef8e96c630acf30218a63a20f}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_line_2022_01.csv,   sha256: c08334d3f353899114ea49b90b2cd4d152cc82fa06b958fca3ffb910d86ceff7}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_line_2023_01.csv,   sha256: 63f04dc18b917f86d64f9f7a3b27398c0b2ba790fb4a2736c4c6b136333cec0f}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_line_2024_01.csv,   sha256: 01f52f800484dc16100c9347c4248c0e504bfdbf5aa13dfbf6f88fbd20c3d5f7, same_bytes_as: hokkaido/raw/fy2024/jisseki_kikan01_line_2024_01.csv}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_line_2025_01.csv,   sha256: a633f5d464124bc2a5dde33340bcd408c6cd4ae134a1edcadacf2caf997822c7}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_tr_2021_01.csv,     sha256: d78cd0622e12c07d1c79bcba0e23c6a9213aea5fcac61190e1307cf63d21d8d2}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_tr_2022_01.csv,     sha256: deb71573746f3efbf63a0e7f363b219bbb784156968e0dd1b04daa26ceb7ab40}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_tr_2023_01.csv,     sha256: a6d835f6f29c944e969639986db47d60c998bff73a02ce92e37efc90c3f7dd72}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_tr_2024_01.csv,     sha256: ac2d3e8aa1559bb2d1e447e50b4817b002ef0df8c73d702e2462ce3396306a7d, same_bytes_as: hokkaido/raw/fy2024/jisseki_kikan01_tr_2024_01.csv}
+    - {path: hokkaido/raw/ex/jisseki_kikan01_tr_2025_01.csv,     sha256: c78ade37feb02915bd7514b2ef2061b6ac05edcd7fa54c60ec10f4467275d5a4}
+    - {path: hokkaido/raw/ex/jisseki_local01_linetr_2023_01.csv, sha256: 424a4b2a09785aeb6f07d76cc52579bd90242d3191729340fbb2279c446361bb}
+    - {path: hokkaido/raw/ex/jisseki_local01_linetr_2024_01.csv, sha256: 35eecbfdb74ff89dbb78d5f03d554b4b2b6b4e20926f23a53982e6249eb3514c, same_bytes_as: hokkaido/raw/fy2024/jisseki_local01_linetr_2024_01.csv}
+    - {path: hokkaido/raw/ex/jisseki_local01_linetr_2025_01.csv, sha256: ec6e694e4e9e2e0e1d4dd6a531e93e558715036f0806a3a30318c04960bf8528}
+
+# Files that were on the unprovenanced list until the 2026-10-29 collection fetched the same file from the publisher
+# again, with a recorded retrieval (D:/pgdt_scratch/data_engineer/flow_collection_2026-10-29/manifest.csv), and the
+# bytes came back identical: sha256 equal to the held copy's. That re-establishes where each held file came from. It
+# does not declare or load anything: a year is loaded only from its declaration.
+reprovenanced:
+  fetched_again: "2026-10-29"
+  note: "publisher bytes re-fetched under SO-1 and identical to the held copy; not loaded"
+  files:
+    - {path: okinawa/raw/tyoryu_2022.xlsx, sha256: af9b25c9b80e4375707b6fd5bb2e5f6f242a2fa3bfad6481de3bbda2bdf8d85d,
+       url: "https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/tyoryu_2022.xlsx", retrieved_at: "2026-10-29T12:45:22+09:00"}
+    - {path: okinawa/raw/tyoryu_2023.xlsx, sha256: 4b17ee42682a2f322ae6757edd4402fc5a9603a7d13d1da9dad6fdf77784b673,
+       url: "https://www.okiden.co.jp/shared/xls/business-support/service/juyo-and-sohaiden/local-jisseki/tyoryu_2023.xlsx", retrieved_at: "2026-10-29T12:45:30+09:00"}
+    - {path: kyushu/raw/flows_hist/8923_td_cY5dWLDa.csv, sha256: 5f7aa72883f9d1f12695e1b29da0965a919edbcb44f43617012a3a5bf0695f0e,
+       url: "https://www.kyuden.co.jp/var/rev0/0925/8795/td_cY5dWLDa.csv", retrieved_at: "2026-10-29T12:57:30+09:00"}
+    - {path: kyushu/raw/flows_hist/8924_td_Ey9tYLVG.csv, sha256: 81a70ecf83c77879332957f15bf79bea3e06321c81b27d1244b4bc8f806a742a,
+       url: "https://www.kyuden.co.jp/var/rev0/0925/8796/td_Ey9tYLVG.csv", retrieved_at: "2026-10-29T12:57:37+09:00"}
+    - {path: kyushu/raw/flows_hist/8929_td_B9wAnNWV.csv, sha256: 7435c5d72f2a1b4ca34e5c6f44ca8bcac0699a75f86e2b7f3c5eedd37aac40bd,
+       url: "https://www.kyuden.co.jp/var/rev0/0925/8801/td_B9wAnNWV.csv", retrieved_at: "2026-10-29T12:58:03+09:00"}
+    - {path: kyushu/raw/flows_hist/8930_td_Vh56bf7v.csv, sha256: c7c91161e09f23e8085f50357855504a97d981b778f78a3f317a3bdd9c6d9b93,
+       url: "https://www.kyuden.co.jp/var/rev0/0925/8802/td_Vh56bf7v.csv", retrieved_at: "2026-10-29T12:58:09+09:00"}

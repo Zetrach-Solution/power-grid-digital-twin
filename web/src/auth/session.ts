@@ -1,0 +1,150 @@
+import { UserManager, WebStorageStateStore, type UserManagerSettings } from "oidc-client-ts";
+import { setTokenProvider } from "@/data/api";
+import { atOrigin } from "@/lib/origin";
+import { langFromSearch } from "@/i18n";
+
+// Login against the gateway's identity provider: authorization code with PKCE (S256), a public client, no secret. The access token is sent to the
+// API as a bearer token. The audience is a claim of that token and the API decides what it means; the page never takes an audience from the
+// address, a parameter or a switch. (Details of the gateway: PGDT_state/control_plane/gateway_client_for_web.md.)
+
+export type TokenAudience = "internal" | "authenticated" | "partner";
+const AUDIENCES: readonly string[] = ["internal", "authenticated", "partner"];
+
+/** The claims this page reads from an access token. It reads them to show who is signed in; it never verifies a signature: the gateway and the API do. */
+export function claimsOf(accessToken: string): Record<string, unknown> {
+  const part = accessToken.split(".")[1];
+  if (!part) return {};
+  try {
+    const bytes = Uint8Array.from(atob(part.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes)) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/** The token's `audience` claim: one string. A token without it, or with another value, has no audience and the API refuses it. */
+export function audienceOfToken(accessToken: string): TokenAudience | null {
+  const a = claimsOf(accessToken)["audience"];
+  return typeof a === "string" && AUDIENCES.includes(a) ? (a as TokenAudience) : null;
+}
+
+export interface AuthEnv {
+  VITE_OIDC_AUTHORITY?: string;
+  VITE_OIDC_CLIENT_ID?: string;
+}
+
+/** Null when no identity provider is configured: the page then runs on fixtures or an unauthenticated stand-in, as in development. */
+export function authSettings(
+  env: AuthEnv,
+  origin: string,
+  store: Storage = window.sessionStorage,
+): UserManagerSettings | null {
+  if (!env.VITE_OIDC_AUTHORITY) return null;
+  return {
+    // A path ("/auth/realms/pgdt") is taken against the page's origin: the client compares the authority with the issuer the provider names, which is absolute.
+    authority: atOrigin(env.VITE_OIDC_AUTHORITY, origin),
+    client_id: env.VITE_OIDC_CLIENT_ID || "pgdt-web",
+    redirect_uri: `${origin}/oidc/callback`,
+    post_logout_redirect_uri: `${origin}/`,
+    response_type: "code",
+    scope: "openid",
+    // The token lives in this tab only: a closed tab is a signed-out tab, and no token is written where another page could read it.
+    userStore: new WebStorageStateStore({ store }),
+    automaticSilentRenew: true,
+  };
+}
+
+export interface SignedIn {
+  account: string | null;
+  signOut: () => Promise<void>;
+}
+/** Who is signed in, once the login has finished; null on fixtures. The header reads it (useSyncExternalStore) to show a signed-in line and a sign-out control. */
+let signedIn: SignedIn | null = null;
+const signedInListeners = new Set<() => void>();
+export const getSignedIn = () => signedIn;
+export const subscribeSignedIn = (l: () => void) => {
+  signedInListeners.add(l);
+  return () => void signedInListeners.delete(l);
+};
+export function setSignedIn(v: SignedIn | null) {
+  signedIn = v;
+  signedInListeners.forEach((l) => l());
+}
+
+/** True once the session could not be renewed: the header says so and the person signs in again. Read with useSyncExternalStore. */
+let expired = false;
+const listeners = new Set<() => void>();
+const setExpired = (v: boolean) => {
+  expired = v;
+  listeners.forEach((l) => l());
+};
+export const subscribeExpired = (l: () => void) => {
+  listeners.add(l);
+  return () => void listeners.delete(l);
+};
+export const sessionExpired = () => expired;
+
+/**
+ * What the redirect to the identity provider carries: where to return to, and the language the person is reading the page in (`ui_locales`, which the provider uses for
+ * its own sign-in page). The language is the page's own: ?lang= in the address, Japanese when there is none. It is a display hint and decides nothing about access.
+ */
+export function signinArgs(returnTo: string, search: string) {
+  return { state: returnTo, ui_locales: langFromSearch(search) };
+}
+
+/**
+ * True when the identity provider sent the person back to /oidc/callback with an OIDC error (`?error=`): an expired login page, a refused request, anything. The code and the
+ * provider's description are never shown (the description is the provider's own text, and it is the address's, not ours); the page says one sentence and offers to sign in again.
+ */
+export function callbackFailed(pathname: string, search: string): boolean {
+  return pathname === "/oidc/callback" && new URLSearchParams(search).has("error");
+}
+
+export interface Session {
+  /** Finishes a returning redirect, else uses the stored sign-in, else goes to the identity provider. Resolves when a token is held. */
+  start(returnTo: string): Promise<{ audience: TokenAudience | null; email: string | null }>;
+  signOut(): Promise<void>;
+  /** Goes to the identity provider afresh, from the failed callback: the front page, in the language the address carries. */
+  restart(search: string): Promise<void>;
+}
+
+export function createSession(settings: UserManagerSettings): Session {
+  const manager = new UserManager(settings);
+  const hold = (token: string | null) => setTokenProvider(() => token);
+  manager.events.addUserLoaded((u) => hold(u.access_token));
+  manager.events.addUserUnloaded(() => hold(null));
+  manager.events.addSilentRenewError(() => {
+    hold(null);
+    setExpired(true);
+  });
+  manager.events.addAccessTokenExpired(() => {
+    hold(null);
+    setExpired(true);
+  });
+  const session: Session = {
+    async start(returnTo) {
+      const returning = window.location.pathname === "/oidc/callback";
+      const user = returning ? await manager.signinCallback() : await manager.getUser();
+      if (user && !user.expired) {
+        hold(user.access_token);
+        if (returning) window.history.replaceState(null, "", (user.state as string | undefined) ?? "/");
+        // {account} is the name the identity provider returns, or its email when there is no name.
+        const email = (user.profile["email"] as string | undefined) ?? null;
+        const account = (user.profile["name"] as string | undefined) ?? email;
+        setSignedIn({ account, signOut: () => session.signOut() });
+        return { audience: audienceOfToken(user.access_token), email };
+      }
+      await manager.signinRedirect(signinArgs(returnTo, window.location.search));
+      return new Promise(() => undefined); // the page is leaving
+    },
+    async restart(search) {
+      window.history.replaceState(null, "", "/");
+      await manager.signinRedirect(signinArgs("/", search));
+    },
+    async signOut() {
+      hold(null);
+      await manager.signoutRedirect();
+    },
+  };
+  return session;
+}

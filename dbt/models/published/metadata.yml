@@ -1,0 +1,50 @@
+# The tables of the publication database's metadata schema that the API reads (decision 0049: the manifest records what exists and where it comes
+# from). Declared so the routes that read them have their exposure (dbt/models/exposures.yml). Each description is read from the migration that creates
+# the table (db/pub/migrate_pub_001 and 011) and the loader that fills it. The source is pgdt_pub's, in schema metadata: the warehouse database has a schema
+# of that name too, which is why no model or test may name this source. Contract C43 reads the publish schema `pub` only, so these three are outside
+# its catalogue and on no baseline. No `meta.dataset`: dt/api/datasets.py lists no table of this file.
+version: 2
+
+sources:
+  - name: pgdt_pub
+    schema: metadata
+    description: "The publication database's record of each build and of the checks: the API reads it to name the build it serves and the check results it shows. No dbt model reads it."
+    meta:
+      served_from: pgdt_pub
+    tables:
+      - name: build_info
+        description: "One row per build of the publication database: what its content was built from. Written with the build record (db/pub/load_build_record.py), which every later loader needs first."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the build serves."}
+          - {name: main_sha, data_type: text, description: "The commit of the repository the build was made from."}
+          - {name: estimate_version, data_type: text, description: "The estimate's version: the unreleased label, or a released tag of docs/changelog/estimate.md."}
+          - {name: tier_notes_sha256, data_type: text, description: "The SHA-256 hash of the tier file the build was made with; only the hash is recorded."}
+          - {name: key_numbers_sha256, data_type: text, description: "The SHA-256 hash of docs/key_numbers.json at build time."}
+          - {name: built_at, data_type: timestamp with time zone, description: "When the build was made."}
+      - name: build_definition
+        description: "The named definitions a build records with its run, such as a simplification tolerance or a radius: a definition, never a result. Written by the build record's and the other loaders (db/pub/load_build_record.py, load_service_areas.py, load_frames.py, load_lens.py)."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the definition belongs to."}
+          - {name: name, data_type: text, description: "The definition's name."}
+          - {name: value, data_type: text, description: "The definition's value, as text."}
+          - {name: unit, data_type: text, description: "The value's unit, where it has one."}
+      - name: check_result
+        description: "The append-only results of the checks: one row per check run, keyed by the dataset id (subject), with its facets in scope. A correction is a later row. Each row names its audience; the member role sees member rows only. Filled by db/pub/load_check_results.py."
+        columns:
+          - {name: result_id, data_type: uuid, description: "The row's own identifier."}
+          - {name: checked_at, data_type: timestamp with time zone, description: "When the check ran."}
+          - {name: check_id, data_type: text, description: "The assertion's name (for a dbt test, its unique_id)."}
+          - {name: subject, data_type: text, description: "The dataset id the check is about (decision 0049)."}
+          - {name: column_name, data_type: text, description: "The column the assertion is about, where it is about one."}
+          - {name: source, data_type: text, description: "What produced the row: dbt, contract, freshness, restore or probe."}
+          - {name: failures, data_type: integer, description: "The number of rows that failed, where the producer counts them."}
+          - {name: scope, data_type: jsonb, description: "The facets that narrow the subject, such as the area and the fiscal year."}
+          - {name: status, data_type: text, description: "The outcome: the check succeeded, failed, warned, or was skipped."}
+          - {name: audience, data_type: text, description: "Who may see the row: member or internal (internal unless the producer says member)."}
+          - {name: reads_restricted, data_type: boolean, description: "True where the check reads data that is not published: the row then carries a status only."}
+          - {name: measured, data_type: text, description: "What was measured, where the status is a figure."}
+          - {name: threshold, data_type: text, description: "The threshold the measured value was held to."}
+          - {name: detail, data_type: text, description: "The check's message."}
+          - {name: run_id, data_type: text, description: "The run the check is about, where it is about one."}
+          - {name: producer, data_type: text, description: "The script that produced the row, and its git sha."}
+          - {name: duration_ms, data_type: integer, description: "How long the check ran, in milliseconds."}

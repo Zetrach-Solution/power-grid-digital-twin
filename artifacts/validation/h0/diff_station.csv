@@ -1,0 +1,15 @@
+﻿area,mq,n_published,n_regenerated,rows_identical,ape_median_published,ape_median_regenerated,r_median_published,r_median_regenerated,pk_median_published,pk_median_regenerated
+TEPCO,station,1249,1249,868,22.2,22.3,0.737,0.786,40.3,29.7
+KANSAI,station,16,16,13,102.0,88.6,0.718,0.722,86.9,80.8
+TOHOKU,station,2,2,2,1.8,1.8,0.798,0.798,0.8,0.8
+OKINAWA,station,12,12,2,100.0,238.6,0.428,0.784,91.6,202.8
+KANSAI,partial,224,224,149,107.7,107.7,0.671,0.671,109.1,110.2
+CHUBU,partial,28,28,13,89.4,89.4,0.264,0.264,113.0,113.0
+TOHOKU,partial,26,26,24,225.6,225.6,0.686,0.686,176.0,176.0
+KYUSHU,partial,47,47,32,302.7,302.7,0.5,0.5,380.5,380.5
+CHUGOKU,partial,35,35,22,129.6,129.6,0.563,0.563,136.3,136.3
+HOKURIKU,partial,12,12,7,208.0,208.0,0.434,0.434,205.3,205.2
+SHIKOKU,partial,16,16,9,434.4,434.4,0.319,0.319,426.8,426.7
+OKINAWA,partial,11,11,4,939.8,1074.4,0.559,0.552,428.5,484.2
+ALL,station,1279,1279,885,22.8,22.8,0.735,0.785,40.9,30.2
+ALL,partial,399,399,260,142.7,147.0,0.596,0.596,150.4,150.4

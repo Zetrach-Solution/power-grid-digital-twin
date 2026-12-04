@@ -1,0 +1,29 @@
+# Marquez 0.51.1 configuration for the lineage view (orchestration/lineage/docker-compose.yml). It replaces the image's marquez.dev.yml,
+# which has a fixed database password and expects an OpenSearch service we do not run.
+server:
+  applicationConnectors:
+  - type: http
+    port: ${MARQUEZ_PORT:-5000}
+    httpCompliance: RFC7230_LEGACY
+  adminConnectors:
+  - type: http
+    port: ${MARQUEZ_ADMIN_PORT:-5001}
+
+db:
+  driverClass: org.postgresql.Driver
+  url: jdbc:postgresql://${POSTGRES_HOST:-db}:5432/marquez
+  user: marquez
+  password: ${MARQUEZ_DB_PASSWORD}
+
+migrateOnStartup: true
+
+graphql:
+  enabled: true
+
+logging:
+  level: INFO
+  appenders:
+    - type: console
+
+search:
+  enabled: false

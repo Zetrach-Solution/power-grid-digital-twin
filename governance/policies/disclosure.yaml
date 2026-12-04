@@ -1,0 +1,47 @@
+# Who may see what, at which resolution.
+#
+# The public-data estimates are open data, served here behind member login (the project
+# lead, 2026-11-13: an open-data derivative stays open data). There is no capacity floor,
+# no coarser grain on offer and no minimum group size. What stays: the export size limits
+# below (they are about load), the audit record of every file delivered, and the NDA rule.
+#
+# The rules are evaluated where artifacts are produced, not only at the API. An
+# export that skips the API must not skip the rule; anyone holding the Parquet
+# would otherwise have what the API refuses.
+
+audiences: [internal, authenticated, partner, public]
+
+# The member series export (GET /v1/export/series) builds its file in memory, so one request may hold at most this many substations; above it the route answers 413 and
+# names the narrower scope to ask for. Measured on the published run, read-only: about 0.79 MB per substation (three variables, 8,760 hours), and the area with the most
+# substations holds at least 1,303 (TEPCO), which would be about 1 GB in one file. Without this setting the route answers 503.
+series_export:
+  max_stations: 300
+
+# The member station-list export (GET /v1/export/stations) builds its file in memory too, but a row is a summary, not a series. Measured on the published run
+# (fill1.2026-10-28, read-only, rows read with one SELECT as the route reads them and rendered by dt/api/station_list_export.py): all 5,968 stations come to 0.90 MB as CSV
+# (0.07 s, 6.5 MB peak) and 3.74 MB as GeoJSON with the service areas (0.61 s, 21 MB peak). The whole country therefore fits in one request; the limit is a guard that
+# bounds the memory if the register grows, set just above the register's 5,968. Over it the route answers 413 and names the narrower scope. Without this setting the route answers 503.
+station_list_export:
+  max_stations: 6000
+
+# The dataset downloads (GET /v1/export/dataset) send whole-year files that are built once per sealed run, but the middleware holds each answer in memory
+# while it sends it. Measured on the published run (fill3.2026-11-16, read-only, built by dt/api/dataset_export.py): the largest file is 280,047,307 bytes
+# (estimated total demand, CSV ZIP) and the largest Parquet file 125,267,438 bytes; a delivery holds the file and the middleware's copy of it, so two at
+# once is about 1.1 GB at most. Above this many deliveries at once the route answers 503 and the member presses again. Without this setting the downloads
+# answer 503 and the catalogue lists nothing.
+dataset_export:
+  max_concurrent: 2
+
+# Paid NDA smart-meter assets never leave, at any resolution, for any audience
+# other than internal work. Contracts C12/C13 keep them out of the estimate; this
+# keeps anything derived from them out of a delivery.
+proprietary:
+  never_leaves_internal: true
+
+# Simulated results have no measured truth behind them. They may be delivered, but
+# never unlabelled, and never mixed into a series with measured or estimated values
+# without the distinction being visible.
+evidence:
+  classes: [measured, estimated, simulated]
+  simulated_requires_label: true
+  mixing_requires_labels: true

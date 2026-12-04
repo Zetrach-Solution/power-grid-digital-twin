@@ -1,0 +1,19 @@
+# Engine inputs declared with no producer anywhere (producer None).
+#
+# governance/firewall_scope.py declares a producer for every file and table the
+# engine's closure reads (ARTIFACT_PROVENANCE, TABLE_PROVENANCE). Where nothing
+# known produces an input, the declaration is None, with a reason. That keeps the
+# gap visible, but on its own it would let a new None be added silently.
+#
+# Contract C17b uses this file as a ratchet, the same way C20, C21 and C25 use
+# their ledgers: an input may leave the list, never join it. A None declaration
+# that is not listed here fails the build. When an input gets its producer,
+# delete its line in the same commit.
+#
+# Each line: the input, then the ticket that will clear it.
+artifacts/fit/fit_regional_capacity_202409.csv  IWA-83
+artifacts/out/monthly_factor_tepco.json         IWA-83
+artifacts/out/national_verdict_v5.csv           IWA-83
+lab_data.pv1_fit_muni_capacity                  IWA-83
+public_data.pv_curtailment_fy2024               decision-0006
+staging.fit_city_xwalk                          IWA-94

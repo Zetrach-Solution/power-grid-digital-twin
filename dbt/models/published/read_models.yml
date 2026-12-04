@@ -1,0 +1,116 @@
+# The read models of the publication database that the API serves and that are not a published dataset of their own (decision 0049: the manifest records
+# what exists and where it comes from). Each table is declared here so the routes that read it have their exposure (dbt/models/exposures.yml) and so C43
+# sees it declared. Each description is read from the migration that creates the table (db/pub/migrate_pub_002, 006, 008 and 009) and the loader that fills
+# it. No `meta.dataset`: dt/api/datasets.py lists no table of this file. dbt connects to the warehouse database and never to pgdt_pub, so no table carries a dbt
+# test, and no model or test names this source.
+version: 2
+
+sources:
+  - name: pgdt_pub
+    schema: pub
+    description: "The publication database's member-safe schema. Declared for the published datasets and for the tables the API reads: no dbt model reads it."
+    meta:
+      served_from: pgdt_pub
+    tables:
+      - name: area
+        description: "The utility areas of a run, with their names in English and Japanese and their order from north to south. Written with the build record (db/pub/load_build_record.py)."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: utility, data_type: text, description: "The utility area, as an upper-case code."}
+          - {name: name_en, data_type: text, description: "The area's name in English, as the register page names it."}
+          - {name: name_ja, data_type: text, description: "The area's name in Japanese, as the register page names it."}
+          - {name: north_south, data_type: smallint, description: "The area's place in the order from north to south."}
+      - name: finding
+        description: "The build-computed findings of a run on the member set, one JSON body per key: the opening finding, the peak-finder hours and the share below zero. The strict set's bodies are in the internal schema, which is not declared here. Filled by db/pub/load_findings.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: key, data_type: text, description: "Which finding the body is: opening_finding, peak_finder or share_below_zero."}
+          - {name: body, data_type: jsonb, description: "The finding as the rule of dt/publish/findings.py gives it, with no key that only the strict side may carry."}
+      - name: frames
+        description: "The station map's frame file of a run, one per variable: every register unit in one column, hour-major float16, NaN where a unit has no value. Served as one value for range reads. Filled by db/pub/load_frames.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the frame was built from."}
+          - {name: variable, data_type: text, description: "Which series the frame holds: net (net flow), pv (PV generation) or demand (gross demand)."}
+          - {name: frame, data_type: bytea, description: "The frame: float16 values, hour-major, one column per unit in the order of service_area.frame_col."}
+          - {name: column_order, data_type: "text[]", description: "The units in column order, as the frame was built."}
+      - name: product_copy
+        description: "The product's interface text, in English and Japanese: the rows of the copy files that the disclosure rules let out, with their placeholders left for each page to fill. Filled by db/pub/load_product_text.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The run the text was loaded for."}
+          - {name: key, data_type: text, description: "The row's key: the copy file's stem and the row's name, joined by a dot."}
+          - {name: lang, data_type: text, description: "The language of the text: en or ja."}
+          - {name: text, data_type: text, description: "The text exactly as the copy file has it."}
+      - name: key_number
+        description: "The published figures of a run: the keys of docs/key_numbers.json that the disclosure rules publish, each stored as text with the file's sha256. Filled by db/pub/load_key_numbers.py; nothing is computed there."
+        columns:
+          - {name: run_id, data_type: text, description: "The run the figures were loaded for."}
+          - {name: key, data_type: text, description: "The figure's dotted key in docs/key_numbers.json."}
+          - {name: value, data_type: text, description: "The figure, as text."}
+          - {name: unit, data_type: text, description: "The figure's unit, where it has one."}
+          - {name: file_sha256, data_type: text, description: "The SHA-256 hash of docs/key_numbers.json at build time."}
+      - name: service_area
+        description: "The estimated service area of each register substation, simplified with its topology preserved, with its label point and its column in the frame file. A substation with no polygon is a point. Filled by db/pub/load_service_areas.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: station_key, data_type: text, description: "The substation's register key: its utility area and its identifier in the register, joined by a slash."}
+          - {name: geometry, data_type: jsonb, description: "The service area as GeoJSON; a JSON null where the unit has no geometry. The simplification tolerance is a build definition."}
+          - {name: label_lon, data_type: double precision, description: "The longitude of the label point. Empty where the unit has no geometry."}
+          - {name: label_lat, data_type: double precision, description: "The latitude of the label point. Empty where the unit has no geometry."}
+          - {name: frame_col, data_type: integer, description: "The unit's column in the frame file."}
+      - name: station_typical
+        description: "The typical days of each register substation that has a series: for each calendar month, the mean weekday and the mean weekend day, 24 hourly values each, of net flow, gross demand and PV. Saturday and Sunday are the weekend; holidays count as weekdays. Filled by db/pub/load_station_typical.py from the same hourly export as the series."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: station_key, data_type: text, description: "The substation's register key: its utility area and its identifier in the register, joined by a slash."}
+          - {name: month, data_type: smallint, description: "The calendar month, 1 to 12."}
+          - {name: daytype, data_type: text, description: "Which days the means are over: weekday or weekend."}
+          - {name: net, data_type: "real[]", meta: {unit: MW}, description: "The mean net flow of each hour of the day, 24 values in MW."}
+          - {name: gross, data_type: "real[]", meta: {unit: MW}, description: "The mean gross demand of each hour of the day, 24 values in MW."}
+          - {name: pv, data_type: "real[]", meta: {unit: MW}, description: "The mean PV generation of each hour of the day, 24 values in MW."}
+      - name: headroom_load
+        description: "Indicative headroom for added load: the operating capacity less the estimated hourly net flow, for each substation that shows a load value. A screening bound, not a connection study. Filled by db/pub/load_headroom.py; a signed-in member reads it (decision 0038 point 2)."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: station_key, data_type: text, description: "The substation's register key: its utility area and its identifier in the register, joined by a slash."}
+          - {name: capacity_mw, data_type: real, meta: {unit: MW}, description: "The operating capacity the headroom rests on, in MW."}
+          - {name: capacity_source, data_type: text, description: "The register field the capacity was read from."}
+          - {name: reached90, data_type: real, meta: {unit: MW}, description: "The headroom reached or exceeded in at least 90 percent of the year's hours, in MW, floored at zero."}
+          - {name: exceeds_capacity, data_type: boolean, description: "True where that 90-percent value is below zero before the floor."}
+          - {name: long_feeder_likely, data_type: boolean, description: "True where the estimated service area is large and sparsely populated, so a long feeder is likely and voltage may limit a connection before this thermal bound does."}
+          - {name: median, data_type: real, meta: {unit: MW}, description: "The median hourly headroom, in MW, floored at zero."}
+          - {name: hours_above, data_type: integer, description: "The hours of the year in which the flow exceeds the capacity."}
+          - {name: lowest_hour, data_type: integer, description: "The first hour of the lowest headroom, counted from zero at the start of the fiscal year."}
+          - {name: lowest_value, data_type: real, meta: {unit: MW}, description: "The headroom in that hour, in MW, floored at zero."}
+          - {name: duration_curve, data_type: bytea, description: "The hourly headroom sorted from highest to lowest, floored at zero, as float16."}
+          - {name: as_of, data_type: date, description: "The date the value is as of: the Japan date the build was made."}
+          - {name: claim_id, data_type: text, description: "The identifier of the statement this value is published under."}
+      - name: headroom_flags
+        description: "The basis marker and the full reason of each register substation, for each side of headroom (reverse flow and load). Filled by db/pub/load_headroom.py; a signed-in member reads it (decision 0038 point 2)."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: station_key, data_type: text, description: "The substation's register key: its utility area and its identifier in the register, joined by a slash."}
+          - {name: kind, data_type: text, description: "Which side the row is: reverse (added generation) or load (added load)."}
+          - {name: basis, data_type: text, description: "The basis marker: built on a published flow, or model estimate. Empty where the substation shows no value."}
+          - {name: reason, data_type: text, description: "Why the substation shows no value on this side, where it shows none: no published flow, no capacity, a shared series or an hour of negative demand."}
+      - name: lens_unit
+        description: "The units of the municipality and prefecture lenses: each unit's column in the lens frame, its public name, its prefecture, its grain, its coverage, a label point and its polygon. A lens value is an allocation of estimated substation values by public weights, never a measurement. Filled by db/pub/load_lens.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the row was built from."}
+          - {name: lens, data_type: text, description: "The lens: municipality or prefecture."}
+          - {name: unit_index, data_type: integer, description: "The unit's column in every frame of the lens."}
+          - {name: unit_key, data_type: text, description: "The unit's key: the prefecture and city name of a municipality, or the two-digit code of a prefecture."}
+          - {name: name_ja, data_type: text, description: "The unit's public name, in Japanese; the page shows it in both languages."}
+          - {name: parent, data_type: text, description: "The two-digit code of the prefecture a municipality is in. Empty for a prefecture."}
+          - {name: grain, data_type: text, description: "hourly where a substation with a series contributes to the unit; empty for a blank unit, never a zero."}
+          - {name: coverage_demand, data_type: real, description: "The share of the unit's allocated demand weight that lies on substations with a series, from zero to one. Empty where the unit has no weight."}
+          - {name: coverage_pv, data_type: real, description: "The share of the unit's allocated PV weight that lies on substations with a series, from zero to one. Empty where the unit has no weight."}
+          - {name: centre_lon, data_type: double precision, description: "The longitude of the unit's label point."}
+          - {name: centre_lat, data_type: double precision, description: "The latitude of the unit's label point."}
+          - {name: geometry, data_type: jsonb, description: "The unit's polygon as GeoJSON, simplified with its topology preserved. Empty where the polygon file does not carry the unit."}
+      - name: lens_frame
+        description: "The frame of a lens and variable: hourly values of every unit, allocated from the substation series by public weights (dt/publish/lens.py). Filled by db/pub/load_lens.py."
+        columns:
+          - {name: run_id, data_type: text, description: "The estimate run the frame was built from."}
+          - {name: lens, data_type: text, description: "The lens: municipality or prefecture."}
+          - {name: variable, data_type: text, description: "Which series the frame holds: net (net flow), pv (PV generation) or demand (gross demand)."}
+          - {name: frame, data_type: bytea, description: "The frame: float16 little-endian, hour-major, one column per unit in unit_index order; NaN where the unit is blank."}

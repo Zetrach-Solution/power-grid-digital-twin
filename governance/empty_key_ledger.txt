@@ -1,0 +1,160 @@
+# Stations whose name norm2 turns into an empty key, on rows the engine reads (IWA-105).
+#
+# The engine drops such a row without a word (covariates() and roster_levels() keep only
+# key != ""). On 2026-09-12 that kept 56 Tohoku distribution substations out of the
+# estimate (their official names are numbers), spread their PV over the rest of the area,
+# and dropped Kyushu's Nakama substation, whose name is nothing but two of norm2's suffixes. Whether to estimate them changes norm2,
+# which is methodology (charter §3), and moves the published station count, so it is a
+# decision for the project lead and the professor. Until then the drop is recorded here.
+#
+# Contract C14 uses this file as a ratchet, like C17b and C20: a row may leave it, never
+# join it. An empty key not listed fails the build, and so does a listed row that is gone
+# or no longer empty. Its size is pinned in check_contracts.py (_EK_LEDGER_MAX): deleting a
+# line means lowering that number in the same commit, and a deleted line cannot come back.
+#
+#   register  lab_data.substation_master rows covariates() reads (in the mesh allocation),
+#             or carrying PV or capacity; id = station_id
+#   roster    canonical.haihen_roster rows with capacity; id = national_id
+#
+# On 2026-09-12, 123 lines:
+#   register 61 = 56 Tohoku stations covariates() reads (in the mesh allocation)
+#               +  4 Tohoku stations outside the allocation, listed for their capacity
+#                  (0556, 0560, 0825, 1070; covariates() never reads them)
+#               +  1 Kyushu, Nakama
+#   roster   62 = 61 Tohoku + 1 Kyushu, Nakama
+# Nakama has a second exclusion that C14 does not see: roster_levels() drops any roster
+# name that matches its filter for intermediate and switching stations (engine.py:128). Estimating it needs that filter narrowed as
+# well as norm2 changed (IWA-105).
+#
+# Each line: side, utility, id, name, reason; tab-separated.
+# cjk-ok-begin: data (the station name as the register or the roster holds it)
+register	KYUSHU	9320	中間変電所	Nakama substation (中間市, Fukuoka); norm2's 中間 suffix rule, meant for 'intermediate', strips it
+# cjk-ok-end
+register	TOHOKU	0413	1113	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0416	1115	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0425	1208	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0426	1209	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0434	1307	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0437	1309	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0465	1905	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0468	1908	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0500	3105	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0501	3106	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0542	3602	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0544	3604	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0545	3605	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0546	3606	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0553	3702	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0555	3704	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0556	3705	official name is a number in Tohoku's published list; norm2 strips leading digits. Not in the mesh allocation and no PV: on the register side only because it carries capacity (opcap_mva > 0), so covariates() never reads it
+register	TOHOKU	0559	3707	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0560	3708	official name is a number in Tohoku's published list; norm2 strips leading digits. Not in the mesh allocation and no PV: on the register side only because it carries capacity (opcap_mva > 0), so covariates() never reads it
+register	TOHOKU	0573	3809	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0574	3810	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0585	2102	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0606	2303	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0610	2307	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0623	2406	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0648	2711	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0662	2812	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0663	2813	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0664	2814	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0700	4209	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0704	4303	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0705	4304	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0707	4305	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0719	4507	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0721	4508	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0722	4509	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0737	4705	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0738	4706	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0740	4707	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0825	510	official name is a number in Tohoku's published list; norm2 strips leading digits. Not in the mesh allocation and no PV: on the register side only because it carries capacity (opcap_mva > 0), so covariates() never reads it
+register	TOHOKU	0843	5205	official name is a number in Tohoku's published list; norm2 strips leading digits
+# cjk-ok-begin: data (the station name as the register or the roster holds it)
+register	TOHOKU	0844	5206変電所	official name is a number in Tohoku's published list; norm2 strips leading digits
+# cjk-ok-end
+register	TOHOKU	0845	5207	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0880	5703	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0896	5907	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0898	5908	official name is a number in Tohoku's published list; norm2 strips leading digits
+# cjk-ok-begin: data (the station name as the register or the roster holds it)
+register	TOHOKU	0919	6103変電所	official name is a number in Tohoku's published list; norm2 strips leading digits
+# cjk-ok-end
+register	TOHOKU	0920	6104	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0927	6203	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0933	6208	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0938	6304	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0967	6805	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0976	6812	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	0978	6815	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	1070	717	official name is a number in Tohoku's published list; norm2 strips leading digits. Not in the mesh allocation and no PV: on the register side only because it carries capacity (opcap_mva > 0), so covariates() never reads it
+register	TOHOKU	1080	7109	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	1086	7306	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	1087	7307	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	1089	7308	official name is a number in Tohoku's published list; norm2 strips leading digits
+register	TOHOKU	1104	7605	official name is a number in Tohoku's published list; norm2 strips leading digits
+# cjk-ok-begin: data (the station name as the register or the roster holds it)
+roster	KYUSHU	90048	中間	Nakama substation (中間市, Fukuoka); norm2's 中間 suffix rule, meant for 'intermediate', strips it. roster_levels()'s 中間|開閉 filter (engine.py:128) also drops it, so a norm2 fix alone would not estimate it
+# cjk-ok-end
+roster	TOHOKU	20033	1113	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20035	1115	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20042	1208	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20043	1209	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20049	1307	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20051	1309	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20074	1905	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20077	1908	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20090	2102	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20107	2303	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20111	2307	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20122	2406	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20143	2711	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20155	2812	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20156	2813	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20157	2814	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20176	3105	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20177	3106	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20209	3602	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20211	3604	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20212	3605	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20213	3606	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20218	3702	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20220	3704	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20221	3705	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20223	3707	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20224	3708	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20235	3809	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20236	3810	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20313	4209	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20317	4303	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20318	4304	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20319	4305	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20330	4507	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20331	4508	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20332	4509	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20344	4705	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20345	4706	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20346	4707	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20372	510	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20385	5205	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20386	5206	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20387	5207	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20419	5703	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20432	5907	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20433	5908	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20511	6103	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20512	6104	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20519	6203	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20524	6208	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20528	6304	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20554	6805	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20561	6812	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20563	6815	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20679	717	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20687	7109	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20693	7306	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20694	7307	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20695	7308	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20707	7605	official name is a number in Tohoku's published list; norm2 strips leading digits
+roster	TOHOKU	20708	7606	official name is a number in Tohoku's published list; norm2 strips leading digits

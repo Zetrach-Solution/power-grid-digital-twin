@@ -1,0 +1,12 @@
+# What a docker build of this repository never needs: dependencies and build output are made inside the image, and the databases and data stay out.
+**/node_modules
+**/dist
+**/.venv
+.git
+data
+output
+artifacts
+web/e2e-results
+web/test-results
+web/playwright-report
+web/public/glyphs

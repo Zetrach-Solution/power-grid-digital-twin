@@ -1,0 +1,65 @@
+# The shape of a delivered value. One row of any product this project publishes.
+#
+# The reason this is a schema and not prose: docs/DATA_CONTRACT.md describes the
+# same thing in Japanese, and the two will drift. Consumers read the document;
+# validation reads this. Where they disagree, this wins, and the document is wrong.
+$schema: "https://json-schema.org/draft/2020-12/schema"
+$id: "https://iis.u-tokyo.ac.jp/dt/schemas/publish/1.0.0"
+title: Published demand value
+type: object
+required: [node_id, ts, value_mw, evidence_class, tier, as_of, method, contract_version]
+additionalProperties: false
+properties:
+  node_id:
+    type: string
+    description: >
+      utility:station_id. Derived through the normalised key; see DATA_CONTRACT §2.
+      Normalisation loses information on purpose, and 22 keys nationally collide
+      across 45 stations, all in Kansai. Join with that in mind.
+  ts:
+    type: string
+    format: date-time
+    description: ISO 8601 with offset. Japan Standard Time in practice.
+  value_mw:
+    type: number
+    description: Net flow at the distribution substation, in MW. Not energy.
+  gross_mw:
+    type: [number, "null"]
+    description: Demand before subtracting on-site PV. gross = net + pv.
+  pv_mw:
+    type: [number, "null"]
+
+  evidence_class:
+    enum: [measured, estimated, simulated]
+    description: >
+      What kind of thing this number is. `measured` is observed flow; `estimated`
+      is inferred from public data; `simulated` is the consequence of an assumption
+      and has no truth to check against. A consumer that treats all three alike will
+      draw conclusions the third cannot support, so this field is required and has
+      no default.
+  tier:
+    enum: [T1_measured, T2_aggregate, T3_proxy]
+    description: >
+      How far validation reaches for this station. T1 has station-level measured
+      truth (1,279 stations); T2 is only checked in regional totals; T3 has no
+      station-level check at all.
+  confidence:
+    type: [object, "null"]
+    description: Interval, where one exists. Absent is honest; zero is not.
+    properties:
+      low_mw: {type: number}
+      high_mw: {type: number}
+      level: {type: number, description: "e.g. 0.8 for an 80% interval"}
+
+  as_of:
+    type: string
+    description: Fiscal year the value describes, e.g. "FY2024".
+  method:
+    type: string
+    description: Engine version that produced it, e.g. "v6_5".
+  release_id:
+    type: [string, "null"]
+    description: The addressable release this value belongs to.
+  contract_version:
+    type: string
+    pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'

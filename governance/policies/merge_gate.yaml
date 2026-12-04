@@ -1,0 +1,29 @@
+# The accounts and labels the merge checks trust (decision 0015 §2, §4; decision 0019 §4 for
+# reviewer_login; decision 0046), read by governance/main_audit.py and
+# governance/go_check.py. The name is the retired merge gate's. None of these is a secret.
+#
+#   bot_login           the account every agent acts as (governance/as_app.py, the `agents`
+#                       identity): commits, pushes, opens and merges pull requests. Its own
+#                       pgdt-verdict comments do not count — see reviewer_login.
+#   reviewer_login      the reviewer App's bare GraphQL login (governance/as_app.py, the
+#                       `reviewer` identity — it never runs git, so unlike bot_login there is
+#                       no separate git-identity spelling to derive from). Only a genuine
+#                       Bot-typed actor with this login, or the project lead, gives a review
+#                       main_audit.py counts (decision 0019 §4, plan B).
+#   project_lead_login  the project lead's account: the only one whose merge of a reserved
+#                       pull request, or approving review, counts as the project lead's
+#   live_since          the commit on main from which main_audit.py holds every commit to the
+#                       ruleset (Zetrach-Solution/power-grid-dt-history#97's merge, the first gate merge).
+
+bot_login: "pgdt-agents[bot]"
+reviewer_login: "pgdt-reviewer"
+project_lead_login: "Zhihua-Zhong"
+# go_label_id       the GraphQL node id of the repository label `go` (governance/go_check.py). A GO is that label on a `kind/go` issue, added by
+#                   project_lead_login; the id is pinned so that renaming another label to `go` cannot turn its past events into a GO. Until it is
+#                   set every check is refused. Both labels were created by the agents App on 2026-11-10 ("Added only by the project lead's own
+#                   login; agents never add it"); a label grants nothing. Residual: any agents-App session can withdraw a GO by posting a
+#                   `GO-USE` marker on the issue. That fails safe but can stall an action; the remedy is a fresh `kind/go` issue.
+go_label_id: "LA_kwDOTvVrDc8AAAADCCKT8Q"
+# approval_0024     "live": decision 0024's approval by class and owner (decision 0047: the reviewer approves every class).
+approval_0024: "live"
+live_since: "3a72946123a2534b14b26a252a96302e8eda9d5e"   # Zetrach-Solution/power-grid-dt-history#97's own merge commit, the gate's first live moment

@@ -1,0 +1,99 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+# MLflow's own local fallback when no tracking URI is set (IWA-147: the real store is
+# ~/pgdt-mlflow, outside the repository — this is only what an interactive command run
+# without MLFLOW_TRACKING_URI leaves behind by accident).
+mlruns/
+# Host infrastructure worktrees (the retired merge gate's was .pgdt/gate-worktree): a working
+# tree, not tracked content — the same reason .venv/ is here. Kept outside .claude/worktrees/
+# on purpose (2026-09-17 incident): that tree reads as session leftovers to any cleanup step.
+.pgdt/
+# Dumps and ACL backups belong outside the repository; RUNBOOK.md puts dumps in
+# ../_dbdump/. This keeps an in-repository _dbdump/ from being committed.
+_dbdump/
+# A session's own settings, including its DT_DSN (RUNBOOK.md, "Per-role database
+# login"). Until IWA-74 only a per-user ignore file on one machine kept this out.
+.claude/settings.local.json
+
+# ビルド産物(DBから再生成できる。studio→explorer の順に build すること)
+output/*.html
+# the grid page's build sidecar: internal figures, never tracked or released
+output/grid_platform*_figures.json
+output/tier_notes.json
+# the grid export's per-station hourly files (about 330 MB, internal): served by dt/publish/serve_map.py, never tracked
+output/hourly_fy2024/
+
+# Tracked on purpose (the migration audit of 2026-07-28): the vendored map libraries in output/vendor/ (MapLibre GL JS and deck.gl,
+# which dt/publish/grid_platform.py embeds; NOTICE carries their licences) and the inputs a clone needs to run. Contract C16b
+# (governance/data_files.py) lists them.
+
+# ★2026-07-30 生データの集約にともなう規則の変更
+#   上の規約(実行に要る入力はリポジトリに入れる)は当時 data/ が 42MB だったから成り立っていた。
+#   旧工程から生データ 6.1GB を集約したため、丸ごと追跡すると履歴が壊れる。
+#   よって data/ は原則除外し、実行に必須の小さな入力だけを下で明示的に追跡する。
+#   除外した実体の同一性は取り込み記録と各社の公開元で担保する(docs/ARCHITECTURE.md §6)。
+#   ディレクトリ自体を除外すると git が中へ降りず否定規則が効かないため data/* とする。
+data/*
+# Files with no redistribution right are not tracked (2026-12-02, the public repository plan, B5): the third-party KML exports in
+# data/matsuo_live/ and data/external/, the area supply-demand copies in data/_area_jukyu/, and the utilities' publications in
+# data/tohoku/published_hc/ and data/chubu/published/. They stay at these paths in the private data root; data/MANIFEST.yaml fingerprints
+# them, and C16b pins the one a build reads (PRIVATE in governance/data_files.py).
+!data/flow_fy2024_manifest.csv
+# ★2026-08-01: 実体は除外したままでよいが、指紋は版管理下に置く。
+#   run の来歴が「入力指紋」を記録しても、その指紋を照合する術が無ければ意味がない。
+#   小さく読める1ファイルが 6.1GB の同一性を代弁する(scripts/data_manifest.py)。
+!data/MANIFEST.yaml
+# The raw flow sources' one declaration and its fetch log are small, readable and are the
+# only record of which files a utility publishes; the data they describe stays untracked.
+!data/flow_sources.yaml
+!data/flow_retrievals.csv
+#   下の3つは旧工程が個別に追跡していたファイルのみ git add -f で入れる(ディレクトリ全体ではない)
+conf/deploy/local.yaml
+
+# Private keys never enter the repository (decision 0015 §1)
+*.pem
+# A derived file (the fiscal years loaded per utility): written in a serve run next to the built page, never tracked (Zetrach-Solution/power-grid-dt-history#902, discipline 5).
+orchestration/flow_loaded_years.yaml
+# The private data root (2026-12-02, the public repository plan, pull request 2): per-station estimates, truth and scores of record. They
+# stay at these paths, so no reader changed, but Git does not track them. Contract C16b lists them (PRIVATE in governance/data_files.py) and,
+# where a checkout has them, checks each pinned one against its pin. The pull of the change that untracks them deletes them from disk:
+# `python governance/data_manifest.py --restore-private` puts them back (RUNBOOK.md, "Tracking or untracking a data file").
+artifacts/out/station_levels_v6.csv
+artifacts/out/station_levels_v7.csv
+artifacts/out/micro_accuracy_v62.csv
+artifacts/validation/h0/station_scores.csv
+artifacts/validation/h0/micro_accuracy.csv
+artifacts/validation/accuracy_panel/accuracy_panel.json
+output/validation/val_daily_fy2024.json
+output/tepco_goldstd/national_haihen_list.tsv
+output/tepco_goldstd/haihen_master_list.tsv
+output/tepco_goldstd/national_explorer_prededup_20260707.html
+data/external/haihen_list_dem_dedup_shiftjis.csv
+# Pull request 3 (group B): the other register and topology files, each keyed by station name, code or coordinates, and the two tables read
+# off the system diagrams, whose publisher forbids reproduction. Same mechanism as above: PRIVATE lists them, the restore command puts them back.
+artifacts/out/keitozu_labels.csv
+artifacts/out/keitozu_far_proposals.csv
+output/tepco_goldstd/chubu_official_coords_audit.tsv
+output/tepco_goldstd/chubu_official_roster_diff.tsv
+output/tepco_goldstd/chugoku_official_roster_diff.tsv
+output/tepco_goldstd/current_1417_for_diff.tsv
+output/tepco_goldstd/dedup_matsuo_audit.tsv
+output/tepco_goldstd/hokkaido_official_roster_diff.tsv
+output/tepco_goldstd/hokuriku_official_roster_diff.tsv
+output/tepco_goldstd/isolated_no_topology.tsv
+output/tepco_goldstd/isolated_verified_3tier.json
+output/tepco_goldstd/isolated_verified_3tier.tsv
+output/tepco_goldstd/kansai_official_roster_diff.tsv
+output/tepco_goldstd/kyushu_official_roster_diff.tsv
+output/tepco_goldstd/matsuo_topo_candidates.tsv
+output/tepco_goldstd/official_gai_removed.tsv
+output/tepco_goldstd/okinawa_official_roster_diff.tsv
+output/tepco_goldstd/osm_verify_audit.tsv
+output/tepco_goldstd/roster_ex_tepco.tsv
+output/tepco_goldstd/shikoku_official_roster_diff.tsv
+output/tepco_goldstd/tohoku_official_roster_diff.tsv
+output/tepco_goldstd/voltage_class_officialonly.tsv
+output/tepco_goldstd/voltage_class_with_matsuo.tsv
+output/tepco_goldstd/vpri_from_flow_fy2024.tsv
