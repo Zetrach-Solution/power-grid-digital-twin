@@ -1545,7 +1545,13 @@ refuses a set `DT_DB_CONTAINER` or `DT_DSN`, a missing DSN file and a missing ps
 the role `pgdt_ci_ro` and the database's `current_user` `pgdt_ci_ro`; the next registers the password with the runner as a secret
 (`::add-mask::`, read from `PGPASSFILE`, never printed), so no later step's output can show it.
 
-**The golden reference's record** (2026-12-03). The job's golden step is skipped, with the reason in its log (`SKIP: the stored state
+**Golden beside the contracts** (2026-12-04). One step, `contracts and the golden reference, side by side`, starts
+`golden.py --check` in the background, builds dbt's environment and runs the contracts in the foreground, then prints golden's
+output whole; it fails when either failed and names which. Both only read the database, so the step takes the longer of the two
+(contracts 133-174 s, golden 154-155 s when it reads the tables) where the two steps took the sum. If the development database's disk
+turns out to slow both by more than that saves, the job's timings in its log show it: put golden back after the contracts.
+
+**The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no
 unlogged table) and the hash of every file the check reads are those of a pass recorded within the last day
 (`governance/state_cache.py`, the state contracts' mechanism, a record of kind `golden`). The container is new for each job, so the

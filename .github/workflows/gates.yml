@@ -382,27 +382,6 @@ jobs:
         if: ${{ github.event_name != 'pull_request' }}
         run: .venv/bin/python governance/check_imports.py --jobs "${PGDT_CPUS:?the ESI pool scaler sets it}"
 
-      # Contract C43 (decision 0049, the declared-table contract) compares the database's tables with dbt's declarations, from a `dbt parse` of this checkout.
-      # dbt has its own locked environment (dbt/uv.lock, kept apart from requirements_lock.txt: dbt/pyproject.toml says why); `dbt parse` reads no database.
-      # uv is the runner image's (the setup action's Linux step uses it too), so nothing is downloaded but the locked packages.
-      - name: dbt's own environment, for the declared-table contract
-        if: ${{ steps.scope.outputs.needed != 'false' }}
-        run: uv sync --frozen --project dbt
-
-      - name: contracts
-        if: ${{ steps.scope.outputs.needed != 'false' }}
-        env:
-          # The unit job runs the whole suite and is a required check of its own, so this job does not wait for it (2026-11-22):
-          # the two run side by side and feedback takes the longer leg, not the sum. A push to main has no unit job: full_suite.yml runs the suite there.
-          DT_C19_JUDGED_BY: ${{ github.event_name == 'pull_request' && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
-        run: |
-          # A pull request: the contracts that read the database (`--db-only`; the others ran in the unit job). A push: every contract, the five state contracts under the
-          # pull request's state rule, applied to what the merge brought (`--skip-state`, contract_scope.change_base; no base lists nothing and cuts nothing). A manual run: every contract.
-          mode=()
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi
-          if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi
-          .venv/bin/python governance/check_contracts.py "${mode[@]}"
-
       # The golden reference reads the stored tables (154-155 s on ESI, 2026-12-03) and a few files, so its answer can change only when the database is written or one
       # of those files changes. governance/state_cache.py, the state contracts' mechanism, records a pass with the database fingerprint and the hash of every input,
       # and a later check with the same fingerprint and inputs, within a day, is skipped with the reason printed. Each job's container is new, so the record is kept in
@@ -418,16 +397,47 @@ jobs:
           key: pgdt-golden-pass-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: pgdt-golden-pass-
 
-      - name: golden reference — the numbers have not moved
+      # The contracts and the golden reference, side by side (2026-12-04). Both only read the database (the read-only role, read-only sessions), neither reads what the
+      # other writes, and when golden reads the stored tables again they were the job's two longest steps one after the other (the contracts 133-174 s, golden
+      # 154-155 s on ESI), so the step now takes the longer of the two, not the sum. Golden starts first, in the background, its output kept in a file; dbt's own
+      # environment is built while it reads; the contracts run in the foreground and print as they go; golden's output is printed whole afterwards. The step fails
+      # when either failed, and says which, so one failure never hides the other. Golden's record guards itself (governance/state_cache.py): a database written while
+      # it reads is not recorded, and the contracts write nothing.
+      # Contract C43 (decision 0049, the declared-table contract) compares the database's tables with dbt's declarations, from a `dbt parse` of this checkout.
+      # dbt has its own locked environment (dbt/uv.lock, kept apart from requirements_lock.txt: dbt/pyproject.toml says why); `dbt parse` reads no database.
+      # uv is the runner image's (the setup action's Linux step uses it too), so nothing is downloaded but the locked packages.
+      # A pull request runs the contracts that read the database (`--db-only`; the others ran in the unit job). A push: every contract, the five state contracts under the
+      # pull request's state rule, applied to what the merge brought (`--skip-state`, contract_scope.change_base; no base lists nothing and cuts nothing). A manual run: every contract.
+      - name: contracts and the golden reference, side by side
         id: golden
         if: ${{ steps.scope.outputs.needed != 'false' }}
         env:
+          # The unit job runs the whole suite and is a required check of its own, so this job does not wait for it (2026-11-22):
+          # the two run side by side and feedback takes the longer leg, not the sum. A push to main has no unit job: full_suite.yml runs the suite there.
+          DT_C19_JUDGED_BY: ${{ github.event_name == 'pull_request' && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
           PGDT_GOLDEN_CACHE: ${{ runner.temp }}/golden-pass/golden_pass.json
         run: |
           before="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"
-          .venv/bin/python governance/golden.py --check
+          .venv/bin/python governance/golden.py --check > "$RUNNER_TEMP/golden.log" 2>&1 &
+          pid=$!
+          mode=()
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi
+          contracts=0
+          echo "==== dbt's own environment, for the declared-table contract"
+          uv sync --frozen --project dbt || contracts=$?
+          if [ "$contracts" = 0 ]; then
+            echo "==== contracts"
+            .venv/bin/python governance/check_contracts.py "${mode[@]}" || contracts=$?
+          fi
+          golden=0
+          wait "$pid" || golden=$?
+          echo "==== golden reference — the numbers have not moved (exit $golden)"; cat "$RUNNER_TEMP/golden.log"
           after="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"
-          if [ -n "$after" ] && [ "$after" != "$before" ]; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$golden" = 0 ] && [ -n "$after" ] && [ "$after" != "$before" ]; then echo "recorded=true" >> "$GITHUB_OUTPUT"; fi
+          if [ "$contracts" != 0 ]; then echo "::error::contracts (or dbt's environment): exit $contracts"; fi
+          if [ "$golden" != 0 ]; then echo "::error::golden reference: exit $golden"; fi
+          [ "$contracts" = 0 ] && [ "$golden" = 0 ]
 
       - name: the golden reference's pass, kept for the next run
         if: ${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}
@@ -438,6 +448,6 @@ jobs:
           path: ${{ runner.temp }}/golden-pass
           key: pgdt-golden-pass-${{ github.run_id }}-${{ github.run_attempt }}
 
-      # Published figures against the database: contract C15 inside the `contracts` step runs dt/publish/gen_key_numbers.py --check, once. A separate step
+      # Published figures against the database: contract C15 inside the contracts runs dt/publish/gen_key_numbers.py --check, once. A separate step
       # used to run the same command again (2-3.7 min a job, 2026-11-23). It compares the figures with the database, not the bytes with the disk: the file records
       # its own generation time, so a regenerate-and-diff step always failed. When the OpenAPI client arrives it needs a real diff check, with the code that generates it.

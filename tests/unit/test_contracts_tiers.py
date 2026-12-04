@@ -158,16 +158,16 @@ def test_the_side_by_side_step_fails_when_either_check_fails_and_prints_both_log
 
 
 def test_the_database_job_runs_the_database_half_on_a_pull_request_and_everything_on_a_push():
-    run = _step("gates", "contracts")["run"]
+    run = _step("gates", "contracts and the golden reference, side by side")["run"]
     assert 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run and 'check_contracts.py "${mode[@]}"' in run
     imp = _step("gates", "imports resolve")
     assert imp["if"] == "${{ github.event_name != 'pull_request' }}" and 'check_imports.py --jobs "${PGDT_CPUS:?' in imp["run"]    # a pull request ran them in the unit job
-    golden = next(s for s in JOBS["gates"]["steps"] if str(s.get("name", "")).startswith("golden reference"))
+    golden = next(s for s in JOBS["gates"]["steps"] if s.get("id") == "golden")
     assert "golden.py --check" in golden["run"] and golden["if"] == "${{ steps.scope.outputs.needed != 'false' }}"   # every database-job run that needs it, a push too
 
 
 def test_a_push_gives_the_state_cut_what_its_merge_brought_and_keeps_no_other_skip():
-    run = _step("gates", "contracts")["run"]
+    run = _step("gates", "contracts and the golden reference, side by side")["run"]
     assert 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run          # the state rule, applied to what the merge brought (contract_scope.change_base)
     assert "--changed-from" not in run                                                      # a push keeps no skip predicate for the other database contracts
 
