@@ -43,6 +43,22 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def line_end_hashes(data):
+    """{"LF": sha256, "CRLF": sha256} of the same content with LF and with CRLF line ends. One file read in a Windows checkout (core.autocrlf) and in an LF one
+    has the same content and these two hashes; `apply_pub` records the hash of the bytes on disk, so a database built from either can be read from the other."""
+    lf = data.replace(b"\r\n", b"\n")
+    return {"LF": hashlib.sha256(lf).hexdigest(), "CRLF": hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
+
+
+def recorded_form(recorded, path):
+    """How the recorded sha256 matches the file: "disk" (the bytes as they are), "LF" or "CRLF" (the same content with those line ends), None (it does not match:
+    the content differs). The one rule of `--verify` and of the restore drill (db/pub/restore_drill.py)."""
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() == recorded:
+        return "disk"
+    return next((form for form, h in line_end_hashes(data).items() if h == recorded), None)
+
+
 def container():
     name = os.environ.get("DT_PUB_CONTAINER", "pgdt_pub")
     if name in REFUSED or not name.startswith(("pgdt_pub", "pgdt_pub_")):
@@ -118,9 +134,10 @@ def main(argv=None):
     for p in files():
         v = version_of(p)
         if v in done:
-            same = done[v] == sha256(p)
-            print(f"{v}: applied{'' if same else '  CHANGED since it was applied'}")
-            bad += 0 if same else 1
+            form = recorded_form(done[v], p)
+            note = "" if form == "disk" else f"  (recorded with {form} line ends; same content)" if form else "  CHANGED since it was applied"
+            print(f"{v}: applied{note}")
+            bad += 0 if form else 1
         else:
             print(f"{v}: not applied")
             if args.apply:
