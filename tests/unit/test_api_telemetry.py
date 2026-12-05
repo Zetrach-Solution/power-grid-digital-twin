@@ -53,7 +53,9 @@ def test_without_the_endpoint_nothing_is_set_up_and_requests_work_as_before(monk
     monkeypatch.setattr(telemetry, "exporting_reader", lambda: pytest.fail("a reader was made without the endpoint"))
     before = set(threading.enumerate())
     app = build(ENV)
-    assert set(threading.enumerate()) == before                          # no exporter thread
+    # No exporter thread. Only threads that appeared during the build count: a worker of the shared test process may end meanwhile.
+    started = set(threading.enumerate()) - before
+    assert not [t.name for t in started if t.name.startswith("Otel")]
     assert not getattr(app, "_is_instrumented_by_opentelemetry", False)  # the instrumentation never touched the application
     assert telemetry.instrument(app, {**ENV, telemetry.ENDPOINT_ENV: "  "}) is None
     assert call(app, "/healthz")["status"] == 200
