@@ -755,13 +755,13 @@ concerns:
         second: untracked
         why: "five environments and their locks, stated in no one table (review B10)"
   governance_code:
-    description: the governance programs the agents run, such as the GitHub App writer and the review router
-    canonical: [governance/as_app.py, governance/review_route.py, governance/review_tests.py]
-    owns: "GitHub writes as the App, and how a pull request is routed for review"
+    description: the governance programs the agents run, such as the GitHub App writer and the approval decision
+    canonical: [governance/as_app.py, governance/review_decision.py, governance/review_tests.py]
+    owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
     allow: []
     elsewhere:
-      - where: "copies of as_app.py, review_route.py and review_tests.py in the private repository pgdt-ops, governance/ (4, 101 and 0 lines differ)"
+      - where: "copies of as_app.py and review_tests.py in the private repository pgdt-ops, governance/"
         second: untracked
         why: "one owner repository; the other imports, or vendors with a hash check"
   decision_records:

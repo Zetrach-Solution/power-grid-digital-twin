@@ -112,12 +112,20 @@ def blocking_of(findings):
     return [b for b in blocking if b.strip()]
 
 
+def pending(check_runs, head, required=REQUIRED_CHECKS):
+    """The required checks that have not completed at `head` (missing ones included): the workflow waits for these before it decides."""
+    standing = latest_checks(check_runs, head)
+    return [n for n in required if (standing.get(n) or {}).get("status") != "completed"]
+
+
 def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS):
     """The decision. Pure. Returns {approve, head, reviewed, conditions: {name: bool}, reasons: [str]}."""
     reasons = []
     conditions = {}
-    if not re.fullmatch(r"[0-9a-f]{40}", head or "") or reviewed != head:
-        reasons.append(f"the review was made at {reviewed or 'no head'}, not at the current head {head or 'unknown'}: a head that was not reviewed is never approved")
+    said = findings.get("reviewed_head") if isinstance(findings, dict) else None
+    if not re.fullmatch(r"[0-9a-f]{40}", head or "") or reviewed != head or (findings is not None and said != head):
+        reasons.append(f"the review was made at {reviewed or 'no head'} (its findings name {said or 'no head'}), not at the current head {head or 'unknown'}: "
+                       "a head that was not reviewed is never approved")
     standing = latest_checks(check_runs, head)
     bad = []
     for name in required:
@@ -178,7 +186,22 @@ def _load_or_none(path):
         return None
 
 
+def main_pending(argv):
+    """`pending --head SHA --checks checks.json`: print the required checks not yet completed, one per line."""
+    ap = argparse.ArgumentParser(prog="review_decision.py pending")
+    ap.add_argument("--head", required=True)
+    ap.add_argument("--checks", required=True)
+    a = ap.parse_args(argv)
+    runs = _load(a.checks)
+    for name in pending(runs if isinstance(runs, list) else [], a.head):
+        print(name)
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["pending"]:
+        return main_pending(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pr", required=True)
     ap.add_argument("--head", required=True, help="the pull request's head sha now")
@@ -191,6 +214,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--comment", help="write the refusal comment here when not approving")
     ap.add_argument("--summary", help="append the audit line here (the job summary) when approving")
+    ap.add_argument("--approval", help="write the approval's body here when approving")
     a = ap.parse_args(argv)
     runs = _load(a.checks)
     d = decide(head=a.head, reviewed=a.reviewed, check_runs=runs if isinstance(runs, list) else [],
@@ -201,6 +225,8 @@ def main(argv=None):
     if d["approve"]:
         line = summary_line(a.pr, d)
         print(line)
+        if a.approval:
+            pathlib.Path(a.approval).write_text(approval_body(a.pr, d) + "\n", encoding="utf-8")
         if a.summary:
             with open(a.summary, "a", encoding="utf-8") as f:
                 f.write(line + "\n")

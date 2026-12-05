@@ -73,7 +73,7 @@ def main(argv=None):
     ap.add_argument("--body-out", required=True)
     ap.add_argument("--now", help="ISO time, for a rerun of a past week")
     a = ap.parse_args(argv)
-    until = a.now or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    until = a.now or dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     since = (dt.datetime.strptime(until, "%Y-%m-%dT%H:%M:%SZ") - dt.timedelta(days=DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     title, body = render(a.repo, auto_approvals(collect(a.repo, since), since), since, until)
     pathlib.Path(a.title_out).write_text(title + "\n", encoding="utf-8")

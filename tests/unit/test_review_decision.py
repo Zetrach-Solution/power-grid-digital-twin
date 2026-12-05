@@ -23,7 +23,7 @@ def runs(**over):
 
 def decide(**over):
     kw = dict(head=HEAD, reviewed=HEAD, check_runs=runs(), changed_paths=["dt/foo.py", "docs/x.md"], codeowners_text=OWNERS,
-              findings={"blocking": []}, labels=["agent:work"])
+              findings={"reviewed_head": HEAD, "blocking": []}, labels=["agent:work"])
     kw.update(over)
     return rd.decide(**kw)
 
@@ -85,19 +85,25 @@ def test_no_changed_files_read_refuses():
     assert not decide(changed_paths=[])["approve"]
 
 
-@pytest.mark.parametrize("findings", [None, [], "ok", {}, {"blocking": "none"}, {"blocking": [1]}, {"blocking": None}])
+@pytest.mark.parametrize("findings", [None, [], "ok", {"reviewed_head": HEAD}, {"reviewed_head": HEAD, "blocking": "none"}, {"reviewed_head": HEAD, "blocking": [1]}, {"reviewed_head": HEAD, "blocking": None}])
 def test_findings_that_are_not_the_expected_shape_refuse(findings):
     d = decide(findings=findings)
     assert not d["approve"] and not d["conditions"]["blocking"]
 
 
+def test_findings_made_at_another_head_refuse():
+    d = decide(findings={"reviewed_head": OTHER, "blocking": []})
+    assert not d["approve"] and "not at the current head" in d["reasons"][0]
+    assert not decide(findings={"blocking": []})["approve"]
+
+
 def test_a_blocking_finding_refuses_and_is_quoted():
-    d = decide(findings={"blocking": ["dt/foo.py:3: types a published figure"]})
+    d = decide(findings={"reviewed_head": HEAD, "blocking": ["dt/foo.py:3: types a published figure"]})
     assert not d["approve"] and "types a published figure" in " ".join(d["reasons"])
 
 
 def test_a_blank_blocking_entry_is_not_a_finding():
-    assert decide(findings={"blocking": ["  "]})["approve"]
+    assert decide(findings={"reviewed_head": HEAD, "blocking": ["  "]})["approve"]
 
 
 def test_the_waiting_label_refuses():
@@ -112,7 +118,7 @@ def test_a_head_that_was_not_reviewed_is_never_approved(head, reviewed):
 
 
 def test_every_failed_condition_is_reported_once():
-    d = decide(check_runs=[], changed_paths=[".github/CODEOWNERS"], findings={"blocking": ["x"]}, labels=["state/waiting-human"])
+    d = decide(check_runs=[], changed_paths=[".github/CODEOWNERS"], findings={"reviewed_head": HEAD, "blocking": ["x"]}, labels=["state/waiting-human"])
     assert not d["approve"] and not any(d["conditions"].values())
     assert [r[:3] for r in d["reasons"]] == ["(a)", "(b)", "(c)", "(d)"]
 
@@ -146,10 +152,28 @@ def _cli(tmp_path, findings, labels=()):
 
 
 def test_cli_approves_and_writes_one_summary_line(tmp_path):
-    assert rd.main(_cli(tmp_path, _write(tmp_path, "r.json", {"blocking": []}))) == 0
+    assert rd.main(_cli(tmp_path, _write(tmp_path, "r.json", {"reviewed_head": HEAD, "blocking": []}))) == 0
     assert json.loads((tmp_path / "d.json").read_text())["approve"] is True
     assert len((tmp_path / "summary.md").read_text().splitlines()) == 1
     assert not (tmp_path / "comment.md").exists()
+
+
+def test_pending_names_the_required_checks_that_have_not_completed():
+    assert rd.pending(runs(), HEAD) == []
+    assert rd.pending(runs(**{rd.REQUIRED_CHECKS[1]: {"status": "queued", "conclusion": None}}), HEAD) == [rd.REQUIRED_CHECKS[1]]
+    assert rd.pending(runs()[:1], HEAD) == list(rd.REQUIRED_CHECKS[1:])
+    assert rd.pending(runs(), OTHER) == list(rd.REQUIRED_CHECKS)
+
+
+def test_cli_pending_prints_the_names(tmp_path, capsys):
+    assert rd.main(["pending", "--head", HEAD, "--checks", _write(tmp_path, "c.json", runs()[:2])]) == 0
+    assert capsys.readouterr().out.split("\n")[:-1] == [rd.REQUIRED_CHECKS[2]]
+
+
+def test_cli_writes_the_approval_body_only_when_approving(tmp_path):
+    args = _cli(tmp_path, _write(tmp_path, "r.json", {"reviewed_head": HEAD, "blocking": []})) + ["--approval", str(tmp_path / "a.md")]
+    rd.main(args)
+    assert f"sha={HEAD}" in (tmp_path / "a.md").read_text()
 
 
 def test_cli_refuses_on_a_missing_or_broken_findings_file(tmp_path):

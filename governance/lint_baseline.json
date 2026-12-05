@@ -2,7 +2,6 @@
  "_doc": "Written by governance/lint_ratchet.py. The cjk section is empty by rule (the language rule is absolute, check_absolute); every other count may only fall (--ratchet-down); the exempt list is code (EXEMPT).",
  "cjk": {},
  "entry_points": [
-  ".github/onloop/post_review.py",
   "conf/deploy/api_closure.py",
   "conf/deploy/build_bundle.py",
   "conf/deploy/dora.py",
@@ -134,7 +133,8 @@
   "governance/main_audit.py",
   "governance/migration_engine_reads.py",
   "governance/policy.py",
-  "governance/review_route.py",
+  "governance/review_audit.py",
+  "governance/review_decision.py",
   "governance/review_tests.py",
   "governance/runner_labels.py",
   "governance/typecheck.py",
