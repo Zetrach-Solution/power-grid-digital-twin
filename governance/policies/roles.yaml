@@ -87,6 +87,7 @@ paths:
   dt/api/:           {owner: platform, tier: full}          # decision 0033: the read-only API over the publication database
   db/:               {owner: platform, tier: full}          # migrations and grants
   governance/:       {owner: platform}
+  infra/:            {owner: platform}          # decision 0059: Terraform for the layers provisioned through an API (E38)
   governance/check_contracts.py:       {owner: platform, tier: full}
   governance/db_migration_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/hardcoded_container_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
