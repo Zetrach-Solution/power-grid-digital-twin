@@ -1861,6 +1861,13 @@ pin that does not resolve to its digest, restores the snapshot into `pgdt-stg-pu
 A failed probe puts the previous release back; when there is none (the first deploy), it stops the three units, and `show` says so.
 Either way the deploy log has the line. A tag that is already served is refused.
 
+**What `bundle` refuses on a volume.** Two postgres servers on one volume corrupt it, and postgres's own lock check does not see
+across containers: the symptom was "xlog flush request ... is not satisfied" in the log, a failing background writer and backup, with
+the API answering normally. So when the release's volume already exists, `bundle` stops the three units first, and refuses if any
+container (`docker ps --all --filter volume=<volume>`) still mounts the volume; this holds in every environment. A first deploy that
+fails removes `current.env` as well as stopping the units, so nothing can start the unserved release. The deploy log's
+`volume_state` says `created` or `reused`. Staging keeps reusing an existing volume (a retry after a failed deploy).
+
 **Roll back.** `uv run ... staging_deploy.py rollback` (the same command with `rollback` for `bundle --dir ...`) serves the release
 the deploy log names as the one before: its pins and its two volumes (database and basemap), which no deploy removes. A second rollback goes one further back. It
 loads, restores and builds nothing; a target whose image or volume is gone is refused (deploy its bundle again). `show` prints what is
@@ -1958,6 +1965,11 @@ KEYCLOAK_CONTAINER=pgdt-prd-keycloak KEYCLOAK_OPS_SECRET_FILE=<that file> ./invi
 never the two Keycloak units, so a release never signs anyone out of Keycloak. `rollback --environment production` serves the release
 before, as on staging; the bind address and the certificate's paths are read from the host env file again at each switch, never
 from the deploy log.
+
+**Production reuses no volume unasked.** The volume checks of "What `bundle` refuses on a volume" apply, and production also refuses
+an existing database volume that is not the served one (a failed deploy leaves one): a restore into it would run beside whatever
+last served from it, the "xlog flush request ... is not satisfied" failure. Remove the volume (`docker volume rm`) and deploy again,
+or, once it is certain nothing mounts it and its content is wanted, pass `--reuse-volume` to `bundle`.
 
 **The rollback window.** For 14 days after the cut-over the Windows members' site is kept as it is: no change to it, its volumes kept,
 and no invitation on either host, since an account made on one would be missing on the other. The way back for the move is to point

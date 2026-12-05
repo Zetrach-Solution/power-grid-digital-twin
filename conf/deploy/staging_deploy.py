@@ -627,10 +627,36 @@ def append_log(stage, entry):
         f.write(json.dumps(entry, sort_keys=True) + NL)
 
 
-def restore_pub(host, release, pin, volume, basemap, snapshot, profile=STAGING):
+def mounted_on(host, volumes) -> list[str]:
+    """The containers (running or not) that have any of `volumes` mounted, by name; empty when none does."""
+    out = []
+    for v in volumes:
+        r = host.docker("ps", "--all", "--filter", f"volume={v}", "--format", "{{.Names}}")
+        if r.returncode != 0:
+            raise Stop(f"docker could not list the containers that mount {v}: {(r.stderr or r.stdout).strip()[-200:]}")
+        out += [f"{n} ({v})" for n in (r.stdout or "").split()]
+    return out
+
+
+def restore_pub(host, release, pin, volume, basemap, snapshot, profile=STAGING, served_volume=None, reuse_volume=False) -> dict:
     """The bundle's snapshot into the release's own database and basemap volumes, through its pub-restore.sh on a throwaway database container. A
-    volume that already holds this snapshot is only verified (pub-restore.sh's own rule). A volume this run made and could not fill is removed again."""
-    made = [v for v in (volume, basemap) if not host.volume_exists(v)]
+    volume that already holds this snapshot is only verified (pub-restore.sh's own rule). A volume this run made and could not fill is removed again.
+    Two servers on one volume corrupt it (postgres's lock check does not cross containers), so: production refuses an existing volume that is not
+    the served one unless `reuse_volume`; when a volume exists the profile's units are stopped first; and a volume any container still mounts is
+    refused, in every environment. Staging reuses an existing volume as before. Returns {"volume": "created" | "reused"}."""
+    existing = [v for v in (volume, basemap) if host.volume_exists(v)]
+    made = [v for v in (volume, basemap) if v not in existing]
+    if existing and profile.name == "production" and not reuse_volume and volume != served_volume:
+        raise Stop(f"the volume {', '.join(existing)} already exists and is not the one served: a failed or interrupted deploy left it, and a restore "
+                   "into it risks a second server on its files. Inspect it, remove it (docker volume rm) or, if it is right to reuse, pass --reuse-volume")
+    if existing:                                                          # a volume this run creates cannot be mounted by anything
+        if host.stop(profile.units) != 0:
+            raise Stop(f"the {profile.name} units could not be stopped (systemctl --user status): not restoring into {', '.join(existing)}")
+        holders = mounted_on(host, existing)
+        if holders:
+            raise Stop(f"{', '.join(holders)} still has the volume mounted: a restore beside another server on it would corrupt it. Stop and remove "
+                       "that container (docker ps --all --filter volume=<volume>), then deploy again; the "
+                       f"{profile.name} units are stopped")
     for v in made:
         if host.docker("volume", "create", "--label", f"pgdt.{profile.name}.tag={release['tag']}", "--label", f"pgdt.{profile.name}.run={release['run_id']}",
                        v).returncode != 0:
@@ -655,6 +681,7 @@ def restore_pub(host, release, pin, volume, basemap, snapshot, profile=STAGING):
     if not ok:
         raise Stop(f"the restore of {release['run_id']} into {volume} did not end in '{RESTORED}'"
                    + (f"; the volume(s) this run made were removed ({', '.join(made)})" if made else "") + f": {detail}")
+    return {"volume": "reused" if volume in existing else "created"}
 
 
 def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> dict:
@@ -673,12 +700,13 @@ def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> 
         back = (f"; {before['tag']} is served again" if host.restart(profile.units) == 0
                 else f"; putting {before['tag']} back failed too: systemctl --user status")
     else:
+        (pathlib.Path(stage) / SERVED_FILE).unlink(missing_ok=True)      # the units read it (EnvironmentFile=): with it gone none can start an unserved release
         back = (f"; there was no release before it, so the {profile.name} units are stopped" if host.stop(profile.units) == 0
                 else f"; there was no release before it, and stopping the {profile.name} units failed: systemctl --user status")
     raise Stop(f"{entry['action']} of {entry['tag']} failed: {detail}{back}")
 
 
-def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
+def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, values=None, reuse_volume=False) -> dict:
     """`bundle`: the profile's environment on the user-space host switched to a release bundle's digests and its data (see the module's docstring).
     `values`: the profile's host values; read and checked by host_served when None."""
     bundle, stage = pathlib.Path(bundle).resolve(), pathlib.Path(stage)
@@ -710,9 +738,11 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
                 raise Stop(digests.NO_PIN.format(ref=pins[n]) + "; on Linux, \"features\": {\"containerd-snapshotter\": true} in ~/.config/docker/daemon.json")
     volume, basemap = pub_volume(release["tag"], profile), basemap_volume(release["tag"], profile)
     log(f"restoring the run {release['run_id']} into {volume} and {basemap}", profile.name)
-    restore_pub(host, release, pins["pgdt-pubdb"], volume, basemap, bundle / "snapshot", profile)
+    restored = restore_pub(host, release, pins["pgdt-pubdb"], volume, basemap, bundle / "snapshot", profile,
+                           served_volume=now_served["volume"] if now_served else None, reuse_volume=reuse_volume)
     entry = {"id": max([e.get("id", 0) for e in entries], default=0) + 1, "at": now(), "action": "deploy", "tag": release["tag"],
              "commit": release["commit"], "run_id": release["run_id"], "images": pins, "volume": volume, "basemap": basemap, "bundle": str(bundle),
+             "volume_state": restored["volume"],
              "previous": now_served["id"] if now_served else None}
     return switch(stage, host, entry, now_served, prober, profile, values)
 
@@ -774,6 +804,7 @@ def main(argv=None) -> int:
     d.add_argument("--summary", default="", help="a file the result is appended to (the job summary)")
     b = sub.add_parser("bundle", help="an environment on a user-space host (--environment): switch to a release bundle's digests and data (RUNBOOK, \"Staging on ESI\", \"Production on ESI\")")
     b.add_argument("--dir", required=True, help="the release bundle's folder on this host, e.g. ~/pgdt/staging/releases/<tag>")
+    b.add_argument("--reuse-volume", action="store_true", help="production only: restore into a database volume that already exists and is not the served one (a failed deploy left it)")
     r = sub.add_parser("rollback", help="an environment on a user-space host: serve the release served before the current one, from the deploy log")
     s = sub.add_parser("show", help="an environment on a user-space host: what is served and what a rollback would serve; changes nothing")
     for p in (b, r, s):
@@ -788,7 +819,7 @@ def main(argv=None) -> int:
         try:
             host = UserHost(docker=a.docker, secrets=profile.secrets)
             if a.cmd == "bundle":
-                user_deploy(expand(a.dir), stage, host, profile=profile)
+                user_deploy(expand(a.dir), stage, host, profile=profile, reuse_volume=a.reuse_volume)
             elif a.cmd == "rollback":
                 user_rollback(stage, host, profile=profile)
             else:
