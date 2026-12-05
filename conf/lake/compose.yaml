@@ -1,0 +1,78 @@
+# The lake services of decision 0060 on ESI development: SeaweedFS (S3 API with STS, one volume) and Apache Polaris (the Iceberg REST catalog). Owner: platform.
+# Compose project `pgdt-lake`, for the development account's rootless Docker. Nothing secret is in this repository: the S3 keys, the Polaris credentials and the
+# Postgres settings are in the env file named by PGDT_LAKE_ENV (RUNBOOK, "Lake services on ESI development"), and the SeaweedFS identity file is mounted from
+# PGDT_LAKE_SECRET_DIR, a folder outside the checkout.
+#
+# Every published port is bound to 127.0.0.1. Polaris keeps its metadata in the database `polaris` of the development Postgres (container pgdt-dev-db on the docker
+# network pgdt-dev, which this file joins as an external network). Never `docker compose down -v`: the volume below is external, so it cannot be removed that way.
+#
+# The images are official ones pinned by digest, in the env file: PGDT_LAKE_SEAWEED_IMAGE, PGDT_LAKE_POLARIS_IMAGE and PGDT_LAKE_POLARIS_ADMIN_IMAGE, each
+# `<name>@sha256:<hex>` (a tag can move, a digest cannot). The unit test refuses a reference that is not a digest. Raising a pin is reviewed like any change.
+name: pgdt-lake
+
+services:
+  seaweedfs:
+    # SeaweedFS 4.x: master, one volume server, filer and the S3 gateway in one process. The S3 gateway also answers the STS actions the identity file enables.
+    image: ${PGDT_LAKE_SEAWEED_IMAGE:?set PGDT_LAKE_SEAWEED_IMAGE (seaweedfs 4.x, <name>@sha256:<hex>) in the env file}
+    command:
+      - server
+      - -dir=/data
+      - -volume.max=0
+      - -master.volumeSizeLimitMB=1024
+      - -s3
+      - -s3.port=8333
+      - -s3.config=/etc/seaweedfs/s3.json
+    env_file:
+      - ${PGDT_LAKE_ENV:?set PGDT_LAKE_ENV (the env file outside the repository) in the shell}
+    volumes:
+      - seaweed_data:/data
+      - ${PGDT_LAKE_SECRET_DIR:?set PGDT_LAKE_SECRET_DIR (the folder that holds s3.json) in the shell}/s3.json:/etc/seaweedfs/s3.json:ro
+    ports:
+      - "127.0.0.1:${PGDT_LAKE_S3_PORT:-8333}:8333"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9333/cluster/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  polaris:
+    # Apache Polaris 1.9.x. Its metadata is in the database `polaris` of the development Postgres; the catalog's files are in SeaweedFS.
+    image: ${PGDT_LAKE_POLARIS_IMAGE:?set PGDT_LAKE_POLARIS_IMAGE (apache polaris 1.9.x, <name>@sha256:<hex>) in the env file}
+    env_file:
+      - ${PGDT_LAKE_ENV:?set PGDT_LAKE_ENV (the env file outside the repository) in the shell}
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://${PGDT_LAKE_PG_HOST:-pgdt-dev-db}:5432/polaris
+    ports:
+      - "127.0.0.1:${PGDT_LAKE_POLARIS_PORT:-8181}:8181"
+      - "127.0.0.1:${PGDT_LAKE_POLARIS_MGMT_PORT:-8182}:8182"
+    networks: [default, pgdt-dev]
+    depends_on:
+      seaweedfs: {condition: service_healthy}
+    restart: unless-stopped
+
+  polaris-realm:
+    # Runs once, on demand (`--profile bootstrap`): writes the realm and the root credentials into the database `polaris`. Safe to run again; it leaves a realm it finds.
+    image: ${PGDT_LAKE_POLARIS_ADMIN_IMAGE:?set PGDT_LAKE_POLARIS_ADMIN_IMAGE (apache polaris admin tool 1.9.x, <name>@sha256:<hex>) in the env file}
+    profiles: [bootstrap]
+    command: ["bootstrap", "--realm=POLARIS", "--credential=POLARIS,${POLARIS_ROOT_CLIENT_ID:?set POLARIS_ROOT_CLIENT_ID in the env file},${POLARIS_ROOT_CLIENT_SECRET:?set POLARIS_ROOT_CLIENT_SECRET in the env file}"]
+    env_file:
+      - ${PGDT_LAKE_ENV:?set PGDT_LAKE_ENV (the env file outside the repository) in the shell}
+    environment:
+      POLARIS_PERSISTENCE_TYPE: relational-jdbc
+      QUARKUS_DATASOURCE_JDBC_URL: jdbc:postgresql://${PGDT_LAKE_PG_HOST:-pgdt-dev-db}:5432/polaris
+    networks: [pgdt-dev]
+    restart: "no"
+
+networks:
+  pgdt-dev:
+    external: true
+    name: pgdt-dev
+
+volumes:
+  # External, like the database volumes: `docker compose down -v` cannot delete the lake's files. Create it once: `docker volume create pgdt-lake-seaweed`.
+  seaweed_data:
+    external: true
+    name: pgdt-lake-seaweed
