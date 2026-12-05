@@ -778,6 +778,8 @@ concerns:
         why: "the release stack of the identities members and drill, defined in Git and started on no host yet"
       - path: orchestration/lineage/docker-compose.yml
         why: "the lineage view (Marquez) on loopback"
+      - path: conf/lake/compose.yaml
+        why: "the lake services of decision 0060 (SeaweedFS and Polaris) on ESI development, loopback only"
     elsewhere:
       - where: "lab_database's docker-compose.yml (a second definition of the warehouse container) and docker-compose.tools.yml (pgAdmin, Metabase and Grafana on :latest), another repository"
         second: untracked

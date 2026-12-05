@@ -2147,6 +2147,39 @@ runner-files`, `pgdt_ci_ro`'s password, its `work_mem` and the copy's mark in `c
 `egress-allowlist.sh` and `entrypoint.sh`, the C43 set-aside in `governance/declared_tables.py`), this section and the glossary row; the
 module and `db/dev_database_init/` stay while the warehouse of record uses them.
 
+## Lake services on ESI development (2026-12-06)
+
+The lake of decision 0060 on the development account: SeaweedFS (S3 API with STS, one volume) and Apache Polaris (the Iceberg REST catalog)
+in the Compose project `pgdt-lake` (`conf/lake/compose.yaml`), rootless. Both publish on 127.0.0.1 only (S3 on 8333, Polaris on 8181 and
+its management port 8182); on a shared server a loopback port is open to every account, so the S3 keys and Polaris credentials are the
+only guard. Polaris keeps its metadata in the database `polaris` of the development Postgres (`pgdt-dev-db`, reached on the docker
+network `pgdt-dev`). Nothing secret is in the repository.
+
+**Outside the repository**, in `~/.config/pgdt/lake/` (mode 0700, each file 0600): `env` (the env file: `PGDT_LAKE_SEAWEED_IMAGE`,
+`PGDT_LAKE_POLARIS_IMAGE`, `PGDT_LAKE_POLARIS_ADMIN_IMAGE`, each `<name>@sha256:<hex>`, resolved by the Lead when the pin is chosen and
+never a tag; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for SeaweedFS's admin identity; `POLARIS_ROOT_CLIENT_ID` and
+`POLARIS_ROOT_CLIENT_SECRET`; `QUARKUS_DATASOURCE_USERNAME` and `QUARKUS_DATASOURCE_PASSWORD` for the database `polaris`), and `s3.json`
+(SeaweedFS's identity and STS configuration). The scripts read `LAKE_S3_ENDPOINT`, `LAKE_S3_ACCESS_KEY`, `LAKE_S3_SECRET_KEY`,
+`LAKE_POLARIS_URI`, `POLARIS_ROOT_CLIENT_ID`, `POLARIS_ROOT_CLIENT_SECRET`, `LAKE_PIPELINE_CREDENTIALS_FILE` (`~/.config/pgdt/lake/pipelines.json`,
+written once by bootstrap) and, to make the database `polaris`, `LAKE_PG_ADMIN_DSN`, from the shell.
+
+```bash
+export PGDT_LAKE_ENV=~/.config/pgdt/lake/env PGDT_LAKE_SECRET_DIR=~/.config/pgdt/lake
+docker volume create pgdt-lake-seaweed                                       # once
+docker compose -f conf/lake/compose.yaml up -d seaweedfs                     # start
+docker compose -f conf/lake/compose.yaml --profile bootstrap run --rm polaris-realm   # once: the realm and root credentials in the database polaris
+docker compose -f conf/lake/compose.yaml up -d polaris
+set -a; . ~/.config/pgdt/lake/env; set +a                                    # then LAKE_* as above
+.venv/bin/python orchestration/lake/bootstrap.py                             # bucket pgdt-lake (versioned, noncurrent versions expire after 7 days), catalog pgdt, five namespaces, principal pipelines; safe to repeat
+.venv/bin/python orchestration/lake/smoke.py                                 # one line per check, then `failures: <n>`; exit 1 on any failure
+docker compose -f conf/lake/compose.yaml down                                # stop; never `down -v`, and the volume is external
+```
+
+The database `polaris` must exist before the realm step: bootstrap makes it when `LAKE_PG_ADMIN_DSN` is set, so run `bootstrap.py` once
+before `polaris` starts if it is not there yet (its Polaris step then waits for the service: run it again). DuckDB fetches its `iceberg`
+extension at the first `INSTALL iceberg`, so the account needs to reach DuckDB's extension host once. The smoke test decides decision 0060:
+its output goes into the decision's record; a `FAIL` line names the check, and the decision is not accepted while any shows.
+
 ## Warehouse of record on ESI (2026-12-03)
 
 The **warehouse of record on ESI** (to-do E13) is the warehouse database restored on the ESI server under the service account
