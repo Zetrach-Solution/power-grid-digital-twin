@@ -2018,6 +2018,17 @@ and adds `pgdt-prd-restore-drill.timer` to `ROLE_TIMERS[prd]` of `install_user_e
 first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-prd-restore-drill.service`; a failed run shows in
 `systemctl --user --failed`.
 
+**Rebuilding the database volume.** When the served release's database volume is suspected of damage (the symptom of
+[#438](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/438) is the example: two postgres servers wrote to
+`pgdt-prd-pub-grid-0.7.0` at once, and its files may be inconsistent where nothing looks), run
+`staging_deploy.py rebuild --environment production`. The publication database is derived entirely from its release bundle, so it is
+made again from the bundle folder the served deploy log entry names, checked against its manifest. The units are stopped (and refused
+while any container mounts the volume), the volume is copied to `<volume>-quarantine-<UTC stamp>` and the copy proved (the same files,
+bytes and sha256 list), the volume is removed and restored from the snapshot, and the units are started and probed. A failed restore or
+probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it; **the
+Lead removes it by hand after 14 days (`docker volume rm`) and adds a line to the deploy log**. No timer removes volumes. A `rebuild`
+entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+
 **Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
 its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of
 `install_user_env.sh` and `governance/host_tasks.py`, the `production` profile of `staging_deploy.py`, `conf/gateway/env/prd.env`,

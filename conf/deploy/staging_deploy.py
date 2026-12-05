@@ -6,6 +6,7 @@ the members' site's own compose file, then probed and recorded.
     python conf/deploy/staging_deploy.py bundle --dir RELEASE_BUNDLE      # staging on a user-space host (ESI): switch to a release bundle's digests
     python conf/deploy/staging_deploy.py rollback                         # ... back to the release served before, read from the deploy log
     python conf/deploy/staging_deploy.py show                             # ... what is served, what a rollback would serve, the volumes (read-only)
+    python conf/deploy/staging_deploy.py rebuild                          # ... the served release's database volume made again from its bundle; the old one is kept in quarantine
     python conf/deploy/staging_deploy.py bundle --environment production --dir RELEASE_BUNDLE   # the same three for production on ESI (PROFILES)
 
 Run by the `deploy` job of .github/workflows/build_images.yml after its `build` job, on every push to main, with `--record`. Run by hand from a clean checkout of an
@@ -41,6 +42,11 @@ digest, on rootless Docker, with only the proxy published, on 127.0.0.1:18443, w
             and the web shell. A deploy whose probe fails puts the previous release back; a failed first deploy, with none to put back, stops the three units.
   rollback  serves the release that was served before the current one, read from the deploy log (~/pgdt/staging/deploys.jsonl), never typed: its pins and its
             two volumes, which a deploy never removes. A second rollback goes one release further back. It builds, loads and restores nothing.
+  rebuild   restores the served release's database volume from the bundle folder its deploy log entry names (checked against MANIFEST.sha256): the units are
+            stopped and no container may mount the volume; it is copied to <volume>-quarantine-<UTC stamp> by a throwaway container of the release's pubdb image
+            and the copy proved (files, bytes, sorted sha256 list), else nothing changes; the volume is removed and restored from the snapshot (the basemap volume
+            is only verified); the units are started and probed. A failed restore or probe puts the quarantine copy back into a fresh volume of the original
+            name. The log gets action `rebuild` with `quarantine` and, as `previous`, the served entry; a rollback still goes to the release before the tag.
   show      prints the served release (or that none is, and why), the rollback target and the staging volumes that neither of them uses; it changes nothing.
 Each `bundle` and `rollback` appends one line to the deploy log: the time, the action, the outcome, the release's tag, commit, run, pins and volumes, and the
 line it would roll back to. The passwords never reach this script: the database steps run under `sops exec-env` (the encrypted ~/.config/pgdt/staging.sops.env,
@@ -315,6 +321,11 @@ RESTORED = "restored and verified"                                 # pub-restore
 TAG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")               # conf/deploy/build_bundle.py check_tag: also a valid volume name after the prefix
 ENCRYPTED = re.compile(r"ENC\[AES256_GCM,")
 STAMP = "%Y-%m-%dT%H:%M:%SZ"
+QUARANTINE_INFIX = "-quarantine-"                                  # <database volume>-quarantine-<UTC stamp>: what `rebuild` keeps of the old volume
+QUARANTINE_STAMP = "%Y%m%dT%H%MZ"
+QUARANTINE = re.compile(r"-quarantine-\d{8}T\d{4}Z")
+FINGERPRINT = ('cd /v && echo "files $(find . -type f | wc -l)" && echo "bytes $(find . -type f -exec wc -c {} + | awk \'$2 != "total" {s += $1} END {print s + 0}\')"'
+               " && find . -type f -exec sha256sum {} + | LC_ALL=C sort")
 PLAIN = re.compile(r"[A-Za-z0-9@:._-]+")                          # a served value the units expand in a shell: name characters only
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9@:._/-]+")                   # a served path (a file of Profile.host_values): an absolute path of the same characters
 SITE_ORIGIN = re.compile(r"https://([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*):(8443)")   # the proxy publishes 8443
@@ -509,16 +520,22 @@ def served_entry(entries) -> dict | None:
 
 
 def rollback_target(entries) -> dict:
-    """The entry a rollback serves: the one the served entry names as `previous`. Raises Stop when there is none."""
+    """The entry a rollback serves: the one the served entry names as `previous`, going further back past entries of the same tag (a `rebuild` names
+    the entry of its own tag as its previous). Raises Stop when there is none."""
     now = served_entry(entries)
     if now is None:
         raise Stop("nothing has been served from the deploy log yet: there is nothing to roll back")
-    if now.get("previous") is None:
-        raise Stop(f"{now['tag']} is the first release served here: there is no earlier one to roll back to")
-    found = [e for e in entries if e.get("id") == now["previous"]]
-    if not found:
-        raise Stop(f"the deploy log has no entry {now['previous']}, which the served entry names as its previous")
-    return found[0]
+    at = now
+    for _ in range(len(entries) + 1):
+        if at.get("previous") is None:
+            raise Stop(f"{now['tag']} is the first release served here: there is no earlier one to roll back to")
+        found = [e for e in entries if e.get("id") == at["previous"]]
+        if not found:
+            raise Stop(f"the deploy log has no entry {at['previous']}, which the entry {at.get('id')} names as its previous")
+        at = found[0]
+        if at["tag"] != now["tag"]:
+            return at
+    raise Stop("the deploy log's previous entries loop")
 
 
 def secrets_problems(secrets, key, posix=None, names=SECRET_NAMES) -> list[str]:
@@ -720,6 +737,18 @@ def switch(stage, host, entry, before, prober, profile=STAGING, values=None) -> 
     raise Stop(f"{entry['action']} of {entry['tag']} failed: {detail}{back}")
 
 
+def ensure_images(host, bundle, release) -> dict:
+    """The pins of a bundle's three images, each resolving to its digest in the local store (loaded from the bundle when it does not yet)."""
+    pins = {n: digests.pin(n, release["images"][n]) for n in OWN}
+    for n in OWN:
+        if host.image_id(pins[n]) != release["images"][n]:
+            if not host.load(bundle / "images" / f"{n}.tar"):
+                raise Stop(f"docker load of images/{n}.tar failed")
+            if host.image_id(pins[n]) != release["images"][n]:
+                raise Stop(digests.NO_PIN.format(ref=pins[n]) + "; on Linux, \"features\": {\"containerd-snapshotter\": true} in ~/.config/docker/daemon.json")
+    return pins
+
+
 def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, values=None, reuse_volume=False) -> dict:
     """`bundle`: the profile's environment on the user-space host switched to a release bundle's digests and its data (see the module's docstring).
     `values`: the profile's host values; read and checked by host_served when None."""
@@ -743,13 +772,7 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
     bad = manifest_problems(bundle)
     if bad:
         raise Stop("the bundle does not hold its manifest: " + "; ".join(bad[:5]))
-    pins = {n: digests.pin(n, release["images"][n]) for n in OWN}
-    for n in OWN:
-        if host.image_id(pins[n]) != release["images"][n]:
-            if not host.load(bundle / "images" / f"{n}.tar"):
-                raise Stop(f"docker load of images/{n}.tar failed")
-            if host.image_id(pins[n]) != release["images"][n]:
-                raise Stop(digests.NO_PIN.format(ref=pins[n]) + "; on Linux, \"features\": {\"containerd-snapshotter\": true} in ~/.config/docker/daemon.json")
+    pins = ensure_images(host, bundle, release)
     volume, basemap = pub_volume(release["tag"], profile), basemap_volume(release["tag"], profile)
     log(f"restoring the run {release['run_id']} into {volume} and {basemap}", profile.name)
     restored = restore_pub(host, release, pins["pgdt-pubdb"], volume, basemap, bundle / "snapshot", profile,
@@ -759,6 +782,134 @@ def user_deploy(bundle, stage, host, prober=None, now=_now, profile=STAGING, val
              "volume_state": restored["volume"],
              "previous": now_served["id"] if now_served else None}
     return switch(stage, host, entry, now_served, prober, profile, values)
+
+
+def quarantine_name(volume, now) -> str:
+    return f"{volume}{QUARANTINE_INFIX}{datetime.datetime.strptime(now(), STAMP).strftime(QUARANTINE_STAMP)}"
+
+
+def fingerprint(host, pin, volume) -> str:
+    """What a volume holds, computed inside a throwaway container of the release's own pubdb image with the volume read-only: the number of files, their
+    bytes, and the sorted sha256 list of every file (paths relative to the volume's root)."""
+    r = host.docker("run", "--pull", "never", "--rm", "--user", "0", "--network", "none", "--entrypoint", "/bin/sh", "--volume", f"{volume}:/v:ro", pin,
+                    "-c", FINGERPRINT)
+    if r.returncode != 0 or not (r.stdout or "").startswith("files "):
+        raise Stop(f"the files of {volume} could not be listed and summed: {(r.stderr or r.stdout or '').strip()[-200:]}")
+    return r.stdout
+
+
+def copy_volume(host, release, pin, src, dst, profile) -> None:
+    """Make the volume `dst` (it must not exist) a copy of `src`, read-only there, and prove it: the same number of files, the same bytes and an equal
+    sorted sha256 list. Raises Stop on a failure or a difference; `dst` is left for the caller to remove."""
+    if host.volume_exists(dst):
+        raise Stop(f"the volume {dst} already exists: it is not overwritten")
+    if host.docker("volume", "create", "--label", f"pgdt.{profile.name}.tag={release['tag']}", "--label", f"pgdt.{profile.name}.copy-of={src}",
+                   dst).returncode != 0:
+        raise Stop(f"docker could not create the volume {dst}")
+    r = host.docker("run", "--pull", "never", "--rm", "--user", "0", "--network", "none", "--entrypoint", "/bin/sh", "--volume", f"{src}:/from:ro",
+                    "--volume", f"{dst}:/to", pin, "-c", "cp -a /from/. /to/")
+    if r.returncode != 0:
+        raise Stop(f"the copy of {src} to {dst} failed: {(r.stderr or r.stdout or '').strip()[-200:]}")
+    a, b = fingerprint(host, pin, src), fingerprint(host, pin, dst)
+    if a != b:
+        la, lb = a.splitlines(), b.splitlines()
+        what = [w for w, x, y in (("number of files", la[:1], lb[:1]), ("bytes", la[1:2], lb[1:2]), ("sha256 list", la[2:], lb[2:])) if x != y]
+        raise Stop(f"the copy {dst} of {src} differs in its {', '.join(what)}")
+
+
+def _units_again(host, profile) -> str:
+    return (f"; the {profile.name} units are started again" if host.restart(profile.units) == 0
+            else f"; starting the {profile.name} units again failed: systemctl --user status")
+
+
+def user_rebuild(stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
+    """`rebuild`: the served release's database volume made again from its bundle, the old one kept as a quarantine copy (see the module's docstring). The
+    site is never left without a database: a failed restore or probe puts the quarantine copy back into a fresh volume of the original name."""
+    stage = pathlib.Path(stage)
+    bad = secrets_problems(host.secrets, host.key, names=profile.secret_names)
+    if bad:
+        raise Stop("; ".join(bad))
+    if not pathlib.Path(host.sops).is_file():
+        raise Stop(f"no sops at {host.sops}: run orchestration/host/install_user_env.sh")
+    entries = read_log(stage / DEPLOY_LOG)
+    current = served_entry(entries)
+    if current is None:
+        raise Stop("nothing has been served from the deploy log yet: there is no volume to rebuild (`bundle` serves a release first)")
+    values = host_served(profile) if values is None else values
+    prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18, connect=profile.probe_connect(values)))
+    if not current.get("bundle") or not pathlib.Path(current["bundle"]).is_dir():
+        raise Stop(f"the bundle folder of {current['tag']} ({current.get('bundle') or 'not recorded'}) is not on this host: copy the bundle back first")
+    bundle = pathlib.Path(current["bundle"]).resolve()
+    bad = bundle_problems(bundle)
+    if bad:
+        raise Stop("; ".join(bad))
+    release = read_release(bundle)
+    if release["tag"] != current["tag"] or release["run_id"] != current["run_id"]:
+        raise Stop(f"the bundle folder holds {release['tag']} (run {release['run_id']}), not the served {current['tag']} (run {current['run_id']})")
+    log(f"checking every file of {bundle} against MANIFEST.sha256", profile.name)
+    bad = manifest_problems(bundle)
+    if bad:
+        raise Stop("the bundle does not hold its manifest: " + "; ".join(bad[:5]))
+    pins = ensure_images(host, bundle, release)
+    if pins != current["images"]:
+        raise Stop(f"the bundle's images are not the pins served ({current['tag']}): rebuild restores the served release only")
+    volume, basemap = current["volume"], current["basemap"]
+    missing = [v for v in (volume, basemap) if not host.volume_exists(v)]
+    if missing:
+        raise Stop(f"the volume {', '.join(missing)} of the served {current['tag']} does not exist: nothing to quarantine")
+    quarantine = quarantine_name(volume, now)
+    if host.volume_exists(quarantine):
+        raise Stop(f"the volume {quarantine} already exists: wait a minute")
+    pin = pins["pgdt-pubdb"]
+    log(f"stopping the units; {volume} goes to {quarantine}, then {current['tag']} is restored from {bundle}", profile.name)
+    if host.stop(profile.units) != 0:
+        raise Stop(f"the {profile.name} units could not be stopped (systemctl --user status): nothing was changed{_units_again(host, profile)}")
+    try:
+        holders = mounted_on(host, (volume,))
+        if holders:
+            raise Stop(f"{', '.join(holders)} still has the volume mounted: stop and remove that container (docker ps --all --filter volume=<volume>), then rebuild again")
+        try:
+            copy_volume(host, release, pin, volume, quarantine, profile)
+        except Stop:
+            host.docker("volume", "rm", quarantine)                        # the partial copy this run made; the original is untouched
+            raise
+        if host.docker("volume", "rm", volume).returncode != 0:
+            raise Stop(f"docker could not remove {volume}; it and its quarantine copy {quarantine} are kept")
+    except Stop as e:
+        raise Stop(f"{e}; {volume} is untouched{_units_again(host, profile)}") from None
+    entry = {"id": max(e.get("id", 0) for e in entries) + 1, "at": now(), "action": "rebuild", "tag": current["tag"], "commit": current["commit"],
+             "run_id": current["run_id"], "images": pins, "volume": volume, "basemap": basemap, "bundle": str(bundle), "volume_state": "created",
+             "quarantine": quarantine, "previous": current["id"]}
+    existing = [v for v in (volume, basemap) if host.volume_exists(v)]
+    made = [v for v in (volume, basemap) if v not in existing]
+    try:
+        fill_volumes(host, release, pin, volume, basemap, bundle / "snapshot", profile, existing, made)
+        write_served(stage, entry, profile, values)
+        code = host.restart(profile.units)
+        ok, detail = (False, f"systemctl --user restart exited {code}") if code != 0 else prober()
+        if not ok:
+            raise Stop(f"the probe after the restore failed: {detail}")
+    except Stop as e:
+        reason = str(e)
+        write_served(stage, current, profile, values)
+        host.stop(profile.units)
+        back = f"{quarantine} is put back into a fresh {volume}"
+        try:
+            if mounted_on(host, (volume,)):
+                raise Stop(f"a container still mounts {volume}")
+            if host.volume_exists(volume) and host.docker("volume", "rm", volume).returncode != 0:
+                raise Stop(f"the new {volume} could not be removed")
+            copy_volume(host, release, pin, quarantine, volume, profile)
+            back += _units_again(host, profile)
+        except Stop as e2:
+            host.docker("volume", "rm", volume)
+            back = f"putting {quarantine} back failed ({e2}); the {profile.name} units stay stopped and {quarantine} holds the original files"
+        append_log(stage, dict(entry, outcome="failed", detail=reason))
+        raise Stop(f"rebuild of {current['tag']} failed: {reason}; {back}") from None
+    entry = dict(entry, outcome="served", detail=detail)
+    append_log(stage, entry)
+    log(f"{entry['tag']} is rebuilt on {profile.origin_in(values)}; the old volume is kept as {quarantine}; probe {detail}", profile.name)
+    return entry
 
 
 def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=None) -> dict:
@@ -804,8 +955,12 @@ def user_show(stage, host, profile=STAGING) -> list[str]:
         keep |= {target["volume"], target["basemap"]}
     except Stop as e:
         lines.append(f"rollback: {e}")
-    spare = [v for prefix in (profile.pub_volume_prefix, profile.basemap_volume_prefix) for v in host.volumes(prefix) if v not in keep]
+    found = [v for prefix in (profile.pub_volume_prefix, profile.basemap_volume_prefix) for v in host.volumes(prefix) if v not in keep]
+    spare = [v for v in found if not QUARANTINE.search(v)]
     lines.append(f"other {profile.name} volumes (neither served nor the rollback target): " + (", ".join(spare) if spare else "none"))
+    held = [v for v in found if QUARANTINE.search(v)]
+    if held:
+        lines.append(f"quarantine volumes (kept by `rebuild`; removed by hand after 14 days, with a line in the deploy log): {', '.join(held)}")
     return lines
 
 
@@ -821,13 +976,14 @@ def main(argv=None) -> int:
     b.add_argument("--reuse-volume", action="store_true", help="production only: restore into a database volume that already exists and is not the served one (a failed deploy left it)")
     r = sub.add_parser("rollback", help="an environment on a user-space host: serve the release served before the current one, from the deploy log")
     s = sub.add_parser("show", help="an environment on a user-space host: what is served and what a rollback would serve; changes nothing")
-    for p in (b, r, s):
+    rb = sub.add_parser("rebuild", help="an environment on a user-space host: restore the served release's database volume from its bundle, keeping the old volume as a quarantine copy")
+    for p in (b, r, s, rb):
         p.add_argument("--environment", choices=sorted(PROFILES), default=ENVIRONMENT,
                        help=f"the environment of this account (PROFILES; default {ENVIRONMENT}): its folder, units, secrets file, volumes and probe")
         p.add_argument("--stage-dir", default=None, help=f"the served file and the deploy log (default: the environment's, {STAGE_DIR} for staging)")
         p.add_argument("--docker", default=DOCKER, help=f"rootless Docker's client (default {DOCKER}, else docker on PATH)")
     a = ap.parse_args(argv)
-    if a.cmd in ("bundle", "rollback", "show"):
+    if a.cmd in ("bundle", "rollback", "show", "rebuild"):
         profile = PROFILES[a.environment]
         stage = expand(a.stage_dir or profile.stage_dir)
         try:
@@ -836,6 +992,8 @@ def main(argv=None) -> int:
                 user_deploy(expand(a.dir), stage, host, profile=profile, reuse_volume=a.reuse_volume)
             elif a.cmd == "rollback":
                 user_rollback(stage, host, profile=profile)
+            elif a.cmd == "rebuild":
+                user_rebuild(stage, host, profile=profile)
             else:
                 print(NL.join(user_show(stage, host, profile)))
         except (Stop, digests.RecordError) as e:
