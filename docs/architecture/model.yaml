@@ -756,7 +756,7 @@ concerns:
         why: "five environments and their locks, stated in no one table (review B10)"
   governance_code:
     description: the governance programs the agents run, such as the GitHub App writer and the approval decision
-    canonical: [governance/as_app.py, governance/review_decision.py, governance/review_tests.py]
+    canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
     owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
     allow: []
