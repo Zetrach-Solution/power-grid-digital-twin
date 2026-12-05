@@ -497,7 +497,8 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     found, _ = rl.fork_findings(ROOT)
     assert not [f for f in found if "agent_job" in f], found
     for name, job in doc["jobs"].items():
-        assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi"], name
+        # `work` reads the development database as pgdt_ci_ro (esi-db); `publish` holds the App's key and never reaches the database (esi).
+        assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi-db" if name == "work" else "esi"], name
         assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in rl.condition(job), name
         for step in job["steps"]:
             if str(step.get("uses", "")).startswith("actions/checkout@"):

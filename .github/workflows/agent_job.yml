@@ -20,9 +20,10 @@
 # Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
 # required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
 #
-# The database: none. Runners labelled esi reach no database; the development database's runners (esi-db) serve the gates' database job
-# alone (tests/unit/test_runner_labels.py, DATABASE_JOBS; the scaler refuses any other job). The pull request's own gates read the
-# development database as pgdt_ci_ro, so a change is checked against it before it can merge, and the model never sees its rows.
+# The database: read only (E31 gap a, #447). `work` runs on a runner labelled esi-db, which the scaler starts for the gates' database job and
+# for this job's `work` alone (tests/unit/test_runner_labels.py, DATABASE_JOBS); `publish` stays on esi and reaches no database. Before the
+# model starts, `agent_job db-env` proves the session is pgdt_ci_ro (it reads, writes nothing, cannot see proprietary) and gives the model's
+# shell DT_DB_ROLE and PGDT_CI_RO_DSN_FILE; without the file the model works with no database, as before. Discipline 1 of CLAUDE.md binds.
 #
 # The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served (worker.py, step_admit); a run waits up
 # to 30 minutes for a slot. Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
@@ -64,7 +65,7 @@ jobs:
     name: "agent job: the model's work on issue #${{ inputs.issue }}"
     # Main's copy only: a run dispatched on another branch starts nothing. The environment of `publish` holds the same line on GitHub's side.
     if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    runs-on: [self-hosted, linux, x64, esi-db]
     # Up to 30 minutes waiting for a slot, 45 for the model, the rest for the checkout and the bundle.
     timeout-minutes: 90
     permissions:
@@ -105,6 +106,11 @@ jobs:
           # The CLI prefers these to the subscription token: whatever the runner's environment holds, the step has none.
           unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN ANTHROPIC_BASE_URL
           if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then echo "::error::the secret CLAUDE_CODE_OAUTH_TOKEN is empty or not set"; exit 1; fi
+          # The read-only database: proved first (a writable session or a readable proprietary stops the job here), then exported for the model.
+          dbenv="$(.venv/bin/python -m orchestration.agent_job db-env)"
+          while IFS='=' read -r name value; do
+            case "$name" in DT_DB_ROLE|PGDT_CI_RO_DSN_FILE) export "$name=$value" ;; "") ;; *) echo "::error::db-env gave an unexpected name"; exit 1 ;; esac
+          done <<< "$dbenv"
           git switch --quiet -c "agent/issue-${ISSUE}"
           base="$(git rev-parse HEAD)"
           .venv/bin/python -m orchestration.agent_job prompt > "$OUT/prompt.md"
