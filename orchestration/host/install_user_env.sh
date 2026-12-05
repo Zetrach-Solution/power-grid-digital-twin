@@ -37,7 +37,8 @@
 #      `ssh host command` has it too. The block is added once and replaced in place when its text changes.
 #   4. the home layout ~/pgdt/{repo,setup,logs} and its retention: setup and logs by age (SETUP_AGE, LOGS_AGE) in
 #      ~/.config/user-tmpfiles.d/pgdt.conf, which systemd's own user timer systemd-tmpfiles-clean.timer applies daily. repo is the git
-#      clone of this repository (never made here) and has no age; Docker's data root has the hygiene timer.
+#      clone of this repository (never made here) and has no age; Docker's data root has the hygiene timer. The role svc, whose
+#      pgdt-airflow.service starts start_airflow.sh, adds ~/airflow-pgdt/logs (AIRFLOW_LOGS_AGE): files by age, the folder kept.
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
 #      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill) and the services of
@@ -87,6 +88,7 @@ SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62
 BUDGET_GB=500                     # the disk budget's default; the unit pgdt-disk-budget.service sets the same (a test holds them equal)
 SETUP_AGE=14d                     # ~/pgdt/setup, a scratch area
 LOGS_AGE=30d                      # ~/pgdt/logs
+AIRFLOW_LOGS_AGE=30d              # ~/airflow-pgdt/logs, the role svc's: Airflow's task logs
 # Each role's units in host_tasks.yaml's order (host_tasks.py user_host_units), and the timers of them it enables (enabled_host_timers);
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
@@ -403,7 +405,7 @@ PATH=$BIN:$LOCAL_BIN:\${PATH}"
 # ---- 4. the home layout and its retention
 
 fix_layout() {
-  local d origin
+  local d origin tmpfiles
   for d in "$PGDT" "$PGDT/setup" "$PGDT/logs"; do
     if [ -d "$d" ]; then echo "ok: $d"; else run mkdir -p "$d"; fi
   done
@@ -414,10 +416,15 @@ fix_layout() {
     failed+=("$PGDT/repo is not a git clone; the timers run its copy of this script: git clone $origin $PGDT/repo")
   fi
   if [ "$REPO" != "$PGDT/repo" ]; then echo "note: this script runs from $REPO; the timers run the copy in $PGDT/repo"; fi
-  put_file "$TMPFILES" 644 "# Written by $MARK: the retention of ~/pgdt by age (tmpfiles.d(5)); systemd's user timer
+  tmpfiles="# Written by $MARK: the retention of ~/pgdt by age (tmpfiles.d(5)); systemd's user timer
 # systemd-tmpfiles-clean.timer applies it daily. ~/pgdt/repo, a git clone, has no age; Docker's data root has pgdt-docker-hygiene.timer.
 d %h/pgdt/setup - - - $SETUP_AGE
 d %h/pgdt/logs - - - $LOGS_AGE"
+  if [ "$role" = svc ]; then       # the account whose pgdt-airflow.service starts start_airflow.sh: Airflow writes one file per task try and removes none
+    tmpfiles="$tmpfiles
+e %h/airflow-pgdt/logs - - - $AIRFLOW_LOGS_AGE"
+  fi
+  put_file "$TMPFILES" 644 "$tmpfiles"
   # systemd ships it with WantedBy=timers.target and no link, so a user manager runs it only once it is enabled
   if systemctl --user is-enabled --quiet systemd-tmpfiles-clean.timer 2> /dev/null \
     && systemctl --user is-active --quiet systemd-tmpfiles-clean.timer 2> /dev/null; then

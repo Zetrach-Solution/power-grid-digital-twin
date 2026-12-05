@@ -891,6 +891,7 @@ svc_host_services:
     # wsl_services' Airflow unit in its user form, after the metadata database's unit. start_airflow.sh stops its components on SIGTERM
     # (KillMode=mixed) and exits non-zero when one dies or a listener is beyond loopback, so Restart=on-failure starts it again. Its
     # tasks run sync_clone.sh, which holds its lock in /tmp: PrivateTmp keeps that lock this service's own on a shared server.
+    # The retention of its task logs, ~/airflow-pgdt/logs, is by age in ~/.config/user-tmpfiles.d/pgdt.conf (install_user_env.sh, role svc).
     units:
       pgdt-airflow.service: |
         [Unit]
