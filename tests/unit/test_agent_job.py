@@ -105,7 +105,7 @@ class FakeApi:
         self.answers, self.calls = answers, []
 
     def _call(self, method, url, auth, body=None):
-        path = url.split("/repos/o/r", 1)[1]
+        path = url.split("/repos/o/r", 1)[1] if "/repos/o/r" in url else url.split("api.github.com", 1)[1]
         self.calls.append((method, path, body))
         for (m, prefix), answer in self.answers.items():
             if m == method and path.startswith(prefix):
@@ -357,7 +357,7 @@ def test_pack_bundles_the_branch_s_commits_wherever_head_is_and_nothing_when_the
     assert not (out / wk.BUNDLE).exists() and json.loads((out / wk.WORK_RECORD).read_text(encoding="utf-8"))["model_exit"] == 124
 
 
-def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committed=True, model=None, comment=None):
+def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committed=True, model=None, comment=None, graphql=None):
     """step_publish on the artifact of _work. committed=False is a run in which the model made no commit (pack wrote no bundle); `model`
     replaces claude.json; `comment` answers the comment on the issue."""
     checkout, art = _work(tmp_path, files, email)
@@ -368,7 +368,10 @@ def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committe
         (art / wk.MODEL_RESULT).write_text(json.dumps(model), encoding="utf-8")
     monkeypatch.chdir(checkout)
     answers = {("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(), ("GET", "/git/matching-refs/"): [],
-               ("POST", "/pulls"): {"number": 42, "html_url": "https://github.com/o/r/pull/42", "created_at": "2026-12-04T02:00:00Z"}}
+               ("POST", "/pulls"): {"number": 42, "html_url": "https://github.com/o/r/pull/42", "created_at": "2026-12-04T02:00:00Z",
+                                   "node_id": "PR_node42"}, ("POST", "/graphql"): {"data": {}}}
+    if graphql is not None:
+        answers[("POST", "/graphql")] = graphql
     if comment is not None:
         answers[("POST", "/issues/7/comments")] = comment
     fake = FakeApi(answers)
@@ -393,6 +396,35 @@ def test_publish_pushes_clean_commits_and_opens_a_ready_pull_request(tmp_path, m
     assert pr["title"] == "[platform] Fix a thing" and pr["head"] == "agent/issue-7" and pr["base"] == "main" and pr["draft"] is False
     assert ("DELETE", "/issues/7/labels/agent%3Awork", None) in calls
     assert summary["outcome"] == "pr_opened" and summary["pr"] == 42 and summary["labeled_by"] == LEAD and summary["files"] == 1
+
+
+def _issue_comment(calls):
+    return next(body for m, p, body in calls if (m, p) == ("POST", "/issues/7/comments"))["body"]
+
+
+def test_a_ready_pull_request_gets_auto_merge_by_its_node_id_with_the_merge_method(tmp_path, monkeypatch):
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"dt/core/a.py": "x = 1\n"})
+    (call,) = [body for m, p, body in calls if (m, p) == ("POST", "/graphql")]
+    assert code == 0 and "enablePullRequestAutoMerge" in call["query"]
+    assert call["variables"] == {"id": "PR_node42", "method": "MERGE"}
+    assert summary["auto_merge"] == "on" and "merges by itself once approved and green" in _issue_comment(calls)
+
+
+def test_a_draft_gets_no_auto_merge(tmp_path, monkeypatch):
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, model={"result": "Partial.", "is_error": True})
+    assert code == 0 and summary["draft"] is True and "auto_merge" not in summary
+    assert not [c for c in calls if c[1] == "/graphql"] and "a draft" in _issue_comment(calls)
+
+
+@pytest.mark.parametrize("answer", [
+    pytest.param({"errors": [{"message": "Pull request is in clean status"}]}, id="graphql errors"),
+    pytest.param(lambda _: (_ for _ in ()).throw(wk.as_app.AppError("HTTP 403")), id="http error"),
+])
+def test_a_failing_auto_merge_leaves_the_pull_request_opened_and_says_why(tmp_path, monkeypatch, answer):
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, graphql=answer)
+    assert code == 0 and summary["outcome"] == "pr_opened" and summary["auto_merge"].startswith("off: ")
+    body = _issue_comment(calls)
+    assert "Auto-merge is off: " + summary["auto_merge"][5:] in body and ("DELETE", "/issues/7/labels/agent%3Awork", None) in calls
 
 
 @pytest.mark.parametrize("files, email, issue, said", [
