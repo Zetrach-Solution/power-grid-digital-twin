@@ -46,6 +46,7 @@ concern registry (`concerns` in `docs/architecture/model.yaml`, held by contract
    | observability (`telemetry`, `service_probes`, `status_surfaces`) | OpenTelemetry Collector, Prometheus with blackbox and postgres exporters, Grafana, Loki | trial |
    | lineage (`lineage`) | OpenLineage, Marquez | adopt |
    | host configuration (`host_configuration`) | Ansible | assess |
+   | infrastructure as code (`infrastructure_as_code`) | Terraform (HCL, OpenTofu-compatible) | trial |
    | supply chain, images (`stack_definitions`) | GitHub Actions, Dependabot, Syft, Trivy, cosign, GHCR, actionlint, zizmor, OpenSSF Scorecard | trial |
    | agent platform (`governance_code`) | anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client | assess |
    | docs (`decision_records`) | MADR, MkDocs Material | trial |
@@ -65,6 +66,26 @@ concern registry (`concerns` in `docs/architecture/model.yaml`, held by contract
    - the object store for one host: licence, maturity, versioning;
    - Polaris against Lakekeeper;
    - DuckLake as a fallback.
+
+8. **Infrastructure as code** (concern `infrastructure_as_code`, ring `trial`, row E38; added on the project lead's ask of 2026-12-06, issue
+   #458). One tool owns each layer:
+
+   | layer | tool | owns |
+   |---|---|---|
+   | provisioning through an API | Terraform | GitHub repository settings, the ruleset of main, labels, environments; the Keycloak realm, clients and roles; Grafana folders, data sources and alert rules (with E28); buckets and their policies on the object store (with E33) |
+   | host configuration | Ansible | user-level packages, systemd user units, files on the ESI host |
+   | running containers | Docker Compose | the services on ESI |
+   | database schema and grants | Flyway | schemas, tables, roles and grants inside Postgres (S2, V9) |
+
+   Terraform does not run containers (no docker provider) and does not manage database roles. The state is in the `pg` backend, in its own
+   database `pgdt_tfstate` on the ESI development Postgres; the connection string comes from the environment (`PG_CONN_STR`), never from a
+   file. Provider versions are pinned exactly.
+
+   **Licence.** Terraform is under the BSL 1.1; internal use is allowed. The code stays OpenTofu-compatible (no feature only Terraform has),
+   so that changing the tool is a change of CLI.
+
+   **Later, separate issues:** Keycloak through the `keycloak/keycloak` provider (this replaces the plan of V7, keycloak-config-cli);
+   Grafana with E28; buckets with E33.
 
 ## Mainstream equivalent
 
