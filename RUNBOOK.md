@@ -1357,6 +1357,7 @@ it is put in place, and a file it replaces is kept beside it as `<file>.before_<
 | `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`; never a volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
 | `pgdt-disk-budget.timer` | daily 05:30 Tokyo time | `install_user_env.sh --disk-budget`: `du` of `~/pgdt` and of Docker's data root (inside rootless Docker's user namespace, where every file can be read) against `PGDT_DISK_BUDGET_GB`, 500 GB by default; over it, the unit fails |
 | `systemd-tmpfiles-clean.timer` | daily | the retention in `~/.config/user-tmpfiles.d/pgdt.conf`: `~/pgdt/setup` 14 days, `~/pgdt/logs` 30 days, by age; `~/pgdt/repo` has none |
+| `systemd-tmpfiles-clean.timer` (role `svc` only) | daily | Airflow's task logs, `~/airflow-pgdt/logs` of `pgdt-svc`: files older than 30 days are removed, the folder is kept; Airflow writes one file per task try and removes none |
 
 ```bash
 systemctl --user list-timers 'pgdt-*'                     # when each runs next

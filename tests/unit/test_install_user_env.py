@@ -712,6 +712,29 @@ def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_time
         assert r.returncode == 2 and r.stderr.startswith("usage:"), bad
 
 
+def _layout(home, role, mode="install"):
+    """fix_layout, sourced, in a temporary HOME with the given role; systemctl, a function, says the tmpfiles timer is enabled and active."""
+    script = (f'source "{SCRIPT_PATH.as_posix()}"\nrole={role}\nmode={mode}\nstamp=T\nsystemctl() {{ return 0; }}\n'
+              'fix_layout\nprintf "pending: %s\\n" "$pending"\n')
+    return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+
+@needs_bash
+def test_airflow_task_logs_have_an_age_retention_for_the_role_svc_only_and_a_second_run_changes_nothing(tmp_path):
+    line = "e %h/airflow-pgdt/logs - - - 30d"
+    for role in ("user", "svc", "prd"):
+        home = tmp_path / role
+        r = _layout(home, role)
+        assert r.returncode == 0, r.stdout + r.stderr
+        lines = (home / ".config" / "user-tmpfiles.d" / "pgdt.conf").read_text(encoding="utf-8").splitlines()
+        assert ("d %h/pgdt/setup - - - 14d" in lines and "d %h/pgdt/logs - - - 30d" in lines), role
+        assert (line in lines) == (role == "svc"), role
+        again = _layout(home, role, "check")                              # the same file: nothing to change
+        assert again.returncode == 0 and "pending: 0" in again.stdout, again.stdout + again.stderr
+        assert "pgdt.conf" in again.stdout and "ok: " + (home / ".config" / "user-tmpfiles.d" / "pgdt.conf").as_posix() in again.stdout
+    assert line.split()[-1] == "30d" and "AIRFLOW_LOGS_AGE=30d" in SCRIPT_PATH.read_text(encoding="utf-8")
+
+
 def _backup_tools(home, payloads, seven_pin, rclone_pin):
     """backup_tools, sourced with the role svc, in a temporary HOME. curl, a function, copies the payload of the file -o names (7z.tar.xz,
     rclone.deb) there and records it; tar and dpkg-deb, functions, unpack a stand-in 7zz and rclone that print the pinned versions (the
