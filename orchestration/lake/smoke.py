@@ -14,9 +14,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Callable
+from datetime import UTC, datetime
 
 BUCKET = "pgdt-lake"
 CATALOG = "pgdt"
@@ -185,7 +185,7 @@ def connect() -> Ctx:
     s3 = boto3.client("s3", endpoint_url=_env("LAKE_S3_ENDPOINT"), aws_access_key_id=static,
                       aws_secret_access_key=_env("LAKE_S3_SECRET_KEY"), region_name="us-east-1",
                       config=Config(s3={"addressing_style": "path"}))
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dt%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%dt%H%M%S")
     return Ctx(catalog, f"smoke_{stamp}", s3, _env("LAKE_S3_ENDPOINT"), uri, r.json()["access_token"], static)
 
 
