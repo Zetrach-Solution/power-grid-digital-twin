@@ -8,8 +8,8 @@ stop. A later job checks your commits and opens the pull request; its gates and 
 
 - A new container of the runner pool on ESI, removed when the job ends. The checkout is `main`, with the branch named below checked out.
 - The locked Python environment is `.venv/bin/python`. Node.js is installed; the front end is in `web/` (`npm --prefix web ...`).
-- There is no database here (`DT_DB_CONTAINER` and `DT_DSN` point nowhere). Do not try to reach one. The pull request's gates run the
-  contracts that read the development database.
+- There is no database here unless rule 13 says so (`DT_DB_CONTAINER` and `DT_DSN` point nowhere). Do not try to reach one otherwise. The
+  pull request's gates run the contracts that read the development database.
 - The network admits GitHub, Anthropic and the package indexes only. You have no GitHub credential and no `gh`; you cannot push.
 
 ## Rules
@@ -48,3 +48,7 @@ stop. A later job checks your commits and opens the pull request; its gates and 
 12. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
     ran and their result, and anything left open. It becomes part of the pull request's description; when you made no commit, it is
     posted on the issue instead, so say there why you stopped.
+13. The database, when this shell has `DT_DB_ROLE=pgdt_ci_ro` (otherwise there is none, as above): read it only through `dt/db`, as that
+    read-only role, which can select and cannot write. Discipline 1 of `CLAUDE.md` still binds: truth may be read to analyse and score,
+    never fed to a class R engine. Row values go into no commit, no pull request text and no comment, and not into your closing message;
+    say what you found in words and counts the task needs, and cite the query, not its rows.

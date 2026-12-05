@@ -14,8 +14,9 @@ of the runner image (the `runner` stage of .devcontainer/Dockerfile) with it; th
 Two labels, read in one poll (one set of GitHub reads for both, so the second label costs no second poll of the API):
   esi     every self-hosted job that needs neither the database nor the Windows host. Its containers get no volume but the copy of GitHub's
           /meta (below) and no network but Docker's default bridge.
-  esi-db  the gates workflow's database job alone: a runner is started only for a queued job of .github/workflows/gates.yml whose name
-          is that job's (DATABASE_WORKFLOW, DATABASE_JOB), of a run whose head repository is the run's own. Its containers join the network pgdt-dev, where the development database answers as
+  esi-db  the gates workflow's database job and the agent job's `work` job alone: a runner is started only for a queued job of
+          .github/workflows/gates.yml whose name is that job's (DATABASE_WORKFLOW, DATABASE_JOB), or of .github/workflows/agent_job.yml
+          whose name begins AGENT_WORK_JOB_PREFIX (never its `publish` job), of a run whose head repository is the run's own. Its containers join the network pgdt-dev, where the development database answers as
           pgdt-dev-db:5432 (db/dev_database.py), and get the read-only role's two files, `dsn` and `pgpass`, by a read-only mount at
           /etc/pgdt/ci-ro of the folder db/dev_database.py writes for them (PGDT_RUNNER_DB_CREDENTIALS, default
           ~/.config/pgdt/dev-db/runner); PGDT_CI_RO_DSN_FILE names the DSN file there (dt/db/client.py's read-only route). The folder is
@@ -155,6 +156,10 @@ META_RETRY_S = 300
 # The one job an esi-db runner is started for: the workflow file of its run and the job's name (gates.yml's `gates` job; a test holds both).
 DATABASE_WORKFLOW = ".github/workflows/gates.yml"
 DATABASE_JOB = "contracts, golden, imports (needs the database)"
+# The agent job's `work` job is the second one: it reads the database as the same read-only role. Its name carries the issue number, so the
+# name is matched by its prefix; its `publish` job stays on esi and never reaches the database (a test holds the workflow and the name).
+AGENT_WORKFLOW = ".github/workflows/agent_job.yml"
+AGENT_WORK_JOB_PREFIX = "agent job: the model's work on issue #"
 PER_PAGE = 100
 MAX_PAGES = 50
 
@@ -438,8 +443,10 @@ def pool_label(runner):
 
 
 def database_job(run, job):
-    """True for the one job an esi-db runner is started for: DATABASE_JOB of a run of DATABASE_WORKFLOW."""
-    return str(run.get("path") or "").split("@", 1)[0] == DATABASE_WORKFLOW and job.get("name") == DATABASE_JOB
+    """True for the jobs an esi-db runner is started for: DATABASE_JOB of a run of DATABASE_WORKFLOW, and the `work` job of a run of
+    AGENT_WORKFLOW."""
+    path, name = str(run.get("path") or "").split("@", 1)[0], str(job.get("name") or "")
+    return (path == DATABASE_WORKFLOW and name == DATABASE_JOB) or (path == AGENT_WORKFLOW and name.startswith(AGENT_WORK_JOB_PREFIX))
 
 
 def queued_jobs(gh, repositories, labels, refused, foreign=None):
@@ -483,7 +490,8 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
                         if ("job", job["id"]) not in refused:
                             refused.add(("job", job["id"]))
                             log("refuse", repository=repo, run=run_id, job=job["id"], label=label,
-                                why=f"only {DATABASE_WORKFLOW}'s job {json.dumps(DATABASE_JOB)} gets a runner of {label}")
+                                why=f"only {DATABASE_WORKFLOW}'s job {json.dumps(DATABASE_JOB)} and {AGENT_WORKFLOW}'s `work` job "
+                                    f"gets a runner of {label}")
                         continue
                     out[label].append((repo, run_id, job["id"], job.get("name", "")))
     return out

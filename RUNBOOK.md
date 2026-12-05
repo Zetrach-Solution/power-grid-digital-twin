@@ -1721,10 +1721,12 @@ sessions stay interactive on Windows. The parts:
 | part | what |
 |---|---|
 | `.github/workflows/agent_job_trigger.yml` | on `issues: labeled` with the label `agent:work`: a GitHub-hosted job that only dispatches `agent_job.yml` on main with the issue's number. An issue event may not start a self-hosted job (`fork_findings`: anyone can open an issue), so the relay runs nothing of the repository |
-| `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database |
+| `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database but the read-only one below |
 | `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (`governance/as_app.py`: its key, its root guard, its request), comments on the issue and removes the label |
 | `orchestration/agent_job/worker.py` | every decision: admission, the queue, the model's flags and tool rules, the checks before the push, the pull request's text and the measurement |
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
+
+**The database, read only.** Job `work` runs on a runner labelled `esi-db` (the scaler starts one for that job and never for `publish`), so the model reads the development database as `pgdt_ci_ro`, the role CI's database job uses: `select` and no write, nothing on `proprietary`. Before the model starts, `python -m orchestration.agent_job db-env` proves the session is read-only (a write and a read of `proprietary` must both be refused, or the job stops) and only then hands the model's shell `DT_DB_ROLE=pgdt_ci_ro` and `PGDT_CI_RO_DSN_FILE`; row values go into no commit, pull request text or comment, and discipline 1 of `CLAUDE.md` still binds.
 
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). By hand,
 for an issue that already carries the label: `python governance/as_app.py -- gh workflow run agent_job.yml -f issue=<n>`. The job admits

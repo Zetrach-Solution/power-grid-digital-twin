@@ -497,7 +497,8 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     found, _ = rl.fork_findings(ROOT)
     assert not [f for f in found if "agent_job" in f], found
     for name, job in doc["jobs"].items():
-        assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi"], name
+        # `work` reads the development database as pgdt_ci_ro (esi-db); `publish` holds the App's key and never reaches the database (esi).
+        assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi-db" if name == "work" else "esi"], name
         assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in rl.condition(job), name
         for step in job["steps"]:
             if str(step.get("uses", "")).startswith("actions/checkout@"):
@@ -542,3 +543,73 @@ def test_the_brief_names_every_allowed_shell_command():
         named = command in brief or (words[0] == "git" and f"`git` " in brief and words[1] in brief)
         assert named, f"the brief does not name the allowed command {command!r}"
     assert "A refused command means that one command only" in brief
+
+
+# ---- the development database, read only (no database in a unit test: the session is a fake)
+
+DENIED = "ERROR: permission denied for schema proprietary"
+
+
+class FakeSession:
+    """Answers each statement by its kind; `allow` names the probes that succeed (a session that is not read-only)."""
+
+    def __init__(self, allow=(), connects=True, other=None):
+        self.allow, self.connects, self.other, self.seen = set(allow), connects, other, []
+
+    def __call__(self, sql):
+        self.seen.append(sql)
+        if sql == "SELECT 1":
+            return None if self.connects else "connection refused"
+        kind = next(what for what, probe in wk.WRITE_PROBES if probe == sql)
+        if kind in self.allow:
+            return None
+        return self.other if self.other else "ERROR: permission denied to create temporary tables"
+
+
+def test_the_model_gets_the_two_database_variables_only_when_the_dsn_file_is_readable(tmp_path):
+    f = tmp_path / "dsn"
+    f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
+    assert wk.model_db_env({wk.READ_ONLY_DSN_FILE: str(f), "DT_DSN": "x", "OTHER": "y"}) == {"DT_DB_ROLE": "pgdt_ci_ro", wk.READ_ONLY_DSN_FILE: str(f)}
+    assert wk.model_db_env({}) == {} and wk.model_db_env({wk.READ_ONLY_DSN_FILE: ""}) == {}
+    assert wk.model_db_env({wk.READ_ONLY_DSN_FILE: str(tmp_path / "missing")}) == {}
+    assert wk.model_db_env({wk.READ_ONLY_DSN_FILE: str(tmp_path)}) == {}                       # a folder is no file
+
+
+def test_a_session_that_reads_and_is_refused_every_write_passes_the_proof():
+    session = FakeSession()
+    wk.prove_read_only(session)
+    assert session.seen[0] == "SELECT 1" and len(session.seen) == 1 + len(wk.WRITE_PROBES)
+
+
+@pytest.mark.parametrize("writable", [what for what, _ in wk.WRITE_PROBES])
+def test_a_writable_session_or_a_readable_proprietary_stops_the_job(writable):
+    with pytest.raises(wk.Refused, match=writable):
+        wk.prove_read_only(FakeSession(allow={writable}))
+
+
+def test_a_session_that_cannot_read_or_is_refused_for_another_reason_stops_the_job():
+    with pytest.raises(wk.Refused, match="cannot read"):
+        wk.prove_read_only(FakeSession(connects=False))
+    with pytest.raises(wk.Refused, match="not a missing privilege"):
+        wk.prove_read_only(FakeSession(other='ERROR: relation "x" does not exist'))
+
+
+def test_the_db_env_step_prints_the_variables_after_the_proof_and_nothing_without_the_file(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "dsn"
+    f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)
+    monkeypatch.delenv(wk.READ_ONLY_DSN_FILE, raising=False)
+    assert wk.step_db_env({}, run=FakeSession()) == 0
+    assert capsys.readouterr().out == ""
+    session = FakeSession()
+    assert wk.step_db_env({wk.READ_ONLY_DSN_FILE: str(f)}, run=session) == 0
+    assert capsys.readouterr().out.splitlines() == ["DT_DB_ROLE=pgdt_ci_ro", f"{wk.READ_ONLY_DSN_FILE}={f}"]
+    with pytest.raises(wk.Refused):
+        wk.step_db_env({wk.READ_ONLY_DSN_FILE: str(f)}, run=FakeSession(allow={"creates a table"}))
+    assert capsys.readouterr().out == ""                                                         # nothing is exported for a job that stops
+
+
+def test_the_brief_has_the_database_rule():
+    brief = (ROOT / ".github" / "onloop" / "agent_job.prompt.md").read_text(encoding="utf-8")
+    low = brief.lower()
+    assert "pgdt_ci_ro" in brief and "discipline 1" in low and "row values" in low and "dt/db" in brief
