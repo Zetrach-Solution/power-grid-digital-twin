@@ -61,7 +61,9 @@ MAX_TURNS = 300
 MAX_PAGES = 20
 MAX_DIFF_BYTES = 5_000_000
 MAX_REPORT_CHARS = 3000                                      # the model's closing message in the pull request's description
-MAX_COMMENT_CHARS = 6000                                     # the same message on the issue, when the model made no commit
+AUTO_MERGE_MUTATION = ("mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge("
+                       "input: {pullRequestId: $id, mergeMethod: $method}) { pullRequest { number } } }")
+MAX_COMMENT_CHARS = 6000                                    # the same message on the issue, when the model made no commit
 BUNDLE, WORK_RECORD, MODEL_RESULT, SUMMARY = "work.bundle", "work.json", "claude.json", "summary.json"
 
 # Paths the model may not change, beside every firewall_widening path of guarded_paths.yaml (protected_rules). GitHub runs the workflows and the
@@ -302,6 +304,14 @@ class Api:
         call = self._call or as_app._call
         return call(method, f"{as_app.API}/repos/{self._repo}{path}", f"Bearer {self._token}", body)
 
+    def graphql(self, query, variables):
+        """One GraphQL call. GitHub answers 200 with an `errors` list when it refuses, so that list is raised as an AppError."""
+        call = self._call or as_app._call
+        answer = call("POST", f"{as_app.API}/graphql", f"Bearer {self._token}", {"query": query, "variables": variables}) or {}
+        if answer.get("errors"):
+            raise as_app.AppError("; ".join(str(e.get("message", e)) if isinstance(e, dict) else str(e) for e in answer["errors"])[:300])
+        return answer.get("data")
+
     def get(self, path):
         return self.request("GET", path)
 
@@ -489,7 +499,18 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
                                         "body": pr_body(issue, record, model, run_url, labeled, secrets)})
     summary.update({"outcome": "pr_opened", "pr": pr.get("number"), "pr_url": pr.get("html_url"), "pr_opened_at": pr.get("created_at"),
                     "draft": not ready, "finished_at": utc_now()})
-    note = "ready for review; its gates run now" if ready else "a draft, because the model did not finish cleanly; mark it ready to run its gates"
+    if ready:
+        try:
+            app.graphql(AUTO_MERGE_MUTATION, {"id": pr.get("node_id"), "method": "MERGE"})
+            summary["auto_merge"] = "on"
+            note = "ready for review; its gates run now, and it merges by itself once approved and green"
+        except (as_app.AppError, OSError, ValueError) as e:
+            why = str(e.code if isinstance(e, as_app.AppError) and isinstance(e.code, str) else e) or type(e).__name__
+            why = " ".join(why.split())[:200]
+            summary["auto_merge"] = f"off: {why}"
+            note = f"ready for review; its gates run now. Auto-merge is off: {why}. Merge it by hand once approved and green"
+    else:
+        note = "a draft, because the model did not finish cleanly; mark it ready to run its gates"
     app.request("POST", f"/issues/{number}/comments", {"body": f"Agent job {run_url}: opened #{pr.get('number')} ({note})."})
     app.request("DELETE", f"/issues/{number}/labels/{urllib.parse.quote(label, safe='')}")
     _summary(out, summary)
