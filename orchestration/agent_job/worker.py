@@ -84,6 +84,9 @@ ALLOWED_TOOLS = (
     # form of checkout with `--`, so it names paths and never a branch or a commit to switch to.
     "Bash(git restore *)", "Bash(git checkout -- *)",
     "Bash(.venv/bin/python *)", "Bash(npm --prefix web *)", "Bash(ls*)",
+    # The one command that changes the lock, as the lock's own header prescribes. Not `uv pip install`, `uv run`, `uv tool` or `uvx`: the
+    # job's environment is fixed by the image and nothing may change it at run time.
+    "Bash(uv pip compile *)",
 )
 DENIED_TOOLS = (
     "WebFetch", "WebSearch", "Bash(git push*)", "Bash(git remote*)", "Bash(git config*)", "Bash(gh *)", "Bash(curl *)", "Bash(wget *)",

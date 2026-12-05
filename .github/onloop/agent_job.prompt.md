@@ -40,7 +40,11 @@ stop. A later job checks your commits and opens the pull request; its gates and 
     `.venv/bin/python ...`, `npm --prefix web ...` and `ls`. A refused command means that one command only: the others still run, so
     never conclude that the shell is gone or stop committing because one was refused. Read and search with the Read, Grep and Glob
     tools rather than `cat`, `grep` or `cd`; change files with the Edit and Write tools or `.venv/bin/python <script>`, never
-    `python3` or a heredoc; run one command at a time, not a chain joined with `;` or `&&`.
-11. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
+    `python3` or a heredoc; run one command at a time, not a chain joined with `;` or `&&`. `uv pip compile ...` runs too, for the lock
+    (rule 11); no other `uv` command does.
+11. To change `requirements_lock.txt`, keep the plain pins in a scratch `requirements_lock.in` that you never commit, regenerate the lock
+    with the command in the lock's header, and commit only `requirements_lock.txt`. The hashes come only from the index, never typed.
+    State in the closing message which pins were added or moved.
+12. When you are done, or cannot go further, end with a short closing message in plain English: what you changed, which tests you
     ran and their result, and anything left open. It becomes part of the pull request's description; when you made no commit, it is
     posted on the issue instead, so say there why you stopped.

@@ -1734,7 +1734,8 @@ it is an open issue; no branch `agent/issue-<n>` exists. Anything else stops at 
 
 **What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, and restoring
 a tracked file with `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; never another form of checkout or
-switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, under
+switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, and `uv pip compile` alone of the `uv` commands, so a change to `requirements_lock.txt` now goes through an agent
+job (the plain pins in an uncommitted scratch `requirements_lock.in`, the lock regenerated with the command in its header), under
 `--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
 checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
 `Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/workflows/`, `.github/actions/`, any
