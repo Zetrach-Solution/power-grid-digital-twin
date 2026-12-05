@@ -67,9 +67,11 @@ BUNDLE, WORK_RECORD, MODEL_RESULT, SUMMARY = "work.bundle", "work.json", "claude
 # Paths the model may not change, beside every firewall_widening path of guarded_paths.yaml (protected_rules). GitHub runs the workflows and the
 # composite actions they call from the pull request's own head on the self-hosted pool, before any review, and they decide which secrets and
 # runners a job gets; anything else the model writes runs in CI only with what main's workflow hands that step. A `.gitattributes` changes how
-# files are checked out and their line endings, which the hash records rely on. Everything else goes to code-owner review. A change to any of
+# files are checked out and their line endings, which the hash records rely on. A compiled file is refused as well (least privilege: no task
+# needs one, and review cannot read it). Everything else goes to code-owner review. A change to any of
 # these is refused by `publish` before anything is pushed; the model's tool rules deny them too (claude_args), as a first line only.
-PROTECTED = (".github/workflows/", ".github/actions/", "**/.gitattributes")
+PROTECTED = (".github/workflows/", ".github/actions/", "**/.gitattributes",
+             "*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/")                # compiled files: no task needs one, and a reviewer cannot read it
 # The model's tools. Under --permission-mode dontAsk anything not allowed here is denied, never asked for; the denials repeat the riskiest ones.
 # No network tool and no GitHub credential: the container's egress allowlist admits GitHub, Anthropic and the package indexes only, and the
 # job pushes nothing until `publish` has checked the commits.

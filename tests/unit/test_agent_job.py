@@ -156,6 +156,7 @@ def test_admit_refuses_an_existing_branch_and_a_queue_that_does_not_move(tmp_pat
     ".github/workflows/x.yml", ".github/workflows/gates.yml", ".github/actions/y/action.yml", ".github/actions/setup-pgdt/action.yml",
     ".gitattributes", "web/.gitattributes", "dbt/firewall_check.py", "dbt/grants.yml", "governance/firewall_scope.py",
     "governance/firewall_scope_selftest.py", "docs/HOLDOUT_CONTRACT.md", "governance/guard_diff.py",
+    "dt/core/geo.cpython-312.pyc", "governance/__pycache__/x.py", "web/lib/native.so", "tools/x.pyd", "dt/x.pyo",
 ])
 def test_the_protected_paths_are_refused(path):
     assert wk.is_protected(path, wk.protected_rules()), path
@@ -179,8 +180,11 @@ def test_the_protected_rules_are_the_workflows_the_actions_and_the_firewall_path
     rules = wk.protected_rules()
     guarded = yaml.safe_load((ROOT / "governance" / "policies" / "guarded_paths.yaml").read_text(encoding="utf-8"))["paths"]
     firewall = {p for p, r in guarded.items() if r["class"] == "firewall_widening"}
-    assert firewall and set(rules) == {".github/workflows/", ".github/actions/", "**/.gitattributes"} | firewall
-    expected = {"Edit(./.github/workflows/**)", "Edit(./.github/actions/**)", "Edit(**/.gitattributes)"} | {f"Edit(./{p})" for p in firewall}
+    compiled = {"*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/"}
+    assert firewall and set(rules) == {".github/workflows/", ".github/actions/", "**/.gitattributes"} | compiled | firewall
+    expected = {"Edit(./.github/workflows/**)", "Edit(./.github/actions/**)", "Edit(**/.gitattributes)",
+                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", "Edit(./__pycache__/**)", "Edit(**/__pycache__/**)"}
+    expected |= {f"Edit(./{p})" for p in firewall}
     assert set(wk.edit_denials(rules)) == expected
 
 

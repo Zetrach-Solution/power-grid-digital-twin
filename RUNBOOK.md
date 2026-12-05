@@ -1738,7 +1738,7 @@ switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `c
 `--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
 checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
 `Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/workflows/`, `.github/actions/`, any
-`.gitattributes`, every `firewall_widening` path of `guarded_paths.yaml`), is authored or committed by anyone else, is a merge, holds a
+`.gitattributes`, a compiled file, every `firewall_widening` path of `guarded_paths.yaml`), is authored or committed by anyone else, is a merge, holds a
 private key block or the subscription token, or the diff exceeds 5 MB. Workflows and the composite actions they call stay refused because
 GitHub runs them from the pull request's own head on the pool before any review, and they decide which secrets and runners a job gets; any
 other path, `CLAUDE.md`, the policies, the charter and the job's own code included, goes to code-owner review like any pull request. When a
