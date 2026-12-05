@@ -2,14 +2,15 @@
 
 The Lead's ruling for the grid's first variable: canonical.substation_pv stays as it is and the new roll-up feeds
 nothing. This reads the migration's text and holds it to that, and holds the contract that checks the result
-(C35) to its PENDING shape until the migration is applied.
+(C35, the dbt tests dbt/tests/contracts/c35_*.sql) to its PENDING shape until the migration is applied.
 """
 import pathlib
 import re
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SQL = (REPO / "db" / "migrate_031_grid_pv_capacity.sql").read_text(encoding="utf-8")
-CONTRACTS = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+C35_TESTS = sorted((REPO / "dbt" / "tests" / "contracts").glob("c35_*.sql"))
+GATE = (REPO / "dbt" / "macros" / "contract_gates.sql").read_text(encoding="utf-8")
 
 
 def _code(sql):
@@ -45,5 +46,7 @@ def test_it_stops_when_the_grid_is_missing_and_says_why():
 
 
 def test_the_contract_is_pending_until_the_migration_is_applied():
-    assert "version = '031'" in CONTRACTS
-    assert "migrate_031 is not applied yet: PENDING" in CONTRACTS
+    assert C35_TESTS
+    for f in C35_TESTS:
+        assert "pgdt_pending_until('031', pgdt_migrate_031_relations())" in f.read_text(encoding="utf-8"), f.name
+    assert "PENDING: migrate_" in GATE and "is not applied" in GATE
