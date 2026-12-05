@@ -847,6 +847,29 @@ def test_the_database_job_s_workflow_and_name_are_gates_yml_s():
     assert wf["jobs"]["gates"]["name"] == sc.DATABASE_JOB and wf["jobs"]["gates"]["runs-on"][-1] == sc.DATABASE_LABEL
 
 
+def test_a_database_runner_is_also_started_for_the_agent_job_s_work_job_and_never_its_publish_job(key, creds):
+    agent = ".github/workflows/agent_job.yml"
+    runs = [run_job(1, path=agent), run_job(2, path=agent), run_job(3, path=".github/workflows/e2e.yml")]
+    jobs = {1: [db_job(11, name=sc.AGENT_WORK_JOB_PREFIX + "447")],
+            2: [db_job(21, name="agent job: check and open the pull request for issue #447")],
+            3: [db_job(31, name=sc.AGENT_WORK_JOB_PREFIX + "447")]}
+    gh, docker = FakeGitHub(runs, jobs), FakeDocker()
+    rc, out = scale(gh, docker, key, creds=creds)
+    assert rc == 0, out
+    assert [c[3]["labels"][-1] for c in gh.made("POST", "generate-jitconfig")] == ["esi-db"]               # run 1's work job alone
+    assert re.search(r"\bpoll label=esi-db queued=1 ", out), out
+    assert "job=21" in out and "job=31" in out and out.count(" refuse ") == 2
+    assert sc.database_job({"path": agent + "@refs/heads/main"}, {"name": sc.AGENT_WORK_JOB_PREFIX + "1"})
+    assert not sc.database_job({"path": agent}, {"name": "agent job: check and open the pull request for issue #1"})
+    assert not sc.database_job({"path": ".github/workflows/gates.yml"}, {"name": sc.AGENT_WORK_JOB_PREFIX + "1"})
+
+
+def test_the_agent_job_s_work_and_publish_jobs_are_named_as_the_scaler_expects():
+    wf = yaml.safe_load((ROOT / sc.AGENT_WORKFLOW).read_text(encoding="utf-8"))
+    assert wf["jobs"]["work"]["name"].startswith(sc.AGENT_WORK_JOB_PREFIX)
+    assert wf["jobs"]["publish"]["runs-on"][-1] == "esi"                                                     # publish never reaches the database
+
+
 def test_a_scaler_for_esi_alone_never_deletes_a_database_runner(key):
     # pgdt-esi- also begins pgdt-esi-db-: the runner is told by the pool label it was registered with, not by its name
     runners = [{"id": 1, "name": "pgdt-esi-db-busy", "status": "offline", "busy": False},

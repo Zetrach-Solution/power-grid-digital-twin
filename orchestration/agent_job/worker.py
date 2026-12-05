@@ -3,6 +3,7 @@
     python -m orchestration.agent_job admit         # job `work`, before anything else: may this issue start a job, and is a slot free?
     python -m orchestration.agent_job prompt        # job `work`: the fixed brief (.github/onloop/agent_job.prompt.md) and the issue, on stdout
     python -m orchestration.agent_job claude-args   # job `work`: the CLI's flags and tool rules, one per line
+    python -m orchestration.agent_job db-env        # job `work`, before the model: NAME=value lines for its shell when the read-only database file is there
     python -m orchestration.agent_job pack          # job `work`, after the model: the model's commits as a git bundle, and the run's record
     python -m orchestration.agent_job publish       # job `publish`, a new container: check the bundle, push it as the agents App, open the PR
 
@@ -404,6 +405,73 @@ def step_claude_args():
     return 0
 
 
+# ── the development database, read only ─────────────────────────────────────────────────────────────────────────────────────────────────
+#
+# A `work` job on a runner labelled esi-db (orchestration/runners/scaler.py) has the read-only role's DSN file, named by PGDT_CI_RO_DSN_FILE. The
+# model's shell then gets DT_DB_ROLE=pgdt_ci_ro and that variable, and nothing else from the database side (dt/db/client.py's read-only route).
+# Before the model starts the job proves the session is what the role's migration says: it reads, it writes nothing, it cannot see `proprietary`.
+
+READ_ONLY_ROLE = "pgdt_ci_ro"
+READ_ONLY_DSN_FILE = "PGDT_CI_RO_DSN_FILE"
+# Each probe must be refused by the server for want of a privilege. A write is tried inside a block that raises at its end, so a session that is
+# allowed to write still leaves nothing behind. The table named under `proprietary` does not exist; a role without USAGE on the schema is refused
+# before the name is looked up, and any other answer stops the job.
+WRITE_PROBES = (
+    ("creates a temporary table", "DO $$ BEGIN CREATE TEMP TABLE pgdt_read_only_probe (x int); RAISE EXCEPTION 'probe: write allowed'; END $$"),
+    ("creates a table", "DO $$ BEGIN CREATE TABLE public.pgdt_read_only_probe (x int); RAISE EXCEPTION 'probe: write allowed'; END $$"),
+    ("reads the schema proprietary", "SELECT 1 FROM proprietary.pgdt_read_only_probe LIMIT 1"),
+)
+DENIED_MARKS = ("permission denied", "read-only transaction")
+
+
+def model_db_env(env):
+    """{variable: value} the model's shell gets from the database side: DT_DB_ROLE and PGDT_CI_RO_DSN_FILE when the latter names a readable
+    file, and nothing otherwise (a job without the file behaves as before: no database)."""
+    named = (env.get(READ_ONLY_DSN_FILE) or "").strip()
+    if not named or not pathlib.Path(named).is_file() or not os.access(named, os.R_OK):
+        return {}
+    return {"DT_DB_ROLE": READ_ONLY_ROLE, READ_ONLY_DSN_FILE: named}
+
+
+def prove_read_only(run):
+    """Stop the job (Refused) unless the session reads and is refused every probe. `run(sql)` returns None when the statement succeeded, or
+    the server's error text."""
+    err = run("SELECT 1")
+    if err is not None:
+        raise Refused(f"the read-only database session cannot read: {str(err)[:200]}")
+    for what, sql in WRITE_PROBES:
+        err = run(sql)
+        if err is None:
+            raise Refused(f"the session {what}: it is not read-only, so the job stops before the model starts")
+        if not any(mark in str(err) for mark in DENIED_MARKS):
+            raise Refused(f"the session {what}, and the server's refusal is not a missing privilege ({str(err)[:200]}): the job stops")
+
+
+def _db_run(sql):
+    """The probe's statement through dt/db, with the environment of this process; None when it succeeded, else the error text."""
+    from dt.db import client
+    try:
+        client.text(sql)
+    except SystemExit as e:
+        return str(e.code or "the statement failed")
+    return None
+
+
+def step_db_env(env, run=None, out=None):
+    """The variables for the model's shell, one NAME=value line each on stdout (the workflow exports them), after the read-only proof. Prints
+    nothing, and proves nothing, when PGDT_CI_RO_DSN_FILE names no readable file."""
+    found = model_db_env(env)
+    if not found:
+        print("no read-only database file: the model works without a database", file=sys.stderr)
+        return 0
+    os.environ.update(found)                                  # dt/db reads its settings from this process's environment
+    prove_read_only(run or _db_run)
+    print(f"the session is {READ_ONLY_ROLE}: it reads, writes nothing and cannot see proprietary", file=sys.stderr)
+    for name, value in found.items():
+        print(f"{name}={value}", file=out or sys.stdout)
+    return 0
+
+
 def _git(args, cwd=None, check=True):
     p = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if check and p.returncode:
@@ -519,7 +587,7 @@ def step_publish(env, api, mint=None, push=None, trusted=None):
 
 def main(argv=None, env=None):
     ap = argparse.ArgumentParser(prog="python -m orchestration.agent_job", description=__doc__.splitlines()[0])
-    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "pack", "publish"])
+    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "db-env", "pack", "publish"])
     args = ap.parse_args(argv)
     env = dict(os.environ if env is None else env)
     try:
@@ -529,6 +597,8 @@ def main(argv=None, env=None):
             return step_prompt(env)
         if args.step == "claude-args":
             return step_claude_args()
+        if args.step == "db-env":
+            return step_db_env(env)
         if args.step == "pack":
             return step_pack(env)
         return step_publish(env, Api(_env("GH_TOKEN", env), _env("GITHUB_REPOSITORY", env)))

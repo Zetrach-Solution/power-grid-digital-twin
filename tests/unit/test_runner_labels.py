@@ -66,7 +66,7 @@ def test_the_declared_runners_cover_every_selected_label_set_and_no_deploy_runne
 # the database job on the runners labelled esi-db (E10), the only ones that reach the development database, and every other on those labelled esi.
 POOL = ["self-hosted", "linux", "x64", "esi"]
 DATABASE_POOL = ["self-hosted", "linux", "x64", "esi-db"]
-DATABASE_JOBS = {("gates.yml", "gates")}
+DATABASE_JOBS = {("gates.yml", "gates"), ("agent_job.yml", "work")}      # the agent job's `publish` stays on esi
 WINDOWS_HOST_JOBS = {
     ("promote.yml", "record"): "reads the host's image records (PGDT_IMAGE_RECORDS) and probes the members' site on the LAN",
     ("build_images.yml", "build"): "builds into the host's Docker image store and writes the image records",
