@@ -244,9 +244,9 @@ def judge(registry, tracked, sources, past, signatures=None, decisions=(), secti
             if not str(c.get(field) or "").strip():
                 bad.append(f"{where}: no {field}")
         canonical, allow = _entries(c, "canonical"), _entries(c, "allow")
-        if not canonical:
-            bad.append(f"{where}: no canonical mechanism")
         check, by = c.get("check"), c.get("checked_by")
+        if not canonical and check != "manual":      # a concern with nothing built yet is `canonical: []` and `check: manual` (decision 0059)
+            bad.append(f"{where}: no canonical mechanism")
         scanned = check == "auto" and not by
         if check not in ("auto", "manual"):
             bad.append(f"{where}: check is {check!r}, not auto or manual")
