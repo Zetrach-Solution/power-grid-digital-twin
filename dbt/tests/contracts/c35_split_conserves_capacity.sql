@@ -1,8 +1,7 @@
--- Contract C35 (governance/check_contracts.py), _split_ok: the equal split of each 1 km mesh over its 500 m children conserves the capacity. The input
--- less the mass with no registry child (grid.pv_rollup_report, items mesh_1km_total and no_registry_child) equals the capacity on the cells, recomputed
--- from grid.pv_capacity_cell, so a report that disagrees with the cells cannot pass. Residential and commercial apart, with C35's own tolerance (_close):
--- 1e-6 of the larger side, and of 1 kW at least. A missing total returns its side, as it sets _split_ok false in C35. PENDING until migrate_031
--- (macros/contract_gates.sql).
+-- Contract C35: the equal split of each 1 km mesh over its 500 m children conserves the capacity. The input less the mass with no registry child
+-- (grid.pv_rollup_report, items mesh_1km_total and no_registry_child) equals the capacity on the cells, recomputed from grid.pv_capacity_cell, so a
+-- report that disagrees with the cells cannot hold. Residential and commercial apart, within 1e-6 of the larger side, and of 1 kW at least. A
+-- missing total returns its side. PENDING until migrate_031 (macros/contract_gates.sql).
 {% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}
 with report as (
     select max(pv_res_kw) filter (where item = 'mesh_1km_total') - max(pv_res_kw) filter (where item = 'no_registry_child') as res,

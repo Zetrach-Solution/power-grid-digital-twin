@@ -1070,58 +1070,6 @@ if _m029:
 else:
     check(_C34, True, "migrate_029 is not applied yet: PENDING, this contract bites from the window (decision 0020)")
 
-# C35 The area-weighted PV roll-up on the 500 m grid (migrate_031, IWA-154, decision 0019 phase 1) conserves,
-#     loses no station, and moves nothing for a mesh that lies wholly in the station the old allocation chose.
-#     A comparison only: canonical.substation_pv is unchanged and no estimate reads the grid relations.
-#     The numbers are computed and recorded by the dbt models pv_rollup_report and pv_rollup_movement, which
-#     grid.pv_rollup_report and grid.pv_rollup_movement are views over since migrate_067 (migrate_031 computed
-#     them first, as tables); this recomputes the totals from the cells and the roll-up themselves, so a report
-#     that disagrees with them cannot pass, and reports the border loss of the raw-area weighting as a
-#     diagnostic (a computed finding, not a threshold).
-_m031 = q("SELECT count(*) FROM metadata.schema_migrations WHERE version = '031'")[0][0] == "1"
-_C35 = "C35 the area-weighted PV roll-up conserves capacity, loses no station, and moves nothing for a mesh wholly inside its old station"
-if _m031:
-    def _rep(item):
-        r = q(f"SELECT pv_res_kw, pv_com_kw FROM grid.pv_rollup_report WHERE item = '{item}'")
-        return (float(r[0][0]), float(r[0][1])) if r else (None, None)
-    _tot = q("""SELECT (SELECT coalesce(sum(pv_res_kw),0) FROM grid.pv_capacity_cell),
-                       (SELECT coalesce(sum(pv_com_kw),0) FROM grid.pv_capacity_cell),
-                       (SELECT coalesce(sum(pv_res_kw),0) FROM grid.substation_pv_area_weighted),
-                       (SELECT coalesce(sum(pv_com_kw),0) FROM grid.substation_pv_area_weighted),
-                       (SELECT coalesce(sum(pv_res_kw),0) FROM grid.pv_rollup_movement),
-                       (SELECT coalesce(sum(pv_com_kw),0) FROM grid.pv_rollup_movement)""")[0]
-    _cell_r, _cell_c, _roll_r, _roll_c, _mov_r, _mov_c = (float(x) for x in _tot)
-    _unc_r, _unc_c = _rep("uncovered_cells")
-    _in_r, _in_c = _rep("mesh_1km_total")
-    _lost_r, _lost_c = _rep("no_registry_child")
-    _bl_r, _bl_c = _rep("raw_area_border_loss")
-    _missing = [n for n, v in (("uncovered_cells", _unc_r), ("mesh_1km_total", _in_r), ("no_registry_child", _lost_r),
-                               ("raw_area_border_loss", _bl_r)) if v is None]
-
-    def _close(a, b):
-        return abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1.0)
-    _split_ok = not _missing and _close(_in_r - _lost_r, _cell_r) and _close(_in_c - _lost_c, _cell_c)
-    _roll_ok = not _missing and _close(_cell_r - _unc_r, _roll_r) and _close(_cell_c - _unc_c, _roll_c)
-    _mov_ok = _close(_cell_r, _mov_r) and _close(_cell_c, _mov_c)          # the movement classes are the whole
-    _stat_lost = q("""SELECT count(*) FROM canonical.substation_pv p
-                       WHERE coalesce(p.pv_total_kw, 0) > 0
-                         AND NOT EXISTS (SELECT 1 FROM grid.substation_pv_area_weighted w
-                                          WHERE w.utility = p.utility AND w.station_id = p.station_id AND w.pv_total_kw > 0)""")[0][0]
-    _exact = q("""SELECT coalesce(sum(abs(pv_res_moved) + abs(pv_com_moved)), 0), coalesce(sum(meshes), 0)
-                    FROM grid.pv_rollup_movement
-                   WHERE class = 'not straddling: every child cell lies wholly in the old station'""")[0]
-    _moved_exact, _n_exact = float(_exact[0]), int(_exact[1])
-    _exact_ok = _n_exact > 0 and _moved_exact <= 1e-3    # kW, absolute: a class that is empty proves nothing, and a tolerance relative to the national total would hide a planted 5 kW
-    _by_class = q("SELECT class || ' ' || meshes || ' ' || round((pv_res_moved / 1e3)::numeric, 1) FROM grid.pv_rollup_movement ORDER BY class")
-    check(_C35, _split_ok and _roll_ok and _mov_ok and _stat_lost == "0" and _exact_ok,
-          f"split conserves {_split_ok}; roll-up conserves {_roll_ok}; movement classes sum to the whole {_mov_ok}; "
-          f"stations with PV lost {_stat_lost}; whole-in-old-station class {_n_exact} meshes moved {_moved_exact:.6f} kW; "
-          f"{'missing report rows ' + str(_missing) + '; ' if _missing else ''}"
-          f"raw-area border loss {(_bl_r or 0) / 1e3:.1f} MW residential, {(_bl_c or 0) / 1e3:.1f} MW commercial (diagnostic); "
-          f"MW moved (residential) by class: {'; '.join(r[0].rsplit(' ', 2)[0] + ' ' + r[0].rsplit(' ', 1)[1] for r in _by_class)}")
-else:
-    check(_C35, True, "migrate_031 is not applied yet: PENDING, this contract bites from the window")
-
 # C36 The grid feature tables (migrate_032, IWA-154, grid step 2) carry their provenance, conserve, and are not doubled.
 #     Feature tables only: nothing reads them. Every row says where its value came from (native_resolution,
 #     derivation); the database already refuses a missing or inconsistent pair, and this checks that each table holds

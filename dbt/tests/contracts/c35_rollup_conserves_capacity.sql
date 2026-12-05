@@ -1,8 +1,7 @@
--- Contract C35 (governance/check_contracts.py), _roll_ok: the normalised roll-up to the service areas conserves a cell's value. The capacity on the
--- cells, recomputed from grid.pv_capacity_cell, less the cells no service area touches (grid.pv_rollup_report, item uncovered_cells) equals the
--- capacity rolled up, recomputed from grid.substation_pv_area_weighted. Residential and commercial apart, with C35's own tolerance (_close): 1e-6 of
--- the larger side, and of 1 kW at least. A missing total returns its side, as it sets _roll_ok false in C35. PENDING until migrate_031
--- (macros/contract_gates.sql).
+-- Contract C35: the normalised roll-up to the service areas conserves a cell's value. The capacity on the cells, recomputed from
+-- grid.pv_capacity_cell, less the cells no service area touches (grid.pv_rollup_report, item uncovered_cells) equals the capacity rolled up,
+-- recomputed from grid.substation_pv_area_weighted. Residential and commercial apart, within 1e-6 of the larger side, and of 1 kW at least. A
+-- missing total returns its side. PENDING until migrate_031 (macros/contract_gates.sql).
 {% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}
 with cells as (
     select coalesce(sum(pv_res_kw), 0) as res, coalesce(sum(pv_com_kw), 0) as com

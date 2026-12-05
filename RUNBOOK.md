@@ -50,7 +50,7 @@ no builder is run by hand any more. The same manual run refreshes the PV roll-up
 `dbt_prod.pv_rollup_report` and `dbt_prod.pv_rollup_movement`, which the four `grid` relations of the same names are views over
 (migrate_067), and `dbt_prod.crosswalk_utility_area` and `dbt_prod.pv_cell_weight`, which `grid.crosswalk_utility_area` and
 `grid.pv_cell_weight` are views over (migrate_069); trigger it as well after a load of the commercial PV mesh, the grid registry, the
-substation crosswalk or the register allocation. The internal grid page and contract C35 read the roll-up; no estimate reads the grid
+substation crosswalk or the register allocation. The internal grid page and contract C35's dbt tests read the roll-up; no estimate reads the grid
 relations. Trigger it when no estimate is running: a refresh of `dbt_prod.substation_pv` holds it while it runs, and an engine read waits.
 
 Step 2 is the one that gets skipped. The decision layer and validation read `canonical`,
@@ -1605,7 +1605,7 @@ port and database of the DSN file (read by dt/db's own reader) and an empty pass
 the first test asks the session for the role, a read-only transaction and the copy's mark (`pgdt.copy = development`), so it never
 runs on the warehouse of record. `pgdt_ci_ro` can read `validation`, which `dbt_runner` cannot, so `dbt/firewall_check.py` runs over
 the project first. dbt's `run_results.json` is kept as the run's artifact `dbt-run-results-<run>-<attempt>` for seven days. The folder
-holds C35's tests, beside C35 until both verdicts have been seen; while migrate_031 is not applied they pass as PENDING, as C35 does.
+holds contract C35, as its seven tests `c35_*.sql` and in no other form; while migrate_031 is not applied they return no row and log PENDING.
 
 **The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no

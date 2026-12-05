@@ -1,6 +1,6 @@
--- Contract C35 (governance/check_contracts.py), its report rows: grid.pv_rollup_report holds the four totals C35 reads (its _rep and _missing),
--- each exactly once and with both sides. C35 sets the split and the roll-up false when a total is missing, and stops when one is null; here either
--- returns the item, and so does a total held twice, which C35 would read as whichever row came first. PENDING until migrate_031 (macros/contract_gates.sql).
+-- Contract C35, its report rows: grid.pv_rollup_report holds the four totals C35 is judged by (uncovered_cells, mesh_1km_total,
+-- no_registry_child and raw_area_border_loss), each exactly once and with both sides. A total that is missing, null or held twice returns its
+-- item. PENDING until migrate_031 (macros/contract_gates.sql).
 {% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}
 with wanted(item) as (
     values ('uncovered_cells'), ('mesh_1km_total'), ('no_registry_child'), ('raw_area_border_loss')

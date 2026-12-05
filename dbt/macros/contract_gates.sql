@@ -37,7 +37,7 @@ select 'migrate_{{ migration }} built this relation and it is gone: {{ m }}' as 
 {%- endmacro %}
 
 {#- The four relations migrate_031 created on the 500 m grid (IWA-154, decision 0019 phase 1), views over the prod target's models since migrate_067.
-    Contract C35 reads them, and canonical.substation_pv, which is older than migrate_031 and is not part of the gate. -#}
+    Contract C35's tests (tests/contracts/c35_*.sql) read them, and canonical.substation_pv, which is older than migrate_031 and is not part of the gate. -#}
 {% macro pgdt_migrate_031_relations() -%}
   {{ return([source('grid', 'pv_capacity_cell'), source('grid', 'substation_pv_area_weighted'),
              source('grid', 'pv_rollup_report'), source('grid', 'pv_rollup_movement')]) }}

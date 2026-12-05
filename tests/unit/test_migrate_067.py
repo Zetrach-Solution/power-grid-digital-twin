@@ -118,8 +118,9 @@ def test_the_estimating_sides_closure_does_not_reach_the_four():
 
 
 def test_the_code_that_names_the_four_only_reads_them():
-    """The readers the header names: the internal grid page and contract C35 query the four (FROM or JOIN); no code that names them writes one.
-    dt/grid/pvweights.py names the roll-up in a docstring only: pure functions on frames, no database."""
+    """The readers the header names: the internal grid page queries the four (FROM or JOIN) in Python, and contract C35 reads them as the dbt tests
+    dbt/tests/contracts/c35_*.sql, through sources; no code that names them writes one. dt/grid/pvweights.py names the roll-up in a docstring only:
+    pure functions on frames, no database."""
     names = r"(?:" + "|".join(re.escape(n) for n in NAMES) + r")\b"
     write = re.compile(r"\b(?:insert\s+into|update|delete\s+from|truncate(?:\s+table)?|drop\s+(?:table|view)|alter\s+(?:table|view)|create\s+(?:table|view))\s+"
                        + names, re.I)
@@ -137,7 +138,7 @@ def test_the_code_that_names_the_four_only_reads_them():
                 assert not write.search(text), f
                 if query.search(text):
                     readers.append(f.relative_to(REPO).as_posix())
-    assert sorted(readers) == ["dt/publish/grid_platform.py", "governance/check_contracts.py"], readers
+    assert sorted(readers) == ["dt/publish/grid_platform.py"], readers
     for f in (REPO / "db").glob("migrate_*.sql"):
         if f.name in (FILE.name, "migrate_031_grid_pv_capacity.sql"):
             continue

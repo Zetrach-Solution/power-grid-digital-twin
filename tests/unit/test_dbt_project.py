@@ -1506,15 +1506,15 @@ def test_the_drift_test_names_the_champion_runs_by_the_runs_configuration():
     assert "source('canonical_checks', 'v_demand_values')" in body and "canonical.demand" not in body       # the decision layer only through the view without the tier
 
 
-# Contract C35 as dbt tests on sources (E29 slice 2, commit A): one test per predicate, beside C35 in the same CI run until both verdicts have been seen.
+# Contract C35 as dbt tests on sources (E29 slice 2): one test per predicate, each named in the folder README's table by what it holds. The tests are C35's only form.
 C35_TESTS = {
-    "c35_report_has_the_totals_it_is_judged_by": "_missing",
-    "c35_split_conserves_capacity": "_split_ok",
-    "c35_rollup_conserves_capacity": "_roll_ok",
-    "c35_movement_classes_are_the_whole": "_mov_ok",
-    "c35_no_station_with_pv_is_lost": "_stat_lost",
-    "c35_inside_allocated_station_class_is_not_empty": "_n_exact > 0",
-    "c35_inside_allocated_station_moves_nothing": "_moved_exact <= 1e-3",
+    "c35_report_has_the_totals_it_is_judged_by": "the four report totals C35 is judged by are there, once each",
+    "c35_split_conserves_capacity": "the equal split conserves capacity",
+    "c35_rollup_conserves_capacity": "the normalised roll-up conserves capacity",
+    "c35_movement_classes_are_the_whole": "the movement classes are the whole",
+    "c35_no_station_with_pv_is_lost": "no station with PV is lost",
+    "c35_inside_allocated_station_class_is_not_empty": "the class wholly inside the allocated station is not empty",
+    "c35_inside_allocated_station_moves_nothing": "that class moves nothing",
 }
 GRID_031 = ("pv_capacity_cell", "substation_pv_area_weighted", "pv_rollup_report", "pv_rollup_movement")
 
@@ -1522,26 +1522,35 @@ GRID_031 = ("pv_capacity_cell", "substation_pv_area_weighted", "pv_rollup_report
 def test_c35s_tests_are_in_the_contracts_folder_on_sources_behind_the_migrate_031_gate_with_c35s_thresholds():
     folder = DBT / "tests" / "contracts"
     assert {f.stem for f in folder.glob("c35_*.sql")} == set(C35_TESTS)
-    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
-    section = runner[runner.index("# C35 "):runner.index("# C36 ")]
     readme = (folder / "README.md").read_text(encoding="utf-8")
-    for stem, predicate in C35_TESTS.items():
+    rows = {ln.split("|")[2].strip(" `"): ln.split("|")[1].strip() for ln in readme.splitlines() if ln.startswith("| ") and "`c35_" in ln}
+    for stem, holds in C35_TESTS.items():
         text = (folder / f"{stem}.sql").read_text(encoding="utf-8")
         body = re.sub(r"--[^\n]*", "", text)
-        assert "Contract C35" in text and predicate in section, stem                                  # names the predicate it restates, which C35 still has
-        assert body.lstrip().startswith("{% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}"), stem   # PENDING as C35 is
+        assert text.startswith("-- Contract C35") and "check_contracts" not in text, stem              # names its contract, and no runner section
+        assert body.lstrip().startswith("{% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}"), stem   # PENDING until migrate_031
         assert body.rstrip().endswith("{% endcall %}"), stem
         assert "source(" in body and "ref(" not in body, stem                                         # the ci target builds nothing: sources only
-        assert f"`{stem}.sql`" in readme, stem                                                        # the mapping a reviewer reads
+        assert rows.get(f"{stem}.sql") == holds, stem                                                 # the mapping a reviewer reads: one row per test
+    # the thresholds the README states are the constants the tests apply
+    assert "1e-6 of the larger side and of 1 kW at least for the three conservations, and 1e-3 kW absolute" in readme
     moved = re.sub(r"--[^\n]*", "", (folder / "c35_inside_allocated_station_moves_nothing.sql").read_text(encoding="utf-8"))
-    assert "> 1e-3" in moved and "greatest(" not in moved                                             # absolute kW, as C35, never relative
+    assert re.search(r"> 1e-3\s*\n", moved) and "greatest(" not in moved                             # absolute kW, never relative to the total
     for stem in ("c35_split_conserves_capacity", "c35_rollup_conserves_capacity", "c35_movement_classes_are_the_whole"):
-        assert "> 1e-6 * greatest(" in (folder / f"{stem}.sql").read_text(encoding="utf-8"), stem   # C35's _close: 1e-6 of the larger side, of 1 kW at least
-    assert "abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1.0)" in section
+        body = re.sub(r"--[^\n]*", "", (folder / f"{stem}.sql").read_text(encoding="utf-8"))
+        assert len(re.findall(r"> 1e-6 \* greatest\(abs\(\w+\), abs\(\w+\), 1\)", body)) == 1, stem  # 1e-6 of the larger side, of 1 kW at least
     gate = _text("macros/contract_gates.sql")
     assert "adapter.get_relation" in gate and "{%- if not execute -%}" in gate                    # the catalogue decides; a parse renders the body, so depends_on is whole
     for rel in GRID_031:
         assert f"source('grid', '{rel}')" in gate
+
+
+def test_the_contract_runner_no_longer_defines_c35():
+    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+    assert "C35" not in re.findall(r"^# (C\d+[a-z]?)(?=[  ])", runner, re.M)                    # no section (contract_scope.HEADING)
+    assert "C35" not in runner                                                                    # no name, no check() of it
+    scope = (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8")
+    assert '"C35"' not in scope.split("DB_CONTRACTS = frozenset(", 1)[1].split(")", 1)[0]       # not a database contract either
 
 
 @pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
