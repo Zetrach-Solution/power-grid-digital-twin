@@ -584,6 +584,7 @@ def test_a_session_that_reads_and_is_refused_every_write_passes_the_proof():
 
 
 def test_an_absent_proprietary_schema_holds_the_proof_and_is_reported(capsys):
+    assert wk.ABSENT_MARK in wk.SCHEMA_PROBE
     session = FakeSession(absent=True)
     wk.prove_read_only(session)
     assert "absent" in capsys.readouterr().err

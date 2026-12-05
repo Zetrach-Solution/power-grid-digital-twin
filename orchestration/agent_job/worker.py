@@ -427,7 +427,7 @@ DENIED_MARKS = ("permission denied", "read-only transaction")
 PROPRIETARY_PROBE = "reads the schema proprietary"
 ABSENT_MARK = "pgdt probe: schema absent"
 SCHEMA_PROBE = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary') "
-                f"THEN RAISE EXCEPTION '{ABSENT_MARK}'; END IF; END $$")
+                "THEN RAISE EXCEPTION 'pgdt probe: schema absent'; END IF; END $$")
 
 
 def model_db_env(env):
