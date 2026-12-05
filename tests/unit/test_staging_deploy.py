@@ -586,6 +586,24 @@ def test_the_units_are_stopped_before_the_load_server_starts(tmp_path):
     assert sd.read_log(stage / sd.DEPLOY_LOG)[0]["volume_state"] == "reused"       # staging keeps reusing an existing volume
 
 
+@pytest.mark.parametrize("fault", ["mounted", "restore"])
+def test_units_stopped_for_a_reused_volume_serve_the_release_before_again_when_the_restore_cannot_go_on(tmp_path, fault):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    vol = "pgdt-stg-pub-" + TAG2
+    host.vols.add(vol)                                                             # the volume of an earlier, failed deploy of TAG2
+    if fault == "mounted":
+        host.mounted[vol] = ["pgdt-stg-load-db"]
+    else:
+        host.restore_ok = False
+    restarts = host.restarts
+    with pytest.raises(sd.Stop, match="serve the release before it again"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=lambda: (True, "ok"))
+    stopped = host.calls.index(("stop", sd.USER_UNITS))
+    assert ("restart", sd.USER_UNITS) in host.calls[stopped:] and host.restarts == restarts + 1
+    assert served(stage)["PGDT_STG_TAG"] == TAG1
+
+
 def test_the_deploy_log_says_whether_the_volume_was_created(tmp_path):
     stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
     entry = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))

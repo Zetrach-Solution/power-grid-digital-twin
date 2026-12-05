@@ -1864,7 +1864,8 @@ Either way the deploy log has the line. A tag that is already served is refused.
 **What `bundle` refuses on a volume.** Two postgres servers on one volume corrupt it, and postgres's own lock check does not see
 across containers: the symptom was "xlog flush request ... is not satisfied" in the log, a failing background writer and backup, with
 the API answering normally. So when the release's volume already exists, `bundle` stops the three units first, and refuses if any
-container (`docker ps --all --filter volume=<volume>`) still mounts the volume; this holds in every environment. A first deploy that
+container (`docker ps --all --filter volume=<volume>`) still mounts the volume; this holds in every environment. When it refuses there,
+or the restore fails, it starts the units again on the release served before, so a failed deploy never leaves the site down. A first deploy that
 fails removes `current.env` as well as stopping the units, so nothing can start the unserved release. The deploy log's
 `volume_state` says `created` or `reused`. Staging keeps reusing an existing volume (a retry after a failed deploy).
 

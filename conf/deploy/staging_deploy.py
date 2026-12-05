@@ -649,14 +649,28 @@ def restore_pub(host, release, pin, volume, basemap, snapshot, profile=STAGING, 
     if existing and profile.name == "production" and not reuse_volume and volume != served_volume:
         raise Stop(f"the volume {', '.join(existing)} already exists and is not the one served: a failed or interrupted deploy left it, and a restore "
                    "into it risks a second server on its files. Inspect it, remove it (docker volume rm) or, if it is right to reuse, pass --reuse-volume")
-    if existing:                                                          # a volume this run creates cannot be mounted by anything
-        if host.stop(profile.units) != 0:
-            raise Stop(f"the {profile.name} units could not be stopped (systemctl --user status): not restoring into {', '.join(existing)}")
+    if not existing:                                                      # a volume this run creates cannot be mounted by anything
+        return fill_volumes(host, release, pin, volume, basemap, snapshot, profile, existing, made)
+    if host.stop(profile.units) != 0:
+        raise Stop(f"the {profile.name} units could not be stopped (systemctl --user status): not restoring into {', '.join(existing)}")
+    try:
         holders = mounted_on(host, existing)
         if holders:
             raise Stop(f"{', '.join(holders)} still has the volume mounted: a restore beside another server on it would corrupt it. Stop and remove "
-                       "that container (docker ps --all --filter volume=<volume>), then deploy again; the "
-                       f"{profile.name} units are stopped")
+                       "that container (docker ps --all --filter volume=<volume>), then deploy again")
+        return fill_volumes(host, release, pin, volume, basemap, snapshot, profile, existing, made)
+    except Stop as e:
+        # The units were stopped for this restore only: a refusal or a failed restore must not leave the release before it unserved.
+        if served_volume is None:
+            raise Stop(f"{e}; there was no release before it, so the {profile.name} units stay stopped") from None
+        back = (f"; the {profile.name} units serve the release before it again" if host.restart(profile.units) == 0
+                else f"; starting the {profile.name} units again failed: systemctl --user status")
+        raise Stop(f"{e}{back}") from None
+
+
+def fill_volumes(host, release, pin, volume, basemap, snapshot, profile, existing, made) -> dict:
+    """restore_pub's restore once the volumes are safe to write: create the missing ones, start the throwaway load server on them, run
+    pub-restore.sh, stop the load server, and remove again a volume this run made and could not fill."""
     for v in made:
         if host.docker("volume", "create", "--label", f"pgdt.{profile.name}.tag={release['tag']}", "--label", f"pgdt.{profile.name}.run={release['run_id']}",
                        v).returncode != 0:
