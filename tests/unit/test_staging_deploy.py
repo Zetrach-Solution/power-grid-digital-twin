@@ -276,6 +276,7 @@ class FakeUserHost:
         self.images, self.vols = set(), set()
         self.restore_ok, self.resolves_after_load = restore_ok, resolves_after_load
         self.calls, self.restarts, self.stops, self.secret_commands = [], 0, 0, []
+        self.mounted = {}                                                  # volume -> the containers that have it mounted
 
     def image_id(self, ref):
         d = ref.split("@", 1)[1]
@@ -300,10 +301,14 @@ class FakeUserHost:
             self.vols.add(args[-1])
         if args[:2] == ("volume", "rm"):
             self.vols.discard(args[-1])
+        if args[:2] == ("ps", "--all"):
+            vol = args[3].split("=", 1)[1]
+            return Done(0, "\n".join(self.mounted.get(vol, [])))
         return Done(0 if args[:2] != ("network", "inspect") else 1)
 
     def with_secrets(self, command):
         self.secret_commands.append(command)
+        self.calls.append(("secrets", "load-db" if "--detach" in command else "restore"))
         if "pub-restore.sh" in command:
             return Done(0, "[pub-restore] done: run x restored and verified") if self.restore_ok else Done(1, "", "[pub-restore] FAIL: a difference")
         return Done(0, "container id")
@@ -540,6 +545,72 @@ def test_a_failed_first_deploy_stops_the_units_and_show_says_so(tmp_path):
     assert sd.served_entry(sd.read_log(stage / sd.DEPLOY_LOG)) is None
 
 
+def test_a_failed_first_deploy_leaves_no_served_file_for_a_unit_to_start_from(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    with pytest.raises(sd.Stop, match="units are stopped"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (False, "URLError"))
+    assert not (stage / sd.SERVED_FILE).exists()                                  # the units' EnvironmentFile=: none can start the unserved release
+    assert (stage / sd.DEPLOY_LOG).is_file()
+    ok = lambda: (True, "ok")  # noqa: E731
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok)
+    assert served(stage)["PGDT_STG_TAG"] == TAG2                                  # the next deploy writes it again
+
+
+def test_a_failed_later_deploy_keeps_the_served_file_of_the_release_before(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    with pytest.raises(sd.Stop, match="is served again"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=lambda: (False, "502"))
+    assert served(stage)["PGDT_STG_TAG"] == TAG1
+
+
+@pytest.mark.parametrize("profile,values", [(sd.STAGING, None), (sd.PRODUCTION, None)])
+def test_a_volume_another_container_mounts_refuses_the_restore_before_any_load_server_starts(tmp_path, profile, values):
+    host = production_host(tmp_path)
+    vol = sd.pub_volume(TAG1, profile)
+    host.vols.add(vol)
+    host.mounted[vol] = ["pgdt_pub_prd"]
+    with pytest.raises(sd.Stop, match=r"pgdt_pub_prd \(" + vol + r"\) still has the volume mounted"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), tmp_path / "stage", host, prober=lambda: (True, "ok"), profile=profile,
+                       values=PRD_VALUES if profile is sd.PRODUCTION else None, reuse_volume=True)
+    assert not host.secret_commands and host.restarts == 0 and not (tmp_path / "stage" / sd.SERVED_FILE).exists()
+    assert ("docker", "ps", "--all", "--filter", f"volume={vol}", "--format", "{{.Names}}") in host.calls
+
+
+def test_the_units_are_stopped_before_the_load_server_starts(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    host.vols.add("pgdt-stg-pub-" + TAG1)                                          # the volume of an earlier, failed deploy
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    order = [c for c in host.calls if c[0] in ("stop", "secrets")]
+    assert order[:2] == [("stop", sd.USER_UNITS), ("secrets", "load-db")]
+    assert sd.read_log(stage / sd.DEPLOY_LOG)[0]["volume_state"] == "reused"       # staging keeps reusing an existing volume
+
+
+@pytest.mark.parametrize("fault", ["mounted", "restore"])
+def test_units_stopped_for_a_reused_volume_serve_the_release_before_again_when_the_restore_cannot_go_on(tmp_path, fault):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    vol = "pgdt-stg-pub-" + TAG2
+    host.vols.add(vol)                                                             # the volume of an earlier, failed deploy of TAG2
+    if fault == "mounted":
+        host.mounted[vol] = ["pgdt-stg-load-db"]
+    else:
+        host.restore_ok = False
+    restarts = host.restarts
+    with pytest.raises(sd.Stop, match="serve the release before it again"):
+        sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=lambda: (True, "ok"))
+    stopped = host.calls.index(("stop", sd.USER_UNITS))
+    assert ("restart", sd.USER_UNITS) in host.calls[stopped:] and host.restarts == restarts + 1
+    assert served(stage)["PGDT_STG_TAG"] == TAG1
+
+
+def test_the_deploy_log_says_whether_the_volume_was_created(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    entry = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    assert entry["volume_state"] == "created" and sd.read_log(stage / sd.DEPLOY_LOG)[0]["volume_state"] == "created"
+    assert host.stops == 0                                                         # nothing could mount a volume this run made
+
+
 # ---- production on ESI (RUNBOOK, "Production on ESI"): the same commands under the production profile
 
 PRD_ORIGIN = "https://members.example.test:8443"                     # a made-up host: the real origin is a host setting, never in the tree
@@ -621,6 +692,25 @@ def test_a_production_deploy_serves_its_own_names_restarts_its_three_units_and_k
     shown = sd.user_show(stage, host, sd.PRODUCTION)
     assert shown[-1].startswith("other production volumes (neither served nor the rollback target): ")
 
+
+
+def test_production_refuses_a_reused_volume_without_the_flag_and_accepts_it_with_the_flag(tmp_path):
+    stage, host = tmp_path / "stage", production_host(tmp_path)
+    host.vols.add("pgdt-prd-pub-" + TAG1)                                          # left by a failed first deploy
+    b = make_bundle(tmp_path / "releases", TAG1)
+    with pytest.raises(sd.Stop, match="already exists and is not the one served.*--reuse-volume"):
+        sd.user_deploy(b, stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION, values=PRD_VALUES)
+    assert not host.secret_commands and host.stops == 0 and host.restarts == 0     # refused before anything was touched
+    entry = sd.user_deploy(b, stage, host, prober=lambda: (True, "ok"), profile=sd.PRODUCTION, values=PRD_VALUES, reuse_volume=True)
+    assert entry["volume_state"] == "reused" and host.stops == 1 and ("stop", sd.PRODUCTION.units) in host.calls
+
+
+def test_the_bundle_command_takes_reuse_volume(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(sd, "UserHost", lambda **kw: object())
+    monkeypatch.setattr(sd, "user_deploy", lambda *a, **kw: seen.update(kw))
+    assert sd.main(["bundle", "--dir", "/x", "--environment", "production", "--reuse-volume"]) == 0 and seen["reuse_volume"] is True
+    assert sd.main(["bundle", "--dir", "/x"]) == 0 and seen["reuse_volume"] is False
 
 
 def test_the_production_probe_connects_to_the_bind_address_with_the_origins_host_name_and_staging_as_before(tmp_path, monkeypatch):
