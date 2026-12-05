@@ -1,6 +1,7 @@
 -- The classes sum to the whole: every 1 km mesh with a 500 m child is in exactly one class, so the capacity over all classes is the capacity placed on
--- the cells (the dbt-built pv_capacity_cell), residential and commercial apart. The check contract C35 makes of the hand-built tables, with its
--- tolerance of 1e-6 relative (of 1 kW at least). Returns a row for each side that does not add up, with both totals.
+-- the cells (the dbt-built pv_capacity_cell), residential and commercial apart. The check contract C35 makes of grid.pv_rollup_movement
+-- (tests/contracts/c35_movement_classes_are_the_whole.sql), with its tolerance of 1e-6 relative (of 1 kW at least). Returns a row for each
+-- side that does not add up, with both totals.
 with mv as (
     select coalesce(sum(pv_res_kw), 0) as res, coalesce(sum(pv_com_kw), 0) as com from {{ ref('pv_rollup_movement') }}
 ),

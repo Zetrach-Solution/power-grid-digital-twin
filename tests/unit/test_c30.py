@@ -38,6 +38,6 @@ def test_one_scan_answers_both_numbers_and_the_self_test_runs_that_same_statemen
 
 def test_it_sits_before_c31_and_the_documents_carry_the_new_count():
     assert SRC.index("# C30 ") < SRC.index("# C31-C33 ") < SRC.index("# C27 ")
-    assert "| contracts | 38 |" in (REPO / "README.md").read_text(encoding="utf-8")
+    assert "| contracts | 37 |" in (REPO / "README.md").read_text(encoding="utf-8")
     claude = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "38 contracts" in claude and "38 of them" in claude
+    assert "37 contracts" in claude and "37 of them" in claude

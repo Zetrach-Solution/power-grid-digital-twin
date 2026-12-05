@@ -115,7 +115,7 @@ def test_the_pins_name_the_warehouse_of_record_not_a_frozen_server():
 
 
 def test_no_model_names_a_schema_or_writes_canonical():
-    for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").glob("*.sql")):
+    for f in list((DBT / "models").glob("*.sql")) + list((DBT / "tests").rglob("*.sql")):   # tests/contracts/ too
         text = re.sub(r"--[^\n]*", "", f.read_text(encoding="utf-8"))   # comments may say CREATE
         assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", text, re.I), f.name
         assert "schema=" not in text.replace(" ", "") and "+schema" not in text, f.name
@@ -1504,3 +1504,72 @@ def test_the_drift_test_names_the_champion_runs_by_the_runs_configuration():
     assert f"'{conf['run_id_prefix']}' || lower(utility) as run_id" in body
     assert f"'{conf['run_id_prefix']}'" in _text("models/station_features.sql")
     assert "source('canonical_checks', 'v_demand_values')" in body and "canonical.demand" not in body       # the decision layer only through the view without the tier
+
+
+# Contract C35 as dbt tests on sources (E29 slice 2): one test per predicate, each named in the folder README's table by what it holds. The tests are C35's only form.
+C35_TESTS = {
+    "c35_report_has_the_totals_it_is_judged_by": "the four report totals C35 is judged by are there, once each",
+    "c35_split_conserves_capacity": "the equal split conserves capacity",
+    "c35_rollup_conserves_capacity": "the normalised roll-up conserves capacity",
+    "c35_movement_classes_are_the_whole": "the movement classes are the whole",
+    "c35_no_station_with_pv_is_lost": "no station with PV is lost",
+    "c35_inside_allocated_station_class_is_not_empty": "the class wholly inside the allocated station is not empty",
+    "c35_inside_allocated_station_moves_nothing": "that class moves nothing",
+}
+GRID_031 = ("pv_capacity_cell", "substation_pv_area_weighted", "pv_rollup_report", "pv_rollup_movement")
+
+
+def test_c35s_tests_are_in_the_contracts_folder_on_sources_behind_the_migrate_031_gate_with_c35s_thresholds():
+    folder = DBT / "tests" / "contracts"
+    assert {f.stem for f in folder.glob("c35_*.sql")} == set(C35_TESTS)
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    rows = {ln.split("|")[2].strip(" `"): ln.split("|")[1].strip() for ln in readme.splitlines() if ln.startswith("| ") and "`c35_" in ln}
+    for stem, holds in C35_TESTS.items():
+        text = (folder / f"{stem}.sql").read_text(encoding="utf-8")
+        body = re.sub(r"--[^\n]*", "", text)
+        assert text.startswith("-- Contract C35") and "check_contracts" not in text, stem              # names its contract, and no runner section
+        assert body.lstrip().startswith("{% call pgdt_pending_until('031', pgdt_migrate_031_relations()) %}"), stem   # PENDING until migrate_031
+        assert body.rstrip().endswith("{% endcall %}"), stem
+        assert "source(" in body and "ref(" not in body, stem                                         # the ci target builds nothing: sources only
+        assert rows.get(f"{stem}.sql") == holds, stem                                                 # the mapping a reviewer reads: one row per test
+    # the thresholds the README states are the constants the tests apply
+    assert "1e-6 of the larger side and of 1 kW at least for the three conservations, and 1e-3 kW absolute" in readme
+    moved = re.sub(r"--[^\n]*", "", (folder / "c35_inside_allocated_station_moves_nothing.sql").read_text(encoding="utf-8"))
+    assert re.search(r"> 1e-3\s*\n", moved) and "greatest(" not in moved                             # absolute kW, never relative to the total
+    for stem in ("c35_split_conserves_capacity", "c35_rollup_conserves_capacity", "c35_movement_classes_are_the_whole"):
+        body = re.sub(r"--[^\n]*", "", (folder / f"{stem}.sql").read_text(encoding="utf-8"))
+        assert len(re.findall(r"> 1e-6 \* greatest\(abs\(\w+\), abs\(\w+\), 1\)", body)) == 1, stem  # 1e-6 of the larger side, of 1 kW at least
+    gate = _text("macros/contract_gates.sql")
+    assert "adapter.get_relation" in gate and "{%- if not execute -%}" in gate                    # the catalogue decides; a parse renders the body, so depends_on is whole
+    for rel in GRID_031:
+        assert f"source('grid', '{rel}')" in gate
+
+
+def test_the_contract_runner_no_longer_defines_c35():
+    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+    assert "C35" not in re.findall(r"^# (C\d+[a-z]?)(?=[  ])", runner, re.M)                    # no section (contract_scope.HEADING)
+    assert "C35" not in runner                                                                    # no name, no check() of it
+    scope = (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8")
+    assert '"C35"' not in scope.split("DB_CONTRACTS = frozenset(", 1)[1].split(")", 1)[0]       # not a database contract either
+
+
+@pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
+                    reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
+def test_the_ci_selector_selects_c35s_tests_and_they_read_the_grid_and_the_pv_allocation_alone(tmp_path):
+    """The selector the gates workflow runs, `path:tests/contracts`, through dbt itself (`dbt ls` reads no database), with C43's parse settings."""
+    import json
+    import os
+    import subprocess
+    sys.path.insert(0, str(REPO / "governance"))
+    import declared_tables as dtb
+    p = subprocess.run([str(dtb.dbt_executable(REPO)), "ls", "--no-partial-parse", "--select", "path:tests/contracts", "--output", "json",
+                        "--output-keys", "name resource_type depends_on", "--target-path", str(tmp_path), "--log-path", str(tmp_path), "--quiet"],
+                       cwd=str(DBT), env={**os.environ, **dtb.PARSE_ENV}, capture_output=True, text=True, encoding="utf-8", timeout=600)
+    assert p.returncode == 0, (p.stdout + p.stderr)[-800:]
+    nodes = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    c35 = {n["name"]: n for n in nodes if n["name"].startswith("c35_")}
+    assert set(c35) == set(C35_TESTS) and all(n["resource_type"] == "test" for n in c35.values())
+    grid = {f"source.pgdt.grid.{r}" for r in GRID_031}
+    for name, n in c35.items():
+        deps = set(n["depends_on"]["nodes"])
+        assert grid <= deps <= grid | {"source.pgdt.canonical.substation_pv"}, name
