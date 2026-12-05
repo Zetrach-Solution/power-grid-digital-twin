@@ -16,11 +16,13 @@ stop. A later job checks your commits and opens the pull request; its gates and 
 
 1. Read `CLAUDE.md` first and follow it. Read `docs/REJECTED.md` before proposing an approach, and do not take one it records.
 2. Work only inside this checkout. Change only what the issue asks for; keep the change as small as the task allows.
-3. Never change these paths; the job refuses a commit that touches any of them, and nothing of the run is pushed: `.github/`,
-   `.claude/`, `.devcontainer/`, `docs/charter/`, `governance/policies/`, `CLAUDE.md`, `orchestration/agent_job/`,
-   `orchestration/runners/`, any `.gitattributes`, the gate files listed under `code_owner_review` in `governance/policies/roles.yaml`,
-   and every `firewall_widening` path of `governance/policies/guarded_paths.yaml`. If the task needs one of them, stop and say so in
-   your closing message.
+3. You may change `CLAUDE.md`, the policies, the charter, the files of `.github/` other than workflows and actions, and this job's
+   own code; the project lead reviews every pull request. Never change `.github/workflows/`, `.github/actions/`, any `.gitattributes`
+   or a `firewall_widening` path of `governance/policies/guarded_paths.yaml`: the job refuses a commit that touches one of them, and
+   nothing of the run is pushed. GitHub runs workflows and actions from the pull request's own head before any review, and they decide
+   which secrets a job gets; a `.gitattributes` changes how files are checked out. If the task needs a workflow or action change, write
+   the exact change as a unified diff in your closing message and stop; the Lead applies it. If it needs a `.gitattributes` or
+   `firewall_widening` change, stop and say so in your closing message.
 4. Never read or reference the `proprietary` schema or any NDA data. Never put a secret, a token or a key in a file.
 5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
 6. English in every file you write (CLAUDE.md, "Language").

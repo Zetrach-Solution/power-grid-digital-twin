@@ -50,7 +50,6 @@ as_app = importlib.util.module_from_spec(_AS_APP_SPEC)
 _AS_APP_SPEC.loader.exec_module(as_app)
 
 MERGE_GATE = ROOT / "governance" / "policies" / "merge_gate.yaml"
-ROLES = ROOT / "governance" / "policies" / "roles.yaml"
 GUARDED = ROOT / "governance" / "policies" / "guarded_paths.yaml"
 BRIEF = ROOT / ".github" / "onloop" / "agent_job.prompt.md"
 WORKFLOW_FILE = "agent_job.yml"
@@ -65,13 +64,12 @@ MAX_REPORT_CHARS = 3000                                      # the model's closi
 MAX_COMMENT_CHARS = 6000                                     # the same message on the issue, when the model made no commit
 BUNDLE, WORK_RECORD, MODEL_RESULT, SUMMARY = "work.bundle", "work.json", "claude.json", "summary.json"
 
-# Paths the model may not change, beside the gate files of roles.yaml (`code_owner_review`) and every firewall_widening path of
-# guarded_paths.yaml: what defines CI, the agents' own rules and tools, the charter and the policies. A change to any of them is refused by
-# `publish` before anything is pushed; the model's tool rules deny them too (claude_args), as a first line only.
-PROTECTED = (
-    ".github/", ".claude/", ".devcontainer/", "docs/charter/", "governance/policies/", "orchestration/agent_job/", "orchestration/runners/",
-    "CLAUDE.md", "governance/as_app.py", "governance/runner_labels.py", "governance/gh_write_guard.py",
-)
+# Paths the model may not change, beside every firewall_widening path of guarded_paths.yaml (protected_rules). GitHub runs the workflows and the
+# composite actions they call from the pull request's own head on the self-hosted pool, before any review, and they decide which secrets and
+# runners a job gets; anything else the model writes runs in CI only with what main's workflow hands that step. A `.gitattributes` changes how
+# files are checked out and their line endings, which the hash records rely on. Everything else goes to code-owner review. A change to any of
+# these is refused by `publish` before anything is pushed; the model's tool rules deny them too (claude_args), as a first line only.
+PROTECTED = (".github/workflows/", ".github/actions/", "**/.gitattributes")
 # The model's tools. Under --permission-mode dontAsk anything not allowed here is denied, never asked for; the denials repeat the riskiest ones.
 # No network tool and no GitHub credential: the container's egress allowlist admits GitHub, Anthropic and the package indexes only, and the
 # job pushes nothing until `publish` has checked the commits.
@@ -165,10 +163,9 @@ def runs_ahead(runs, run_id):
 # ── what the model may change ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
-def protected_rules(roles=ROLES, guarded=GUARDED):
-    """PROTECTED, the gate files of roles.yaml (`code_owner_review`) and every path of class firewall_widening in guarded_paths.yaml."""
+def protected_rules(guarded=GUARDED):
+    """PROTECTED and every path of class firewall_widening in guarded_paths.yaml."""
     rules = list(PROTECTED)
-    rules += [str(p) for p in (yaml.safe_load(pathlib.Path(roles).read_text(encoding="utf-8")) or {}).get("code_owner_review") or []]
     paths = (yaml.safe_load(pathlib.Path(guarded).read_text(encoding="utf-8")) or {}).get("paths") or {}
     rules += [str(p) for p, r in paths.items() if isinstance(r, dict) and r.get("class") == "firewall_widening"]
     return sorted(set(rules))
