@@ -277,6 +277,8 @@ class FakeUserHost:
         self.restore_ok, self.resolves_after_load = restore_ok, resolves_after_load
         self.calls, self.restarts, self.stops, self.secret_commands = [], 0, 0, []
         self.mounted = {}                                                  # volume -> the containers that have it mounted
+        self.content = {}                                                  # volume -> what a throwaway container sees in it (the fingerprint's text)
+        self.corrupt_copy = False                                          # a copy that lands with a different content
 
     def image_id(self, ref):
         d = ref.split("@", 1)[1]
@@ -301,6 +303,13 @@ class FakeUserHost:
             self.vols.add(args[-1])
         if args[:2] == ("volume", "rm"):
             self.vols.discard(args[-1])
+            self.content.pop(args[-1], None)
+        if args[0] == "run" and "--entrypoint" in args:                    # the throwaway containers of `rebuild`: a copy, or a fingerprint
+            vols = [args[i + 1].split(":")[0] for i, a in enumerate(args) if a == "--volume"]
+            if args[-1].startswith("cp -a"):
+                self.content[vols[1]] = self.content.get(vols[0], "files 0\nbytes 0\n") + ("extra\n" if self.corrupt_copy else "")
+                return Done(0)
+            return Done(0, self.content.get(vols[0], "files 0\nbytes 0\n"))
         if args[:2] == ("ps", "--all"):
             vol = args[3].split("=", 1)[1]
             return Done(0, "\n".join(self.mounted.get(vol, [])))
@@ -492,6 +501,126 @@ def test_a_refused_deploy_restarts_nothing_and_writes_no_served_file(tmp_path, c
     with pytest.raises(sd.Stop, match=want):
         sd.user_deploy(b, stage, host, prober=lambda: (True, "ok"))
     assert host.restarts == 0 and not (stage / sd.SERVED_FILE).exists() and not host.secret_commands
+
+
+# ---- rebuild: the served release's database volume again from its bundle, the old one in quarantine ----
+
+NOW = "2026-12-05T03:00:42Z"
+PUB1 = "pgdt-stg-pub-" + TAG1
+QUAR1 = PUB1 + "-quarantine-20261205T0300Z"
+DB_FILES = "files 2\nbytes 99\n" + "a" * 64 + "  ./PG_VERSION\n" + "b" * 64 + "  ./base/1\n"
+
+
+def served_release(tmp_path):
+    """A host that serves TAG1 (its database volume holding DB_FILES), the stage folder, and the entry served."""
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    first = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"), now=lambda: "2026-12-03T00:00:00Z")
+    host.content[PUB1] = DB_FILES
+    host.calls.clear()
+    host.restarts = host.stops = 0
+    return stage, host, first
+
+
+def rebuild(stage, host, ok=True):
+    def prober():
+        host.calls.append(("probe",))
+        return (True, "answered 200 200") if ok else (False, "answered 502 200")
+    return sd.user_rebuild(stage, host, prober=prober, now=lambda: NOW)
+
+
+def step_of(call):
+    if call[0] == "docker" and call[1] == "run" and call[-1].startswith("cp -a"):
+        return "copy"
+    if call[0] == "docker" and call[1] == "run":
+        return "verify"
+    if call[0] == "docker" and call[1:3] == ("volume", "rm"):
+        return "remove"
+    return {"secrets": "fill", "stop": "stop", "restart": "start", "probe": "probe"}.get(call[0], "")
+
+
+def test_a_rebuild_with_nothing_served_is_refused_and_touches_nothing(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    with pytest.raises(sd.Stop, match="nothing has been served"):
+        rebuild(stage, host)
+    assert host.calls == [] and not host.vols and not (stage / sd.DEPLOY_LOG).exists()
+
+
+def test_a_rebuild_refuses_a_volume_a_container_still_mounts_and_copies_nothing(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.mounted[PUB1] = ["pgdt_pub_stray"]
+    with pytest.raises(sd.Stop, match=r"pgdt_pub_stray \(" + PUB1 + r"\) still has the volume mounted.*untouched; the staging units are started again"):
+        rebuild(stage, host)
+    assert [step_of(c) for c in host.calls if step_of(c)] == ["stop", "start"]
+    assert host.vols == {PUB1, "pgdt-stg-basemap-" + TAG1} and host.content[PUB1] == DB_FILES
+    assert len(sd.read_log(stage / sd.DEPLOY_LOG)) == 1
+
+
+def test_a_copy_that_differs_keeps_the_original_and_restarts_the_units(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.corrupt_copy = True
+    with pytest.raises(sd.Stop, match=r"differs in its sha256 list.*" + PUB1 + " is untouched; the staging units are started again"):
+        rebuild(stage, host)
+    assert host.vols == {PUB1, "pgdt-stg-basemap-" + TAG1} and host.content == {PUB1: DB_FILES}       # the partial copy is gone too
+    assert host.restarts == 1 and not [c for c in host.calls if c[0] == "secrets"] and ("docker", "volume", "rm", PUB1) not in host.calls
+    assert len(sd.read_log(stage / sd.DEPLOY_LOG)) == 1
+
+
+@pytest.mark.parametrize("probe_ok", [False, None])
+def test_a_failed_restore_or_probe_puts_the_quarantine_copy_back(tmp_path, probe_ok):
+    stage, host, first = served_release(tmp_path)
+    host.restore_ok = probe_ok is not None                              # None: the restore fails; False: the restore holds and the probe fails
+    before = (stage / sd.SERVED_FILE).read_text(encoding="utf-8")
+    with pytest.raises(sd.Stop, match=f"rebuild of {TAG1} failed: .*{QUAR1} is put back into a fresh {PUB1}; the staging units are started again"):
+        rebuild(stage, host, ok=bool(probe_ok))
+    assert host.content[PUB1] == DB_FILES and PUB1 in host.vols and QUAR1 in host.vols             # the site has its database; the copy is kept
+    assert (stage / sd.SERVED_FILE).read_text(encoding="utf-8") == before and host.restarts >= 1
+    assert [e["outcome"] for e in sd.read_log(stage / sd.DEPLOY_LOG)] == ["served", "failed"] and sd.served_entry(sd.read_log(stage / sd.DEPLOY_LOG)) == first
+
+
+def test_a_rebuild_stops_copies_verifies_removes_fills_starts_and_probes_in_that_order(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    entry = rebuild(stage, host)
+    steps = [step_of(c) for c in host.calls if step_of(c)]
+    # the copy's two fingerprints, the remove of the original, the load server and the restore, the restart, the probe
+    assert steps == ["stop", "copy", "verify", "verify", "remove", "fill", "fill", "start", "probe"]
+    assert ("docker", "volume", "rm", PUB1) in host.calls
+    copy = next(c for c in host.calls if step_of(c) == "copy")
+    assert "--pull" in copy and "never" in copy and f"{PUB1}:/from:ro" in copy and f"pgdt-pubdb@{digest_of('pgdt-pubdb' + TAG1)}" in copy
+    assert host.content[QUAR1] == DB_FILES and QUAR1 in host.vols
+    assert entry == sd.served_entry(sd.read_log(stage / sd.DEPLOY_LOG)) and entry["action"] == "rebuild" and entry["id"] == 2
+    assert (entry["tag"], entry["images"], entry["volume"], entry["basemap"]) == (TAG1, first["images"], PUB1, first["basemap"])
+    assert (entry["volume_state"], entry["quarantine"], entry["previous"], entry["bundle"]) == ("created", QUAR1, first["id"], first["bundle"])
+    assert served(stage) == sd.served_values(first)
+    shown = sd.user_show(stage, host)
+    assert any(QUAR1 in line and "14 days" in line for line in shown) and not any("other staging volumes" in line and QUAR1 in line for line in shown)
+
+
+def test_a_rebuild_refuses_an_altered_bundle_before_stopping_anything(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    b = pathlib.Path(first["bundle"])
+    (b / "snapshot" / "pub-restore.sh").write_text("#!/bin/sh\necho changed\n", encoding="utf-8")
+    private(b)
+    with pytest.raises(sd.Stop, match="does not hold its manifest"):
+        rebuild(stage, host)
+    assert host.stops == 0 and host.restarts == 0
+
+
+def test_a_rollback_after_a_rebuild_still_goes_to_the_release_before_the_tag(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    ok = lambda: (True, "ok")  # noqa: E731
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=ok)
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok)
+    with pytest.raises(sd.Stop, match="no earlier one"):
+        sd.rollback_target([e for e in sd.read_log(stage / sd.DEPLOY_LOG)[:1]])
+    entry = sd.user_rebuild(stage, host, prober=ok, now=lambda: NOW)
+    entries = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert entry["tag"] == TAG2 and entry["previous"] == 2 and sd.rollback_target(entries)["id"] == 1
+    assert any(f"rollback would serve: {TAG1}" in line for line in sd.user_show(stage, host))
+    back = sd.user_rollback(stage, host, prober=ok)
+    assert back["tag"] == TAG1 and back["rolled_back_from"] == TAG2
+    sd.user_rebuild(stage, host, prober=ok, now=lambda: "2026-12-05T04:00:00Z")                  # a rebuild of the release rolled back to
+    with pytest.raises(sd.Stop, match="no earlier one to roll back to"):
+        sd.user_rollback(stage, host, prober=ok)
 
 
 def test_the_served_file_takes_only_plain_values():
