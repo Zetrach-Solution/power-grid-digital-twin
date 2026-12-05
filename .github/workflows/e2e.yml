@@ -54,7 +54,7 @@ jobs:
     outputs:
       web: ${{ steps.n.outputs.web }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         continue-on-error: true
         with:
           ref: ${{ github.base_ref }}
@@ -67,7 +67,7 @@ jobs:
             /dt/**/*.py
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
         id: l
         with:
           list-files: json
@@ -102,7 +102,7 @@ jobs:
     env:
       CI: "true"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 
       - name: node is the major version web/ pins
         run: |
@@ -140,7 +140,7 @@ jobs:
 
       - name: keep the HTML report of a failed shard
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: e2e-report-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: |
