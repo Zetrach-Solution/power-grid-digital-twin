@@ -41,6 +41,7 @@ decisions:
     # 2026-11-25, the dryrun stack and api_demo retired); 5: rollback by digest. 4, 6, 7 and 8 are open.
     slices_done: [1, 2, 3, 5]
   "0059": {status: accepted}
+  "0060": {status: proposed}
   "SO-10": {status: in force, standing_order: true}
 
 people:
@@ -925,31 +926,31 @@ concerns:
       replaces: none
       row: "E33"
     canonical: []
-    owns: "nothing yet: no lake exists; decision 0059 names the target and the open items of E33"
+    owns: "nothing yet: no lake exists; decision 0060 names the target (Proposed until the smoke test of #459)"
     check: manual
     allow: []
     elsewhere: []
   object_storage:
     description: the S3-compatible object store under the lake
     target:
-      tool: "S3-compatible on ESI (MinIO, Ceph RGW or SeaweedFS: chosen in the ADR of E33)"
-      ring: assess
+      tool: "SeaweedFS 4.x (S3 API with STS, bucket versioning)"
+      ring: trial
       replaces: none
       row: "E33"
     canonical: []
-    owns: "nothing yet: the store for one host is chosen in the ADR of E33"
+    owns: "nothing yet: decision 0060 chooses SeaweedFS, Proposed until the smoke test of #459"
     check: manual
     allow: []
     elsewhere: []
   lake_compute:
     description: the engine that reads and writes the lake's tables
     target:
-      tool: "DuckDB, PyIceberg"
+      tool: "PyIceberg writes, DuckDB reads"
       ring: trial
       replaces: none
       row: "E33"
     canonical: []
-    owns: "nothing yet: DuckDB's Iceberg write support is an open item of decision 0059"
+    owns: "nothing yet: decision 0060 puts every Iceberg commit in PyIceberg (Airflow tasks) and reads through DuckDB"
     check: manual
     allow: []
     elsewhere: []
