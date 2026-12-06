@@ -121,6 +121,8 @@ sources:
         columns:
           - name: mesh_1km
             description: "The cell's 1 km mesh code. The key."
+          - name: population
+            description: "Population in the cell."
           - name: households
             description: "Households in the cell."
       - name: census_dwelling_mesh_1km
@@ -130,6 +132,126 @@ sources:
             description: "The cell's 1 km mesh code. The key."
           - name: detached_hh
             description: "Households living in detached houses."
+  - name: public_data_climate
+    schema: public_data
+    description: "Read only. dbt never writes this schema. One relation of public_data that only dbt tests read, not a catalogue entry: the 1 km climate normals the 500 m climate feature copies."
+    meta: {grant_migration: "073"}
+    tables:
+      - name: climate_mesh_1km
+        description: "The climate normals of each 1 km mesh cell (KSJ G02): the parent values the 500 m climate feature table must copy exactly."
+        columns:
+          - name: mesh_1km
+            description: "The cell's 1 km mesh code. The key."
+          - name: solar_annual_mj
+            description: "The annual solar radiation normal, in MJ per square metre."
+          - name: temp_annual_c
+            description: "The annual mean temperature normal, in degrees Celsius."
+          - name: temp_aug_c
+            description: "The August mean temperature normal, in degrees Celsius."
+          - name: temp_jan_c
+            description: "The January mean temperature normal, in degrees Celsius."
+          - name: snow_max_cm
+            description: "The maximum snow depth normal, in centimetres."
+  - name: grid_features
+    schema: grid
+    description: "Read only. dbt never writes this schema. The five relations migrate_032 created on the 500 m grid, which only dbt tests read, not catalogue entries: the public covariates (dwellings, land use, census, climate) per 500 m cell, each row labelled with the resolution and derivation of its value, and the loader's report. Feature tables: no model and no estimate reads them."
+    meta: {grant_migration: "073"}
+    tables:
+      - name: feature_dwelling_500m
+        description: "Households and detached households per 500 m cell: the exact sum of the 250 m census dwelling cells (nested_sum)."
+        columns:
+          - name: mesh_code
+            description: "The 500 m cell's mesh code. The key."
+          - name: detached_hh
+            description: "Households living in detached houses."
+          - name: total_hh
+            description: "All households."
+          - name: n_suppressed
+            description: "How many fields the publisher withholds, read as zero."
+          - name: n_source_cells
+            description: "How many 250 m source cells the value sums."
+          - name: native_resolution
+            description: "The resolution of the data the value came from: 100m, 250m, 500m or 1km."
+          - name: derivation
+            description: "How the value was derived: nested_sum, nested_mean, equal_split, replicated or undefined_zero_weight."
+      - name: feature_landuse_500m
+        description: "Land-use cell counts per 500 m cell: the exact count of the 100 m source cells (nested_sum), so at most 25."
+        columns:
+          - name: mesh_code
+            description: "The 500 m cell's mesh code. The key."
+          - name: n100
+            description: "How many 100 m cells the 500 m cell holds."
+          - name: paddy
+            description: "Cells of paddy field."
+          - name: agri
+            description: "Cells of other agricultural land."
+          - name: forest
+            description: "Cells of forest."
+          - name: waste
+            description: "Cells of wasteland."
+          - name: building
+            description: "Cells of building land."
+          - name: road
+            description: "Cells of road."
+          - name: rail
+            description: "Cells of railway."
+          - name: other
+            description: "Cells of other land use."
+          - name: water
+            description: "Cells of inland water."
+          - name: beach
+            description: "Cells of beach."
+          - name: sea
+            description: "Cells of sea."
+          - name: golf
+            description: "Cells of golf course."
+          - name: n_source_cells
+            description: "How many 100 m source cells the value counts."
+          - name: native_resolution
+            description: "The resolution of the data the value came from: 100m, 250m, 500m or 1km."
+          - name: derivation
+            description: "How the value was derived: nested_sum, nested_mean, equal_split, replicated or undefined_zero_weight."
+      - name: feature_census_500m
+        description: "Census population and households per 500 m cell: an equal split of the 1 km table among the registry children (equal_split). Not an observation at 500 m."
+        columns:
+          - name: mesh_code
+            description: "The 500 m cell's mesh code. The key."
+          - name: population
+            description: "The cell's share of the 1 km population."
+          - name: households
+            description: "The cell's share of the 1 km households."
+          - name: native_resolution
+            description: "The resolution of the data the value came from: 100m, 250m, 500m or 1km."
+          - name: derivation
+            description: "How the value was derived: nested_sum, nested_mean, equal_split, replicated or undefined_zero_weight."
+      - name: feature_climate_500m
+        description: "Climate normals per 500 m cell: each value copied from the 1 km parent (replicated). Not an observation at 500 m."
+        columns:
+          - name: mesh_code
+            description: "The 500 m cell's mesh code. The key."
+          - name: solar_annual_mj
+            description: "The annual solar radiation normal, in MJ per square metre."
+          - name: temp_annual_c
+            description: "The annual mean temperature normal, in degrees Celsius."
+          - name: temp_aug_c
+            description: "The August mean temperature normal, in degrees Celsius."
+          - name: temp_jan_c
+            description: "The January mean temperature normal, in degrees Celsius."
+          - name: snow_max_cm
+            description: "The maximum snow depth normal, in centimetres."
+          - name: native_resolution
+            description: "The resolution of the data the value came from: 100m, 250m, 500m or 1km."
+          - name: derivation
+            description: "How the value was derived: nested_sum, nested_mean, equal_split, replicated or undefined_zero_weight."
+      - name: feature_report
+        description: "What the loader recorded: rows loaded per table, losses, and the source totals; one row per item."
+        columns:
+          - name: item
+            description: "The item's name, for example loaded or rows_dwelling. The key."
+          - name: value
+            description: "The item's value."
+          - name: note
+            description: "A note on the item."
   - name: public_data_inputs
     schema: public_data
     description: "Read only. dbt never writes this schema. One relation of public_data that is an internal input of the geometry models, not a catalogue entry: the administrative boundaries."

@@ -68,9 +68,10 @@ def test_the_no_access_schemas_are_asserted_and_none_is_granted():
 # The grid relations that stay unreadable to this role whatever a later migration grants: the owner's factorised PV store
 # (FORBIDDEN once migrate_033 is merged, decision 0013) and the five feature tables (empty until loaded). Listed here so the check
 # does not depend on the firewall list already holding the three.
-NEVER_GRANTED = ["grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station",
-                 "grid.feature_census_500m", "grid.feature_climate_500m", "grid.feature_dwelling_500m",
-                 "grid.feature_landuse_500m", "grid.feature_report"]
+# The three relations that carry the owner's fitted pv1 values. The five grid feature tables of migrate_032 (public census, land use, dwelling
+# and climate inputs, and their loader's report) were on this list as least privilege while no dbt model read them; migrate_073 grants them for
+# the tests of contract C36 (E29, 2026-12-06). They are not on the firewall's FORBIDDEN list.
+NEVER_GRANTED = ["grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station"]
 
 
 def _later_grants(grants):
@@ -108,10 +109,10 @@ def test_no_declared_source_is_a_firewall_table_and_every_firewall_table_is_out_
     assert _violations(GRANTS) == []
 
 
-def test_the_eight_grid_relations_that_must_stay_unreadable_are_in_no_grant():
+def test_the_three_grid_relations_that_must_stay_unreadable_are_in_no_grant():
     granted = set(GRANTS["select"]) | set(_later_grants(GRANTS))
     assert not granted & set(NEVER_GRANTED), sorted(granted & set(NEVER_GRANTED))
-    assert len(NEVER_GRANTED) == 8 and len(set(NEVER_GRANTED)) == 8
+    assert len(NEVER_GRANTED) == 3 and len(set(NEVER_GRANTED)) == 3
 
 
 def test_the_check_bites_a_later_grant_that_includes_a_forbidden_table_and_a_forbidden_schema_nobody_declares(monkeypatch):

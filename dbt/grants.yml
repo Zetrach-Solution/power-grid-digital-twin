@@ -67,6 +67,13 @@ select_by_migration:
     - canonical.hosting_capacity                  # the headroom screen per station: what the test of its coverage (formerly contract C9) counts; read only
     - canonical.v_demand_values                   # the view below over canonical.demand, without valid_tier and confidence: the tests of its generation and of its drift from the estimate
     - canonical.v_estimation_run_published        # the view below over lab_data.estimation_run, two columns: the test of the published flag (formerly contract C5)
+  "073":
+    - grid.feature_dwelling_500m                  # the grid feature tables of migrate_032: what the tests of contract C36 read; read only
+    - grid.feature_landuse_500m
+    - grid.feature_census_500m
+    - grid.feature_climate_500m
+    - grid.feature_report                         # the loader's report: its one 'loaded' row is C36's readiness
+    - public_data.climate_mesh_1km                # the 1 km climate normals the 500 m climate table copies
 
 # Views a later migration creates for the role, keyed by its number. The bridge validation.station_key_map holds the register's master keys AND the
 # answer key's own keys (kind = 'truth'); dbt_runner may read only the master rows, and only these three columns, through a security_barrier view that

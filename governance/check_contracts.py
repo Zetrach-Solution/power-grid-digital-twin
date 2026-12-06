@@ -1070,63 +1070,6 @@ if _m029:
 else:
     check(_C34, True, "migrate_029 is not applied yet: PENDING, this contract bites from the window (decision 0020)")
 
-# C36 The grid feature tables (migrate_032, IWA-154, grid step 2) carry their provenance, conserve, and are not doubled.
-#     Feature tables only: nothing reads them. Every row says where its value came from (native_resolution,
-#     derivation); the database already refuses a missing or inconsistent pair, and this checks that each table holds
-#     the pair its source implies (dwellings from 250 m and land use from 100 m are nested sums; census is an equal
-#     split and climate a copy of 1 km values), that no weighted mean is undefined above a stated bound, that the
-#     census totals equal the 1 km table's (recomputed here, not read from the loader's report), that the climate
-#     values are exactly the parent's, and that land use is not doubled (a 500 m cell holds at most 25 cells of 100 m,
-#     and its classes sum to n100). PENDING until migrate_032 is applied AND the loader has run.
-UNDEFINED_ZERO_WEIGHT_BOUND = 0      # rows with derivation undefined_zero_weight, over all four tables
-_m032 = q("SELECT count(*) FROM metadata.schema_migrations WHERE version = '032'")[0][0] == "1"
-_C36 = "C36 the grid feature tables carry their provenance, conserve the 1 km totals, and are not doubled"
-_f_loaded = _m032 and q("SELECT count(*) FROM grid.feature_report WHERE item = 'loaded'")[0][0] == "1"
-if _f_loaded:
-    _expect = {"feature_dwelling_500m": ("250m", "nested_sum"), "feature_landuse_500m": ("100m", "nested_sum"),
-               "feature_census_500m": ("1km", "equal_split"), "feature_climate_500m": ("1km", "replicated")}
-    _bad_pair, _rows = [], {}
-    for _t, (_nr, _dv) in _expect.items():
-        _rows[_t] = int(q(f"SELECT count(*) FROM grid.{_t}")[0][0])
-        _bad = int(q(f"SELECT count(*) FROM grid.{_t} WHERE native_resolution <> '{_nr}' OR derivation <> '{_dv}'")[0][0])
-        if _bad or not _rows[_t]:
-            _bad_pair.append(f"{_t}: {_bad} rows with another pair, {_rows[_t]} rows")
-    _undef = int(q("""SELECT (SELECT count(*) FROM grid.feature_dwelling_500m WHERE derivation = 'undefined_zero_weight')
-                         + (SELECT count(*) FROM grid.feature_landuse_500m WHERE derivation = 'undefined_zero_weight')
-                         + (SELECT count(*) FROM grid.feature_census_500m WHERE derivation = 'undefined_zero_weight')
-                         + (SELECT count(*) FROM grid.feature_climate_500m WHERE derivation = 'undefined_zero_weight')""")[0][0])
-    _cen = q("""SELECT (SELECT coalesce(sum(population), 0) FROM grid.feature_census_500m),
-                       (SELECT coalesce(sum(households), 0) FROM grid.feature_census_500m),
-                       (SELECT coalesce(sum(c.population), 0) FROM public_data.census_mesh_1km c
-                         WHERE EXISTS (SELECT 1 FROM grid.cell_500m g WHERE left(g.mesh_code, 8) = c.mesh_1km)),
-                       (SELECT coalesce(sum(c.households), 0) FROM public_data.census_mesh_1km c
-                         WHERE EXISTS (SELECT 1 FROM grid.cell_500m g WHERE left(g.mesh_code, 8) = c.mesh_1km))""")[0]
-    _cp, _ch, _sp, _sh = (float(x) for x in _cen)
-    _cen_ok = abs(_cp - _sp) <= 1e-6 * max(_sp, 1.0) and abs(_ch - _sh) <= 1e-6 * max(_sh, 1.0)
-    _clim_bad = int(q("""SELECT count(*) FROM grid.feature_climate_500m f
-                          JOIN public_data.climate_mesh_1km c ON c.mesh_1km = left(f.mesh_code, 8)
-                         WHERE f.solar_annual_mj IS DISTINCT FROM c.solar_annual_mj::float8 OR f.temp_annual_c IS DISTINCT FROM c.temp_annual_c::float8
-                            OR f.temp_aug_c IS DISTINCT FROM c.temp_aug_c::float8 OR f.temp_jan_c IS DISTINCT FROM c.temp_jan_c::float8
-                            OR f.snow_max_cm IS DISTINCT FROM c.snow_max_cm::float8""")[0][0])
-    _lu = q("""SELECT count(*) FILTER (WHERE n100 > 25), count(*) FILTER (WHERE n100 <> n_source_cells),
-                      count(*) FILTER (WHERE abs(paddy + agri + forest + waste + building + road + rail + other + water + beach + sea + golf - n100) > 1e-9)
-                 FROM grid.feature_landuse_500m""")[0]
-    _lu_over, _lu_n, _lu_sum = (int(x) for x in _lu)
-    _dw_over = int(q("SELECT count(*) FROM grid.feature_dwelling_500m WHERE n_source_cells > 4")[0][0])
-    _rep = {r[0]: int(float(r[1])) for r in q("SELECT item, value FROM grid.feature_report WHERE item LIKE 'rows\\_%'")}
-    _rep_ok = all(_rep.get("rows_" + _t.split("_")[1]) == _rows[_t] for _t in _expect)
-    check(_C36,
-          not _bad_pair and _undef <= UNDEFINED_ZERO_WEIGHT_BOUND and _cen_ok and _clim_bad == 0
-          and _lu_over == 0 and _lu_n == 0 and _lu_sum == 0 and _dw_over == 0 and _rep_ok,
-          f"rows {_rows}; wrong pair {_bad_pair or 'none'}; undefined weighted means {_undef} (bound {UNDEFINED_ZERO_WEIGHT_BOUND}); "
-          f"census population {_cp:,.0f} vs 1 km {_sp:,.0f}, households {_ch:,.0f} vs {_sh:,.0f}; climate values differing from the parent {_clim_bad}; "
-          f"land use: cells over 25 {_lu_over}, n100 differing from the source-cell count {_lu_n}, classes not summing to n100 {_lu_sum}; "
-          f"dwelling cells over 4 source cells {_dw_over}; loader report equals the tables {_rep_ok}")
-elif _m032:
-    check(_C36, True, "migrate_032 is applied but the loader has not run (grid.feature_report has no 'loaded' row): PENDING")
-else:
-    check(_C36, True, "migrate_032 is not applied yet: PENDING, this contract bites from the window")
-
 # C37 The factorised PV store (migrate_033, IWA-154 step b1, decision 0013): both share bases sum to 1 in every area,
 #     the view reproduces the owner's series where it is sampled, every row carries the uniform-shape caveat, and
 #     the marked objects are not readable by the estimating role. The comparison numbers (distance, correlation, the
