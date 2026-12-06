@@ -1154,6 +1154,7 @@ def c4_deployment():
     Inst(d, "airflow_db", 880, 530, 190, 70, "PG")
     Inst(d, "lineage", 1080, 390, 190, 60, "OL")
     Inst(d, "otel", 1080, 460, 190, 60)
+    Inst(d, "lake", 1080, 290, 190, 70, pad=2)
     Inst(d, "frozen_db", 1080, 530, 190, 70, "PG", pad=2)
     Inst(d, "airflow_wsl", 1300, 390, 240, 70, "AF")
     Inst(d, "mlflow_wsl", 1300, 480, 240, 70, "ML")
