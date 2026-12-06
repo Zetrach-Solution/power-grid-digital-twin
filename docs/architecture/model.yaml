@@ -1018,6 +1018,18 @@ concerns:
     check: manual
     allow: []
     elsewhere: []
+  infrastructure_as_code:
+    description: how the settings of a service reachable through an API are declared and applied
+    target:
+      tool: "Terraform (HCL, OpenTofu-compatible)"
+      ring: trial
+      replaces: none
+      row: "E38"
+    canonical: [infra/terraform/github/main.tf]
+    owns: "the GitHub repository settings, the ruleset of main, the labels and the environments (infra/terraform/github); Keycloak, Grafana and buckets follow in later issues"
+    check: manual
+    allow: []
+    elsewhere: []
   lineage:
     description: which dataset a job read and which it wrote
     target:
