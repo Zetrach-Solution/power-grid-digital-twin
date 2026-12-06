@@ -7,6 +7,7 @@ the members' site's own compose file, then probed and recorded.
     python conf/deploy/staging_deploy.py rollback                         # ... back to the release served before, read from the deploy log
     python conf/deploy/staging_deploy.py show                             # ... what is served, what a rollback would serve, the volumes (read-only)
     python conf/deploy/staging_deploy.py rebuild                          # ... the served release's database volume made again from its bundle; the old one is kept in quarantine
+    python conf/deploy/staging_deploy.py expire [--apply]                 # ... the quarantine volumes 14 days old or more removed (a dry run without --apply)
     python conf/deploy/staging_deploy.py bundle --environment production --dir RELEASE_BUNDLE   # the same three for production on ESI (PROFILES)
 
 Run by the `deploy` job of .github/workflows/build_images.yml after its `build` job, on every push to main, with `--record`. Run by hand from a clean checkout of an
@@ -47,6 +48,10 @@ digest, on rootless Docker, with only the proxy published, on 127.0.0.1:18443, w
             and the copy proved (files, bytes, sorted sha256 list), else nothing changes; the volume is removed and restored from the snapshot (the basemap volume
             is only verified); the units are started and probed. A failed restore or probe puts the quarantine copy back into a fresh volume of the original
             name. The log gets action `rebuild` with `quarantine` and, as `previous`, the served entry; a rollback still goes to the release before the tag.
+  expire    removes the quarantine volumes under the profile's database prefix that are at least QUARANTINE_KEEP_DAYS (14) old by the stamp in their name (decision
+            0055): a dry run unless --apply. Never the served entry's volumes, the rollback target's, a volume any container mounts, or a name whose stamp does not
+            parse. More than QUARANTINE_EXPIRE_MAX (2) selected: none is removed, they are named, exit 1. Each removal is `docker volume rm` and one `expire` line
+            of the deploy log (no tag: served_entry, rollback_target and show skip it). The timer pgdt-prd-quarantine-expiry of host_tasks.yaml runs it.
   show      prints the served release (or that none is, and why), the rollback target and the staging volumes that neither of them uses; it changes nothing.
 Each `bundle` and `rollback` appends one line to the deploy log: the time, the action, the outcome, the release's tag, commit, run, pins and volumes, and the
 line it would roll back to. The passwords never reach this script: the database steps run under `sops exec-env` (the encrypted ~/.config/pgdt/staging.sops.env,
@@ -324,6 +329,9 @@ STAMP = "%Y-%m-%dT%H:%M:%SZ"
 QUARANTINE_INFIX = "-quarantine-"                                  # <database volume>-quarantine-<UTC stamp>: what `rebuild` keeps of the old volume
 QUARANTINE_STAMP = "%Y%m%dT%H%MZ"
 QUARANTINE = re.compile(r"-quarantine-\d{8}T\d{4}Z")
+QUARANTINE_KEEP_DAYS = 14                                          # a quarantine copy is removed by `expire` once its stamp is this old (decision 0055, point 4)
+QUARANTINE_EXPIRE_MAX = 2                                          # the breaker: more selected than this, `expire` removes none (decision 0055, point 3)
+QUARANTINE_RULE = f"quarantine, {QUARANTINE_KEEP_DAYS} days (decision 0055)"
 FINGERPRINT = ('cd /v && echo "files $(find . -type f | wc -l)" && echo "bytes $(find . -type f -exec wc -c {} + | awk \'$2 != "total" {s += $1} END {print s + 0}\')"'
                " && find . -type f -exec sha256sum {} + | LC_ALL=C sort")
 PLAIN = re.compile(r"[A-Za-z0-9@:._-]+")                          # a served value the units expand in a shell: name characters only
@@ -514,14 +522,20 @@ def read_log(path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
+def tagged(entries) -> list[dict]:
+    """The entries that name a release: every line of the deploy log but the `expire` lines, which carry no tag."""
+    return [e for e in entries if e.get("action") != "expire"]
+
+
 def served_entry(entries) -> dict | None:
     """The entry staging serves: the newest one whose outcome is `served`."""
-    return next((e for e in reversed(entries) if e.get("outcome") == "served"), None)
+    return next((e for e in reversed(tagged(entries)) if e.get("outcome") == "served"), None)
 
 
 def rollback_target(entries) -> dict:
     """The entry a rollback serves: the one the served entry names as `previous`, going further back past entries of the same tag (a `rebuild` names
     the entry of its own tag as its previous). Raises Stop when there is none."""
+    entries = tagged(entries)
     now = served_entry(entries)
     if now is None:
         raise Stop("nothing has been served from the deploy log yet: there is nothing to roll back")
@@ -939,7 +953,7 @@ def user_show(stage, host, profile=STAGING) -> list[str]:
     one). Changes nothing."""
     entries = read_log(pathlib.Path(stage) / DEPLOY_LOG)
     now_served = served_entry(entries)
-    last = entries[-1] if entries else None
+    last = tagged(entries)[-1] if tagged(entries) else None
     failed = [f"last {last['action']}: {last['tag']} failed at {last['at']}: {last.get('detail', '')}"] if last and last.get("outcome") == "failed" else []
     if now_served is None:
         if failed:
@@ -960,8 +974,79 @@ def user_show(stage, host, profile=STAGING) -> list[str]:
     lines.append(f"other {profile.name} volumes (neither served nor the rollback target): " + (", ".join(spare) if spare else "none"))
     held = [v for v in found if QUARANTINE.search(v)]
     if held:
-        lines.append(f"quarantine volumes (kept by `rebuild`; removed by hand after 14 days, with a line in the deploy log): {', '.join(held)}")
+        lines.append(f"quarantine volumes (kept by `rebuild`; rule: {QUARANTINE_RULE}, removed by `expire`, which logs it): "
+                     + ", ".join(f"{v} (expires {when.strftime('%Y-%m-%d %H:%MZ')})" if (when := quarantine_expiry(v)) else f"{v} (stamp does not parse: kept)"
+                                 for v in held))
     return lines
+
+
+def quarantine_stamp(volume) -> datetime.datetime | None:
+    """The UTC time in a quarantine volume's name (never Docker's creation time), or None when the name does not end in a stamp that parses."""
+    m = QUARANTINE.search(volume)
+    if not m or m.end() != len(volume):
+        return None
+    try:
+        return datetime.datetime.strptime(m.group()[len(QUARANTINE_INFIX):], QUARANTINE_STAMP).replace(tzinfo=datetime.UTC)
+    except ValueError:
+        return None
+
+
+def quarantine_expiry(volume) -> datetime.datetime | None:
+    stamp = quarantine_stamp(volume)
+    return stamp + datetime.timedelta(days=QUARANTINE_KEEP_DAYS) if stamp else None
+
+
+def user_expire(stage, host, apply=False, now=_now, profile=STAGING) -> list[dict]:
+    """`expire`: the quarantine volumes under the profile's database prefix that are at least QUARANTINE_KEEP_DAYS old by their stamp, never the served
+    entry's or the rollback target's, never one a container mounts, never one whose stamp does not parse. A dry run (the default) only lists them. More
+    than QUARANTINE_EXPIRE_MAX selected: none is removed and Stop is raised. Each removal is `docker volume rm` (never prune, never --force) and one line
+    of the deploy log. Returns the removals' log lines (with `apply`), else what would be removed."""
+    stage = pathlib.Path(stage)
+    entries = read_log(stage / DEPLOY_LOG)
+    keep = set()
+    if (cur := served_entry(entries)) is not None:
+        keep |= {cur["volume"], cur["basemap"]}
+        try:
+            target = rollback_target(entries)
+            keep |= {target["volume"], target["basemap"]}
+        except Stop:
+            pass
+    at = datetime.datetime.strptime(now(), STAMP).replace(tzinfo=datetime.UTC)
+    chosen = []
+    for v in host.volumes(profile.pub_volume_prefix):
+        stamp = quarantine_stamp(v)
+        if not QUARANTINE.search(v) or v in keep:
+            continue
+        if stamp is None:
+            log(f"{v} is kept: its stamp does not parse", profile.name)
+        elif at - stamp < datetime.timedelta(days=QUARANTINE_KEEP_DAYS):
+            log(f"{v} is kept: it expires {(stamp + datetime.timedelta(days=QUARANTINE_KEEP_DAYS)).strftime('%Y-%m-%d %H:%MZ')}", profile.name)
+        elif holders := mounted_on(host, (v,)):
+            log(f"{v} is kept: {', '.join(holders)} mounts it", profile.name)
+        else:
+            chosen.append({"volume": v, "stamp": stamp.strftime(QUARANTINE_STAMP), "age_days": (at - stamp).days})
+    if len(chosen) > QUARANTINE_EXPIRE_MAX:
+        raise Stop(f"{len(chosen)} quarantine volumes are selected, more than the breaker's {QUARANTINE_EXPIRE_MAX}: none is removed ({', '.join(c['volume'] for c in chosen)}); "
+                   "look at them, then remove by hand with a line in the deploy log")
+    if not apply:
+        for c in chosen:
+            log(f"dry run: {c['volume']} would be removed ({c['age_days']} days old; rule: {QUARANTINE_RULE})", profile.name)
+        if not chosen:
+            log("dry run: no quarantine volume is due", profile.name)
+        return chosen
+    stage.mkdir(parents=True, exist_ok=True)
+    done = []
+    for c in chosen:
+        ok = host.docker("volume", "rm", c["volume"]).returncode == 0
+        entry = {"id": max([e.get("id", 0) for e in entries] + [0]) + 1, "at": now(), "action": "expire", "outcome": "removed" if ok else "failed",
+                 **c, "rule": QUARANTINE_RULE}
+        append_log(stage, entry)
+        entries.append(entry)
+        done.append(entry)
+        log(f"{c['volume']} {'removed' if ok else 'could not be removed'} ({c['age_days']} days old)", profile.name)
+    if not chosen:
+        log("no quarantine volume is due", profile.name)
+    return done
 
 
 def main(argv=None) -> int:
@@ -977,13 +1062,15 @@ def main(argv=None) -> int:
     r = sub.add_parser("rollback", help="an environment on a user-space host: serve the release served before the current one, from the deploy log")
     s = sub.add_parser("show", help="an environment on a user-space host: what is served and what a rollback would serve; changes nothing")
     rb = sub.add_parser("rebuild", help="an environment on a user-space host: restore the served release's database volume from its bundle, keeping the old volume as a quarantine copy")
-    for p in (b, r, s, rb):
+    ex = sub.add_parser("expire", help=f"an environment on a user-space host: remove the quarantine volumes at least {QUARANTINE_KEEP_DAYS} days old (a dry run unless --apply)")
+    ex.add_argument("--apply", action="store_true", help=f"remove them (at most {QUARANTINE_EXPIRE_MAX}), each with a line in the deploy log; without it nothing is changed")
+    for p in (b, r, s, rb, ex):
         p.add_argument("--environment", choices=sorted(PROFILES), default=ENVIRONMENT,
                        help=f"the environment of this account (PROFILES; default {ENVIRONMENT}): its folder, units, secrets file, volumes and probe")
         p.add_argument("--stage-dir", default=None, help=f"the served file and the deploy log (default: the environment's, {STAGE_DIR} for staging)")
         p.add_argument("--docker", default=DOCKER, help=f"rootless Docker's client (default {DOCKER}, else docker on PATH)")
     a = ap.parse_args(argv)
-    if a.cmd in ("bundle", "rollback", "show", "rebuild"):
+    if a.cmd in ("bundle", "rollback", "show", "rebuild", "expire"):
         profile = PROFILES[a.environment]
         stage = expand(a.stage_dir or profile.stage_dir)
         try:
@@ -994,6 +1081,9 @@ def main(argv=None) -> int:
                 user_rollback(stage, host, profile=profile)
             elif a.cmd == "rebuild":
                 user_rebuild(stage, host, profile=profile)
+            elif a.cmd == "expire":
+                if any(e["outcome"] == "failed" for e in user_expire(stage, host, apply=a.apply, profile=profile) if "outcome" in e):
+                    return 1
             else:
                 print(NL.join(user_show(stage, host, profile)))
         except (Stop, digests.RecordError) as e:

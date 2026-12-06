@@ -2055,9 +2055,21 @@ first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-pr
 made again from the bundle folder the served deploy log entry names, checked against its manifest. The units are stopped (and refused
 while any container mounts the volume), the volume is copied to `<volume>-quarantine-<UTC stamp>` and the copy proved (the same files,
 bytes and sha256 list), the volume is removed and restored from the snapshot, and the units are started and probed. A failed restore or
-probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it; **the
-Lead removes it by hand after 14 days (`docker volume rm`) and adds a line to the deploy log**. No timer removes volumes. A `rebuild`
-entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it with the
+rule and its expiry date. A `rebuild` entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+
+**Expiring the quarantine volumes.** The rule is *quarantine, 14 days* (decision 0055): `staging_deploy.py expire --environment production`
+is a dry run that lists the quarantine volumes under the database prefix that are at least 14 days old by the stamp in their name (never
+Docker's creation time). It never selects the served release's volumes, the rollback target's, a volume any container mounts, or a name
+whose stamp does not parse. With `--apply` it runs `docker volume rm <name>` on each (never `prune`, never `--force`) and appends one
+`expire` line to the deploy log (`outcome` `removed` or `failed`, the volume, its stamp and age, the rule); a dry run writes nothing, and
+`show`, `rollback` and the served entry ignore these lines. **The breaker:** when more than 2 volumes are selected, none is removed, they
+are named and the command exits 1; look at them, then remove by hand and add a line to the deploy log. The timer
+`pgdt-prd-quarantine-expiry` (daily 05:30 Tokyo time, `Persistent=true`) runs the `--apply` form from `~/pgdt/repo` as the deploy is run
+in "Staging on ESI" (uv with the locked PyYAML); a breaker stop fails the unit and shows in `systemctl --user --failed`. It is written
+disabled and in no role's list: after one dry run by hand shows what the timer would remove, as `pgdt-prd` run
+`install_user_env.sh --role prd` and `systemctl --user enable --now pgdt-prd-quarantine-expiry.timer`. Until the timer is enabled, an
+expired copy is removed by running `expire --apply` by hand.
 
 **Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
 its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of

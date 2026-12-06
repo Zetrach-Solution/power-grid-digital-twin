@@ -1236,6 +1236,36 @@ prd_host_timers:
 
         [Install]
         WantedBy=timers.target
+  quarantine expiry:
+    schedule: daily 05:30 Tokyo time, Persistent=true
+    command: conf/deploy/staging_deploy.py expire --environment production --apply, the clone ~/pgdt/repo's copy, run by uv with the locked PyYAML as RUNBOOK "Staging on ESI" runs the deploy; removes the quarantine volumes of `rebuild` that are 14 days old (decision 0055), at most 2 a run; written, disabled until the Lead has run it once by hand (RUNBOOK, "Production on ESI")
+    healthchecks: []
+    enabled: false
+    # The retention rule of the quarantine volumes (decision 0055, points 1, 3 and 4): the schedule is the agents', the breaker (more than 2 selected
+    # removes none and fails the unit, so it shows in `systemctl --user --failed`) is the script's. Not in ROLE_TIMERS of install_user_env.sh: the Lead
+    # enables it by hand after the first dry run. The lock's PyYAML version is read from requirements_lock.txt as the deploy's command does.
+    units:
+      pgdt-prd-quarantine-expiry.service: |
+        [Unit]
+        Description=PGDT production expiry of the quarantine volumes of a database rebuild (docker volume rm of those 14 days old or more; one line each in the deploy log)
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/bash -c 'pyyaml="$$(grep ^pyyaml== requirements_lock.txt | cut -d= -f3 | cut -d" " -f1)"; exec uv run --no-project --quiet --python 3.12 --with "pyyaml==$$pyyaml" -- python -I conf/deploy/staging_deploy.py expire --environment production --apply'
+        TimeoutStartSec=10min
+      pgdt-prd-quarantine-expiry.timer: |
+        [Unit]
+        Description=PGDT production expiry of the quarantine volumes, daily 05:30 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 05:30:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
+
+        [Install]
+        WantedBy=timers.target
 
 # Long-running services of the production account pgdt-prd: each unit's text whole, with no placeholder, as user_host_services. The installer
 # writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "Production on ESI", has the step).

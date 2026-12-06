@@ -1140,7 +1140,8 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
     assert ht.enabled_host_timers(d, "prd") == ht.enabled_host_timers(d, "user") + ["pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
                                                                                    "pgdt-prd-offsite-backup.timer"]
     assert {name: t["enabled"] for name, t in d[ht.PRD_HOST_SECTION].items()} == {
-        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False, "restore drill": False}
+        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False, "restore drill": False,
+        "quarantine expiry": False}
     for name, twin in (("Keycloak backup", "Keycloak backup"), ("publication backup", "publication backup"), ("off-site copy", "off-site copy")):
         when = [ln for u, x in d[ht.PRD_HOST_SECTION][name]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
         twin_when = [ln for u, x in d["wsl_timers"][twin]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
@@ -1183,6 +1184,23 @@ def test_the_prd_restore_drill_runs_both_drills_against_the_production_container
     assert ht.unit_environment(service) == ["DOCKER_HOST", "DT_PUB_CONTAINER"] and "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in service
     assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service and "Nice=" not in service
     assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
+
+
+def test_the_prd_quarantine_expiry_timer_renders_and_is_declared_disabled(monkeypatch, capsys):
+    """Decision 0055: the retention rule of the quarantine volumes, daily 05:30 Tokyo time, written disabled with no Healthchecks check and in no role's list."""
+    d = ht.load(DECLARED)
+    entry = d[ht.PRD_HOST_SECTION]["quarantine expiry"]
+    assert entry["enabled"] is False and entry["healthchecks"] == []
+    assert "pgdt-prd-quarantine-expiry.timer" not in ht.enabled_host_timers(d, "prd")
+    assert set(entry["units"]) == {"pgdt-prd-quarantine-expiry.service", "pgdt-prd-quarantine-expiry.timer"}
+    for unit, text in entry["units"].items():
+        rc, out = _run(monkeypatch, capsys, ["render", unit])
+        assert rc == 0 and out == text, unit
+    service, timer = entry["units"]["pgdt-prd-quarantine-expiry.service"], entry["units"]["pgdt-prd-quarantine-expiry.timer"]
+    assert "conf/deploy/staging_deploy.py expire --environment production --apply" in service and "WorkingDirectory=%h/pgdt/repo\n" in service
+    assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service
+    assert "OnCalendar=*-*-* 05:30:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
+    assert (ROOT / "conf" / "deploy" / "staging_deploy.py").is_file()
 
 
 def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_disabled(monkeypatch, capsys):
