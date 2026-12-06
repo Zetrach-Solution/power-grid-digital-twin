@@ -93,7 +93,7 @@ AIRFLOW_LOGS_AGE=30d              # ~/airflow-pgdt/logs, the role svc's: Airflow
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
-  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
+  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
   [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
@@ -469,7 +469,7 @@ install_units() {
   done
   summary+=("timers:   pgdt-docker-hygiene.timer (images nothing keeps after 24 h, build cache 20 GB), pgdt-disk-budget.timer (${PGDT_DISK_BUDGET_GB:-$BUDGET_GB} GB by default)")
   if [ "$role" = svc ]; then
-    summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; pgdt-restore-drill written, disabled until its script (host_tasks.yaml svc_host_timers)")
+    summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; the four pgdt-warehouse-pitr timers and pgdt-restore-drill written, disabled until the Lead enables them (RUNBOOK, Point-in-time recovery of the warehouse)")
     summary+=("services: pgdt-db.service written, enabled by hand once record restore has made its container (RUNBOOK, Warehouse of record on ESI)")
     summary+=("services: pgdt-airflow-db and pgdt-airflow written, enabled by hand (RUNBOOK, The data platform on ESI); pgdt-mlflow written, never enabled")
     return 0

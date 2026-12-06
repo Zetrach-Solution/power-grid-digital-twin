@@ -995,3 +995,290 @@ def test_record_hba_keeps_the_local_socket_and_admits_dbt_runner_alone_over_tcp(
     assert written == ["host all dbt_runner all scram-sha-256", "host all all all reject"]
     assert "grep -E '^[[:space:]]*local[[:space:]]'" in hba and "exit 1" in hba
     assert "trust" not in "".join(written) and "md5" not in hba
+
+
+# ---- the warehouse of record: record upgrade (pgBackRest, decision 0062)
+
+
+class UpgradeDocker:
+    """The ESI account's docker CLI for `record upgrade`: containers (name -> volumes, running), volumes, and the commands' argv."""
+
+    def __init__(self, containers=None, volumes=("pgdt-db-data",), images=(d.PITR_IMAGE,), settings=None, ident=d.SYSTEM_IDENTIFIER):
+        self.containers = {k: {"volumes": list(v), "running": r} for k, (v, r) in (containers or {}).items()}
+        self.volumes, self.images, self.calls, self.envs = set(volumes), set(images), [], {}
+        self.settings = {s.split("=", 1)[0]: s.split("=", 1)[1] for s in d.PITR_SETTINGS} if settings is None else settings
+        self.settings = {**{"archive_timeout": "300"}, **self.settings}
+        self.ident = ident
+
+    def __call__(self, cmd, **kw):
+        cmd = list(cmd)
+        assert cmd[0] == "docker" and kw["timeout"] > 0 and "shell" not in kw
+        self.calls.append(cmd)
+        verb, rest = cmd[1], cmd[2:]
+        if verb == "version":
+            return done(cmd, b"27.3.1\n")
+        if verb == "info":
+            return done(cmd, b"/nonexistent-docker-root\n")
+        if verb == "image":
+            return done(cmd, rc=0 if rest[-1] in self.images else 1)
+        if verb == "volume":
+            op, name = rest[0], rest[-1]
+            if op == "inspect":
+                return done(cmd, rc=0 if name in self.volumes else 1)
+            (self.volumes.add if op == "create" else self.volumes.discard)(name)
+            return done(cmd)
+        if verb == "ps":
+            volume = rest[rest.index("--filter") + 1].split("=", 1)[1]
+            return done(cmd, "".join(f"{n}\n" for n, c in self.containers.items() if c["running"] and volume in c["volumes"]).encode())
+        if verb == "container":
+            if rest[0] == "ls":
+                return done(cmd, "".join(f"{n}\n" for n in self.containers).encode())
+            name = rest[-1]
+            if name not in self.containers:
+                return done(cmd, rc=1, err=b"No such container")
+            c = self.containers[name]
+            if "{{range .Mounts}}{{.Name}} {{end}}" in rest:
+                return done(cmd, " ".join(c["volumes"]).encode())
+            if "{{.State.Running}}" in rest:
+                return done(cmd, b"true" if c["running"] else b"false")
+            if "{{.State.Status}} {{.State.ExitCode}}" in rest:
+                return done(cmd, b"running 0" if c["running"] else b"exited 1")
+            return done(cmd)
+        if verb == "stop":
+            self.containers[rest[-1]]["running"] = False
+            return done(cmd)
+        if verb == "rename":
+            self.containers[rest[1]] = self.containers.pop(rest[0])
+            return done(cmd)
+        if verb == "create":
+            name = rest[rest.index("--name") + 1]
+            self.containers[name] = {"volumes": [rest[i + 1].split(":")[0] for i, a in enumerate(rest) if a == "--volume"], "running": False}
+            self.envs[name] = kw["env"]
+            return done(cmd, b"c0ffee\n")
+        if verb == "exec":
+            assert "pg_isready" in rest, f"no psql through docker here: the read-back goes through dt.db ({cmd})"
+            return done(cmd, rc=0 if self.containers[rest[0]]["running"] else 2)
+        raise AssertionError(f"unexpected docker call {cmd}")   # in particular no `rm` and no `volume rm`
+
+    def rows(self):
+        """What the read-back's query returns from the server that serves."""
+        return "".join(f"{k}={v}\n" for k, v in [*self.settings.items(), ("system_identifier", self.ident)])
+
+    def verbs(self, verb):
+        return [c for c in self.calls if c[1] == verb]
+
+
+KEY = "k3y-of-the-repository"
+
+
+@pytest.fixture
+def pitr(tmp_path, monkeypatch):
+    """A record's secrets folder, a .env with the key, and systemctl that stops and starts the unit's container."""
+    keys = tmp_path / "config" / "db"
+    keys.mkdir(parents=True)
+    for name in ("superuser", d.DBT_ROLE):
+        (keys / name).write_text("pw-" + name + "\n", encoding="utf-8")
+    env = tmp_path / ".env"
+    env.write_text(f"{w.KEY_NAME}={KEY}\n", encoding="utf-8")
+    monkeypatch.setenv(d.RECORD.dir_env, str(keys))
+    monkeypatch.setenv(w.ENV_FILE_SETTING, str(env))
+    monkeypatch.setattr(d, "POLL_S", 0)
+    state = {"units": [], "fake": None, "fail": None}
+
+    def systemctl(*a):
+        state["units"].append(a)
+        if a[0] == state["fail"]:
+            return False
+        fake = state["fake"]
+        if a[0] == "start" and "pgdt-db" in fake.containers:
+            fake.containers["pgdt-db"]["running"] = True
+        if a[0] == "stop" and "pgdt-db" in fake.containers:
+            fake.containers["pgdt-db"]["running"] = False
+        return True
+
+    monkeypatch.setattr(d, "systemctl", systemctl)
+    return state, env
+
+
+def upgrade_run(state, fake, monkeypatch, *args):
+    state["fake"] = fake
+    monkeypatch.setattr(w.subprocess, "run", fake)
+    monkeypatch.setattr(d, "db_text", lambda container, sql: (state.setdefault("reads", []).append((container, sql)), fake.rows())[1])
+    return w.main(["record", "upgrade", "--docker", "docker", *args])
+
+
+LIVE = {"pgdt-db": (["pgdt-db-data"], True)}
+
+
+def test_pitr_settings_are_the_records_alone_and_are_not_compose_s_or_the_restore_s(esi, monkeypatch):
+    import yaml
+    command = yaml.safe_load((REPO / "docker-compose.yml").read_text(encoding="utf-8"))["services"]["db"]["command"]
+    assert not set(d.PITR_SETTINGS) & set(command) and not set(d.PITR_SETTINGS) & set(d.RECORD.settings + d.DEVDB.settings)
+    assert d.PITR_SETTINGS == ("wal_level=replica", "archive_mode=on", "archive_command=pgbackrest --stanza=pgdt-warehouse archive-push %p",
+                               "archive_timeout=300")
+    setup, _keys, _logs, _units = esi
+    fake = FakeDocker()
+    assert restore(setup, fake, monkeypatch) == 0
+    assert not [a for a in fake.verbs("create")[0] if "archive" in a and a != "-c"], "a restore's container is made without them"
+    assert "upgrade" not in dir(d.DEVDB) and d.PITR_IMAGE.startswith(d.IMAGE + "-pgbackrest")
+
+
+def test_the_system_identifier_is_the_one_dbt_pins():
+    import yaml
+    project = yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"))
+    assert str(project["vars"]["pinned_system_identifier"]) == d.SYSTEM_IDENTIFIER
+
+
+def test_the_image_tag_the_profile_names_is_the_dockerfile_s_and_its_pin_is_the_tags(esi):
+    text = (REPO / "db" / "pgbackrest" / "Dockerfile").read_text(encoding="utf-8")
+    assert f"-t {d.PITR_IMAGE} " in text and f"FROM {d.IMAGE}\n" in text
+    version = d.PITR_IMAGE.rsplit("-pgbackrest", 1)[1]
+    assert re.search(rf"pgbackrest={re.escape(version)}-\S+", text) and "apt-archive.postgresql.org" in text
+
+
+def test_upgrade_check_reports_only_and_writes_nothing(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE)
+    assert upgrade_run(state, fake, monkeypatch, "--check") == 0
+    out = capsys.readouterr().out
+    assert "exists on pgdt-db-data" in out and f"the image {d.PITR_IMAGE} exists" in out and "will be made" in out
+    assert f"{w.KEY_NAME} is readable" in out and "free space on Docker's data root" in out and KEY not in out
+    assert not state["units"] and not fake.verbs("rename") and not fake.verbs("create") and not fake.verbs("stop")
+    assert "pgdt-db-pgbackrest" not in fake.volumes
+
+
+@pytest.mark.parametrize("fake, message", [
+    (UpgradeDocker(), "does not exist on the volume pgdt-db-data"),
+    (UpgradeDocker(LIVE, images=()), "does not exist: docker build"),
+    (UpgradeDocker({**LIVE, "pgdt-db-before-20261201_100000": (["pgdt-db-data"], False)}), "still there from an earlier upgrade"),
+])
+def test_upgrade_check_blocks_on_what_is_missing(pitr, monkeypatch, capsys, fake, message):
+    state, _env = pitr
+    assert upgrade_run(state, fake, monkeypatch, "--check") == 1
+    assert message in capsys.readouterr().out
+
+
+def test_upgrade_check_blocks_on_a_key_that_is_not_there(pitr, monkeypatch, capsys):
+    state, env = pitr
+    env.write_text("OTHER=1\n", encoding="utf-8")
+    assert upgrade_run(state, UpgradeDocker(LIVE), monkeypatch, "--check") == 1
+    assert "BLOCKED" in capsys.readouterr().out
+
+
+def test_the_upgrade_renames_aside_creates_on_the_same_volume_starts_and_reads_back(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE)
+    assert upgrade_run(state, fake, monkeypatch) == 0, capsys.readouterr().err
+    out = capsys.readouterr().out
+    (rename,) = fake.verbs("rename")
+    assert rename[2] == "pgdt-db" and re.fullmatch(r"pgdt-db-before-\d{8}_\d{6}", rename[3])
+    assert state["units"][0] == ("stop", "pgdt-db.service") and state["units"][-1] == ("start", "pgdt-db.service")
+    create = fake.verbs("create")[0]
+    assert fake.calls.index(rename) < fake.calls.index(create), "the old container is out of the way first"
+    assert create[create.index("--name") + 1] == "pgdt-db" and d.PITR_IMAGE in create
+    volumes = [create[i + 1] for i, a in enumerate(create) if a == "--volume"]
+    assert volumes == ["pgdt-db-data:/var/lib/postgresql/data", "pgdt-db-pgbackrest:/var/lib/pgbackrest"]
+    settings = [create[i + 1] for i, a in enumerate(create) if a == "-c"]
+    assert all(s in settings for s in (*d.PITR_SETTINGS, *d.RECORD_SETTINGS, *d.TUNING))
+    assert create[create.index("--network") + 1] == "pgdt-svc" and "127.0.0.1:15432:5432" in create
+    assert "PGBACKREST_REPO1_CIPHER_PASS" in create and KEY not in " ".join(create), "the key by name, never on the command line"
+    assert fake.envs["pgdt-db"]["PGBACKREST_REPO1_CIPHER_PASS"] == KEY
+    assert "pgdt-db-pgbackrest" in fake.volumes and "system_identifier equals dbt's pin" in out and KEY not in out
+    assert fake.containers[rename[3]]["running"] is False and fake.containers["pgdt-db"]["running"] is True
+
+
+def test_the_read_back_asks_for_the_four_settings_and_the_identifier_through_dt_db_in_the_new_container(pitr, monkeypatch):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE)
+    assert upgrade_run(state, fake, monkeypatch) == 0
+    (container, sql), = state["reads"]
+    assert container == "pgdt-db" and sql == d.READ_BACK_SQL
+    assert re.findall(r"'(\w+)'", sql.split(" in (")[1].split(")")[0]) == [s.split("=", 1)[0] for s in d.PITR_SETTINGS]
+    assert "select" in sql and "insert" not in sql.lower() and "update" not in sql.lower() and "pg_control_system()" in sql
+
+
+def test_db_text_points_dt_db_at_the_container_for_the_one_read_and_puts_the_environment_back(monkeypatch):
+    from dt import db
+    seen = []
+    monkeypatch.delenv("DT_DSN", raising=False)
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)                  # the read-only role is a DSN session too
+    monkeypatch.setenv("DT_DB_CONTAINER", "before")
+    monkeypatch.setattr(db, "text", lambda sql: seen.append((os.environ["DT_DB_CONTAINER"], sql)) or "rows")
+    assert d.db_text("pgdt-db", "select 1") == "rows" and seen == [("pgdt-db", "select 1")] and os.environ["DT_DB_CONTAINER"] == "before"
+    monkeypatch.delenv("DT_DB_CONTAINER")
+    d.db_text("pgdt-db", "select 1")
+    assert "DT_DB_CONTAINER" not in os.environ
+    monkeypatch.setenv("DT_DSN", "host=elsewhere")
+    with pytest.raises(w.Failure, match="DT_DSN is set"):
+        d.db_text("pgdt-db", "select 1")
+
+
+def test_the_upgrade_never_removes_a_container_or_a_volume_and_leaves_the_data_volume_alone(pitr, monkeypatch):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE, volumes=("pgdt-db-data", "pgdt-db-pgbackrest"))
+    assert upgrade_run(state, fake, monkeypatch) == 0
+    assert not fake.verbs("rm") and not [c for c in fake.calls if c[1:3] == ["volume", "rm"]]
+    assert not [c for c in fake.verbs("volume") if c[2] == "create"], "an existing repository volume is not made again"
+    assert not [c for c in fake.calls if "pgdt-db-data" in c and c[1] != "create" and c[1] != "ps" and c[1] != "container"]
+
+
+def test_an_upgrade_whose_settings_read_back_wrong_fails_and_names_the_undo(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE, settings={"archive_mode": "off"})
+    assert upgrade_run(state, fake, monkeypatch) == 1
+    err = capsys.readouterr().err
+    assert "archive_mode is 'off'" in err and "record upgrade --undo" in err and not fake.verbs("rm")
+
+
+def test_a_wrong_system_identifier_fails_the_upgrade(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    assert upgrade_run(state, UpgradeDocker(LIVE, ident="1"), monkeypatch) == 1
+    assert "system_identifier is not the warehouse's pin" in capsys.readouterr().err
+
+
+def test_a_unit_that_will_not_stop_changes_nothing(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    state["fail"] = "stop"
+    fake = UpgradeDocker(LIVE)
+    assert upgrade_run(state, fake, monkeypatch) == 1
+    assert not fake.verbs("rename") and not fake.verbs("create") and "nothing was changed" in capsys.readouterr().err
+
+
+ASIDE_NAME = "pgdt-db-before-20261207_030000"
+UPGRADED = {"pgdt-db": (["pgdt-db-data", "pgdt-db-pgbackrest"], True), ASIDE_NAME: (["pgdt-db-data"], False)}
+
+
+def test_undo_renames_the_new_container_aside_and_the_old_one_back_and_touches_no_volume(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    fake = UpgradeDocker(UPGRADED, volumes=("pgdt-db-data", "pgdt-db-pgbackrest"))
+    assert upgrade_run(state, fake, monkeypatch, "--undo") == 0, capsys.readouterr().err
+    first, second = fake.verbs("rename")
+    assert first[2] == "pgdt-db" and re.fullmatch(r"pgdt-db-upgraded-\d{8}_\d{6}", first[3]) and second[2:] == [ASIDE_NAME, "pgdt-db"]
+    assert state["units"][0] == ("stop", "pgdt-db.service") and state["units"][-1] == ("start", "pgdt-db.service")
+    assert fake.containers["pgdt-db"]["volumes"] == ["pgdt-db-data"] and fake.containers["pgdt-db"]["running"]
+    assert first[3] in fake.containers and not fake.verbs("rm") and not fake.verbs("volume") and fake.volumes == {"pgdt-db-data", "pgdt-db-pgbackrest"}
+    assert not [c for c in fake.calls if "pgdt-db-pgbackrest" in c]
+
+
+def test_undo_refuses_when_both_containers_would_run_on_the_volume_and_when_there_is_nothing_to_undo(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    both = UpgradeDocker({"pgdt-db": (["pgdt-db-data"], False), ASIDE_NAME: (["pgdt-db-data"], True)})
+    assert upgrade_run(state, both, monkeypatch, "--undo") == 1
+    assert "is running: refused" in capsys.readouterr().err and not both.verbs("rename")
+    assert upgrade_run(state, UpgradeDocker(LIVE), monkeypatch, "--undo") == 1
+    assert "no upgrade to undo" in capsys.readouterr().err
+
+
+def test_a_start_with_another_container_running_on_the_volume_is_refused(pitr, monkeypatch, capsys):
+    state, _env = pitr
+    fake = UpgradeDocker({**LIVE, "intruder": (["pgdt-db-data"], True)})
+    assert upgrade_run(state, fake, monkeypatch) == 1
+    assert "two servers on one volume" in capsys.readouterr().err and ("start", "pgdt-db.service") not in state["units"]
+
+
+def test_upgrade_is_the_records_alone_and_undo_needs_it(capsys):
+    for argv in (["devdb", "upgrade"], ["record", "--undo"], ["record", "upgrade", "--undo", "--check"]):
+        with pytest.raises(SystemExit) as e:
+            w.main(argv)
+        assert e.value.code == 2
+    capsys.readouterr()
