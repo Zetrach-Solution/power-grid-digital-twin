@@ -9,13 +9,20 @@
 # the job admits the issue only on what GitHub holds (worker.py, admission): the label on the issue, last added by the project lead or the
 # agents App (merge_gate.yaml); an author who is one of them or an owner, member or collaborator; no branch agent/issue-<n> yet.
 #
+# A revision (`-f revision=<pull request number>`, E31 gaps d and e) is the same two jobs on an existing agent pull request: `work` starts
+# from that pull request's head branch, and `publish` pushes to it as a fast-forward of the head the run started from. The relay
+# (agent_job_trigger.yml) dispatches one when a required check is red, a trusted review asks for changes, main conflicts, or the label
+# `agent:revise` is added; the worker decides on what GitHub holds whether any of that is true and trusted, and stops at three rounds.
+# For a conflict, `work` begins the merge of main (no commit) for the model to resolve: a rebase would not be a fast-forward.
+#
 # Two jobs, so that what the model touched never runs with a credential that writes (worker.py's docstring):
 #   work     the model's container. The job token reads only. The model edits and commits on agent/issue-<n> and has no GitHub credential;
 #            its commits leave the job as a git bundle in the run's artifact.
-#   publish  a new container. Checks out main, fetches the bundle as data, refuses protected paths, another author, a merge commit, a
-#            secret in the diff, and only then pushes and opens the pull request as pgdt-agents[bot] (governance/as_app.py). The App's
-#            key is in the environment `agent-job`, whose deployment branches are main only, and reaches this job's one step. When the
-#            model made no commit, it posts the model's closing message (claude.json) on the issue instead, and the run fails.
+#   publish  a new container. Checks out main, fetches the bundle as data, refuses protected paths, another author, a merge commit (but
+#            for a merge of main in a revision), a secret in the diff, and only then pushes and opens the pull request as pgdt-agents[bot]
+#            (governance/as_app.py). The App's key is in the environment `agent-job`, whose deployment branches are main only, and reaches
+#            this job's one step. When the model made no commit, it posts the model's closing message (claude.json) on the issue instead,
+#            and the run fails.
 #
 # Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
 # required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
@@ -27,7 +34,7 @@
 #
 # The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served (worker.py, step_admit); a run waits up
 # to 30 minutes for a slot. Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
-# agent_smoke.yml). One run per issue at a time: the concurrency group below.
+# agent_smoke.yml). One run per issue, or per pull request for a revision, at a time: the concurrency group below.
 
 name: agent job
 
@@ -35,9 +42,14 @@ on:
   workflow_dispatch:
     inputs:
       issue:
-        description: the issue's number (it must carry the label agent:work, added by a trusted account)
-        required: true
+        description: the issue's number (it must carry the label agent:work, added by a trusted account); leave empty for a revision
+        required: false
         type: number
+      revision:
+        description: the number of an agent pull request to revise (its head branch is agent/issue-<n>); leave empty for an issue
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -47,11 +59,13 @@ defaults:
     shell: bash
 
 concurrency:
-  group: agent-job-${{ inputs.issue }}
+  group: agent-job-${{ inputs.revision != '' && format('pr-{0}', inputs.revision) || inputs.issue }}
   cancel-in-progress: false
 
 env:
   ISSUE: ${{ inputs.issue }}
+  REVISION: ${{ inputs.revision }}
+  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
   AGENT_JOB_LABEL: "agent:work"            # the same name as agent_job_trigger.yml's condition (tests/unit/test_agent_job.py)
   AGENT_JOB_MAX_RUNNING: "2"
   TRIGGERING_ACTOR: ${{ github.triggering_actor }}
@@ -62,7 +76,7 @@ env:
 
 jobs:
   work:
-    name: "agent job: the model's work on issue #${{ inputs.issue }}"
+    name: "agent job: the model's work on ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"
     # Main's copy only: a run dispatched on another branch starts nothing. The environment of `publish` holds the same line on GitHub's side.
     if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi-db]
@@ -71,7 +85,8 @@ jobs:
     permissions:
       contents: read
       issues: read          # the issue and its events, for the admission
-      actions: read         # the runs of this workflow in progress, for the rate limit
+      pull-requests: read   # a revision: the pull request, its commits, its reviews and inline comments
+      actions: read         # the runs of this workflow in progress, for the rate limit; a revision: the required runs and their logs
     outputs:
       admitted: ${{ steps.admit.outputs.admitted }}
     steps:
@@ -84,7 +99,7 @@ jobs:
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
 
-      - name: admission and the rate limit (the issue as GitHub holds it)
+      - name: admission and the rate limit (the issue or the pull request as GitHub holds it)
         id: admit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -92,8 +107,11 @@ jobs:
           export OUT="$RUNNER_TEMP/agent_job"
           .venv/bin/python -m orchestration.agent_job admit
           echo "admitted=true" >> "$GITHUB_OUTPUT"
+          # The third round was the last: the record says so, the model does not run and `publish` marks the pull request for the project lead.
+          echo "limited=$(jq -r '.limit // false' "$OUT/work.json")" >> "$GITHUB_OUTPUT"
 
-      - name: the model works on agent/issue-${{ inputs.issue }} (Claude Code, headless)
+      - name: the model works on the issue's branch, or on the pull request's head (Claude Code, headless)
+        if: ${{ steps.admit.outputs.limited != 'true' }}
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GIT_AUTHOR_NAME: pgdt-agents[bot]
@@ -111,11 +129,25 @@ jobs:
           while IFS='=' read -r name value; do
             case "$name" in DT_DB_ROLE|PGDT_CI_RO_DSN_FILE) export "$name=$value" ;; "") ;; *) echo "::error::db-env gave an unexpected name"; exit 1 ;; esac
           done <<< "$dbenv"
-          git switch --quiet -c "agent/issue-${ISSUE}"
-          base="$(git rev-parse HEAD)"
+          # The brief and the flags come from main's code, before the checkout moves to a pull request's head.
           .venv/bin/python -m orchestration.agent_job prompt > "$OUT/prompt.md"
           mapfile -t args < <(.venv/bin/python -m orchestration.agent_job claude-args)
           [ "${#args[@]}" -gt 0 ] || { echo "::error::no CLI flags"; exit 1; }
+          if [ -n "${REVISION:-}" ]; then
+            # A revision: the pull request's head branch, as the admission recorded it. The checkout fetched every branch (fetch-depth 0); the
+            # head must still be the commit the admission read.
+            branch="$(jq -r '.branch' "$OUT/work.json")"; head_sha="$(jq -r '.head_sha' "$OUT/work.json")"
+            case "$branch" in agent/issue-[0-9]*) ;; *) echo "::error::the recorded branch is not an agent branch"; exit 1 ;; esac
+            [ "$(git rev-parse --verify "refs/remotes/origin/${branch}^{commit}")" = "$head_sha" ] || { echo "::error::the head of ${branch} is not the commit the admission read"; exit 1; }
+            git switch --quiet -c "$branch" "$head_sha"
+            if [ "$(jq -r '.conflict // false' "$OUT/work.json")" = "true" ]; then
+              # The conflict with main: begin the merge and stop before the commit, so that the model resolves it with `git add` and `git commit`.
+              git merge --no-commit --no-ff --quiet "origin/${DEFAULT_BRANCH}" || echo "the merge stopped on conflicts, as expected: the model resolves them"
+            fi
+          else
+            git switch --quiet -c "agent/issue-${ISSUE}"
+          fi
+          base="$(git rev-parse HEAD)"
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           status=0
           # The step command files are no business of the model's; GH_TOKEN is not in this step at all.
@@ -132,7 +164,7 @@ jobs:
         if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: agent-job-${{ inputs.issue }}-${{ github.run_id }}
+          name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/agent_job/work.json
             ${{ runner.temp }}/agent_job/work.bundle
@@ -141,7 +173,7 @@ jobs:
           retention-days: 30
 
   publish:
-    name: "agent job: check and open the pull request for issue #${{ inputs.issue }}"
+    name: "agent job: check and publish the work on ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"
     needs: [work]
     if: ${{ (!cancelled() && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
@@ -152,6 +184,7 @@ jobs:
     permissions:
       contents: read
       issues: read          # the issue and its events, read again before the push
+      pull-requests: read   # a revision: the pull request and its commits, read again before the push
     steps:
       - name: check out main, no credential kept
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
@@ -167,7 +200,7 @@ jobs:
       - name: the model's commits and the run's record, as data
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: agent-job-${{ inputs.issue }}-${{ github.run_id }}
+          name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: ${{ runner.temp }}/agent_job_work
 
       # The key is written to a file under RUNNER_TEMP for as_app.py, which takes a path, and removed in the same step, as reviewer.yml does.
@@ -205,7 +238,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: agent-job-summary-${{ inputs.issue }}-${{ github.run_id }}
+          name: agent-job-summary-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: ${{ runner.temp }}/agent_job/summary.json
           if-no-files-found: ignore
           retention-days: 90
