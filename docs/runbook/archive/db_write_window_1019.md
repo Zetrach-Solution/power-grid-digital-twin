@@ -1,7 +1,9 @@
+Record of the 10-19 window (2026-10), run on the Windows warehouse; completed, kept as history. The standing rules are in `docs/runbook/db_write_window.md`; do not follow the commands below.
+
 # The 10-19 window: run sheet (D4b): the grid grants, the input coverage view, the dbt run
 
 Status: **draft for the Reviewer's verdict by Thu 10-15. Nothing in it has been run on the live database.** It is a sibling of
-`docs/runbook/db_write_window.md` (the D4 sheet): that sheet's rules hold here too, and its Window 2 section is the reference for
+`docs/runbook/archive/db_write_window_2026_10.md` (the D4 sheet): that sheet's rules held here too, and its Window 2 section is the reference for
 migrations 030 to 033. Every figure marked "rehearsed" was measured on the throwaway copy `pgdt_grid` (rolled-back transactions, one
 whole statement list each); the live database was not touched.
 

@@ -115,6 +115,7 @@ def test_the_rollback_restores_migrate_054_s_view_and_055_s_function_and_runs_be
     assert "REFRESH MATERIALIZED VIEW public_data.input_coverage; END" in ROLLBACK
     assert "REVOKE ALL ON FUNCTION public_data.refresh_input_coverage() FROM PUBLIC" in ROLLBACK
     assert "GRANT EXECUTE ON FUNCTION public_data.refresh_input_coverage() TO pgdt_platform" in ROLLBACK
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '058'" in ROLLBACK and "source = 'migrate_054'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert "BEFORE the code of migrate_058's pull request is reverted" in ROLLBACK
