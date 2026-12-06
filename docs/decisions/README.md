@@ -59,7 +59,7 @@ number stays taken here.
 | [0006](0006-pv-curtailment-exception.md) | PV curtailment from the area supply-demand files is a documented exception | 2026-09-11 | Project lead |
 | [0007](0007-technology-adoption.md) | Technology adoption: need-driven in PGDT, a public showcase for the rest, and a person who can run each tool | 2026-09-12 | Project lead |
 | 0008 (pgdt-ops) | The lead assistant merges by default, and the project lead keeps a reserved list | 2026-09-12 | Project lead |
-| [0009](0009-airflow-on-this-host.md) | Airflow runs on this host now, Linux-native in WSL2, in parallel with Windows | 2026-09-13 | Project lead |
+| [0009](0009-airflow-on-this-host.md) | Airflow runs on this host now, Linux-native in WSL2, in parallel with Windows (superseded by 0063) | 2026-09-13 | Project lead |
 | 0010 (pgdt-ops) | The lead assistant merges every pull request except two reserved classes | 2026-09-13 | Project lead |
 | [0011](0011-published-figures-from-key-numbers.md) | Published figures are corrected from key_numbers.json, or removed | 2026-09-13 | Project lead |
 | [0012](0012-c17-publication-reads-and-bare-roots.md) | C17 accepts one publication read, and skips a bare root only when it is joined further | 2026-09-13 | Project lead |
@@ -111,6 +111,7 @@ number stays taken here.
 | [0059](0059-technology-selection.md) | Technology selection: one test order for every tool choice, a target per concern in the architecture model, what stays excluded, the open items of E33 | 2026-12-06 | Project lead |
 | [0060](0060-lakehouse.md) | The lakehouse: Iceberg, Polaris and SeaweedFS; PyIceberg writes, DuckDB reads (Proposed until the smoke test of #459; extends 0045) | 2026-12-06 | Project lead |
 | [0061](0061-partitioning-native-and-pg-partman.md) | Partitioning: PostgreSQL native declarative partitioning with pg_partman, no TimescaleDB (amends 0007 §1 and 0019 §1) | 2026-12-06 | Project lead |
+| [0063](0063-one-scheduler-on-esi.md) | One scheduler on ESI: Airflow for data jobs, systemd user units for host upkeep (Proposed; supersedes 0009) | 2026-12-06 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
