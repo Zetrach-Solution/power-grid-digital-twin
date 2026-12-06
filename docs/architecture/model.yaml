@@ -967,7 +967,7 @@ concerns:
     allow: []
     elsewhere:
       - where: "ensure_sql() in dt/ingest/flow_reload.py, which issues partition DDL from the loader at run time, beside the DO loop of migrate_008 (fixed years 2023 to 2026)"
-        second: "issue #504"
+        second: "#504"
         why: "two mechanisms for one concern; step 3 of issue #504 moves the loader's DDL into a migration"
   async_jobs:
     description: work a request starts and a worker finishes later
