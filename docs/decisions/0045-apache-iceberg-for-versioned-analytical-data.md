@@ -2,7 +2,7 @@
 
 - Date: 2026-11-18
 - Decided by: project lead (Lead session, 2026-11-18 JST; recorded below)
-- Status: accepted when the project lead approves the pull request that carries this record
+- Status: accepted when the project lead approves the pull request that carries this record; extended by 0060 (the catalog, the object store, the write and read paths)
 
 ## Context
 

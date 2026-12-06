@@ -259,10 +259,27 @@ def test_every_concern_names_a_canonical_mechanism_that_exists(cid):
     c = CONCERNS[cid]
     assert c.get("description") and c.get("owns") and c.get("check") in ("auto", "manual"), f"{cid}: description, owns and check (auto or manual)"
     canonical = _paths(c, "canonical")
-    assert canonical, f"{cid}: no canonical mechanism"
+    assert canonical or c["check"] == "manual", f"{cid}: no canonical mechanism (only a manual concern may be empty)"
     for p in canonical + _paths(c, "allow"):
         target = ROOT / p
         assert (target.is_dir() and any(target.iterdir())) if p.endswith("/") else target.is_file(), f"{cid}: {p} does not exist"
+
+
+RINGS = ("adopt", "trial", "assess", "hold")
+
+
+@pytest.mark.parametrize("cid", sorted(CONCERNS))
+def test_every_concern_has_a_target_and_every_file_it_replaces_exists(cid):
+    t = CONCERNS[cid].get("target")
+    assert isinstance(t, dict), f"{cid}: no target block (decision 0059)"
+    assert str(t.get("tool") or "").strip() and str(t.get("row") or "").strip(), f"{cid}: target needs a tool and a row"
+    assert t.get("ring") in RINGS, f"{cid}: ring is {t.get('ring')!r}, not one of {RINGS}"
+    replaces = t.get("replaces")
+    assert replaces == "none" or (isinstance(replaces, list) and replaces), f"{cid}: replaces is a list of files, or `none`"
+    for p in [] if replaces == "none" else replaces:
+        target = ROOT / p
+        assert target.is_dir() if p.endswith("/") else target.is_file(), (
+            f"{cid}: target.replaces names {p}, which is not in the tree; a retired file leaves the list in the change that deletes it")
 
 
 def test_the_stack_concern_lists_exactly_the_compose_files_the_deployment_names():

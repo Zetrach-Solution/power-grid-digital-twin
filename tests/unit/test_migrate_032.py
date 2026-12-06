@@ -56,7 +56,9 @@ def test_catalog_rows_are_reference_public_and_the_doubling_is_stated():
     assert "COUNTS ARE EXACTLY DOUBLED" in SQL and "shares (building / n100) only" in SQL
 
 
-def test_the_contract_is_pending_until_applied_and_until_loaded_and_states_its_bound():
-    assert "migrate_032 is not applied yet: PENDING" in CONTRACTS
-    assert "migrate_032 is applied but the loader has not run" in CONTRACTS
-    assert re.search(r"^UNDEFINED_ZERO_WEIGHT_BOUND = 0\b", CONTRACTS, re.M)
+def test_c36s_dbt_tests_are_pending_until_applied_and_until_loaded_and_state_the_bound():
+    gate = (REPO / "dbt" / "macros" / "contract_gates.sql").read_text(encoding="utf-8")
+    assert "{% macro pgdt_migrate_032_relations() -%}" in gate and "where item = 'loaded' having count(*) = 1" in gate
+    assert "C36" not in CONTRACTS                  # C36 is dbt tests only (dbt/tests/contracts/c36_*.sql)
+    undefined = (REPO / "dbt" / "tests" / "contracts" / "c36_no_undefined_weighted_mean.sql").read_text(encoding="utf-8")
+    assert "0 as bound" in undefined and "n_undefined > bound" in undefined

@@ -1,24 +1,45 @@
-# The relay that starts an agent job (RUNBOOK.md, "Agent jobs on ESI") when an issue gets the label `agent:work`.
+# The relay that starts an agent job (RUNBOOK.md, "Agent jobs on ESI"): when an issue gets the label `agent:work`, and, for a pull request of an
+# agent job (head branch agent/issue-<n> in this repository), when one of four events asks for a revision (RUNBOOK, "Revise a pull request"):
+#   1. a required check goes red: `workflow_run` of gates or guard diff completes with a failure;
+#   2. a review asks for changes: `pull_request_review` submitted with the state changes_requested;
+#   3. a conflict with main: a push to main, then every open agent pull request that GitHub reports as conflicting;
+#   4. by hand: the label `agent:revise` is added to the pull request.
 #
 # An `issues` event may not start a job on a self-hosted runner: anyone can open an issue, and fork_findings (governance/runner_labels.py)
-# refuses a self-hosted job in a workflow that such an event starts, whatever its condition. So this job runs on a GitHub-hosted runner,
-# checks out nothing, runs nothing of the repository, and only dispatches agent_job.yml on main with the issue's number. A dispatch made with
-# the job token starts a run (GitHub's one exception, with repository_dispatch, to "the job token starts no workflow"). Who may start an
-# agent job is decided there, on the issue as GitHub holds it (orchestration/agent_job/worker.py, admission), not here: a label added by
-# anyone but a trusted account starts a run that stops at its first step.
+# refuses a self-hosted job in a workflow that such an event starts, whatever its condition. So every job here runs on a GitHub-hosted runner,
+# checks out nothing, runs nothing of the repository, and only dispatches agent_job.yml on main with a number. A dispatch made with the job
+# token starts a run (GitHub's one exception, with repository_dispatch, to "the job token starts no workflow"). Who may start an agent job is
+# decided there, on what GitHub holds (orchestration/agent_job/worker.py: admission, and for a revision the trusted reviewers, the label's
+# actor, the red checks, the conflict, the round limit), not here. The conditions below only keep out what can never be admitted, so that a
+# stranger's review or a fork's run starts no run at all: an event of a fork starts nothing, a review counts only from the reviewer App or an
+# owner, member or collaborator (the worker then asks for a code owner of .github/CODEOWNERS), and the pull request's branch must be an agent
+# branch of this repository. workflow_run and pull_request_target run main's copy of this file; pull_request_review runs the copy of the pull
+# request's merge ref, and no job here holds a secret.
+#
+# One run per pull request at a time and at most three revision rounds: agent_job.yml's concurrency group and the worker's round counter
+# (the labels revision/1 to revision/3, added by `publish`).
 
 name: agent job trigger
 
 on:
   issues:
+    types: [labeled, closed]
+  workflow_run:
+    workflows: [gates, guard diff]
+    types: [completed]
+  pull_request_review:
+    types: [submitted]
+  pull_request_target:
     types: [labeled]
+  push:
+    branches: [main]
 
 permissions: {}
 
 jobs:
   dispatch:
     name: start the agent job for the labelled issue
-    if: ${{ github.event.label.name == 'agent:work' && !github.event.issue.pull_request }}
+    if: ${{ github.event_name == 'issues' && github.event.label.name == 'agent:work' && !github.event.issue.pull_request }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -31,3 +52,141 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           ISSUE: ${{ github.event.issue.number }}
         run: gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "issue=$ISSUE"
+
+  release:
+    name: start the queued issues that the closed issue was blocking
+    # GitHub records "blocked by" and "blocking" but starts nothing on them: this is the release half (the hold is agent_job.yml's job `wait`).
+    if: ${{ github.event_name == 'issues' && github.event.action == 'closed' && !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      issues: read
+    steps:
+      - name: dispatch each dependent that is queued and has no unmet prerequisite left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CLOSED: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          case "$CLOSED" in ''|*[!0-9]*) echo "::error::not an issue number"; exit 1 ;; esac
+          # The closed issue as GitHub holds it, not as the event says: one closed as not planned was dropped, not done, and releases nothing.
+          state="$(gh api "repos/${REPOSITORY}/issues/${CLOSED}" --jq '[.state, (.state_reason // "")] | @tsv')"
+          if [ "$(cut -f1 <<< "$state")" != "closed" ] || [ "$(cut -f2 <<< "$state")" = "not_planned" ]; then
+            echo "#${CLOSED} is not closed as completed: it releases nothing"; exit 0
+          fi
+          gh api --paginate "repos/${REPOSITORY}/issues/${CLOSED}/dependencies/blocking?per_page=100" \
+              --jq '.[] | select(.state == "open" and any(.labels[]; .name == "agent:work")) | .number' |
+            while read -r n; do
+              left="$(gh api --paginate "repos/${REPOSITORY}/issues/${n}/dependencies/blocked_by?per_page=100" \
+                        --jq '.[] | select(.state != "closed" or .state_reason == "not_planned") | .number' | wc -l)"
+              if [ "$left" -eq 0 ]; then
+                echo "#${n} has no unmet prerequisite left: dispatching it"
+                gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "issue=$n"
+              else
+                echo "#${n} still waits on ${left} prerequisite(s)"
+              fi
+            done
+
+  revise_red_check:
+    name: revise the pull request whose required check is red
+    if: >-
+      ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0] != null }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read   # the pull request's head branch, read below
+    steps:
+      - name: dispatch a revision when the pull request is an agent pull request of this repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+        run: |
+          set -euo pipefail
+          case "$PR" in ''|*[!0-9]*) echo "::error::not a pull request number"; exit 1 ;; esac
+          # The run's own list of pull requests is matched by branch name; the pull request itself says whose branch it is.
+          head="$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '[.head.repo.full_name, .head.ref] | @tsv')"
+          if [ "$(cut -f1 <<< "$head")" != "$REPOSITORY" ] || [[ "$(cut -f2 <<< "$head")" != agent/issue-* ]]; then
+            echo "pull request #${PR} is not an agent pull request of ${REPOSITORY}: nothing to revise"; exit 0
+          fi
+          gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "revision=$PR"
+
+  revise_changes_requested:
+    name: revise the pull request a trusted review asked changes of
+    if: >-
+      ${{ github.event_name == 'pull_request_review' && github.event.review.state == 'changes_requested' &&
+      github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'agent/issue-') &&
+      (github.event.review.user.login == 'pgdt-reviewer[bot]' || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch a revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "$PR" in ''|*[!0-9]*) echo "::error::not a pull request number"; exit 1 ;; esac
+          gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "revision=$PR"
+
+  revise_by_label:
+    name: revise the pull request that got the label agent:revise
+    if: >-
+      ${{ github.event_name == 'pull_request_target' && github.event.label.name == 'agent:revise' &&
+      github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.event.pull_request.head.ref, 'agent/issue-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: dispatch a revision (the worker checks who added the label)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          case "$PR" in ''|*[!0-9]*) echo "::error::not a pull request number"; exit 1 ;; esac
+          gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "revision=$PR"
+
+  revise_conflicting:
+    name: revise the agent pull requests that a push to main left in conflict
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      - name: dispatch a revision for each conflicting agent pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # GitHub works out `mergeable` after the push, on demand: wait while an agent pull request still says UNKNOWN (at most about 90 seconds).
+          for attempt in 1 2 3 4 5 6; do
+            prs="$(gh pr list --repo "$REPOSITORY" --state open --base "$DEFAULT_BRANCH" --limit 200 --json number,headRefName,isCrossRepository,mergeable)"
+            if jq -e 'any(.[]; (.headRefName | startswith("agent/issue-")) and (.isCrossRepository | not) and .mergeable == "UNKNOWN")' <<< "$prs" > /dev/null; then
+              sleep 15
+            else
+              break
+            fi
+          done
+          jq -r '.[] | select((.headRefName | startswith("agent/issue-")) and (.isCrossRepository | not) and .mergeable == "CONFLICTING") | .number' <<< "$prs" |
+            while read -r pr; do
+              echo "pull request #${pr} conflicts with ${DEFAULT_BRANCH}: dispatching a revision"
+              gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "revision=$pr"
+            done
