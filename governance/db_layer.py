@@ -66,7 +66,7 @@ def ratchet(callers, ledger):
 # dt.db.client.user() is where a session's database role comes from: pgdt_platform by default, the
 # superuser only with DT_DB_SUPERUSER=1, logged. A file that writes `-U postgres` itself skips that, and
 # one ad-hoc statement from it can overwrite the source of truth. This is a banned-pattern lint with a
-# shrink-only baseline (the semgrep / ruff baseline idea; the same ratchet as C20 and C25): a file may
+# shrink-only baseline (the semgrep / ruff baseline idea; the same ratchet as C20): a file may
 # leave governance/superuser_literal_debt.txt, never join it. Files that are superuser by nature
 # (db/apply_migrations.py, db/tuning.py, the healthcheck) stay on the baseline with their reason.
 #

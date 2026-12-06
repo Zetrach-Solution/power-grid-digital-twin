@@ -81,7 +81,7 @@ The discipline "validation data is the answer key" was enforced for LT truth by 
 
 A declaration naming a module or migration that does not exist fails too.
 
-**A None is a debt, and the list is a ratchet.** Every input declared with no producer is listed in `governance/input_provenance_debt.txt`, with the ticket that will clear it. C17b fails on a None that is not listed, and on a listed input that has since got a producer, so its line must go in the same commit. The ledger can shrink, but never grow unseen, like the C20, C21 and C25 ledgers.
+**A None is a debt, and the list is a ratchet.** Every input declared with no producer is listed in `governance/input_provenance_debt.txt`, with the ticket that will clear it. C17b fails on a None that is not listed, and on a listed input that has since got a producer, so its line must go in the same commit. The ledger can shrink, but never grow unseen, like the C20 and C21 ledgers.
 
 The self-test gains three cases: an undeclared table fails; a table's producer that reads an examiner source is caught; and an unlisted None fails.
 

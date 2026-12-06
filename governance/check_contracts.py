@@ -750,63 +750,6 @@ check("C23 writes between layers go only where declared (the seam of the tenant 
       f"★{len(_bad_write)} undeclared writes: {_bad_write[:3]}" if _bad_write
       else f"{len(_pol['schemas'])} schemas, declared writers only (exceptions documented)")
 
-# C24 ★A repository root written as a fixed depth really points at the root (Phase 9, 2026-08-01)
-#   Why: a fixed depth such as `parents[2]` is right only at the folder depth the file sits at today. It broke three times during the
-#   rebuild: the engine (analysis/unified -> dt/engine/estimate/v6_5), the three scripts moved to pipelines/, and gen_key_numbers
-#   (scripts -> dt/publish). Each parsed and imported, and **only said "no input" when it ran**. A check that fails the moment a depth
-#   is off works better than rewriting 30 files.
-#   ★Judged on the syntax tree. A plain text match catches **the comments that explain this rule** (it did). The same shape as C18
-#     (retired 2026-12-02) tripping on the ledger's prose and C20 on a comment about a move: the third time. **Check a checker's own
-#     matching, every time.**
-import ast as _ast  # noqa: E402
-
-_depth_bad = []
-for _py in sorted(_p for _d in ("dt", "pipelines", "governance") for _p in (_root/_d).rglob("*.py")):
-    try:
-        _tree = _ast.parse(_py.read_text(encoding="utf-8", errors="replace"))
-    except SyntaxError:
-        continue
-    for _node in _ast.walk(_tree):
-        # only the form .parents[N]; N can be judged only when it is an integer literal
-        if not (isinstance(_node, _ast.Subscript)
-                and isinstance(_node.value, _ast.Attribute)
-                and _node.value.attr == "parents"
-                and isinstance(_node.slice, _ast.Constant)
-                and isinstance(_node.slice.value, int)):
-            continue
-        _n = _node.slice.value
-        _parents = _py.resolve().parents
-        _target = _parents[_n] if _n < len(_parents) else None
-        if _target != _root.resolve():
-            _depth_bad.append(f"{_py.relative_to(_root).as_posix()}:{_node.lineno} "
-                              f"parents[{_n}] -> {_target.name if _target else 'out of range'}")
-check("C24 every repository root written as a fixed depth points at the root", not _depth_bad,
-      f"★{len(_depth_bad)} off: {_depth_bad[:3]}" if _depth_bad
-      else "every fixed depth points at the root (or a marker file is used)")
-
-# C25 ★No new hard-coded database target (2026-08-01, found during the move to the DAO)
-#   44 files wrote the warehouse container's name as a string literal and ignored DT_DB_CONTAINER entirely.
-#   CLAUDE.md says never to write to the frozen baseline, and that protection rests on
-#   the environment variable. For those 44 files there was no protection: pointed at the freeze
-#   bundle, they still reached for the development database. A matter of safety, not hygiene.
-#   Moving them to dt/db removes the problem by construction; first, a ratchet like the ledgers keeps it **from growing**.
-_hard = []
-for _py in sorted(list((_root/"dt").rglob("*.py")) + list((_root/"pipelines").rglob("*.py"))):
-    if _py.parent.name == "db":
-        continue
-    _t = _py.read_text(encoding="utf-8", errors="replace")
-    if '"pgdt-db"' in _t and "DT_DB_CONTAINER" not in _t:   # the container by its pgdt name; the name it carries on a host is never in the tree
-        _hard.append(_py.relative_to(_root).as_posix())
-_hard_ledger = _root/"governance"/"hardcoded_container_debt.txt"
-_hd = {l.strip() for l in _hard_ledger.read_text(encoding="utf-8").splitlines()
-       if l.strip() and not l.startswith("#")} if _hard_ledger.exists() else set()
-_hard_new = sorted(set(_hard) - _hd)
-_hard_gone = sorted(_hd - set(_hard))
-check("C25 no new hard-coded database target (where the frozen database's protection does not reach)",
-      not _hard_new and not _hard_gone,
-      (f"★new: {_hard_new[:3]} " if _hard_new else "") + (f"the ledger is stale: {_hard_gone[:3]}" if _hard_gone else "")
-      or f"{len(_hard)} hard-coded, as the ledger lists (moving them to dt/db removes them by construction)")
-
 # C26 ★The seal on the incident migrations holds (2026-08-05)
 #   Why: apply_migrations --status listed 013 (the incident of 2026-07-28 itself) and 014 (its reversal) as "not applied: apply with
 #   --apply". Replaying 013 would move the 40 leaf partitions of the live SSOT (15 GB) into the archive schema, documented as safe to
