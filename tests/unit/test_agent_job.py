@@ -657,7 +657,7 @@ def test_admit_waits_the_default_five_hours_or_the_minutes_the_environment_names
     for extra, minutes in (({}, 300), ({wk.WAIT_ENV: "10"}, 10)):
         now = iter(range(0, 10 ** 6, 60))
         with pytest.raises(wk.Refused, match=f"after {minutes} minutes"):
-            wk.step_admit(_admit_env(tmp_path, **extra), stuck.api(), clock=lambda: next(now), sleep=lambda _: None, trusted=TRUSTED)
+            wk.step_admit(_admit_env(tmp_path, **extra), stuck.api(), clock=lambda now=now: next(now), sleep=lambda _: None, trusted=TRUSTED)
     held = iter(range(0, 4 * 3600, 60))                           # four hours in line is still in line, with a slot free at the end
     answers = iter([{"workflow_runs": [{"id": 1}, {"id": 2}]}] * 200 + [{"workflow_runs": []}])
     fake = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
