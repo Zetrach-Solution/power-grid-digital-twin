@@ -2,7 +2,7 @@
 
 A write window is one planned session that changes the warehouse of record, `pgdt-db` of `pgdt-svc` on ESI (RUNBOOK, "The data platform on ESI"). These are the rules that hold for every window. The two completed windows of 2026-10 (Window 1: the h3 image, migrations 025 to 029 and the reloads; Window 2: migrations 030 to 033, the 500 m grid loader and the land-use rebuild) and the 10-19 sheet are kept as records in `docs/runbook/archive/`; they were run on the Windows warehouse and their commands are not to be followed.
 
-Everything below is bash, run as `pgdt-svc` (`sudo -iu pgdt-svc`, then `export XDG_RUNTIME_DIR=/run/user/$(id -u)` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock`), from the repository root `~/pgdt/repo`, with `DT_DB_CONTAINER=pgdt-db` set and `DT_DSN` not. `psql` below means `docker exec -i pgdt-db psql -U postgres -d lab_database -v ON_ERROR_STOP=1`.
+Everything below is bash, run as `pgdt-svc` (`sudo -iu pgdt-svc`, then `export XDG_RUNTIME_DIR=/run/user/$(id -u)` and `export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock`), from the repository root `~/pgdt/repo`, with `DT_DB_CONTAINER=pgdt-db` set and `DT_DSN` not. `psql` below means `docker exec -i pgdt-db psql -U postgres -d <the warehouse database, as dt/db names it> -v ON_ERROR_STOP=1`.
 
 ## Rules that hold for every window
 
@@ -29,7 +29,7 @@ All must hold; any "no" stops the window.
 | 3 | Contracts and verify are green on the record now. | `DT_DB_CONTAINER=pgdt-db python governance/verify.py` |
 | 4 | Nobody holds the lock and no gate, CI job or test run is going. | `python -m dt.db.lock --status` exits 0; `ps -eo pid,user,args \| grep -E 'Runner.Worker\|merge_gate\|check_contracts\|pytest' \| grep -v grep` lists no job |
 | 5 | **Disk:** at least 40 GB free where Docker keeps its data. | `df -h "$(docker info --format '{{.DockerRootDir}}')"` (the same root `pgdt-disk-budget` counts) |
-| 6 | **The newest warehouse archive in `DT_BACKUP_DIR` is under 26 hours old** and whole. | `ls -lt --time-style=long-iso "$DT_BACKUP_DIR"/lab_database_*.7z \| head -n 1`, its stamp inside the last 26 hours; `tail -n 3 ~/pgdt/logs/archive_warehouse.log` ends in an `ok:` line. If it is older, run `systemctl --user start pgdt-warehouse-backup.service` and wait for it to end |
+| 6 | **The newest warehouse archive in `DT_BACKUP_DIR` is under 26 hours old** and whole. | `ls -lt --time-style=long-iso "$DT_BACKUP_DIR"/*.7z \| head -n 5`: the newest `<database>_<stamp>.7z` of the warehouse (not Airflow's) is inside the last 26 hours; `tail -n 3 ~/pgdt/logs/archive_warehouse.log` ends in an `ok:` line. If it is older, run `systemctl --user start pgdt-warehouse-backup.service` and wait for it to end |
 | 7 | The opt-in can be logged (rule above). | the check in the rule |
 | 8 | Baseline captured: row counts and checksums of every table the window may touch, saved with the run record. | the SQL the window's own sheet names |
 
