@@ -232,6 +232,7 @@ jobs:
           path: |
             ${{ runner.temp }}/agent_job/work.json
             ${{ runner.temp }}/agent_job/work.bundle
+            ${{ runner.temp }}/agent_job/lead.patch
             ${{ runner.temp }}/agent_job/claude.json
           if-no-files-found: warn
           retention-days: 30

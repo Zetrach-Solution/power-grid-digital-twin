@@ -325,7 +325,7 @@ def test_the_prompt_is_the_fixed_brief_then_the_issue_as_data():
 def test_rule_3_of_the_brief_names_what_the_job_refuses():
     brief = wk.BRIEF.read_text(encoding="utf-8").replace("\r\n", "\n")
     rule = brief.split("\n3. ", 1)[1].split("\n4. ", 1)[0]
-    for name in ("`.github/workflows/`", "`.github/actions/`", "`.gitattributes`", "`firewall_widening`", "unified diff"):
+    for name in ("`.github/workflows/`", "`.github/actions/`", "`.gitattributes`", "`firewall_widening`", "$OUT/proposed/", "lead.patch"):
         assert name in rule, name
     assert "code_owner_review" not in rule and "`docs/charter/`" not in rule
 
@@ -422,6 +422,62 @@ def test_pack_bundles_the_branch_s_commits_wherever_head_is_and_nothing_when_the
     assert not (out / wk.BUNDLE).exists() and json.loads((out / wk.WORK_RECORD).read_text(encoding="utf-8"))["model_exit"] == 124
 
 
+def _pack_env(tmp_path, monkeypatch, proposed):
+    """The model's checkout with one commit on main, a work record, and `proposed` ({path: text}) written under $OUT/proposed."""
+    _work(tmp_path, {"a.py": "x = 1\n"})
+    model, out = tmp_path / "model", tmp_path / "out"
+    base = _git(model, "rev-parse", "main")
+    (model / ".github" / "workflows").mkdir(parents=True)
+    (model / ".github" / "workflows" / "x.yml").write_text("on: push\njobs: {}", encoding="utf-8")   # no newline at the end
+    _git(model, "add", "-A")
+    _git(model, "-c", "user.name=lead", "-c", "user.email=lead@example.com", "commit", "-q", "-m", "workflow")
+    base = _git(model, "rev-parse", "HEAD")
+    out.mkdir()
+    (out / wk.WORK_RECORD).write_text(json.dumps({"branch": "agent/issue-7", "issue": 7}), encoding="utf-8")
+    for name, text in proposed.items():
+        (out / "proposed" / name).parent.mkdir(parents=True, exist_ok=True)
+        (out / "proposed" / name).write_bytes(text.encode("utf-8"))
+    monkeypatch.chdir(model)
+    return model, out, {"OUT": str(out), "BASE_SHA": base, "MODEL_EXIT": "0", "MODEL_STARTED_AT": "t0", "MODEL_ENDED_AT": "t1"}
+
+
+def test_pack_turns_proposed_workflow_files_into_a_patch_git_apply_accepts_on_the_base(tmp_path, monkeypatch):
+    model, out, env = _pack_env(tmp_path, monkeypatch, {".github/workflows/x.yml": "on: push\njobs:\n  a: {}\n",
+                                                        ".github/workflows/new.yml": "on: pull_request\n"})
+    assert wk.step_pack(env) == 0
+    patch = out / wk.LEAD_PATCH
+    assert patch.read_text(encoding="utf-8").count("diff --git ") == 2
+    _git(model, "switch", "-q", "--detach", env["BASE_SHA"])
+    _git(model, "apply", "--check", str(patch))
+    _git(model, "apply", str(patch))
+    assert (model / ".github/workflows/x.yml").read_text(encoding="utf-8") == "on: push\njobs:\n  a: {}\n"
+    assert (model / ".github/workflows/new.yml").read_text(encoding="utf-8") == "on: pull_request\n"
+
+
+def test_pack_refuses_a_proposed_path_that_is_not_protected_and_keeps_the_commits(tmp_path, monkeypatch):
+    _, out, env = _pack_env(tmp_path, monkeypatch, {".github/workflows/x.yml": "on: push\n", "dt/core/a.py": "x = 2\n"})
+    with pytest.raises(wk.Refused, match="dt/core/a.py"):
+        wk.step_pack(env)
+    assert not (out / wk.LEAD_PATCH).exists() and (out / wk.WORK_RECORD).is_file()
+
+
+def test_pack_makes_no_patch_from_a_missing_or_empty_proposed_folder(tmp_path, monkeypatch):
+    _, out, env = _pack_env(tmp_path, monkeypatch, {})
+    assert wk.step_pack(env) == 0 and not (out / wk.LEAD_PATCH).exists()
+    (out / "proposed").mkdir()
+    assert wk.step_pack(env) == 0 and not (out / wk.LEAD_PATCH).exists()
+
+
+def test_the_patch_comment_collapses_the_diff_and_falls_back_to_the_artifact():
+    patch = "diff --git a/x b/x\n+```\n"
+    text = wk.patch_comment(patch, "https://run", secrets=[SECRET])
+    assert "<details>" in text and "`git apply`" in text and "````diff" in text and patch.rstrip("\n") in text
+    assert wk.patch_comment("", "https://run") == "" and wk.patch_comment("\n", "https://run") == ""
+    long = wk.patch_comment("+" + "y" * wk.MAX_PATCH_COMMENT_CHARS + "\n", "https://run")
+    assert "<details>" not in long and "https://run" in long and len(long) < 1000
+    assert "<details>" not in wk.patch_comment(f"+{SECRET}\n", "https://run", secrets=[SECRET])
+
+
 def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committed=True, model=None, comment=None, graphql=None):
     """step_publish on the artifact of _work. committed=False is a run in which the model made no commit (pack wrote no bundle); `model`
     replaces claude.json; `comment` answers the comment on the issue."""
@@ -465,6 +521,28 @@ def test_publish_pushes_clean_commits_and_opens_a_ready_pull_request(tmp_path, m
 
 def _issue_comment(calls):
     return next(body for m, p, body in calls if (m, p) == ("POST", "/issues/7/comments"))["body"]
+
+
+def test_publish_posts_lead_patch_on_the_pull_request_only_when_there_is_one(tmp_path, monkeypatch):
+    original = wk.step_publish
+
+    def with_patch(env, api, **kw):
+        pathlib.Path(env["ARTIFACT"], wk.LEAD_PATCH).write_text("diff --git a/.github/workflows/x.yml b/.github/workflows/x.yml\n+on: push\n",
+                                                                encoding="utf-8")
+        return original(env, api, **kw)
+
+    monkeypatch.setattr(wk, "step_publish", with_patch)
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"})
+    comments = [(p, b["body"]) for m, p, b in calls if m == "POST" and p.endswith("/comments")]
+    assert code == 0 and summary["lead_patch"] is True
+    assert [p for p, _ in comments] == ["/issues/7/comments", "/issues/42/comments"]               # the issue's note, then the pull request's patch
+    assert "<details>" in comments[1][1] and "+on: push" in comments[1][1] and "<details>" not in comments[0][1]
+
+
+def test_publish_without_a_patch_posts_no_patch_comment(tmp_path, monkeypatch):
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"})
+    assert code == 0 and "lead_patch" not in summary
+    assert [p for m, p, _ in calls if m == "POST" and p.endswith("/comments")] == ["/issues/7/comments"]
 
 
 def test_a_ready_pull_request_gets_auto_merge_by_its_node_id_with_the_merge_method(tmp_path, monkeypatch):
