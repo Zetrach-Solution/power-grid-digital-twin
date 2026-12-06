@@ -79,8 +79,9 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
           # The list of a workflow_run event is filled by branch name, so a fork's branch can list this repository's pull request: read the pull request itself.
-          pr="$(gh api "repos/${REPO}/commits/${HEAD_SHA}/pulls" --jq \
+          pr="$(rest_get "commits/${HEAD_SHA}/pulls" | jq -r \
             ".[] | select(.state == \"open\" and .base.ref == \"${DEFAULT_BRANCH}\" and .head.sha == \"${HEAD_SHA}\" and .head.repo.full_name == \"${REPO}\" and .user.login == \"pgdt-agents[bot]\") | .number" | head -n 1)"
           if [ -z "$pr" ]; then echo "no open pull request of pgdt-agents[bot] at ${HEAD_SHA}: nothing to review"; exit 0; fi
           echo "pr=${pr}" >> "$GITHUB_OUTPUT"
@@ -99,8 +100,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
           for i in $(seq 1 30); do
-            gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, started_at, head_sha}' | jq -s . > "$RUNNER_TEMP/checks.json"
+            rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$RUNNER_TEMP/checks.json"
             left="$(.venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' pending --head "$HEAD_SHA" --checks "$RUNNER_TEMP/checks.json")"
             [ -z "$left" ] && { echo "the required checks have completed"; exit 0; }
             echo "waiting for: ${left//$'\n'/, }"; sleep 30
@@ -131,7 +133,8 @@ jobs:
           git -c core.quotepath=false diff --no-ext-diff --no-textconv --name-status "--output=$dir/files.txt" "$base...$head"
           git log --oneline --no-decorate "--output=$dir/log.txt" "$base..$head"
           printf '%s\n' "$head" > "$dir/head_sha.txt"; printf '%s\n' "$base" > "$dir/base_sha.txt"
-          gh api "repos/${REPO}/pulls/${PR}" --jq '.body // ""' > "$dir/body.md"
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          rest_get "pulls/${PR}" | jq -r '.body // ""' > "$dir/body.md"
           echo "wrote .review/ for pull request #${PR} at ${head}"
 
       - name: the prompt and the schema, with the pull request and head filled in
@@ -145,6 +148,17 @@ jobs:
           { echo "prompt<<PGDT_PROMPT_END"; printf '%s\n' "$text"; echo "PGDT_PROMPT_END"; } >> "$GITHUB_OUTPUT"
           echo "schema=$(jq -c . .github/onloop/reviewer.schema.json)" >> "$GITHUB_OUTPUT"
 
+      # The pool's image carries Claude Code at the version the agent jobs use (.devcontainer/Dockerfile); the action's own installer reaches a host the
+      # egress allowlist does not hold.
+      - name: the image's Claude Code
+        id: claude
+        if: ${{ steps.pr.outputs.pr != '' }}
+        run: |
+          set -euo pipefail
+          path="$(command -v claude)" || { echo "::error::the runner image has no claude on PATH"; exit 1; }
+          echo "path=${path}" >> "$GITHUB_OUTPUT"
+          echo "claude at ${path}: $("$path" --version)"
+
       - name: review (Claude Code Action, read-only tools, no write token)
         id: model
         if: ${{ steps.pr.outputs.pr != '' }}
@@ -152,6 +166,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}      # contents, pull-requests and checks read only (the job's permissions)
+          path_to_claude_code_executable: ${{ steps.claude.outputs.path }}
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: >-
             --allowedTools "Read,Grep,Glob"
@@ -215,12 +230,13 @@ jobs:
         run: |
           set -euo pipefail
           t="$RUNNER_TEMP/facts"; mkdir -p "$t"
-          now="$(gh api "repos/${REPO}/pulls/${PR}" --jq .head.sha)"
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          now="$(rest_get "pulls/${PR}" | jq -r .head.sha)"
           if [ "$now" != "$HEAD_SHA" ]; then echo "the head is now ${now}, not ${HEAD_SHA}: a later run decides for it; nothing posted"; echo "stale=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           reviewed="$(tr -d '[:space:]' < "$RUNNER_TEMP/findings/reviewed_sha.txt")"
-          gh api --paginate "repos/${REPO}/commits/${HEAD_SHA}/check-runs?per_page=100" --jq '.check_runs[] | {name, status, conclusion, started_at, head_sha}' | jq -s . > "$t/checks.json"
-          gh api --paginate "repos/${REPO}/pulls/${PR}/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' | jq -R . | jq -s . > "$t/files.json"
-          gh api "repos/${REPO}/issues/${PR}/labels" --jq '[.[].name]' > "$t/labels.json"
+          rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$t/checks.json"
+          rest_list "pulls/${PR}/files?per_page=100" . | jq '[.[] | .filename, (.previous_filename // empty)]' > "$t/files.json"
+          rest_get "issues/${PR}/labels" | jq '[.[].name]' > "$t/labels.json"
           .venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' --pr "$PR" --head "$HEAD_SHA" --reviewed "$reviewed" --checks "$t/checks.json" --files "$t/files.json" \
             --codeowners .github/CODEOWNERS --findings "$RUNNER_TEMP/findings/findings.json" --labels "$t/labels.json" --out "$t/decision.json" \
             --comment "$t/comment.md" --summary "$GITHUB_STEP_SUMMARY" --approval "$t/approval.md"
@@ -234,8 +250,11 @@ jobs:
           FACTS: ${{ steps.decision.outputs.facts }}
         run: |
           set -euo pipefail
-          gh pr comment "$PR" --repo "$REPO" --body-file "$FACTS/comment.md"
-          gh api "repos/${REPO}/issues/${PR}/labels" -f "labels[]=state/waiting-human" > /dev/null
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          jq -n --rawfile body "$FACTS/comment.md" '{body: $body}' > "$FACTS/comment.json"
+          rest_post "issues/${PR}/comments" "$FACTS/comment.json"
+          jq -n '{labels: ["state/waiting-human"]}' > "$FACTS/label.json"
+          rest_post "issues/${PR}/labels" "$FACTS/label.json"
 
       - name: a token for the reviewer App (the key is an input, never written to disk)
         id: app
@@ -253,5 +272,7 @@ jobs:
           FACTS: ${{ steps.decision.outputs.facts }}
         run: |
           set -euo pipefail
-          gh api "repos/${REPO}/pulls/${PR}/reviews" -f event=APPROVE -f "commit_id=${HEAD_SHA}" -f "body=$(cat "$FACTS/approval.md")" > /dev/null
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          jq -n --arg sha "$HEAD_SHA" --rawfile body "$FACTS/approval.md" '{event: "APPROVE", commit_id: $sha, body: $body}' > "$FACTS/approval.json"
+          rest_post "pulls/${PR}/reviews" "$FACTS/approval.json"
           echo "approved #${PR} at ${HEAD_SHA}"
