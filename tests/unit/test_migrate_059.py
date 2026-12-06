@@ -111,6 +111,7 @@ def test_nothing_on_the_firewall_list_is_named_and_neither_validation_nor_propri
 def test_the_rollback_deletes_exactly_the_pinned_rows_once_and_names_its_ledger_row():
     code = _code(ROLLBACK)
     assert "pg_control_system()" in code and code.index("pg_control_system()") < code.index("DELETE FROM canonical.substation_mesh")
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "SET LOCAL lock_timeout = '10s'" in code
     assert code.index("has no line for migrate_059: nothing to roll back") < code.index("DELETE FROM canonical.substation_mesh")
     assert "DELETE FROM canonical.substation_mesh WHERE utility = 'TEPCO' AND station_id = ANY (pinned);" in code

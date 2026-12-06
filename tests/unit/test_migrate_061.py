@@ -90,4 +90,5 @@ def test_the_rollback_refuses_while_anything_outside_the_schema_depends_on_it_an
     assert "relnamespace <> 'dbt_prod'::regnamespace" in code and "d.deptype = 'n'" in code
     assert code.count("DROP ") == 1 and "DELETE FROM metadata.schema_migrations WHERE version = '061';" in code
     assert "roll back migrate_062 first" in code
+    assert ROLLBACK.count("7715257019992313899") == 2 and PIN not in ROLLBACK                    # the guard names the record; the migration's keeps the Windows one
     assert "db/rollback/061_dbt_prod_schema_before.sql" in SQL                                   # the migration names its reversal

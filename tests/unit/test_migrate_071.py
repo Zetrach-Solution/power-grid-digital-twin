@@ -206,6 +206,7 @@ def test_the_rollback_restores_the_builders_table_and_runs_before_the_code_is_re
     assert ", ".join(f"{c} {t}" for c, t in cols) == TYPED and "source_id  text PRIMARY KEY" in body
     assert _norm(ROLLBACK).count("select " + ", ".join(COLUMNS) + " from dbt_prod.source_catalog;") == 1
     assert "cascade" not in _strings_out(_norm(ROLLBACK))
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '071'" in ROLLBACK
     assert ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert "db/rollback/071_source_catalog_from_dbt_prod_before.sql" in SQL

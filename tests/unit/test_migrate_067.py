@@ -264,6 +264,7 @@ def test_the_rollback_restores_migrate_031s_tables_and_runs_before_the_code_is_r
     assert "alter table grid.pv_capacity_cell add foreign key (mesh_code) references grid.cell_500m (mesh_code);" in code
     assert "execute format('grant select on %s to %i', stored[i], r);" in code
     assert "cascade" not in _strings_out(code)
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '067'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert ROLLBACK.index("expected migrate_067''s view") < ROLLBACK.index("DROP VIEW")
