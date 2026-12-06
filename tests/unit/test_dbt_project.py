@@ -1644,6 +1644,15 @@ def test_c36s_thresholds_are_the_ones_the_readme_states():
         assert f"'{kind}'" in report
 
 
+def test_the_contract_runner_no_longer_defines_c36():
+    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+    assert "C36" not in re.findall(r"^# (C\d+[a-z]?)(?=[  ])", runner, re.M)                    # no section (contract_scope.HEADING)
+    assert "C36" not in runner                                                                    # no name, no check() of it
+    scope = (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8")
+    assert '"C36"' not in scope.split("DB_CONTRACTS = frozenset(", 1)[1].split(")", 1)[0]       # not a database contract either
+    assert "C36" not in scope.split('"""', 2)[1]                                                  # nor in the docstring that lists them
+
+
 @pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
                     reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
 def test_the_ci_selector_selects_c36s_tests_and_they_read_the_feature_tables_and_their_parents_alone(tmp_path):

@@ -280,7 +280,9 @@ def main(argv=None, stored_loader=_stored_from_db, writer=_write_to_db, lock=Non
     if rc:
         print("FAILED, nothing was written:\n" + "\n".join(out.strip().splitlines()[-6:]))
         return 1
-    print("REBUILT; run governance/golden.py --check and the key_numbers check, then C36.")
+    print(
+        "REBUILT; run governance/golden.py --check and the key_numbers check, then the dbt tests c36_*."
+    )
     return 0
 
 

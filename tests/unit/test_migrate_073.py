@@ -90,7 +90,7 @@ def test_the_migration_asserts_the_grant_and_that_the_role_writes_nothing_and_re
     assert "a privilege other than SELECT" in code
     assert "can read relations of grid that grants.yml does not declare" in code and "can create objects in grid or public_data" in code
     assert "SET LOCAL ROLE dbt_runner" in code and "RESET ROLE" in code and "reads no row of it" in code      # readable, not only granted (migrate_048's lesson)
-    assert "s NOT IN ('lab_data')" in code
+    assert "AND (has_schema_privilege('dbt_runner', s, 'USAGE')" in code and "WHERE s NOT IN (" in code
 
 
 def test_the_assertions_check_the_declared_relations_of_grid_and_the_firewall():
@@ -121,5 +121,6 @@ def test_the_sources_ride_073_as_internal_inputs_and_the_declared_tables_left_th
         for t in s["tables"]:
             assert t.get("columns") and all(c.get("description") for c in t["columns"]), t["name"]       # every column described
     baseline = (REPO / "governance" / "undeclared_tables_baseline.txt").read_text(encoding="utf-8")
+    listed = [line.split()[0] for line in baseline.splitlines() if line.strip() and not line.startswith("#")]
     for rel in SELECT:
-        assert f"lab_database.{rel} " not in baseline, rel                                  # C43: a declared relation leaves the list in the same change
+        assert not [name for name in listed if name.endswith("." + rel)], rel               # C43: a declared relation leaves the list in the same change
