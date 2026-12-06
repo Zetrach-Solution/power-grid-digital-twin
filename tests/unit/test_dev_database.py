@@ -1121,9 +1121,10 @@ def test_pitr_settings_are_the_records_alone_and_are_not_compose_s_or_the_restor
     assert "upgrade" not in dir(d.DEVDB) and d.PITR_IMAGE.startswith(d.IMAGE + "-pgbackrest")
 
 
-def test_the_system_identifier_is_the_one_dbt_s_migrations_pin():
-    text = (REPO / "db" / "migrate_030_dbt_dev_schema_and_role.sql").read_text(encoding="utf-8")
-    assert d.SYSTEM_IDENTIFIER in text
+def test_the_system_identifier_is_the_one_dbt_pins():
+    import yaml
+    project = yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"))
+    assert str(project["vars"]["pinned_system_identifier"]) == d.SYSTEM_IDENTIFIER
 
 
 def test_the_image_tag_the_profile_names_is_the_dockerfile_s_and_its_pin_is_the_tags(esi):

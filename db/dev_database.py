@@ -194,7 +194,7 @@ PITR_MOUNT = "/var/lib/pgbackrest"
 PITR_KEY_ENV = "PGBACKREST_REPO1_CIPHER_PASS"
 PITR_SETTINGS = ("wal_level=replica", "archive_mode=on", f"archive_command=pgbackrest --stanza={PITR_STANZA} archive-push %p",
                  "archive_timeout=300")
-SYSTEM_IDENTIFIER = "7652183840304943142"          # the warehouse's, as dbt's migrations pin it (db/migrate_030_dbt_dev_schema_and_role.sql)
+SYSTEM_IDENTIFIER = "7715257019992313899"          # the warehouse of record's, as dbt pins it (dbt/dbt_project.yml pinned_system_identifier; a test holds them equal)
 ASIDE = "{container}-before-{stamp}"               # the container `record upgrade` renames aside, kept and never removed by it
 UPGRADED = "{container}-upgraded-{stamp}"          # the container `--undo` renames aside, likewise
 SHM = "4g"
