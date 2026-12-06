@@ -1,6 +1,7 @@
 # The same check CI runs (governance/lint_changed.py, through tests/unit/test_lint_changed.py), on the files staged for this commit.
 # One local hook rather than the ruff-pre-commit repository: it runs the ruff pinned in requirements_lock.txt, so the commit and the
 # pull request cannot disagree about the version, and it needs no network.
+# The mypy hook checks the `files` of [tool.mypy] in pyproject.toml, not the staged files, so a type error surfaces at the commit.
 #   .venv/Scripts/python.exe -m pre-commit install
 repos:
   - repo: local
@@ -11,3 +12,10 @@ repos:
         language: system
         types: [python]
         require_serial: true
+      - id: mypy
+        name: mypy over the configured files (pyproject.toml)
+        entry: python -m mypy
+        language: system
+        types: [python]
+        require_serial: true
+        pass_filenames: false
