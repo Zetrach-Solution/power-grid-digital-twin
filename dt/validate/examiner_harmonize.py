@@ -65,7 +65,7 @@ def q(sql):
 
 
 est = q("""SELECT utility, to_char(ts,'YYYY-MM'), round(sum(demand_net_mw)/count(DISTINCT ts))
-FROM lab_data.estimated_demand_fy2024 WHERE run_id LIKE 'stage2_pvaware_fy2024_%'
+FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND run_id LIKE 'stage2_pvaware_fy2024_%'
 GROUP BY 1,2 ORDER BY 1,2""")
 est.columns = ["u", "ym", "mw"]
 ep = est.pivot(index="u", columns="ym", values="mw")
