@@ -52,6 +52,9 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 "fitz".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue #389)."
 "pymupdf".msg = "Read PDFs through dt/core/pdf_read.py (pypdf): pymupdf is AGPL-3.0 (decision 0057, issue #389)."
 
+# The database is reached through dt/db only (the `db-layer` contract of import-linter, below, holds the drivers; this holds the docker SDK).
+"docker".msg = "Reach the database through dt/db: it resolves the target, the route and the caller's role."
+
 [tool.ruff.lint.per-file-ignores]
 # The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5), held out of a lint-only change,
 # and two guard checkers whose self-tests need a database, so the guard of the result cannot judge a change to them on a runner without one.
@@ -65,6 +68,39 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 # Type checking (decision 0037 point 4). mypy is pure Python (pyright downloads a Node binary at first run, which a CI runner without network would fail on).
 # It is not run over the repository: the engine seam's new modules are checked by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
 #   python governance/typecheck.py        (the modules are the lines of governance/typed_modules.txt; the list only grows)
+# code_structure_rules (decision 0059): only dt.db imports a database driver. `lint-imports` reads the source and runs nothing.
+[tool.importlinter]
+root_package = "dt"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+id = "db-layer"
+name = "Only dt.db imports a database driver"
+type = "forbidden"
+source_modules = [
+    "dt.__main__",
+    "dt.api",
+    "dt.calib",
+    "dt.config",
+    "dt.core",
+    "dt.disclosure",
+    "dt.engine",
+    "dt.foundation",
+    "dt.grid",
+    "dt.ingest",
+    "dt.paths",
+    "dt.publish",
+    "dt.registry",
+    "dt.validate",
+]
+forbidden_modules = ["psycopg", "psycopg2", "sqlalchemy"]
+allow_indirect_imports = true
+ignore_imports = [
+    "dt.core.eccodes_import -> psycopg",     # loader order only: psycopg must load before eccodes (see the module docstring); nothing uses the name
+    "dt.api.store -> psycopg",               # debt: the API store opens its own connection; it moves onto dt/db
+    "dt.publish.gen_key_numbers -> psycopg", # debt: the key-numbers generator opens its own connection; it moves onto dt/db
+]
+
 [tool.mypy]
 python_version = "3.12"
 ignore_missing_imports = true

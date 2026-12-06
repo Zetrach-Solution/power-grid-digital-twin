@@ -18,14 +18,4 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 -- e.g. fuzzy search on substation names
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
--- ---------------------------------------------------------------------------
--- [If TimescaleDB is added later]
--- The official postgis image does not include TimescaleDB.
--- When the time series grow (beyond about 100 million rows) and aggregation slows,
--- switch the image in docker-compose.yml to timescale/timescaledb-ha:pg16,
--- enable the line below and turn estimated_demand / utility_flow into hypertables.
---   CREATE EXTENSION IF NOT EXISTS timescaledb;
--- (The switch needs a dump and restore. See docs/architecture.md.)
--- ---------------------------------------------------------------------------
-
 \echo 'Extensions enabled: postgis, pgcrypto, pg_trgm'

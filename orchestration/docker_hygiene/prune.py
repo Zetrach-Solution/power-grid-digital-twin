@@ -68,6 +68,7 @@ CONFIG_FILES = (
     "conf/deploy/api.Dockerfile",
     "conf/gateway/Dockerfile.web",
     "db/Dockerfile",
+    "db/pgbackrest/Dockerfile",
     "conf/deploy/host_tasks.yaml",
 )
 # conf/deploy/staging_deploy.py's deploy logs, <profile stage_dir>/deploys.jsonl of staging and production (a test holds them equal), under the home.

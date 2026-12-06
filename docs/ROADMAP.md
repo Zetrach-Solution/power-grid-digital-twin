@@ -117,9 +117,9 @@ Tracked on IWA-99.
 | phase | trigger | frameworks | the need they meet |
 |---|---|---|---|
 | 1 | after the sprint, on this host | MLflow · dbt · Parquet/Delta Lake | comparing experiments against a champion; the canonical and publication layers as tested models with lineage; content-hashed snapshots of run inputs, and the web product's analytics layer |
-| 2 | the on-prem Linux server is available | databases off Docker Desktop · TimescaleDB · Airflow, moving there from WSL2 · Prometheus/Grafana alerting | a runtime that survives reboots and app updates (IWA-88, IWA-96); an hourly series of 52 million points per scenario; one dependency graph for refreshes, backups, health checks and the map. Airflow is the exception to the trigger: it runs on this host now, in WSL2 Ubuntu, and is not held to the sprint's exit check (decision 0009) |
+| 2 | the on-prem Linux server is available | databases off Docker Desktop · Airflow, moving there from WSL2 · Prometheus/Grafana alerting | a runtime that survives reboots and app updates (IWA-88, IWA-96); an hourly series of 52 million points per scenario; one dependency graph for refreshes, backups, health checks and the map. Airflow is the exception to the trigger: it runs on this host now, in WSL2 Ubuntu, and is not held to the sprint's exit check (decision 0009) |
 | 3 | cloud hosting is purchased, before company logins | Terraform · S3 lakehouse (publication tier only) · ECS/EKS | hosting the web product; NDA data stays on-premises (C28) |
-| showcase | alongside, about a fifth of the effort | Kafka/Redpanda · Flink or Spark Structured Streaming · TimescaleDB | a live-grid pilot on public real-time feeds. PGDT has no streaming source today |
+| showcase | alongside, about a fifth of the effort | Kafka/Redpanda · Flink or Spark Structured Streaming | a live-grid pilot on public real-time feeds. PGDT has no streaming source today |
 
 New capability is chosen in favour of directions that genuinely need these tools:
 national weather grids at full resolution (Spark or Ray), scenario ensembles (Ray),

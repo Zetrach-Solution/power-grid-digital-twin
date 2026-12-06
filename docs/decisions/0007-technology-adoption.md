@@ -5,7 +5,8 @@
 - Status: accepted, amended by 0009 (for Airflow: the timing in §1 and the IWA-87
   condition in the Consequences), by 0010 (§4: the project lead reviews the
   adoption PR after it merges, not before), and by 0023 (the rule extends to the team's
-  own control plane, and every new mechanism names its mainstream equivalent)
+  own control plane, and every new mechanism names its mainstream equivalent), and by 0061 (§1: TimescaleDB is
+  dropped; partitioning follows 0061)
 
 ## Context
 
@@ -39,7 +40,6 @@ Two tensions shape where to use them.
        web product's analytics layer.
    - **When the lab's Linux server is available:**
      - move the databases off Docker Desktop;
-     - TimescaleDB for the hourly series;
      - **Airflow** for orchestration, chosen over Dagster by the project lead;
      - Prometheus and Grafana alerting, replacing the stop-gap watchdog.
    - **When cloud hosting is purchased, before company logins in 2027:**

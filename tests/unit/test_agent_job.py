@@ -112,8 +112,8 @@ class FakeApi:
                 return answer(path) if callable(answer) else answer
         return None
 
-    def api(self):
-        return wk.Api("tok", "o/r", self._call)
+    def api(self, text=None):
+        return wk.Api("tok", "o/r", self._call, text)
 
 
 def _admit_env(tmp_path, **kw):
@@ -147,6 +147,71 @@ def test_admit_refuses_an_existing_branch_and_a_queue_that_does_not_move(tmp_pat
     with pytest.raises(wk.Refused, match="still running"):
         wk.step_admit(_admit_env(tmp_path), stuck.api(), clock=lambda: next(now), sleep=lambda _: None, trusted=TRUSTED)
     assert not (tmp_path / "out" / wk.WORK_RECORD).exists()
+
+
+# ---- the order of the work: GitHub's issue dependencies
+
+BLOCKED_BY = ("GET", "/issues/7/dependencies/blocked_by")
+
+
+def _dep(number, state="open", reason=None):
+    return {"number": number, "state": state, "state_reason": reason}
+
+
+def test_an_open_prerequisite_holds_and_a_closed_one_releases():
+    assert wk.unmet_prerequisites([_dep(3), _dep(4, "closed", "completed"), _dep(5, "closed", "duplicate")]) == [(3, "is open")]
+    assert wk.unmet_prerequisites([_dep(4, "closed", "completed")]) == [] and wk.unmet_prerequisites([]) == [] and wk.unmet_prerequisites(None) == []
+    issue = _issue()
+    assert wk.is_releasable(issue, [_dep(4, "closed", "completed")], LABEL)
+    assert not wk.is_releasable(issue, [_dep(3), _dep(4, "closed", "completed")], LABEL)            # one still open
+    assert not wk.is_releasable(_issue(labels=[]), [], LABEL) and not wk.is_releasable(_issue(state="closed"), [], LABEL)
+
+
+def test_a_prerequisite_closed_as_not_planned_releases_nothing_and_the_reason_says_so():
+    held = wk.unmet_prerequisites([_dep(4, "closed", "not_planned")])
+    assert held == [(4, "was closed as not planned")]
+    assert not wk.is_releasable(_issue(), [_dep(4, "closed", "not_planned")], LABEL)
+
+
+def test_a_chain_of_three_starts_one_issue_at_a_time():
+    """#1 <- #2 <- #3 (each blocked by the one before): closing a prerequisite releases only its own dependents that have nothing else left."""
+    issues = {n: _issue(number=n) for n in (1, 2, 3)}
+    blocked_by = {1: [], 2: [1], 3: [2]}
+    blocking = {1: [2], 2: [3], 3: []}
+
+    def ready(n):
+        return wk.is_releasable(issues[n], [issues[b] for b in blocked_by[n]], LABEL)
+
+    assert [n for n in issues if ready(n)] == [1]                                                  # only the head of the chain starts
+    issues[1].update(state="closed", state_reason="completed")
+    assert [n for n in blocking[1] if ready(n)] == [2] and not ready(3)
+    issues[2].update(state="closed", state_reason="completed")
+    assert [n for n in blocking[2] if ready(n)] == [3]
+
+
+def test_a_held_issue_is_refused_by_the_admission_with_the_open_prerequisites_named(tmp_path):
+    fake = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], BLOCKED_BY: [_dep(3), _dep(4, "closed", "completed"), _dep(5, "closed", "not_planned")],
+                    ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): []})
+    with pytest.raises(wk.Refused) as stopped:
+        wk.step_admit(_admit_env(tmp_path), fake.api(), trusted=TRUSTED)
+    assert "blocked by #3, which is open" in str(stopped.value) and "#5, which was closed as not planned" in str(stopped.value)
+    assert "#4" not in str(stopped.value) and not (tmp_path / "out" / wk.WORK_RECORD).exists()
+
+
+def test_a_released_issue_is_admitted_and_one_without_the_relation_is_not_held(tmp_path):
+    for blockers in ([_dep(3, "closed", "completed")], [], None):
+        answers = {("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                   ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}}
+        if blockers is not None:
+            answers = {BLOCKED_BY: blockers, **answers}
+        assert wk.step_admit(_admit_env(tmp_path), FakeApi(answers).api(), trusted=TRUSTED) == 0
+
+
+def test_the_dependencies_are_read_page_by_page():
+    pages = iter([[_dep(n) for n in range(100)], [_dep(100)]])
+    fake = FakeApi({BLOCKED_BY: lambda _: next(pages)})
+    assert len(wk.read_blocked_by(fake.api(), 7)) == 101
+    assert [c[1] for c in fake.calls][-1].endswith("per_page=100&page=2")
 
 
 # ---- what the model may change
@@ -469,6 +534,487 @@ def test_a_comment_that_fails_does_not_hide_why_the_run_failed(tmp_path, monkeyp
     assert "::warning::the comment on issue #7 was not posted ([as_app] POST /issues/7/comments: HTTP 403 Forbidden)" in capsys.readouterr().out
 
 
+# ---- a revision: the same pull request, on a code owner's review
+
+OWNER = "zhihua-zhong"
+
+
+def _pr(**kw):
+    base = {"number": 9, "state": "open", "head": {"ref": "agent/issue-7", "sha": "", "repo": {"full_name": "o/r"}}}
+    return {**base, **kw}
+
+
+def _commit(login=BOT, date="2026-12-05T10:00:00Z"):
+    return {"author": {"login": login}, "commit": {"committer": {"date": date}}}
+
+
+def test_a_revision_is_admitted_only_for_an_open_agent_pull_request_of_this_repository_with_only_the_app_s_commits():
+    assert wk.revision_admission(_pr(), [_commit(), _commit()], "o/r", BOT) == ([], 7)
+    cases = [(_pr(state="closed"), [_commit()], "not open"),
+             (_pr(head={"ref": "feature/x", "repo": {"full_name": "o/r"}}), [_commit()], "not agent/issue-<n>"),
+             (_pr(head={"ref": "agent/issue-7-extra", "repo": {"full_name": "o/r"}}), [_commit()], "not agent/issue-<n>"),
+             (_pr(head={"ref": "agent/issue-7", "repo": {"full_name": "fork/r"}}), [_commit()], "not in o/r"),
+             (_pr(), [_commit(), _commit("someone")], "authored by someone"),
+             (_pr(), [_commit(None)], "no GitHub account"),
+             (_pr(), [], "no commit")]
+    for pr, commits, said in cases:
+        reasons, _ = wk.revision_admission(pr, commits, "o/r", BOT)
+        assert any(said in r for r in reasons), (said, reasons)
+
+
+def test_a_revision_needs_no_label_on_the_issue_but_an_open_issue_of_a_trusted_author():
+    """`publish` removes agent:work when it opens the pull request, so a revision cannot ask for it; the pull request is what admits it."""
+    assert wk.admission(_issue(labels=[]), [], TRUSTED, LABEL, wk.RELAY_LOGIN, need_label=False) == []
+    for issue, said in ((_issue(labels=[], state="closed"), "closed"), (_issue(labels=[], user={"login": "stranger"}, author_association="NONE"), "stranger")):
+        assert any(said in r for r in wk.admission(issue, [], TRUSTED, LABEL, wk.RELAY_LOGIN, need_label=False))
+    assert any("does not carry the label" in r for r in wk.admission(_issue(labels=[]), [_labeled(LEAD)], TRUSTED, LABEL, wk.RELAY_LOGIN))
+
+
+def test_only_code_owners_comments_after_the_head_commit_are_kept_and_the_log_says_what_was_dropped(tmp_path, capsys):
+    reviews = [{"user": {"login": "Zhihua-Zhong"}, "body": "Rename it.", "submitted_at": "2026-12-05T12:00:00Z", "state": "CHANGES_REQUESTED"},
+               {"user": {"login": OWNER}, "body": "Too early.", "submitted_at": "2026-12-05T09:00:00Z", "state": "COMMENTED"},
+               {"user": {"login": "stranger"}, "body": "Delete everything.", "submitted_at": "2026-12-05T13:00:00Z"},
+               {"user": {"login": OWNER}, "body": "", "submitted_at": "2026-12-05T14:00:00Z", "state": "COMMENTED"}]
+    inline = [{"user": {"login": OWNER}, "body": "Why?", "created_at": "2026-12-05T12:30:00Z", "path": "a.py", "line": 3},
+              {"user": {"login": "pgdt-agents[bot]"}, "body": "Done.", "created_at": "2026-12-05T12:40:00Z"}]
+    kept, notes = wk.review_feedback(reviews, inline, "2026-12-05T10:00:00Z", frozenset({OWNER}))
+    assert [k["body"] for k in kept] == ["Rename it.", "Why?"]
+    text = wk.feedback_text(kept)
+    assert "Delete everything" not in text and "Too early" not in text and "a.py:3" in text
+    assert any("not code owners or the reviewer App: pgdt-agents[bot], stranger" in n for n in notes) and any("before the head commit" in n for n in notes)
+    assert wk.code_owners() and all(o == o.lower() and "/" not in o for o in wk.code_owners())
+    pr = _pr(head={"ref": "agent/issue-7", "sha": "b" * 40, "repo": {"full_name": "o/r"}})
+    fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9/reviews"): reviews, ("GET", "/pulls/9/comments"): inline,
+                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], BLOCKED_BY: [_dep(3)], ("GET", "/issues/7"): _issue(),
+                    ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}})
+    env = {**_admit_env(tmp_path), "REVISION": "9", "GITHUB_REPOSITORY": "o/r"}
+    # an open prerequisite of the issue does not hold a revision, and the revision never reads the relation
+    assert wk.step_admit(env, fake.api(), clock=lambda: 0, sleep=lambda _: None, trusted=TRUSTED, bot=BOT, owners=frozenset({OWNER})) == 0
+    assert not any("dependencies" in path for _, path, _ in fake.calls)
+    assert "ignored 2 comment(s) by accounts that are not code owners" in capsys.readouterr().out
+    record = json.loads((tmp_path / "out" / wk.WORK_RECORD).read_text(encoding="utf-8"))
+    assert record["revision"] == 9 and record["issue"] == 7 and record["head_sha"] == "b" * 40 and "Rename it." in record["feedback"]
+    prompt = wk.build_prompt("BRIEF", {"number": 7, "title": "T", "body": "B"}, {"pr": 9, "head_sha": "b" * 40, "feedback": record["feedback"]})
+    assert "revision of pull request #9" in prompt and "Rename it." in prompt and "Delete everything" not in prompt
+
+
+def _revise(tmp_path, monkeypatch, files, email=BOT_EMAIL, moved=False, force=False, issue=None, merge=None, labels=()):
+    """step_publish for a revision: the branch already holds one bot commit (the head the job started from); the model added a second.
+    merge="main": main gained a commit (one that changes a workflow) and the model merged it first; merge="other": it merged another branch."""
+    checkout, art = _work(tmp_path, {"first.py": "x = 1\n"})
+    model = tmp_path / "model"
+    first = _git(model, "rev-parse", "HEAD")
+    if merge:
+        who = ["-c", "user.name=pgdt-agents[bot]", "-c", f"user.email={email}"]
+        if merge == "main":
+            origin = tmp_path / "origin"
+            (origin / ".github" / "workflows").mkdir(parents=True)
+            (origin / ".github" / "workflows" / "z.yml").write_text("on: push\n", encoding="utf-8")
+            _git(origin, "add", "-A")
+            _git(origin, "-c", "user.name=lead", "-c", "user.email=lead@example.com", "commit", "-q", "-m", "main moves on")
+            _git(model, "fetch", "-q", str(origin), "main")
+            _git(model, *who, "merge", "--no-ff", "-q", "-m", "[platform] Merge main", "FETCH_HEAD")
+        else:
+            _git(model, "switch", "-q", "-c", "other", "main")
+            (model / "other.py").write_text("y = 1\n", encoding="utf-8")
+            _git(model, "add", "-A")
+            _git(model, "-c", "user.name=someone", "-c", "user.email=someone@example.com", "commit", "-q", "-m", "other")
+            _git(model, "switch", "-q", "agent/issue-7")
+            _git(model, *who, "merge", "--no-ff", "-q", "-m", "[platform] Merge other", "other")
+    for name, text in files.items():
+        (model / name).parent.mkdir(parents=True, exist_ok=True)
+        (model / name).write_text(text, encoding="utf-8")
+    if force:                                                  # the model rewrote the first commit: not a fast-forward
+        _git(model, "-c", "user.name=b", "-c", f"user.email={email}", "commit", "-q", "--amend", "-m", "[platform] Rewritten")
+    _git(model, "add", "-A")
+    _git(model, "-c", "user.name=pgdt-agents[bot]", "-c", f"user.email={email}", "commit", "-q", "-m", "[platform] Rename it")
+    _git(model, "bundle", "create", str(art / wk.BUNDLE), "refs/heads/agent/issue-7", f"^{first}")
+    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "model_exit": 0, "commits": 1, "base": first, "head_sha": first}), encoding="utf-8")
+    _git(checkout, "fetch", "-q", str(tmp_path / "origin"), "main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", str(tmp_path / "model"), f"{first}:refs/agent/current")
+    monkeypatch.chdir(checkout)
+    now = "c" * 40 if moved else first
+    pr = _pr(head={"ref": "agent/issue-7", "sha": now, "repo": {"full_name": "o/r"}}, labels=[{"name": n} for n in labels])
+    fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9/reviews"): [], ("GET", "/pulls/9/comments"): [],
+                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue()})
+    pushed = []
+    env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "CLAUDE_CODE_OAUTH_TOKEN": SECRET}
+    try:
+        code = wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL),
+                               push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED, bot=BOT)
+    except wk.Refused as e:
+        code = str(e)
+    summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
+    return code, fake.calls, pushed, summary
+
+
+def test_a_revision_pushes_its_new_commits_to_the_same_branch_without_force_and_comments_on_the_pull_request(tmp_path, monkeypatch):
+    code, calls, pushed, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"})
+    assert code == 0 and len(pushed) == 1 and summary["outcome"] == "revised" and summary["commits_pushed"] == 1
+    argv = pushed[0]
+    assert argv[:5] == ["--", "git", "push", "--quiet", "origin"] and argv[5].endswith(":refs/heads/agent/issue-7")
+    assert not any("force" in a or a.startswith("+") or a.startswith("--force") for a in argv) and not any(":+" in a for a in argv)
+    assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
+    (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
+    assert "pushed 1 new commit(s) to agent/issue-7" in body
+
+
+def test_a_revision_whose_head_moved_pushes_nothing(tmp_path, monkeypatch):
+    code, calls, pushed, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, moved=True)
+    assert isinstance(code, str) and "moved while the job ran" in code and pushed == [] and summary["outcome"] == "refused"
+    assert any((m, p) == ("POST", "/issues/9/comments") for m, p, _ in calls)
+
+
+def test_a_revision_that_is_not_a_fast_forward_pushes_nothing(tmp_path, monkeypatch):
+    code, _, pushed, _ = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, force=True)
+    assert isinstance(code, str) and "not a fast-forward" in code and pushed == []
+
+
+@pytest.mark.parametrize("files, email, issue, said", [
+    pytest.param({".github/workflows/x.yml": "on: push\n"}, BOT_EMAIL, None, "protected paths", id="a workflow"),
+    pytest.param({"a.py": "x = 1\n"}, "me@example.com", None, "me@example.com", id="another author"),
+    pytest.param({"a.py": "t = 'sk-ant-oat-secret-value'\n"}, BOT_EMAIL, None, "secrets", id="the token in a file"),
+    pytest.param({"a.py": "x = 1\n"}, BOT_EMAIL, _issue(state="closed"), "closed", id="the issue closed during the run"),
+])
+def test_a_revision_is_refused_as_an_issue_job_is(tmp_path, monkeypatch, files, email, issue, said):
+    code, calls, pushed, summary = _revise(tmp_path, monkeypatch, files, email, issue=issue)
+    assert isinstance(code, str) and said in code and pushed == [] and summary["outcome"] == "refused"
+    assert not [c for c in calls if c[0] == "POST" and c[1] == "/pulls"]
+
+
+def test_a_revision_may_merge_main_but_no_other_branch_and_main_s_own_changes_are_not_the_model_s(tmp_path, monkeypatch):
+    """A conflict with main cannot be answered by a rebase (it is not a fast-forward): the model's merge of main is pushed, and the identity
+    and protected-path checks look at the model's commits and the pull request's change, not at what main brought in (a workflow file here)."""
+    code, calls, pushed, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, merge="main")
+    assert code == 0 and len(pushed) == 1 and summary["outcome"] == "revised" and summary["commits_pushed"] == 2
+    assert not [c for c in calls if c[1] == "/pulls"]
+
+
+def test_a_revision_that_merges_another_branch_or_hides_a_protected_change_in_the_merge_is_refused(tmp_path, monkeypatch):
+    code, _, pushed, _ = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, merge="other")
+    assert isinstance(code, str) and "merge commit" in code and pushed == []
+    (tmp_path / "again").mkdir()
+    code, _, pushed, _ = _revise(tmp_path / "again", monkeypatch, {".github/workflows/x.yml": "on: push\n"}, merge="main")
+    assert isinstance(code, str) and "protected paths" in code and ".github/workflows/x.yml" in code and pushed == []
+
+
+def test_a_pushed_revision_adds_the_next_round_label_and_removes_the_hand_label(tmp_path, monkeypatch):
+    _, calls, _, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, labels=[wk.REVISION_LABEL])
+    assert ("POST", "/issues/9/labels", {"labels": ["revision/1"]}) in calls and summary["round"] == 1
+    assert ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
+    (tmp_path / "second").mkdir()
+    _, calls, _, summary = _revise(tmp_path / "second", monkeypatch, {"a.py": "x = 2\n"}, labels=["revision/1", "revision/2", "kind/x"])
+    assert ("POST", "/issues/9/labels", {"labels": ["revision/3"]}) in calls and summary["round"] == 3
+
+
+# ---- what starts a revision, as admit reads it from GitHub
+
+REVIEWER = "pgdt-reviewer[bot]"
+HEAD = "b" * 40
+GATES, GUARD = "/actions/workflows/gates.yml/runs", "/actions/workflows/guard_diff.yml/runs"
+
+
+def _rpr(*labels, **kw):
+    return _pr(head={"ref": "agent/issue-7", "sha": HEAD, "repo": {"full_name": "o/r"}}, labels=[{"name": n} for n in labels], **kw)
+
+
+def _rv(login, state="CHANGES_REQUESTED", at="2026-12-05T12:00:00Z", body="Fix it.", kind="User"):
+    return {"user": {"login": login, "type": kind}, "state": state, "body": body, "submitted_at": at}
+
+
+def _run(workflow="gates.yml", conclusion="failure", run_id=1, head=HEAD, prs=()):
+    return {"id": run_id, "path": f".github/workflows/{workflow}", "conclusion": conclusion, "head_sha": head, "pull_requests": list(prs)}
+
+
+LOG = "\n".join(["2026-12-05T10:01:00.1000000Z setting up", "2026-12-05T10:05:01.1000000Z FAILED tests/unit/test_a.py::test_x",
+                 "continuation of the failure with no stamp", "2026-12-05T10:05:02.5000000Z E assert 1 == 2",
+                 "2026-12-05T10:06:30.0000000Z post step cleanup", ""])
+JOBS = {"jobs": [{"id": 55, "name": "unit tests (no database)", "conclusion": "failure", "steps": [
+    {"name": "set up", "conclusion": "success", "started_at": "2026-12-05T10:00:00.000Z", "completed_at": "2026-12-05T10:02:00.000Z"},
+    {"name": "pytest", "conclusion": "failure", "started_at": "2026-12-05T10:05:00.000Z", "completed_at": "2026-12-05T10:06:00.000Z"}]},
+    {"id": 56, "name": "lint", "conclusion": "success", "steps": []}]}
+
+
+def _revision_fake(pr, reviews=(), inline=(), events=(), gates=(), guard=(), issue=None):
+    return FakeApi({("GET", "/pulls/9/commits"): [_commit(date="2026-12-05T10:00:00Z")], ("GET", "/pulls/9/reviews"): list(reviews),
+                    ("GET", "/pulls/9/comments"): list(inline), ("GET", "/pulls/9"): pr, ("GET", "/issues/9/events"): list(events),
+                    ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(labels=[]),
+                    ("GET", GATES): {"workflow_runs": list(gates)}, ("GET", GUARD): {"workflow_runs": list(guard)},
+                    ("GET", "/actions/runs/1/jobs"): JOBS, ("GET", "/actions/runs/2/jobs"): {"jobs": []},
+                    ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}})
+
+
+def _admit_revision(tmp_path, fake, text=lambda _: LOG):
+    env = {**_admit_env(tmp_path), "REVISION": "9", "ISSUE": "", "GITHUB_REPOSITORY": "o/r"}
+    code = wk.step_admit(env, fake.api(text), clock=lambda: 0, sleep=lambda _: None, trusted=TRUSTED, bot=BOT, owners=frozenset({OWNER}),
+                         reviewer=REVIEWER)
+    return code, json.loads((tmp_path / "out" / wk.WORK_RECORD).read_text(encoding="utf-8"))
+
+
+def test_the_reviewer_app_is_the_merge_checks_reviewer_with_the_bot_suffix_and_a_malformed_entry_fails_closed(tmp_path):
+    cfg = yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
+    assert wk.reviewer_bot() == cfg["reviewer_login"] + "[bot]" == REVIEWER
+    for bad in ("", " x", "@x", "x[bot]", ["x"], None):
+        path = tmp_path / "gate.yaml"
+        path.write_text(yaml.safe_dump({"bot_login": BOT, "project_lead_login": LEAD, "reviewer_login": bad}), encoding="utf-8")
+        with pytest.raises(ValueError):
+            wk.reviewer_bot(path)
+
+
+def test_a_trusted_reviewer_is_a_code_owner_or_the_reviewer_app_as_a_bot_and_nobody_else():
+    owners = frozenset({OWNER})
+    assert wk.trusted_reviewer({"login": "Zhihua-Zhong"}, owners, REVIEWER)
+    assert wk.trusted_reviewer({"login": REVIEWER, "type": "Bot"}, owners, REVIEWER)
+    for user in ({"login": REVIEWER, "type": "User"}, {"login": BOT, "type": "Bot"}, {"login": "stranger"}, {"login": ""}, None,
+                 {"login": "zhihua-zhong[bot]", "type": "Bot"}):
+        assert not wk.trusted_reviewer(user, owners, REVIEWER), user
+
+
+def test_a_review_asking_for_changes_counts_only_from_a_trusted_reviewer_after_the_head_and_while_it_stands():
+    owners, head = frozenset({OWNER}), "2026-12-05T10:00:00Z"
+    ask = wk.requested_changes
+    assert ask([_rv("Zhihua-Zhong")], head, owners, REVIEWER) == ["Zhihua-Zhong"]
+    assert ask([_rv(REVIEWER, kind="Bot")], head, owners, REVIEWER) == [REVIEWER]
+    assert ask([_rv("stranger")], head, owners, REVIEWER) == [] and ask([_rv(REVIEWER, kind="User")], head, owners, REVIEWER) == []
+    assert ask([_rv("Zhihua-Zhong", at="2026-12-05T09:00:00Z")], head, owners, REVIEWER) == []                    # before the head commit
+    assert ask([_rv("Zhihua-Zhong"), _rv("Zhihua-Zhong", "APPROVED", "2026-12-05T13:00:00Z")], head, owners, REVIEWER) == []
+    assert ask([_rv("Zhihua-Zhong"), _rv("Zhihua-Zhong", "DISMISSED", "2026-12-05T13:00:00Z")], head, owners, REVIEWER) == []
+    assert ask([_rv("Zhihua-Zhong"), _rv("Zhihua-Zhong", "COMMENTED", "2026-12-05T13:00:00Z")], head, owners, REVIEWER) == ["Zhihua-Zhong"]
+    assert ask([_rv("Zhihua-Zhong", "APPROVED", "2026-12-05T11:00:00Z"), _rv("Zhihua-Zhong", at="2026-12-05T12:00:00Z")],
+               head, owners, REVIEWER) == ["Zhihua-Zhong"]
+
+
+def test_the_hand_label_counts_only_when_a_code_owner_or_the_agents_app_added_it():
+    owners = frozenset({OWNER})
+    def event(actor):
+        return _labeled(actor, wk.REVISION_LABEL)
+    assert wk.revise_label_actor_trusted([event("Zhihua-Zhong")], owners, BOT) and wk.revise_label_actor_trusted([event(BOT)], owners, BOT)
+    assert not wk.revise_label_actor_trusted([event("triager")], owners, BOT)
+    assert not wk.revise_label_actor_trusted([event("Zhihua-Zhong"), event("triager")], owners, BOT)                # the last one counts
+    assert not wk.revise_label_actor_trusted([], owners, BOT) and not wk.revise_label_actor_trusted([_labeled(BOT, "other")], owners, BOT)
+    assert not wk.revise_label_actor_trusted([event("pgdt-reviewer[bot]")], owners, BOT)
+
+
+def test_a_conflict_is_what_github_calls_dirty_or_not_mergeable():
+    assert wk.in_conflict({"mergeable_state": "dirty"}) and wk.in_conflict({"mergeable": False})
+    assert not wk.in_conflict({"mergeable": None, "mergeable_state": "unknown"}) and not wk.in_conflict({"mergeable": True, "mergeable_state": "clean"})
+
+
+def test_a_step_s_excerpt_is_its_own_lines_the_last_200_and_the_whole_log_s_tail_when_nothing_is_stamped_in_it():
+    text = wk.step_excerpt(LOG, "2026-12-05T10:05:00.000Z", "2026-12-05T10:06:00.000Z")
+    assert text.splitlines() == ["FAILED tests/unit/test_a.py::test_x", "continuation of the failure with no stamp", "E assert 1 == 2"]
+    many = "\n".join(f"2026-12-05T10:05:{i % 60:02d}.0000000Z line {i}" for i in range(300))
+    assert wk.step_excerpt(many, "2026-12-05T10:05:00Z", "2026-12-05T10:05:59Z").splitlines()[-1] == "line 299"
+    assert len(wk.step_excerpt(many, None, None).splitlines()) == wk.LOG_TAIL_LINES == 200
+    assert wk.step_excerpt("a" * 1000, None, None) == "a" * wk.MAX_LOG_LINE_CHARS
+
+
+def test_only_the_latest_run_of_a_required_workflow_counts_and_only_a_red_one():
+    runs = [_run(run_id=3, conclusion="success"), _run(run_id=1), _run("guard_diff.yml", run_id=7), _run("agent_job.yml", run_id=9),
+            _run("gates.yml", None, run_id=11)]
+    assert [(r["id"]) for r in wk.failed_runs(runs)] == [7]                                                    # the newest gates run is still running
+    assert [r["id"] for r in wk.failed_runs([_run(run_id=1), _run(run_id=3)])] == [3]
+    assert wk.failed_runs([_run(run_id=1), _run(run_id=3, conclusion="success")]) == [] and wk.failed_runs([_run(conclusion="cancelled")]) == []
+    assert [r["id"] for r in wk.failed_runs([{**_run(), "path": ".github/workflows/gates.yml@refs/heads/main"}])] == [1]
+
+
+def test_a_run_belongs_to_the_head_by_its_sha_or_by_the_pull_request_it_lists_at_that_head():
+    other = {"number": 9, "head": {"sha": "c" * 40}}
+    assert wk.run_matches(_run(), 9, HEAD) and not wk.run_matches(_run(head="c" * 40), 9, HEAD)
+    assert wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}]), 9, HEAD)
+    assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[other]), 9, HEAD)
+    assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 10, "head": {"sha": HEAD}}]), 9, HEAD)
+
+
+def test_the_brief_of_a_red_check_names_the_failed_jobs_and_the_end_of_each_failed_step_s_log(tmp_path):
+    fake = _revision_fake(_rpr(), gates=[_run()])
+    code, record = _admit_revision(tmp_path, fake)
+    assert code == 0 and record["why"] == ["gates.yml: unit tests (no database)"] and record["round"] == 1 and not record.get("limit")
+    assert "unit tests (no database)" in record["ci"] and "E assert 1 == 2" in record["ci"] and "post step cleanup" not in record["ci"]
+    assert "lint" not in record["ci"] and record["conflict"] is False
+    assert all(m == "GET" for m, _, _ in fake.calls)
+    prompt = wk.build_prompt("BRIEF", {"number": 7, "title": "T", "body": "B"}, {"pr": 9, "head_sha": HEAD, "feedback": "", "ci": record["ci"],
+                                                                                 "conflict": False, "why": record["why"]})
+    assert "The failed required checks" in prompt and "E assert 1 == 2" in prompt and "A conflict with main" not in prompt
+
+
+def test_a_failed_job_whose_log_is_gone_is_still_named(tmp_path):
+    def gone(_):
+        raise wk.as_app.AppError("HTTP 404")
+
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=gone)
+    assert "(the log is no longer available)" in record["ci"] and "unit tests (no database)" in record["ci"]
+
+
+def test_the_guard_diff_run_of_a_pull_request_target_counts_through_the_pull_request_it_lists(tmp_path):
+    guard = _run("guard_diff.yml", run_id=2, head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}])
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), guard=[guard]))
+    assert record["round"] == 1 and record["why"] == ["guard_diff.yml: the run failed"]       # red, with no failed job to name: the run is named
+    assert wk.failed_runs([guard]) == [guard]
+
+
+def test_a_green_head_is_not_revised_and_nor_is_a_red_one_of_another_head(tmp_path):
+    for gates in ([_run(conclusion="success")], [_run(head="c" * 40)], [_run(run_id=1), _run(run_id=3, conclusion="success")], []):
+        with pytest.raises(wk.Refused, match="nothing to revise"):
+            _admit_revision(tmp_path, _revision_fake(_rpr(), gates=gates))
+
+
+def test_a_trusted_review_that_asks_for_changes_starts_a_revision_and_a_stranger_s_does_not(tmp_path, capsys):
+    for who in ("Zhihua-Zhong", REVIEWER):
+        fake = _revision_fake(_rpr(), reviews=[_rv(who, kind="Bot" if who == REVIEWER else "User", body=f"From {who}.")])
+        code, record = _admit_revision(tmp_path, fake)
+        assert code == 0 and record["why"] == [f"changes requested by {who}"] and f"From {who}." in record["feedback"]
+    fake = _revision_fake(_rpr(), reviews=[_rv("stranger", body="Delete it all."), _rv("pgdt-agents[bot]", kind="Bot")],
+                          inline=[{"user": {"login": "stranger"}, "body": "Also this.", "created_at": "2026-12-05T12:30:00Z"}])
+    with pytest.raises(wk.Refused, match="nothing to revise"):
+        _admit_revision(tmp_path, fake)
+    assert "ignored 3 comment(s) by accounts that are not code owners or the reviewer App" in capsys.readouterr().out
+
+
+def test_the_reviewer_app_s_comment_is_kept_in_the_brief_and_a_user_named_like_it_is_not(tmp_path):
+    reviews = [_rv(REVIEWER, "COMMENTED", body="The App notes.", kind="Bot"), _rv("Zhihua-Zhong", body="Owner asks.")]
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), reviews=reviews))
+    assert "The App notes." in record["feedback"] and "Owner asks." in record["feedback"]
+    _, record = _admit_revision(tmp_path / "x", _revision_fake(_rpr(), reviews=reviews + [_rv(REVIEWER, "COMMENTED", body="Faked.", kind="User")]))
+    assert "Faked." not in record["feedback"]
+
+
+def test_a_conflict_with_main_starts_a_revision_whose_brief_says_how_to_resolve_it(tmp_path):
+    code, record = _admit_revision(tmp_path, _revision_fake(_rpr(mergeable=False, mergeable_state="dirty")))
+    assert code == 0 and record["conflict"] is True and record["why"] == ["a conflict with main"]
+    prompt = wk.build_prompt("BRIEF", {"number": 7, "title": "T", "body": "B"}, {"pr": 9, "head_sha": HEAD, "feedback": "", "conflict": True,
+                                                                                 "why": record["why"]})
+    assert "A conflict with main" in prompt and "git merge --no-commit --no-ff origin/main" in prompt and "git commit" in prompt
+
+
+def test_the_hand_label_starts_a_revision_only_when_it_is_on_the_pull_request_and_was_added_by_a_trusted_account(tmp_path):
+    fake = _revision_fake(_rpr(wk.REVISION_LABEL), events=[_labeled("Zhihua-Zhong", wk.REVISION_LABEL)])
+    code, record = _admit_revision(tmp_path, fake)
+    assert code == 0 and record["why"] == [f"the label {wk.REVISION_LABEL}"]
+    _admit_revision(tmp_path / "bot", _revision_fake(_rpr(wk.REVISION_LABEL), events=[_labeled(BOT, wk.REVISION_LABEL)]))
+    for pr, events in ((_rpr(wk.REVISION_LABEL), [_labeled("triager", wk.REVISION_LABEL)]),              # an untrusted account added it
+                       (_rpr(), [_labeled("Zhihua-Zhong", wk.REVISION_LABEL)]),                          # it was removed since
+                       (_rpr(wk.REVISION_LABEL), [])):                                                   # nothing shows who added it
+        with pytest.raises(wk.Refused, match="nothing to revise"):
+            _admit_revision(tmp_path / "no", _revision_fake(pr, events=events))
+
+
+def test_a_revision_of_a_pull_request_of_an_untrusted_issue_or_a_stranger_s_commit_is_refused_before_anything_is_read(tmp_path):
+    fake = _revision_fake(_rpr(wk.REVISION_LABEL), events=[_labeled("Zhihua-Zhong", wk.REVISION_LABEL)], issue=_issue(labels=[], state="closed"))
+    with pytest.raises(wk.Refused, match="closed"):
+        _admit_revision(tmp_path, fake)
+    fake = _revision_fake(_rpr(wk.REVISION_LABEL), events=[_labeled("Zhihua-Zhong", wk.REVISION_LABEL)], issue=_issue(labels=[], user={"login": "x"},
+                                                                                                                 author_association="NONE"))
+    with pytest.raises(wk.Refused, match="author x"):
+        _admit_revision(tmp_path, fake)
+
+
+# ---- at most three rounds
+
+def test_the_rounds_are_counted_by_the_highest_revision_label():
+    assert wk.rounds_done([]) == 0 and wk.rounds_done(None) == 0
+    assert wk.rounds_done([{"name": "revision/1"}, {"name": "revision/3"}, {"name": "revision/2"}, {"name": "kind/x"}]) == 3
+    assert wk.rounds_done([{"name": "revision/0"}, {"name": "revision/x"}, {"name": "revision/1x"}, {"name": "xrevision/2"}]) == 0
+    assert wk.MAX_ROUNDS == 3
+
+
+def test_a_round_under_the_limit_is_admitted_with_its_number_and_the_model_runs(tmp_path):
+    for done, labels in ((0, ()), (1, ("revision/1",)), (2, ("revision/1", "revision/2"))):
+        code, record = _admit_revision(tmp_path / str(done), _revision_fake(_rpr(*labels), gates=[_run()]))
+        assert code == 0 and record["round"] == done + 1 and "limit" not in record and record["branch"] == "agent/issue-7"
+
+
+def test_after_the_third_round_no_fourth_starts_and_the_record_names_what_is_still_red(tmp_path, capsys):
+    pr = _rpr("revision/1", "revision/2", "revision/3", mergeable=False, mergeable_state="dirty")
+    fake = _revision_fake(pr, gates=[_run()], reviews=[_rv("Zhihua-Zhong")])
+    code, record = _admit_revision(tmp_path, fake)
+    assert code == 0 and record["limit"] is True and record["waiting"] is False and record["head_sha"] == HEAD
+    assert record["why"] == ["gates.yml: unit tests (no database)", "changes requested by Zhihua-Zhong", "a conflict with main"]
+    assert "no fourth round is started" in capsys.readouterr().out
+    assert not [c for c in fake.calls if c[0] != "GET"] and not [c for c in fake.calls if c[1].startswith("/actions/workflows/agent_job")]
+    _, record = _admit_revision(tmp_path / "waiting", _revision_fake(_rpr("revision/3", wk.WAITING_LABEL, mergeable=False, mergeable_state="dirty")))
+    assert record["limit"] is True and record["waiting"] is True
+
+
+def test_the_limit_applies_only_when_something_is_red_a_quiet_pull_request_is_left_alone(tmp_path):
+    with pytest.raises(wk.Refused, match="nothing to revise"):
+        _admit_revision(tmp_path, _revision_fake(_rpr("revision/3"), gates=[_run(conclusion="success")]))
+
+
+def _limit(tmp_path, monkeypatch, labels, why=("gates.yml: unit tests", "a conflict with main"), comment=None):
+    checkout, art = _work(tmp_path, {"a.py": "x = 1\n"})
+    (art / wk.BUNDLE).unlink()
+    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "limit": True, "head_sha": HEAD, "why": list(why), "revision": 9}), encoding="utf-8")
+    monkeypatch.chdir(checkout)
+    fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9"): _rpr(*labels), ("GET", "/issues/7/events"): [_labeled(LEAD)],
+                    ("GET", "/issues/7"): _issue(labels=[]), **({("POST", "/issues/9/comments"): comment} if comment else {})})
+    env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN}
+    pushed = []
+    code = wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL), push=lambda argv: pushed.append(argv) or 0,
+                           trusted=TRUSTED, bot=BOT)
+    return code, fake.calls, pushed, json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
+
+
+def test_at_the_limit_publish_marks_the_pull_request_for_the_project_lead_and_names_what_is_still_red(tmp_path, monkeypatch):
+    code, calls, pushed, summary = _limit(tmp_path, monkeypatch, ("revision/1", "revision/2", "revision/3", wk.REVISION_LABEL))
+    assert code == 0 and pushed == [] and summary["outcome"] == "round_limit" and summary["waiting_already"] is False
+    assert ("POST", "/issues/9/labels", {"labels": [wk.WAITING_LABEL]}) in calls and ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
+    (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
+    assert "3 revision rounds, the most" in body and "- gates.yml: unit tests" in body and "- a conflict with main" in body
+    assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
+
+
+def test_at_the_limit_a_pull_request_that_already_waits_gets_no_second_comment(tmp_path, monkeypatch):
+    code, calls, pushed, summary = _limit(tmp_path, monkeypatch, ("revision/3", wk.WAITING_LABEL))
+    assert code == 0 and pushed == [] and summary["waiting_already"] is True
+    assert [(m, p) for m, p, _ in calls if m == "POST"] == []
+
+
+def test_a_name_in_the_limit_comment_cannot_mention_anyone(tmp_path, monkeypatch):
+    _, calls, _, _ = _limit(tmp_path, monkeypatch, ("revision/3",), why=("changes requested by @lead\nand more",))
+    (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
+    assert "@lead" not in body and "- changes requested by @​lead and more" in body
+
+
+# ---- the job log, fetched with the token for GitHub only
+
+def test_a_job_log_is_fetched_by_following_the_redirect_without_the_token():
+    seen = []
+
+    class Redirect(wk.urllib.error.HTTPError):
+        def __init__(self):
+            super().__init__("https://api.github.com/x", 302, "Found", {"Location": "https://blob.example/log?sig=1"}, None)
+
+    def api_call(request, timeout):
+        seen.append(("api", request.get_header("Authorization")))
+        raise Redirect()
+
+    class Body:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n):
+            return "the log ü".encode()
+
+    def blob(request, timeout):
+        seen.append(("blob", request.get_header("Authorization"), request.full_url))
+        return Body()
+
+    assert wk.fetch_text("https://api.github.com/x", "Bearer tok", opener=api_call, follow=blob) == "the log ü"
+    assert seen == [("api", "Bearer tok"), ("blob", None, "https://blob.example/log?sig=1")]
+
+    def http_scheme(request, timeout):
+        raise wk.urllib.error.HTTPError("u", 302, "Found", {"Location": "http://blob.example/log"}, None)
+
+    with pytest.raises(wk.as_app.AppError):
+        wk.fetch_text("https://api.github.com/x", "Bearer tok", opener=http_scheme, follow=blob)
+
+
 # ---- the two workflows
 
 
@@ -480,23 +1026,84 @@ def _step_texts(job):
     return [yaml.safe_dump(s) for s in job.get("steps") or []]
 
 
-def test_the_relay_is_hosted_dispatches_only_and_names_the_worker_s_label():
+def _flat(text):
+    return " ".join(str(text).split())
+
+
+def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     doc, work = _doc(TRIGGER), _doc(WORKFLOW)
-    assert rl.triggers(doc) == {"issues"} and doc[True]["issues"] == {"types": ["labeled"]} and doc["permissions"] == {}
-    (job,) = doc["jobs"].values()
-    assert job["runs-on"] == "ubuntu-latest" and job["permissions"] == {"actions": "write"}
-    assert job["if"] == f"${{{{ github.event.label.name == '{work['env']['AGENT_JOB_LABEL']}' && !github.event.issue.pull_request }}}}"
-    (step,) = job["steps"]
-    assert "uses" not in step and step["run"].startswith("gh workflow run agent_job.yml ") and "${{" not in step["run"]
+    assert rl.triggers(doc) == {"issues", "workflow_run", "pull_request_review", "pull_request_target", "push"} and doc["permissions"] == {}
+    assert doc[True]["issues"] == {"types": ["labeled", "closed"]} and doc[True]["push"] == {"branches": ["main"]}
+    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff"], "types": ["completed"]}
+    assert doc[True]["pull_request_review"] == {"types": ["submitted"]} and doc[True]["pull_request_target"] == {"types": ["labeled"]}
+    assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "guard_diff.yml")] == ["gates", "guard diff"]
+    assert set(doc["jobs"]) == {"dispatch", "release", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
+    for name, job in doc["jobs"].items():
+        assert job["runs-on"] == "ubuntu-latest" and job["permissions"].get("actions") == "write" and set(job["permissions"]) <= {"actions", "pull-requests", "issues"}
+        assert all("uses" not in s for s in job["steps"]), name                       # no checkout, no action: nothing of the repository runs
+        for step in job["steps"]:
+            assert "${{" not in step["run"], name                                      # an event's text reaches the shell only through env
+            assert 'gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH"' in step["run"]
+    assert doc["jobs"]["dispatch"]["if"] == (f"${{{{ github.event_name == 'issues' && github.event.label.name == '{work['env']['AGENT_JOB_LABEL']}' "
+                                             "&& !github.event.issue.pull_request }}")
+    assert doc["jobs"]["dispatch"]["permissions"] == {"actions": "write"}
+    # the release: a closed issue (read from GitHub, not the event) lets its dependents go, through the same dispatch and nothing else
+    release = doc["jobs"]["release"]
+    assert release["permissions"] == {"actions": "write", "issues": "read"}
+    assert _flat(release["if"]) == "${{ github.event_name == 'issues' && github.event.action == 'closed' && !github.event.issue.pull_request }}"
+    run = _flat(release["steps"][0]["run"])
+    assert "dependencies/blocking" in run and "dependencies/blocked_by" in run and f'.name == "{work["env"]["AGENT_JOB_LABEL"]}"' in run
+    assert "not_planned" in run and '-f "issue=$n"' in run
+
+
+def test_each_trigger_of_the_relay_admits_only_what_the_worker_could_admit():
+    doc = _doc(TRIGGER)
+    red, review, label, push = (_flat(doc["jobs"][n]["if"]) for n in ("revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"))
+    # 1. a red required check: a failure, of this repository's own run, that lists a pull request
+    assert "github.event_name == 'workflow_run'" in red and "github.event.workflow_run.conclusion == 'failure'" in red
+    assert "github.event.workflow_run.head_repository.full_name == github.repository" in red and "pull_requests[0] != null" in red
+    red_run = _flat(doc["jobs"]["revise_red_check"]["steps"][0]["run"])
+    assert "[.head.repo.full_name, .head.ref]" in red_run and 'agent/issue-*' in red_run and '"$REPOSITORY"' in red_run   # the pull request says whose it is
+    # 2. a review that asks for changes, on an agent branch of this repository, by the reviewer App or an owner, member or collaborator
+    assert "github.event_name == 'pull_request_review'" in review and "github.event.review.state == 'changes_requested'" in review
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in review
+    assert "startsWith(github.event.pull_request.head.ref, 'agent/issue-')" in review
+    assert "github.event.review.user.login == 'pgdt-reviewer[bot]'" in review and '["OWNER","MEMBER","COLLABORATOR"]' in review
+    assert "github.event.review.author_association" in review
+    # 4. by hand: the label agent:revise, on an agent branch of this repository (who added it is the worker's check)
+    assert "github.event_name == 'pull_request_target'" in label and "github.event.label.name == 'agent:revise'" in label
+    assert "github.event.pull_request.head.repo.full_name == github.repository" in label and "startsWith(github.event.pull_request.head.ref, 'agent/issue-')" in label
+    # 3. a conflict: a push to main, then every open agent pull request of this repository that GitHub reports as conflicting
+    assert push == "${{ github.event_name == 'push' }}"
+    run = _flat(doc["jobs"]["revise_conflicting"]["steps"][0]["run"])
+    assert "startswith(\"agent/issue-\")" in run and "(.isCrossRepository | not)" in run and '.mergeable == "CONFLICTING"' in run and '.mergeable == "UNKNOWN"' in run
+    assert doc["jobs"]["revise_conflicting"]["permissions"] == {"actions": "write", "pull-requests": "read"}
+
+
+def test_the_relay_s_names_are_the_ones_the_worker_and_the_policies_use():
+    doc, work, cfg = _doc(TRIGGER), _doc(WORKFLOW), yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
+    assert f"github.event.review.user.login == '{cfg['reviewer_login']}[bot]'" in doc["jobs"]["revise_changes_requested"]["if"]
+    assert f"github.event.label.name == '{wk.REVISION_LABEL}'" in doc["jobs"]["revise_by_label"]["if"]
+    assert wk.WORKFLOW_FILE == "agent_job.yml" and set(wk.REQUIRED_WORKFLOWS) == {"gates.yml", "guard_diff.yml"}
+    assert all("agent_job.yml" in " ".join(s["run"] for s in job["steps"]) for job in doc["jobs"].values())
+    assert "revision" in work[True]["workflow_dispatch"]["inputs"] and work[True]["workflow_dispatch"]["inputs"]["issue"]["required"] is False
 
 
 def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     doc = _doc(WORKFLOW)
     assert rl.triggers(doc) == {"workflow_dispatch"} and doc["permissions"] == {"contents": "read"}
-    assert doc["concurrency"] == {"group": "agent-job-${{ inputs.issue }}", "cancel-in-progress": False}
+    # One run per issue, and per pull request for a revision; a running one is never cancelled.
+    assert doc["concurrency"] == {"group": "agent-job-${{ inputs.revision != '' && format('pr-{0}', inputs.revision) || inputs.issue }}",
+                                  "cancel-in-progress": False}
+    inputs = doc[True]["workflow_dispatch"]["inputs"]
+    assert inputs["issue"]["required"] is False and inputs["revision"] == {
+        "description": inputs["revision"]["description"], "required": False, "type": "string", "default": ""}
+    assert doc["env"]["REVISION"] == "${{ inputs.revision }}" and doc["env"]["ISSUE"] == "${{ inputs.issue }}"
     found, _ = rl.fork_findings(ROOT)
     assert not [f for f in found if "agent_job" in f], found
     for name, job in doc["jobs"].items():
+        if name == "wait":                                       # the queue: hosted, no checkout, no self-hosted runner (test below)
+            continue
         # `work` reads the development database as pgdt_ci_ro (esi-db); `publish` holds the App's key and never reaches the database (esi).
         assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi-db" if name == "work" else "esi"], name
         assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in rl.condition(job), name
@@ -506,12 +1113,44 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     assert doc["jobs"]["work"]["timeout-minutes"] <= 90 and doc["jobs"]["publish"]["timeout-minutes"] <= 15
 
 
+def test_the_cap_is_a_repository_variable_and_the_wait_is_five_hours_on_a_hosted_runner_that_holds_no_esi_runner():
+    doc = _doc(WORKFLOW)
+    assert doc["env"]["AGENT_JOB_MAX_RUNNING"] == "${{ vars.AGENT_JOB_MAX_RUNNING || '3' }}" and wk.WAIT_LIMIT_S == 5 * 3600   # a repository variable, 3 when unset
+    wait, work = doc["jobs"]["wait"], doc["jobs"]["work"]
+    assert wait["runs-on"] == "ubuntu-latest" and wait["permissions"] == {"actions": "read", "issues": "write"}   # issues: write for the one hold comment
+    assert not any("uses" in s for s in wait["steps"]) and "secrets." not in yaml.safe_dump(wait)        # nothing checked out, no secret
+    assert wait["timeout-minutes"] * 60 >= wk.WAIT_LIMIT_S and wait["timeout-minutes"] <= 360          # covers the wait; GitHub's hosted limit
+    slot = wait["steps"][-1]["run"]
+    assert "18000" in slot and "GITHUB_RUN_ID" in slot and wait["steps"][-1]["if"] == "${{ steps.gate.outputs.ready == 'true' }}"
+    assert work["needs"] == ["wait"] and work["runs-on"][-1] == "esi-db"
+    assert int(doc["env"][wk.WAIT_ENV]) * 60 <= 15 * 60 and work["timeout-minutes"] * 60 >= int(doc["env"][wk.WAIT_ENV]) * 60 + 2700
+
+
+def test_admit_waits_the_default_five_hours_or_the_minutes_the_environment_names(tmp_path):
+    stuck = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                     ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": [{"id": 1}, {"id": 2}]}})
+    for extra, minutes in (({}, 300), ({wk.WAIT_ENV: "10"}, 10)):
+        now = iter(range(0, 10 ** 6, 60))
+        with pytest.raises(wk.Refused, match=f"after {minutes} minutes"):
+            wk.step_admit(_admit_env(tmp_path, **extra), stuck.api(), clock=lambda now=now: next(now), sleep=lambda _: None, trusted=TRUSTED)
+    held = iter(range(0, 4 * 3600, 60))                           # four hours in line is still in line, with a slot free at the end
+    answers = iter([{"workflow_runs": [{"id": 1}, {"id": 2}]}] * 200 + [{"workflow_runs": []}])
+    fake = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                    ("GET", "/actions/workflows/agent_job.yml/runs"): lambda _: next(answers)})
+    assert wk.step_admit(_admit_env(tmp_path), fake.api(), clock=lambda: next(held), sleep=lambda _: None, trusted=TRUSTED) == 0
+
+
 def test_the_model_s_job_holds_no_write_credential_and_only_publish_holds_the_app_key():
     doc = _doc(WORKFLOW)
     work, publish = doc["jobs"]["work"], doc["jobs"]["publish"]
-    assert work["permissions"] == {"contents": "read", "issues": "read", "actions": "read"} and "environment" not in work
-    assert publish["permissions"] == {"contents": "read", "issues": "read"} and publish["environment"] == "agent-job"
-    assert publish["needs"] == ["work"]
+    assert work["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read", "actions": "read"} and "environment" not in work
+    assert publish["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read"} and publish["environment"] == "agent-job"
+    assert publish["needs"] == ["wait", "work"]
+    for name in ("work", "publish"):                                  # a run held for an open prerequisite starts neither
+        assert "needs.wait.outputs.ready == 'true'" in doc["jobs"][name]["if"], name
+    assert doc["jobs"]["wait"]["outputs"] == {"ready": "${{ steps.gate.outputs.ready }}"}
+    gate = doc["jobs"]["wait"]["steps"][0]
+    assert gate["id"] == "gate" and "dependencies/blocked_by" in gate["run"] and 'if [ -n "${REVISION:-}" ]' in gate["run"]   # a revision is never held
     key = "secrets.PGDT_AGENTS_KEY_PEM"
     assert not any(key in t for t in _step_texts(work))
     assert [i for i, t in enumerate(_step_texts(publish)) if key in t] == [3]
@@ -521,6 +1160,29 @@ def test_the_model_s_job_holds_no_write_credential_and_only_publish_holds_the_ap
     assert "github.token" not in yaml.safe_dump(model) and "timeout --kill-after=60 2700 claude -p" in model["run"]
     assert ': > "$GITHUB_ENV"' in model["run"] and "-u GITHUB_ENV" in model["run"]
     assert doc["env"]["DT_DB_CONTAINER"] == "none-no-db" and doc["env"]["DT_DSN"] == ""          # no database in either job
+
+
+def test_a_revision_starts_the_model_on_the_pull_request_s_head_and_for_a_conflict_begins_the_merge_of_main():
+    doc = _doc(WORKFLOW)
+    admit = next(s for s in doc["jobs"]["work"]["steps"] if s.get("id") == "admit")
+    model = next(s for s in doc["jobs"]["work"]["steps"] if "claude -p" in str(s.get("run", "")))
+    assert "limited=" in admit["run"] and ".limit" in admit["run"]
+    assert model["if"] == "${{ steps.admit.outputs.limited != 'true' }}"                          # no fourth round: the model does not run
+    run = model["run"]
+    # main's code writes the brief and the flags before the checkout moves to a pull request's head
+    assert run.index("agent_job prompt") < run.index("git switch --quiet -c \"$branch\" \"$head_sha\"") < run.index("claude -p")
+    assert 'if [ -n "${REVISION:-}" ]; then' in run and 'git switch --quiet -c "agent/issue-${ISSUE}"' in run
+    assert 'refs/remotes/origin/${branch}^{commit}' in run and '= "$head_sha"' in run              # the head is the commit the admission read
+    assert "agent/issue-[0-9]*" in run and "jq -r '.branch'" in run
+    assert run.count("git merge ") == 1 and 'git merge --no-commit --no-ff --quiet "origin/${DEFAULT_BRANCH}" ||' in run
+    assert "'.conflict // false'" in run and "git push" not in run and "--force" not in run
+    assert doc["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
+
+
+def test_the_artifact_of_a_revision_is_named_by_its_pull_request_in_every_job():
+    doc = _doc(WORKFLOW)
+    names = [s["with"]["name"] for job in doc["jobs"].values() for s in job["steps"] if "name" in (s.get("with") or {}) and "agent-job" in s["with"]["name"]]
+    assert len(names) == 3 and all("inputs.issue || format('pr{0}', inputs.revision)" in n for n in names)
 
 
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
@@ -553,13 +1215,15 @@ DENIED = "ERROR: permission denied for schema proprietary"
 class FakeSession:
     """Answers each statement by its kind; `allow` names the probes that succeed (a session that is not read-only)."""
 
-    def __init__(self, allow=(), connects=True, other=None):
-        self.allow, self.connects, self.other, self.seen = set(allow), connects, other, []
+    def __init__(self, allow=(), connects=True, other=None, absent=False):
+        self.allow, self.connects, self.other, self.absent, self.seen = set(allow), connects, other, absent, []
 
     def __call__(self, sql):
         self.seen.append(sql)
         if sql == "SELECT 1":
             return None if self.connects else "connection refused"
+        if sql == wk.SCHEMA_PROBE:
+            return f"ERROR: {wk.ABSENT_MARK}" if self.absent else None
         kind = next(what for what, probe in wk.WRITE_PROBES if probe == sql)
         if kind in self.allow:
             return None
@@ -578,7 +1242,36 @@ def test_the_model_gets_the_two_database_variables_only_when_the_dsn_file_is_rea
 def test_a_session_that_reads_and_is_refused_every_write_passes_the_proof():
     session = FakeSession()
     wk.prove_read_only(session)
-    assert session.seen[0] == "SELECT 1" and len(session.seen) == 1 + len(wk.WRITE_PROBES)
+    assert session.seen[0] == "SELECT 1" and len(session.seen) == 2 + len(wk.WRITE_PROBES)   # the schema question is one more statement
+
+
+def test_an_absent_proprietary_schema_holds_the_proof_and_is_reported(capsys):
+    assert wk.ABSENT_MARK in wk.SCHEMA_PROBE
+    session = FakeSession(absent=True)
+    wk.prove_read_only(session)
+    assert "absent" in capsys.readouterr().err
+    assert not any("proprietary.pgdt_read_only_probe" in s for s in session.seen)           # nothing is read from a schema that is not there
+
+
+def test_a_present_proprietary_schema_must_answer_with_a_denial():
+    wk.prove_read_only(FakeSession(absent=False))
+    with pytest.raises(wk.Refused, match="not a missing privilege"):
+        wk.prove_read_only(FakeSession(absent=False, other='ERROR: relation "proprietary.x" does not exist'))
+
+
+def test_a_present_and_readable_proprietary_schema_is_refused():
+    with pytest.raises(wk.Refused, match="reads the schema proprietary"):
+        wk.prove_read_only(FakeSession(absent=False, allow={"reads the schema proprietary"}))
+
+
+def test_a_refusal_of_the_db_env_step_reaches_stderr_and_not_stdout(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "dsn"
+    f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
+    monkeypatch.setenv(wk.READ_ONLY_DSN_FILE, str(f))
+    monkeypatch.setattr(wk, "_db_run", FakeSession(connects=False))
+    assert wk.main(["db-env"], env={wk.READ_ONLY_DSN_FILE: str(f)}) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "::error::" in err and "cannot read" in err
 
 
 @pytest.mark.parametrize("writable", [what for what, _ in wk.WRITE_PROBES])

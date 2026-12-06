@@ -248,6 +248,14 @@ both through the command below, not by hand.) One command reads it and says whic
 python -m dt.db.lock --status     # exit 0 free, 1 held by a live process, 2 stale, 3 unusable; a second line for the older file
 ```
 
+The last line, `DATABASE FREE|LIVE|UNUSABLE|FILE-ONLY`, is the database's own half: a session-level Postgres advisory lock taken
+beside the file, so a second host reaching the same database is excluded too. When it is live, the line names the backend, its
+`application_name` (`pgdt-lock <tool> <kind> <phase>`), the client address and the start of the session. The exit code is the
+worst of the files and that line; a database that cannot be reached on the DSN route is 3. On the docker exec route there is no lasting session,
+so the line says `FILE-ONLY` and the file alone excludes, as before. **Ending the holder's session frees the database half**:
+`SELECT pg_terminate_backend(<pid>)` with the backend pid from that line (the server frees an advisory lock with its session).
+That does not remove the file; a stale file is still cleared with `--break-stale`.
+
 - **FREE**: go ahead; a tool that writes takes the lock itself and releases it when it exits.
 - **held (live)**: the line names the holder, the tool, the pull request and the phase.
   Writers refuse to start; do not work around it.
@@ -315,7 +323,7 @@ a file you hope is a backup.
 
 ## Where database drift is caught for a web or docs change
 
-A pull request that changes only `web/`, `docs/` (not `docs/key_numbers.json`), `orchestration/`, `tests/`, `.github/`, `conf/gateway/` or a few governance files skips the 21 database contracts (`governance/contract_scope.py`; `check_contracts.py --changed-from BASE`). They run in full nightly (the `pgdt_verify` DAG gives no base) and before a release. The final line of a fast-tier run says how many of the green results were skipped, not run.
+A pull request that changes only `web/`, `docs/` (not `docs/key_numbers.json`), `orchestration/`, `tests/`, `.github/`, `conf/gateway/` or a few governance files skips the 19 database contracts (`governance/contract_scope.py`; `check_contracts.py --changed-from BASE`). They run in full nightly (the `pgdt_verify` DAG gives no base) and before a release. The final line of a fast-tier run says how many of the green results were skipped, not run.
 
 ## The nightly backup
 
@@ -324,6 +332,11 @@ The systemd user timer `pgdt-warehouse-backup` of the data platform account `pgd
 backup; "The data platform on ESI"). It writes an encrypted archive of the warehouse of record, the container `pgdt-db`, with its
 roles, into that account's `DT_BACKUP_DIR`, and logs to `~/pgdt/logs/archive_warehouse.log`. It pings no Healthchecks check: the
 account has no state folder for the ping URLs. Its archives go off the host as the kind `warehouse` ("Off-site copy (OneDrive)").
+
+**This dump is the off-site feed and the logical copy, not the backup of record.** The backup of record of the warehouse is
+pgBackRest's repository, with WAL archiving and point-in-time recovery ("Point-in-time recovery of the warehouse (pgBackRest)",
+decision 0062), once the Lead has applied it; the dump keeps the off-site recovery point at one day until E24, and its 12 monthly
+copies remain the long-term copy.
 
 **The frozen Windows warehouse is backed up too.** The systemd timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account runs the
 same script from the WSL clone at 02:00 on the Windows host's copy (`conf/deploy/host_tasks.yaml`, wsl_timers, warehouse backup),
@@ -1606,7 +1619,8 @@ port and database of the DSN file (read by dt/db's own reader) and an empty pass
 the first test asks the session for the role, a read-only transaction and the copy's mark (`pgdt.copy = development`), so it never
 runs on the warehouse of record. `pgdt_ci_ro` can read `validation`, which `dbt_runner` cannot, so `dbt/firewall_check.py` runs over
 the project first. dbt's `run_results.json` is kept as the run's artifact `dbt-run-results-<run>-<attempt>` for seven days. The folder
-holds contract C35, as its seven tests `c35_*.sql` and in no other form; while migrate_031 is not applied they return no row and log PENDING.
+holds contracts C35 and C36, as seven tests each, `c35_*.sql` and `c36_*.sql`, and in no other form; while migrate_031 (C35) or migrate_032 and the
+grid feature loader (C36) is not applied they return no row and log PENDING.
 
 **The golden reference's record** (2026-12-03). The job's golden check is skipped, with the reason in its log (`SKIP: the stored state
 was not read again: reused the pass of ...`), while the database fingerprint (`pg_current_wal_lsn()`, the server's start time, no
@@ -1753,10 +1767,28 @@ cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as
 and the run fails; a comment GitHub refuses is a warning in the log and the run fails with its own reason. The database checks are the
 pull request's own gates (`esi-db` serves the gates' database job alone).
 
-**The rate limit.** At most `AGENT_JOB_MAX_RUNNING` (2) runs at once across the repository, first come first served: a run waits while
-that many runs started before it are in progress, up to 30 minutes, then stops ("remove the label and add it again later"). One run per
-issue at a time (the concurrency group `agent-job-<n>`). The model may use 45 minutes and 300 turns. Every run spends the one subscription
-the desktop sessions share; lower the cap in `agent_job.yml` when the sessions are short of it.
+**Revise a pull request.** The same job revises the same agent pull request, and starts on its own (E31 gaps d and e). The relay (`agent_job_trigger.yml`) dispatches `agent_job.yml` with `-f revision=<pull request number>` on four events, each for an open pull request whose head branch is `agent/issue-<n>` in this repository: (1) a required check goes red (`workflow_run` of `gates` or `guard diff` completes with a failure); (2) a review asks for changes (`pull_request_review` submitted with the state `changes_requested`, by the reviewer App `pgdt-reviewer[bot]` or an owner, member or collaborator); (3) the pull request conflicts with main (a push to main; the relay waits while GitHub still says `UNKNOWN`, then dispatches each `CONFLICTING` agent pull request); (4) by hand: a code owner (`.github/CODEOWNERS`), or the agents App, adds the label `agent:revise` (a dispatch by hand: `python governance/as_app.py -- gh workflow run agent_job.yml -f revision=<n>`). The relay passes only the number and keeps out what can never be admitted; the worker reads what GitHub holds now and starts only when one of these holds: a required run of `gates.yml` or `guard_diff.yml` (the latest of each file, on the current head) is red; a code owner's or the reviewer App's latest review asks for changes after the head commit; GitHub reports a conflict; `agent:revise` is on the pull request, last added by a code owner or the agents App. Otherwise it stops with "nothing to revise", so a replayed or stale event does nothing. It admits the pull request only when it is open, its head branch is an agent branch of this repository, every commit on it was authored by `pgdt-agents[bot]`, and the linked issue is open with an author as above. The issue's label `agent:work` is not asked for: `publish` removes it when it opens the pull request.
+
+The brief is trusted input only (the repository is public): the issue body (the project lead's notes for the round go in it, under the heading "Revision notes"), the names of the failed jobs with the last 200 lines of each failed step's log (read through the API), and the review bodies and inline comments written after the head commit by a code owner or the reviewer App (a Bot-typed account of that login). Every other comment is ignored, and the log says how many and whose. For a conflict the job begins `git merge --no-commit --no-ff origin/main` before the model starts and the model resolves it and commits: a rebase would not be a fast-forward, which is all `publish` pushes. `publish` applies every check above to the new commits (a merge commit passes only when its other parents are on main, and the protected-path check then reads the pull request's whole change against main), pushes them to the same branch only as a fast-forward of the head the job started from (if the head moved meanwhile it stops and pushes nothing; it never forces and never opens a second pull request), comments on the pull request with the model's closing message, adds the label `revision/<n>` and removes `agent:revise`. The push makes the earlier approval stale, so the revised pull request needs a fresh approval.
+
+**At most three rounds, one run at a time.** The labels `revision/1` to `revision/3` count the rounds `publish` has pushed (the highest one is the count; a run that pushed nothing is not a round). One run per pull request at a time: the concurrency group `agent-job-pr-<n>`. When the third round is done and an event still holds, `admit` records `limit`, the model does not run, and `publish` adds `state/waiting-human` and one comment naming what is still wrong (the red jobs, the reviewer, the conflict); a later event finds the label and stays quiet. The project lead takes it from there: a hand revision after the limit needs the `revision/*` labels removed first.
+
+**The order of the work.** The order comes from GitHub's own issue dependencies, and from nothing else (no label, no text in the body, no file). State it on the issue that has to wait: in its sidebar, "Relationships", "Blocked by" the prerequisite (the prerequisite then shows "Blocking"); or with the API, `python governance/as_app.py -- gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -f issue_id=<the prerequisite's id>` (the id is the issue's `id` field, not its number; `gh api repos/<owner>/<repo>/issues/<m> --jq .id`). Read them back at `.../issues/<n>/dependencies/blocked_by` and `.../blocking`. An issue with no open prerequisite goes to a worker as before. An issue with one **waits**, and needs nothing more than its label `agent:work`:
+- *Hold.* The job `wait` of `agent_job.yml` reads the issue's `blocked_by` before the slot wait. When any of those issues is open, or was closed as not planned, the run ends green with `ready=false`, so `work` and `publish` are skipped and no ESI runner starts; the job summary and one comment on the issue (the first time only) name the prerequisites. The label stays on: the issue is queued and held. A revision (`-f revision=`) is never held.
+- *Release.* The job `release` of `agent_job_trigger.yml` runs when an issue closes (on the issue as GitHub holds it, not on the event). It reads the closed issue's `blocking` list and dispatches `agent_job.yml -f issue=<n>` for each issue there that is open, carries `agent:work` and has no unmet prerequisite left. With three in a row (A blocks B blocks C), A closing starts B, and B closing starts C; an issue with two prerequisites starts when the last one closes.
+- *Closed as not planned.* The prerequisite was dropped, not done, so it releases nothing: its dependents stay held, and the comment says so. The project lead decides: remove the relation, or close the dependent.
+- *By hand.* `gh workflow run agent_job.yml -f issue=<n>` for a held issue stops at `admit` ("it is blocked by #<m>"): `step_admit` is the second line.
+Priority among ready issues is unchanged (first come, first served by run id), and so is the cap.
+
+**The rate limit.** The label is the queue and the wait is the limit; there is no dispatcher. Adding `agent:work` dispatches the run at once.
+At most `AGENT_JOB_MAX_RUNNING` runs at once across the repository (a repository variable, 3 when unset; change it with
+`gh variable set AGENT_JOB_MAX_RUNNING --body <n>` or in the repository's Actions variables, no pull request needed), first come first served by run id (the order of the labels): a run
+waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
+next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
+holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
+`--max-database-runners` must be at least the cap. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
+sessions are short of it.
 
 **Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
 once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless
@@ -2328,6 +2360,175 @@ SET default_transaction_read_only = off;    -- this session only; or BEGIN READ 
 and writes only those two schemas. **This is a rule, not a control**: any session can do the same, and nothing on the server stops a
 write elsewhere once it has. The warehouse's tables are written on ESI only.
 
+## Point-in-time recovery of the warehouse (pgBackRest) (2026-12-06)
+
+The warehouse of record, `pgdt-db` of `pgdt-svc`, is the only irreplaceable state. Its nightly 7-Zip dump has a recovery point of 24
+hours and a recovery time nobody measured. Decision 0062 (to-do E13t) adds **pgBackRest inside the container**: WAL archiving every
+five minutes at most (`archive_timeout=300`), point-in-time recovery (PITR) to any moment since the oldest full backup, two fulls kept
+by the tool, and a monthly restore drill that measures the recovery time (RTO) and the recovery point (RPO). The repository is the
+named volume `pgdt-db-pgbackrest` on the same server, encrypted with the backups' key (`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host
+setting `PGDT_BACKUP_ENV_FILE` names, handed to the container by environment name only). It is **not** an off-site copy: a lost server
+loses it. The 7-Zip dump and its off-site copy ("Off-site copy (OneDrive)") stay as the off-site feed and the logical copy until E24;
+they are no longer the backup of record. Restic for the small stores is next; the glossary has the terms.
+
+**This change is written, not applied.** The merge changes no host. The Lead applies it on the development account first ("The
+rehearsal"), and only a clean rehearsal leads to the record.
+
+| what | where |
+|---|---|
+| image | `db/pgbackrest/Dockerfile` on `pgdt-postgis-h3:16-3.4-h3.4.2.2`; tag `pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2`; configuration `db/pgbackrest/pgbackrest.conf` (no secret) |
+| container swap | `~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check \| --undo]` (`db/dev_database.py`) |
+| timers, written disabled | `pgdt-warehouse-pitr-full` Saturday 20:00, `-diff` Sunday to Friday 00:30, `-incr` 08:30, 14:30 and 20:30 (not Saturday 20:30), `-check` hourly at :20, Tokyo time |
+| judge | `governance/check_backup_fresh.py --pgbackrest pgdt-db` (or the host setting `PGDT_PITR_CONTAINER`): fails when the stanza is missing or its status is not 0, there is no backup, the newest backup of any type is over 26 hours old or the newest full over 8 days, the repository is not encrypted, the last archive attempt failed after the last success, or `archive_mode` is not `on` |
+| drill, monthly, disabled | `pgdt-restore-drill`, the first Sunday 06:00: `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db` |
+
+### The rehearsal on ESI development (for the Lead)
+
+As the development account, never as `pgdt-svc`, with the checkout of the merged commit. Nothing here touches `pgdt-db` or a volume of
+the record; every object is a throwaway (`pgdt.throwaway=true`, `--network none`). Use a key of its own, never the record's.
+
+```bash
+export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2
+DB="$(.venv/bin/python -c 'from dt.db.client import DEFAULT_DB; print(DEFAULT_DB)')"       # the warehouse's database name, which the drill checks by
+docker build -t "$IMAGE" -f db/pgbackrest/Dockerfile db/pgbackrest/        # the base image pgdt-postgis-h3:16-3.4-h3.4.2.2 must exist (db/Dockerfile)
+docker volume create --label pgdt.throwaway=true pgdt-pitr-rehearsal-repo
+export PGBACKREST_REPO1_CIPHER_PASS="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"   # a key for this rehearsal only, never printed
+docker run -d --name pgdt_pitr_rehearsal --label pgdt.throwaway=true --network none --shm-size=1g \
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="$DB" -e PGBACKREST_REPO1_CIPHER_PASS -e PGBACKREST_PG1_PATH=/var/lib/postgresql/data \
+  --volume pgdt-pitr-rehearsal-repo:/var/lib/pgbackrest "$IMAGE" postgres -c wal_level=replica -c archive_mode=on \
+  -c 'archive_command=pgbackrest --stanza=pgdt-rehearsal archive-push %p' -c archive_timeout=300 -c max_connections=200
+```
+
+The rehearsal's `archive_command` is `PITR_SETTINGS`' (`db/dev_database.py`) with its own stanza, `pgdt-rehearsal`; the other three
+settings are the same. Then, each command as `docker exec -u postgres pgdt_pitr_rehearsal ...` (written `pg` below):
+
+```bash
+pg() { docker exec -u postgres pgdt_pitr_rehearsal "$@"; }
+pg /usr/lib/postgresql/16/bin/pgbench -i -s 50 "$DB"                          # about 750 MB of rows
+docker exec -i pgdt_pitr_rehearsal psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 <<'SQL'
+-- the stand-in for the register and its 14 policies, which the drill checks by name (db/dev_database_init/record_check.sql)
+CREATE TABLE substation_master (id int); INSERT INTO substation_master SELECT generate_series(1, 100);
+CREATE TABLE estimation_run (id int);
+ALTER TABLE substation_master ENABLE ROW LEVEL SECURITY; ALTER TABLE estimation_run ENABLE ROW LEVEL SECURITY;
+DO $$ DECLARE p text; BEGIN
+  FOREACH p IN ARRAY ARRAY['p_sub_student','p_sub_research','p_sub_pgdt_estimation_read','p_sub_pgdt_platform_read','p_sub_pgdt_platform_insert','p_sub_pgdt_platform_update','p_sub_dbt_runner_read','p_sub_pgdt_ci_ro_read']
+  LOOP EXECUTE format('CREATE POLICY %I ON substation_master USING (true)', p); END LOOP;
+  FOREACH p IN ARRAY ARRAY['p_run_student','p_run_research','p_run_pgdt_estimation_read','p_run_pgdt_platform_read','p_run_pgdt_platform_update','p_run_pgdt_ci_ro_read']
+  LOOP EXECUTE format('CREATE POLICY %I ON estimation_run USING (true)', p); END LOOP;
+END $$;
+SQL
+pg pgbackrest --stanza=pgdt-rehearsal stanza-create
+pg pgbackrest --stanza=pgdt-rehearsal check
+pg pgbackrest --stanza=pgdt-rehearsal --type=full backup
+pg /usr/lib/postgresql/16/bin/pgbench -T 30 "$DB"                              # a write
+pg pgbackrest --stanza=pgdt-rehearsal --type=diff backup
+pg /usr/lib/postgresql/16/bin/pgbench -T 30 "$DB"                              # a write
+pg pgbackrest --stanza=pgdt-rehearsal --type=incr backup
+pg /usr/lib/postgresql/16/bin/pgbench -T 30 "$DB"                              # writes after the last backup: what the drill replays
+pg pgbackrest --stanza=pgdt-rehearsal check                                   # switches the WAL segment, so the writes are in the archive
+pg pgbackrest --stanza=pgdt-rehearsal info
+sleep 1000                                                                    # the drill restores to its start minus 15 minutes: that time must be after the writes above
+(umask 077; printf 'BACKUP_ENCRYPT_PASSWORD=%s\n' "$PGBACKREST_REPO1_CIPHER_PASS" > "$HOME/rehearsal.env")   # the drill reads its key from a .env file
+python db/pub/restore_drill.py --pgbackrest pgdt-rehearsal --container pgdt_pitr_rehearsal --env-file "$HOME/rehearsal.env"
+rm -f "$HOME/rehearsal.env"
+```
+
+The drill's last lines are `RTO: restore ... s, recovery ... s, checks ... s, total ... s; RPO: ...` and `warehouse restore drill of
+pgdt-rehearsal clean`; record both lines in the pull request that applies the record. Then remove the throwaway and its volume:
+`docker rm -f -v pgdt_pitr_rehearsal` and `docker volume rm pgdt-pitr-rehearsal-repo` (both carry the label; check it first with
+`docker inspect`), and `unset PGBACKREST_REPO1_CIPHER_PASS`. A drill that does not end `clean` is a stop: nothing below is done
+until it does. `db/pub/restore_drill.py` refuses to start while less than 1.2 times the newest backup's database size is free on
+Docker's data root.
+
+### The record upgrade, as `pgdt-svc`
+
+Outside 01:45-07:00 Tokyo time, with the DAGs that write the warehouse paused (the container restarts: dbt and Airflow's writers lose
+their connections for the length of a stop and a start).
+
+```bash
+git -C ~/pgdt/repo pull --ff-only
+docker build -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f ~/pgdt/repo/db/pgbackrest/Dockerfile ~/pgdt/repo/db/pgbackrest/
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade --check      # reports only; exit 1 on anything that blocks
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade
+```
+
+The run stops `pgdt-db.service`, renames `pgdt-db` to `pgdt-db-before-<stamp>` (kept; this verb never removes it), makes the volume
+`pgdt-db-pgbackrest` when it is missing, creates the new `pgdt-db` on the same data volume with everything the record has today, the
+repository volume, the key by environment name and `PITR_SETTINGS`, starts the unit and reads back `wal_level`, `archive_mode`,
+`archive_command`, `archive_timeout` and `system_identifier` (equal to dbt's pin, `dbt/dbt_project.yml`). The init files do not run
+again: the data volume is made. **Undo**, at any point before the first full backup is trusted: `record upgrade --undo` stops the
+unit, renames the new container to `pgdt-db-upgraded-<stamp>` (kept), renames `pgdt-db-before-<stamp>` back and starts the unit; it
+refuses while both would run on the volume. No run of either direction removes a volume or a container. Removing
+`pgdt-db-before-<stamp>` once the upgrade is trusted is a hand step and a one-way door.
+
+Then the first stanza, check and full backup (the full copies the whole database to the repository; it takes at least the time a dump of
+the warehouse takes, under the unit's nice and idle I/O class):
+
+```bash
+docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse stanza-create
+docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check
+systemctl --user start pgdt-warehouse-pitr-full.service            # the full backup, once; `journalctl --user -u pgdt-warehouse-pitr-full -f`
+python ~/pgdt/repo/governance/check_backup_fresh.py --pgbackrest pgdt-db     # exit 0
+systemctl --user start pgdt-restore-drill.service                  # one drill by hand; its journal prints the RTO and the RPO
+systemctl --user enable --now pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.timer
+systemctl --user enable --now pgdt-restore-drill.timer             # after the drill ended clean
+```
+
+The timers are `Persistent=true`. They ping no Healthchecks check (the
+account has no state folder; E28): a failed run shows in `systemctl --user --failed`. The hourly `check` unit runs `pgbackrest check`,
+then the freshness judge, and ends failed on either's failure. A `check` that meets the lock of a running backup may fail while a full
+backup runs (up to six hours on Saturday evening); read the journal before treating that as a broken archive.
+
+### Reading `info`
+
+```bash
+docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse info
+```
+
+prints the stanza's `status: ok`, the repository's size, and each backup's label (`<date>F` a full, `..._<date>D` a differential,
+`..._<date>I` an incremental), its start and stop time, its database size and what it references, then the WAL range
+(`wal archive min/max`). A restore to a time needs a backup that ended before it and every WAL segment from it to that time.
+
+### A point-in-time restore by hand, to a named time
+
+Never over the record's data volume. Restore into a new volume, look at it, and only then decide with the Lead what replaces what
+(deleting the record's volume is a one-way door):
+
+```bash
+. ~/pgdt/repo/conf/deploy/host_env.sh; env_file="$(pgdt_setting PGDT_BACKUP_ENV_FILE)"
+DB="$(~/pgdt/repo/.venv/bin/python -c 'from dt.db.client import DEFAULT_DB; print(DEFAULT_DB)')"      # the warehouse's database name
+export PGBACKREST_REPO1_CIPHER_PASS="$(sed -n 's/^BACKUP_ENCRYPT_PASSWORD=//p' "$env_file")"      # never printed
+IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2
+docker volume create pgdt-db-restore-<stamp>
+docker run -d --name pgdt_restore_by_hand --network none --shm-size=1g -e PGBACKREST_REPO1_CIPHER_PASS -e PGBACKREST_PG1_PATH=/var/lib/postgresql/data \
+  --volume pgdt-db-pgbackrest:/var/lib/pgbackrest:ro --volume pgdt-db-restore-<stamp>:/var/lib/postgresql/data --entrypoint sleep "$IMAGE" infinity
+docker exec -u postgres pgdt_restore_by_hand pgbackrest --stanza=pgdt-warehouse --type=time --target='2026-12-06 14:30:00+09' \
+  --target-action=promote --archive-mode=off restore
+docker exec -u postgres pgdt_restore_by_hand pg_ctl -D /var/lib/postgresql/data -w -t 3600 -o '-c shared_buffers=2GB -c max_connections=200 -c archive_mode=off' start
+docker exec pgdt_restore_by_hand psql -U postgres -d "$DB" -At -c 'select pg_is_in_recovery(), pg_last_xact_replay_timestamp()'
+```
+
+`--type=time --target` takes a time with its offset; `--target-action=promote` ends recovery there, and `--archive-mode=off` keeps the
+copy from ever writing WAL into the live stanza. The repository is mounted read-only, so the restore cannot change it. When the copy is
+the state wanted, stop `pgdt-db.service`, set `pgdt-db` aside as `record upgrade` does (a rename, never a removal), create the
+container on the new volume with `archive_mode=on` and the other settings, and start the unit: the next archive then needs a new
+stanza or `stanza-upgrade` and a new full backup, since the timeline changed. That step is the Lead's decision.
+
+### What a failed `check` means
+
+`pgbackrest check` forces a WAL switch and waits for the segment to reach the repository: it proves the whole archive path. If it fails
+(or the judge says `the last archive attempt failed after the last success`), PostgreSQL keeps every WAL segment it could not archive
+in `pg_wal`, which **grows until the archive works again** and can fill the data volume's disk. Read `pgbackrest ... info`, the
+container's log (`docker logs pgdt-db --tail 50`) and `select * from pg_stat_archiver` first. pgBackRest's own queue cap,
+`archive-push-queue-max=64GiB` in `db/pgbackrest/pgbackrest.conf`, drops WAL past that size so that the disk is not filled: that **breaks
+PITR across the gap** until the next full backup, and the check timer is what reports it. After such a gap, take a full backup at once
+(`pgbackrest --type=full backup`); do not trust a restore to a time inside the gap.
+
+**Disk.** The repository and the dump's folder are on the same server as the data. `pgdt-disk-budget` ("A user-space host (no sudo)")
+counts the repository volume in Docker's data root; two fulls and their WAL are about the size of the database, compressed with zstd,
+twice over plus a week's change. `expire` runs with each backup and removes what the retention no longer needs.
+
 ## The data platform on ESI (2026-12-03)
 
 The data platform of record (the warehouse without `proprietary`, Airflow and its metadata database, their nightly backups and the
@@ -2343,7 +2544,8 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-airflow.service` | `orchestration/wsl/start_airflow.sh`; the UI on 127.0.0.1 at `PGDT_AIRFLOW_API_PORT` | written; enabled below |
 | `pgdt-mlflow.service` | `orchestration/wsl/start_mlflow.sh` | written, never enabled |
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
-| `pgdt-restore-drill.timer`, Sunday 06:00 | no script yet: the unit fails, naming the gap | written disabled |
+| `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
+| `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly point-in-time restore into `pgdt_wh_drill` | written disabled until the Lead has run it once |
 
 **What an administrator does, once**: the account, then the lines `install_user_env.sh --role svc --check` prints (subordinate ids,
 linger).
@@ -2373,7 +2575,8 @@ where the backup units find them on PATH.
 
 **Not done by these steps**: the warehouse itself ("Warehouse of record on ESI": `record restore`, then
 `systemctl --user enable --now pgdt-db.service`); the rclone configuration, which is the project lead's ("Off-site copy
-(OneDrive)"); the restore drill's script.
+(OneDrive)"); the pgBackRest upgrade of the warehouse, its first full backup and the enabling of its timers and of the restore drill ("Point-in-time
+recovery of the warehouse (pgBackRest)").
 
 **Check it.** `systemctl --user list-timers 'pgdt-*'`, `systemctl --user --failed`, `journalctl --user -u pgdt-airflow.service -n 50`.
 
@@ -2395,14 +2598,15 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
 
   | backup | runs on | of what |
   |---|---|---|
-  | warehouse, 02:00 | ESI, `pgdt-warehouse-backup` of `pgdt-svc` | the warehouse of record |
+  | warehouse, 02:00 | ESI, `pgdt-warehouse-backup` of `pgdt-svc` | the warehouse of record: the off-site feed and logical copy, not the backup of record (pgBackRest, below) |
+  | warehouse, WAL archiving and PITR | ESI, the four `pgdt-warehouse-pitr-*` timers of `pgdt-svc`, written disabled | the warehouse of record: the backup of record once the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)" |
   | warehouse, 02:00 | WSL, `pgdt-warehouse-backup-wsl`, sealed by `PGDT_SealBackups` at 02:30 | the frozen Windows copy, with `proprietary` and `exp_estimation` |
   | Airflow metadata database, 03:15 | ESI, `pgdt-airflow-db-backup` of `pgdt-svc`; WSL `pgdt-airflow-db-backup-wsl` is disabled | Airflow's metadata of record |
   | off-site copy, 04:00 | ESI, `pgdt-offsite-backup` of `pgdt-svc` | the kinds `warehouse` and `airflow` |
   | off-site copy, 04:00 | WSL, `pgdt-offsite-backup-wsl` | the kinds `pub` and `keycloak` |
   | publication database, 02:50 | WSL, `pgdt-pub-backup-wsl` | `pgdt_pub` |
   | members' site Keycloak, 01:45 | WSL, `pgdt-keycloak-backup-wsl` | the `lan` identity |
-  | restore drill, Sunday 06:00 | none: `pgdt-restore-drill` is written disabled until it has a script | |
+  | restore drill, the first Sunday 06:00 | ESI, `pgdt-restore-drill` of `pgdt-svc`, written disabled until the Lead has run it once | the warehouse of record's pgBackRest repository, restored to a point in time into `pgdt_wh_drill` |
 
 - **Each off-site kind has exactly one writer on the remote**: `PGDT_OFFSITE_KINDS=warehouse,airflow` in `pgdt-svc`'s host env file
   and `PGDT_OFFSITE_KINDS=pub,keycloak` in the WSL account's, which is the RUNBOOK's one-writer rule per kind ("Off-site copy
@@ -2414,7 +2618,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   changes only by research writes to `proprietary` and `exp_estimation`; its archives stay on `D:` and in the sealed folder.
 - **Healthchecks.** The ESI units ping no check (the account has no state folder for the ping URLs). `airflow-db-backup-wsl` is
   paused, not deleted, until the pings move to ESI; `warehouse-backup-wsl` and `offsite-backup-wsl` keep their WSL senders.
-- **Open**: the warehouse of record's archives are not sealed, and the restore drill has no script.
+- **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
 
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the
 off-site copy's 3-hour limit):

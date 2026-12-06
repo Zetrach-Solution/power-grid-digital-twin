@@ -759,3 +759,159 @@ def test_the_newest_keycloak_archive_is_the_stacks_by_the_stamp_in_its_name(tmp_
     assert d.newest_archive(tmp_path, d.akc.archive_pattern("prd")).name == "prd-20261204T164500Z.7z"
     with pytest.raises(SystemExit, match="no archive matching"):
         d.newest_archive(tmp_path / "missing", d.akc.archive_pattern("prd"))
+
+
+# ---- the warehouse of record's point-in-time drill (--pgbackrest, decision 0062) ---------------------------------------------------------------
+
+import datetime  # noqa: E402
+
+WH_LIVE = "pgdt-db"
+WH_STANZA = "pgdt-warehouse"
+WH_IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2"
+WH_REPO_VOLUME = "pgdt-db-pgbackrest"
+WH_KEY = "the-repository-key"
+GIB = 2 ** 30
+WH_INFO = [{"name": WH_STANZA, "status": {"code": 0, "message": "ok"}, "cipher": "aes-256-cbc",
+            "backup": [{"label": "20261205-200000F", "type": "full", "timestamp": {"start": 1, "stop": 2}, "info": {"size": 100 * GIB, "repository": {"size": 30 * GIB}}},
+                       {"label": "20261206-003000F_20261206-003000D", "type": "diff", "timestamp": {"start": 3, "stop": 4}, "info": {"size": 100 * GIB, "repository": {"size": 3 * GIB}}}]}]
+WH_COPY = {"proprietary": "0", "policies": "14", "replay": "1000.0", "now": "1.0", "registers": "1", "register_rows": "6378"}
+WH_RUNNING = {"proprietary": "0", "policies": "14", "replay": "", "now": "1900.0", "registers": "1", "register_rows": "6378"}
+WH_COUNTS = {"canonical.substation_master": 6378, "public_data.flow_measured": 1000}
+
+
+class WhDocker(Daemon):
+    """subprocess.run for the warehouse drill: Docker, pgBackRest and psql in the running warehouse and in the drill copy, all faked, every command recorded."""
+
+    def __init__(self, copy=None, counts_copy=None, counts_live=None, containers=None):
+        super().__init__(containers)
+        self.copy, self.counts_copy, self.counts_live = copy or WH_COPY, counts_copy or WH_COUNTS, counts_live or WH_COUNTS
+
+    def psql(self, cmd, data):
+        container, sql = container_of(cmd), (data or b"").decode("utf-8")
+        if container != d.WH_DRILL:
+            assert container == WH_LIVE and apply_pub.READ_ONLY_OPTIONS in cmd, f"a write-capable session in {container}"
+        counts = self.counts_copy if container == d.WH_DRILL else self.counts_live
+        if sql == d.WH_FACTS_SQL:
+            facts = self.copy if container == d.WH_DRILL else WH_RUNNING
+            return ok("".join(f"{k}|{v}\n" for k, v in facts.items()).encode())
+        if sql == d.WH_TABLES_SQL:
+            return ok("".join(f"{k}|{v}\n" for k, v in counts.items()).encode())
+        if "pg_is_in_recovery" in sql:
+            return ok(b"recovery|false\n")
+        raise AssertionError(f"unexpected statement in {container}: {sql[:100]}")
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        self.calls.append((cmd, env))
+        if cmd[:2] == ["docker", "exec"] and "psql" in cmd:
+            return self.psql(cmd, input)
+        if cmd[:2] == ["docker", "exec"] and "info" in cmd and "pgbackrest" in cmd:
+            assert cmd[:5] == ["docker", "exec", "-u", "postgres", WH_LIVE] and "--output=json" in cmd
+            return ok(json.dumps(WH_INFO).encode())
+        if cmd[:2] == ["docker", "info"]:
+            return ok(b"/docker-root\n")
+        if cmd[:2] == ["docker", "inspect"] and "{{.Config.Image}}" in cmd:
+            return ok((WH_IMAGE + "\n").encode())
+        if cmd[:2] == ["docker", "inspect"] and any("{{range .Mounts}}" in c for c in cmd):
+            return ok((WH_REPO_VOLUME + "\n").encode())
+        return self.lifecycle(cmd) or ok()
+
+
+def wh_drill(monkeypatch, tmp_path, docker, free=500 * GIB, *args):
+    env = tmp_path / ".env"
+    env.write_text(f"BACKUP_ENCRYPT_PASSWORD={WH_KEY}\n", encoding="utf-8")
+    monkeypatch.setattr(d.subprocess, "run", docker)
+    monkeypatch.setattr(d.shutil, "disk_usage", lambda p: type("U", (), {"free": free})())
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    return d.main(["--pgbackrest", WH_STANZA, "--container", WH_LIVE, "--env-file", str(env), *args])
+
+
+def test_the_drill_container_is_throwaway_without_network_or_port_with_the_repository_read_only_and_the_key_by_name_only():
+    argv = d.drill_run_argv(WH_IMAGE, WH_REPO_VOLUME)
+    assert argv[:2] == ["docker", "run"] and argv[argv.index("--name") + 1] == "pgdt_wh_drill"
+    assert argv[argv.index("--label") + 1] == "pgdt.throwaway=true" and argv[argv.index("--network") + 1] == "none"
+    assert not {"-p", "--publish", "-P"} & set(argv) and not [a for a in argv if a.startswith("--publish")]
+    volumes = [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume")]
+    assert volumes == [f"{WH_REPO_VOLUME}:/var/lib/pgbackrest:ro"], "the repository read-only, and no volume else: the data volume is the image's anonymous one"
+    assert "PGBACKREST_REPO1_CIPHER_PASS" in argv and not any(WH_KEY in a for a in argv)
+    assert argv[-2:] == [WH_IMAGE, "infinity"] and argv[argv.index("--entrypoint") + 1] == "sleep"
+
+
+def test_the_restore_is_to_a_time_promotes_and_keeps_archive_mode_off_in_the_copy():
+    start = datetime.datetime(2026, 12, 6, 6, 0, 0, tzinfo=datetime.UTC)
+    target = d.target_time(start)
+    assert target == "2026-12-06 05:45:00+00"
+    argv = d.restore_argv(d.WH_DRILL, WH_STANZA, target)
+    assert argv[:5] == ["docker", "exec", "-u", "postgres", "pgdt_wh_drill"] and argv[-1] == "restore"
+    assert {"--type=time", f"--target={target}", "--target-action=promote", "--archive-mode=off", f"--stanza={WH_STANZA}"} <= set(argv)
+    assert "max_connections=200" in d.server_options() and "shared_buffers=2GB" in d.server_options() and "archive_mode=off" in d.server_options()
+
+
+def test_a_clean_drill_runs_only_in_its_own_container_reads_the_running_one_read_only_and_prints_rto_and_rpo(monkeypatch, tmp_path, capsys):
+    docker = WhDocker()
+    assert wh_drill(monkeypatch, tmp_path, docker) == 0
+    out = capsys.readouterr().out
+    assert re.search(r"RTO: restore \d+ s, recovery \d+ s, checks \d+ s, total \d+ s \(.* min\); RPO: 15\.0 min", out), out
+    assert "warehouse restore drill of pgdt-warehouse clean: 7,378 rows in 2 tables" in out and WH_KEY not in out
+    calls = [c for c, _ in docker.calls]
+    run = next(c for c in calls if c[:2] == ["docker", "run"])
+    assert run == d.drill_run_argv(WH_IMAGE, WH_REPO_VOLUME), "the image and the repository volume are the live container's"
+    assert calls.index(run) < next(i for i, c in enumerate(calls) if "restore" in c and "pgbackrest" in c) < next(i for i, c in enumerate(calls) if "pg_ctl" in c)
+    live_calls = [c for c in calls if WH_LIVE in c and c[:2] == ["docker", "exec"]]
+    assert all("info" in c or "psql" in c for c in live_calls), "the running warehouse is only read"
+    assert [c for c in calls if c[:2] == ["docker", "rm"]] == [["docker", "rm", "-f", "-v", "pgdt_wh_drill"]] and docker.containers == {}
+    assert not any(WH_KEY in " ".join(c) for c in calls)
+    assert docker.calls[[c for c, _ in docker.calls].index(run)][1]["PGBACKREST_REPO1_CIPHER_PASS"] == WH_KEY, "by environment, as the key of the drill container"
+
+
+def test_a_drill_with_less_free_space_than_one_point_two_times_the_database_refuses_and_starts_nothing(monkeypatch, tmp_path, capsys):
+    docker = WhDocker()
+    assert wh_drill(monkeypatch, tmp_path, docker, free=119 * GIB) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("FAIL: the free space on Docker's data root, 119.0 GiB, is under 1.2 times the newest backup's database size (100.0 GiB)")
+    assert not [c for c, _ in docker.calls if c[:2] in (["docker", "run"], ["docker", "rm"])] and docker.containers == {}
+    assert d.space_problem(120 * GIB, 100 * GIB) is None and d.space_problem(None, 1)
+
+
+def test_the_drill_stops_on_an_unlabelled_leftover_of_its_own_name(monkeypatch, tmp_path, capsys):
+    docker = WhDocker(containers={d.WH_DRILL: ""})
+    assert wh_drill(monkeypatch, tmp_path, docker) == 1
+    assert "refusing to remove pgdt_wh_drill: it does not carry the label" in capsys.readouterr().out and docker.containers == {d.WH_DRILL: ""}
+    assert not [c for c, _ in docker.calls if c[:2] in (["docker", "run"], ["docker", "rm"])]
+
+
+def test_more_rows_in_the_copy_a_missing_table_or_a_wrong_policy_count_fail_and_fewer_rows_is_a_note(monkeypatch, tmp_path, capsys):
+    more = dict(WH_COUNTS, **{"public_data.flow_measured": 1001})
+    assert wh_drill(monkeypatch, tmp_path, WhDocker(counts_copy=more)) == 1
+    assert "public_data.flow_measured: 1,001 rows restored but only 1,000" in capsys.readouterr().out
+    assert wh_drill(monkeypatch, tmp_path, WhDocker(counts_copy={"canonical.substation_master": 6378})) == 1
+    assert "public_data.flow_measured: not in the restored copy" in capsys.readouterr().out
+    fewer = dict(WH_COUNTS, **{"public_data.flow_measured": 990})
+    assert wh_drill(monkeypatch, tmp_path, WhDocker(counts_copy=fewer)) == 0
+    assert "note: public_data.flow_measured: 10 more rows in the running database" in capsys.readouterr().out
+    assert wh_drill(monkeypatch, tmp_path, WhDocker(copy=dict(WH_COPY, policies="13"))) == 1
+    assert "13 row-security policies on substation_master and estimation_run in the copy, not 14" in capsys.readouterr().out
+
+
+def test_the_judge_fails_on_proprietary_a_register_that_differs_and_a_replay_later_than_the_target():
+    live = WH_RUNNING
+    assert d.judge_warehouse(WH_COPY, live, 1000.0, WH_COUNTS, WH_COUNTS) == ([], [])
+    failures, _ = d.judge_warehouse(dict(WH_COPY, proprietary="1"), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    assert failures == ["the schema proprietary exists in the copy"]
+    failures, _ = d.judge_warehouse(dict(WH_COPY, register_rows="6377"), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    assert failures == ["the register has 6377 rows in the copy and 6378 in the running warehouse"]
+    failures, _ = d.judge_warehouse(dict(WH_COPY, replay="1000.5"), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    assert failures == ["the copy's last replayed transaction is later than the recovery target"]
+    failures, notes = d.judge_warehouse(dict(WH_COPY, replay=""), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    assert failures == [] and "no transaction was replayed" in notes[0]
+
+
+def test_the_options_of_the_warehouse_drill_are_checked_before_anything_runs(capsys):
+    for argv in (["--pgbackrest", WH_STANZA], ["--container", WH_LIVE], ["--pgbackrest", WH_STANZA, "--container", WH_LIVE, "--rehearse-pending"],
+                 ["--pgbackrest", WH_STANZA, "--container", WH_LIVE, "--keycloak", "prd"]):
+        with pytest.raises(SystemExit) as e:
+            d.main(argv)
+        assert e.value.code == 2
+    assert d.WH_DRILL in d.DRILL_CONTAINERS and d.WH_DRILL == "pgdt_wh_drill"
+    assert d.WH_CONNECTIONS in d.dd.SERVER
+    capsys.readouterr()
