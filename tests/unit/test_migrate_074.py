@@ -14,12 +14,11 @@ sys.path.insert(0, str(REPO / "governance"))
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
-from dt.ingest import flow_reload as fr  # noqa: E402
-
 FILE = REPO / "db" / "migrate_074_flow_measured_partitions.sql"
 SQL = FILE.read_text(encoding="utf-8")
 M008 = (REPO / "db" / "migrate_008_year_agnostic_demand.sql").read_text(encoding="utf-8")
-RECORD_ID = "7715257019992313899"
+LOADER = (REPO / "dt" / "ingest" / "flow_reload.py").read_text(encoding="utf-8")
+RECORD_ID ="7715257019992313899"
 WINDOWS_ID = "7652183840304943142"
 
 
@@ -69,8 +68,10 @@ def test_the_utility_codes_are_migrate_008s_and_the_years_are_the_loaders():
     assert mine[0] == mine[1] == theirs[0]
     assert len(re.findall(r"'[A-Z]+'", theirs[0])) == 10
     ranges = re.findall(r"FOR y IN (\d+)\.\.(\d+) LOOP", _code(SQL))
-    assert ranges == [(str(fr.LEAF_YEARS[0]), str(fr.LEAF_YEARS[-1]))] * 2
-    assert fr.LEAF_YEARS == tuple(range(2018, 2026))
+    # LEAF_YEARS is read from the loader's source, so this file imports no ingest code
+    declared = re.search(r"^LEAF_YEARS = tuple\(range\((\d+), (\d+)\)\)$", LOADER, re.M)
+    first, stop = int(declared.group(1)), int(declared.group(2))
+    assert ranges == [(str(first), str(stop - 1))] * 2
 
 
 def test_every_create_is_guarded_by_to_regclass_and_nothing_is_dropped_or_detached():

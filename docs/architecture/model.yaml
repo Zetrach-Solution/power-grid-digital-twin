@@ -961,7 +961,7 @@ concerns:
       ring: adopt
       replaces: none      # the loader issues no partition DDL: migrate_074 declares the measured-flow partitions, flow_reload.py only checks them
       row: "issue #504"
-    canonical: [db/migrate_008_year_agnostic_demand.sql, db/migrate_074_flow_measured_partitions.sql]
+    canonical: [db/migrate_008_year_agnostic_demand.sql, {path: db/migrate_074_flow_measured_partitions.sql, decision: "0061"}]
     owns: "the two-level partitions (LIST utility, RANGE fiscal_year, with a DEFAULT) of the measured-flow table (public_data.flow_measured) and the estimated-demand table; decision 0061: only a table above about 100 M rows or 50 GB with a time-based lifecycle is partitioned, partition DDL is declared in migrations or by pg_partman's own configuration, never by a loader at run time, and pg_partman's run_maintenance_proc() runs as an Airflow task"
     check: manual
     allow: []
