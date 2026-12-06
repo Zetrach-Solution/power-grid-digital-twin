@@ -92,8 +92,8 @@ def load_estimate(U, keys, run_clause):
     ks = "','".join(pd.Index(keys).str.replace("'", "''"))
     est = qdf(
         f"""SELECT station_id, to_char(ts,'YYYY-MM-DD HH24:00'), demand_net_mw
-                  FROM lab_data.estimated_demand_fy2024
-                  WHERE utility='{U}' AND {run_clause} AND station_id IN ('{ks}')""",
+                  FROM lab_data.estimated_demand
+                  WHERE fiscal_year = 2024 AND utility='{U}' AND {run_clause} AND station_id IN ('{ks}')""",
         ["key", "ts", "mw"],
         ["mw"],
     )
