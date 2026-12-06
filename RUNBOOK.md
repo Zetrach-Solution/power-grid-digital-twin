@@ -1759,10 +1759,15 @@ The brief is trusted input only (the repository is public): the issue body (the 
 
 **At most three rounds, one run at a time.** The labels `revision/1` to `revision/3` count the rounds `publish` has pushed (the highest one is the count; a run that pushed nothing is not a round). One run per pull request at a time: the concurrency group `agent-job-pr-<n>`. When the third round is done and an event still holds, `admit` records `limit`, the model does not run, and `publish` adds `state/waiting-human` and one comment naming what is still wrong (the red jobs, the reviewer, the conflict); a later event finds the label and stays quiet. The project lead takes it from there: a hand revision after the limit needs the `revision/*` labels removed first.
 
-**The rate limit.** At most `AGENT_JOB_MAX_RUNNING` (2) runs at once across the repository, first come first served: a run waits while
-that many runs started before it are in progress, up to 30 minutes, then stops ("remove the label and add it again later"). One run per
-issue at a time (the concurrency group `agent-job-<n>`). The model may use 45 minutes and 300 turns. Every run spends the one subscription
-the desktop sessions share; lower the cap in `agent_job.yml` when the sessions are short of it.
+**The rate limit.** The label is the queue and the wait is the limit; there is no dispatcher. Adding `agent:work` dispatches the run at once.
+At most `AGENT_JOB_MAX_RUNNING` runs at once across the repository (a repository variable, 3 when unset; change it with
+`gh variable set AGENT_JOB_MAX_RUNNING --body <n>` or in the repository's Actions variables, no pull request needed), first come first served by run id (the order of the labels): a run
+waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
+next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
+holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
+`--max-database-runners` must be at least the cap. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
+sessions are short of it.
 
 **Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
 once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless

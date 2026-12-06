@@ -41,8 +41,9 @@ the pull request and a trigger holds, the model does not run; `publish` adds `st
 still wrong.
 
 The rate limit: at most AGENT_JOB_MAX_RUNNING jobs at once across the repository, first come first served. A run waits while that many runs of
-agent_job.yml that started before it are still in progress, up to WAIT_LIMIT_S, and is refused after that. The subscription the model uses is the
-one the desktop sessions share, so the cap is low.
+agent_job.yml that started before it are still in progress, up to WAIT_LIMIT_S (5 hours), and is refused after that. The label is the queue and
+the wait is the limit; there is no dispatcher. The wait itself runs in the workflow's `wait` job on a GitHub-hosted runner, so it holds no ESI
+runner; this step then finds a slot free (it keeps a short wait of AGENT_JOB_WAIT_MINUTES for a run that was still queued a moment before).
 """
 from __future__ import annotations
 
@@ -87,7 +88,8 @@ MAX_CI_CHARS = 40000
 WORKFLOW_FILE = "agent_job.yml"
 RELAY_LOGIN = "github-actions[bot]"                          # the job token of agent_job_trigger.yml, which dispatches this workflow
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-WAIT_LIMIT_S = 30 * 60
+WAIT_LIMIT_S = 5 * 3600                                      # a labelled issue waits in line this long; the label is the queue
+WAIT_ENV = "AGENT_JOB_WAIT_MINUTES"                          # optional: the wait of this step, in minutes (the work job's is short: see agent_job.yml)
 POLL_S = 60
 MAX_TURNS = 300
 MAX_PAGES = 20
@@ -728,14 +730,15 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
             reasons.append(f"the branch {branch_for(number)} exists already: merge or delete it, then add the label again")
         if reasons:
             raise Refused(f"issue #{number} may not start an agent job: " + "; ".join(reasons))
-    deadline = clock() + WAIT_LIMIT_S
+    wait_s = int(env[WAIT_ENV]) * 60 if env.get(WAIT_ENV) else WAIT_LIMIT_S
+    deadline = clock() + wait_s
     while True:
         runs = (api.get(f"/actions/workflows/{WORKFLOW_FILE}/runs?status=in_progress&per_page=100") or {}).get("workflow_runs") or []
         ahead = runs_ahead(runs, run_id)
         if ahead < cap:
             break
         if clock() >= deadline:
-            raise Refused(f"{ahead} agent jobs started earlier are still running after {WAIT_LIMIT_S // 60} minutes (the cap is {cap}): "
+            raise Refused(f"{ahead} agent jobs started earlier are still running after {wait_s // 60} minutes (the cap is {cap}): "
                           "remove the label and add it again later")
         print(f"waiting: {ahead} agent jobs started earlier are running, the cap is {cap}")
         sleep(POLL_S)
