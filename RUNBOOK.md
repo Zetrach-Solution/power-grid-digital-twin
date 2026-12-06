@@ -1755,10 +1755,14 @@ pull request's own gates (`esi-db` serves the gates' database job alone).
 
 **Revise a pull request.** When a code owner asks for changes on an agent pull request, the same job revises the same pull request. A code owner (`.github/CODEOWNERS`) writes the review, then adds the label `agent:revise` to the pull request; the relay dispatches `agent_job.yml` with `-f revision=<pull request number>` (by hand: `python governance/as_app.py -- gh workflow run agent_job.yml -f revision=<n>`). The worker admits it only when the pull request is open, its head branch is `agent/issue-<n>` in this repository, every commit on it was authored by `pgdt-agents[bot]`, and the linked issue still carries `agent:work` (added by a trusted account; `publish` removes the label when it opens the pull request, so add it again first, which the relay refuses harmlessly because the branch exists). The model's brief is the issue plus the review bodies and inline review comments that code owners wrote after the head commit; every other comment is ignored, and the log says how many and whose. `publish` applies every check above to the new commits, pushes them to the same branch only as a fast-forward of the head the job started from (if the head moved meanwhile it stops and pushes nothing; it never forces and never opens a second pull request), comments on the pull request with the model's closing message and removes `agent:revise`. The push makes the earlier approval stale, so the revised pull request needs a fresh approval.
 
-**The rate limit.** At most `AGENT_JOB_MAX_RUNNING` (2) runs at once across the repository, first come first served: a run waits while
-that many runs started before it are in progress, up to 30 minutes, then stops ("remove the label and add it again later"). One run per
-issue at a time (the concurrency group `agent-job-<n>`). The model may use 45 minutes and 300 turns. Every run spends the one subscription
-the desktop sessions share; lower the cap in `agent_job.yml` when the sessions are short of it.
+**The rate limit.** The label is the queue and the wait is the limit; there is no dispatcher. Adding `agent:work` dispatches the run at once.
+At most `AGENT_JOB_MAX_RUNNING` (6) runs at once across the repository, first come first served by run id (the order of the labels): a run
+waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
+next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
+holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
+`--max-database-runners` must be at least the cap. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
+sessions are short of it.
 
 **Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
 once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless

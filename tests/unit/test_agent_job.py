@@ -628,6 +628,8 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     found, _ = rl.fork_findings(ROOT)
     assert not [f for f in found if "agent_job" in f], found
     for name, job in doc["jobs"].items():
+        if name == "wait":                                       # the queue: hosted, no checkout, no self-hosted runner (test below)
+            continue
         # `work` reads the development database as pgdt_ci_ro (esi-db); `publish` holds the App's key and never reaches the database (esi).
         assert job["runs-on"] == ["self-hosted", "linux", "x64", "esi-db" if name == "work" else "esi"], name
         assert "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in rl.condition(job), name
@@ -635,6 +637,32 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
             if str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert "ref" not in step["with"] and step["with"]["persist-credentials"] is False, name
     assert doc["jobs"]["work"]["timeout-minutes"] <= 90 and doc["jobs"]["publish"]["timeout-minutes"] <= 15
+
+
+def test_the_cap_is_six_and_the_wait_is_five_hours_on_a_hosted_runner_that_holds_no_esi_runner():
+    doc = _doc(WORKFLOW)
+    assert doc["env"]["AGENT_JOB_MAX_RUNNING"] == "6" and wk.WAIT_LIMIT_S == 5 * 3600
+    wait, work = doc["jobs"]["wait"], doc["jobs"]["work"]
+    assert wait["runs-on"] == "ubuntu-latest" and wait["permissions"] == {"actions": "read"}
+    assert not any("uses" in s for s in wait["steps"]) and "secrets." not in yaml.safe_dump(wait)        # nothing checked out, no secret
+    assert wait["timeout-minutes"] * 60 >= wk.WAIT_LIMIT_S and wait["timeout-minutes"] <= 360          # covers the wait; GitHub's hosted limit
+    assert "18000" in wait["steps"][0]["run"] and "GITHUB_RUN_ID" in wait["steps"][0]["run"]
+    assert work["needs"] == ["wait"] and work["runs-on"][-1] == "esi-db"
+    assert int(doc["env"][wk.WAIT_ENV]) * 60 <= 15 * 60 and work["timeout-minutes"] * 60 >= int(doc["env"][wk.WAIT_ENV]) * 60 + 2700
+
+
+def test_admit_waits_the_default_five_hours_or_the_minutes_the_environment_names(tmp_path):
+    stuck = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                     ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": [{"id": 1}, {"id": 2}]}})
+    for extra, minutes in (({}, 300), ({wk.WAIT_ENV: "10"}, 10)):
+        now = iter(range(0, 10 ** 6, 60))
+        with pytest.raises(wk.Refused, match=f"after {minutes} minutes"):
+            wk.step_admit(_admit_env(tmp_path, **extra), stuck.api(), clock=lambda: next(now), sleep=lambda _: None, trusted=TRUSTED)
+    held = iter(range(0, 4 * 3600, 60))                           # four hours in line is still in line, with a slot free at the end
+    answers = iter([{"workflow_runs": [{"id": 1}, {"id": 2}]}] * 200 + [{"workflow_runs": []}])
+    fake = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                    ("GET", "/actions/workflows/agent_job.yml/runs"): lambda _: next(answers)})
+    assert wk.step_admit(_admit_env(tmp_path), fake.api(), clock=lambda: next(held), sleep=lambda _: None, trusted=TRUSTED) == 0
 
 
 def test_the_model_s_job_holds_no_write_credential_and_only_publish_holds_the_app_key():
