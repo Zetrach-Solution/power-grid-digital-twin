@@ -373,6 +373,9 @@ def _dsn() -> str | None:
     """The DSN of the driver route, or None on the docker exec route (no lasting session there)."""
     from dt.db import client
 
+    if client.no_database():  # declared no database: the file lock only, no host name is resolved
+        print("[db lock] no database is configured for this process; taking the file lock only", file=sys.stderr)
+        return None
     return client.dsn()
 
 
