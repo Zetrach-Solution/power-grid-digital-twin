@@ -408,7 +408,7 @@ def test_main_fails_on_a_stale_twin_and_on_a_wsl_home_that_is_not_named(monkeypa
     assert "FAIL  backups (WSL): their folders are not named: ${PGDT_WSL_HOME} has no value here" in capsys.readouterr().out
 
 
-# ---- the warehouse of record's pgBackRest repository (decision 0061)
+# ---- the warehouse of record's pgBackRest repository (decision 0062)
 
 import copy  # noqa: E402
 import json  # noqa: E402

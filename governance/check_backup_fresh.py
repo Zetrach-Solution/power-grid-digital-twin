@@ -37,7 +37,7 @@ header_encrypted(path) proves from a 7z file's own header, without the key, that
 names included: -mhe=on). This check judges archives by their names; db/archive_offsite.py, which sends archives off the host, refuses any
 that fails the proof.
 
-The warehouse of record on ESI (decision 0061) is judged on Linux by its pgBackRest repository: `--pgbackrest <container>`, or the host
+The warehouse of record on ESI (decision 0062) is judged on Linux by its pgBackRest repository: `--pgbackrest <container>`, or the host
 setting PGDT_PITR_CONTAINER, reads `pgbackrest --stanza=pgdt-warehouse --output=json info` through `docker exec` in that container and
 pg_stat_archiver through dt.db (both reads) and fails when: the stanza is missing or its status code is not 0; there is no backup; the newest backup of any type is
 older than MAX_AGE; the newest full is older than FULL_MAX_AGE (8 days); the repository cipher is none; last_failed_time is later than
@@ -75,7 +75,7 @@ SEALED_MAX_AGE = dt.timedelta(hours=52)     # the sealed copy: two nightly runs 
 SEALED_MANIFEST = "MANIFEST.sha256"
 MIN_RATIO = 0.8
 PITR_SETTING = "PGDT_PITR_CONTAINER"                # the host setting that names the container whose pgBackRest repository is judged (Linux)
-PGBACKREST_STANZA = "pgdt-warehouse"               # the warehouse's stanza (decision 0061; db/dev_database.py PITR_STANZA)
+PGBACKREST_STANZA = "pgdt-warehouse"               # the warehouse's stanza (decision 0062; db/dev_database.py PITR_STANZA)
 FULL_MAX_AGE = dt.timedelta(days=8)                # the newest full: weekly on Saturday, plus a day of slack
 NAME = re.compile(r"^lab_database_\d{8}_\d{6}\.(7z|dump)$")
 PUB_SETTING = "DT_PUB_BACKUP_DIR"                    # the host setting of the publication database's backup (db/pub/archive_pub.py), encrypted archives only
@@ -381,7 +381,7 @@ def _age(seconds):
 
 
 def assess_pgbackrest(info, archiver, now):
-    """(problems, lines to print) for the warehouse's pgBackRest repository (decision 0061), from `pgbackrest --output=json info` (`info`,
+    """(problems, lines to print) for the warehouse's pgBackRest repository (decision 0062), from `pgbackrest --output=json info` (`info`,
     loaded) and the row of pg_stat_archiver with archive_mode (`archiver`, a dict: archive_mode, last_archived_time, last_failed_time,
     last_archived_wal, now; times as epoch seconds or None). `now` is epoch seconds. One bound, MAX_AGE, for the newest backup of any
     kind; the newest full has FULL_MAX_AGE. Problems are sentences; nothing here reads or writes anything."""

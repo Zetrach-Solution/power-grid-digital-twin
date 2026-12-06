@@ -109,7 +109,7 @@ gives it until the cut-over), and another is refused. What differs:
   - its secrets folder is ~/.config/pgdt/db (PGDT_DB_DIR names another): `superuser` and `dbt_runner`, made once and kept. The user unit
     pgdt-db.service starts the container after a restart of the server; it is enabled by hand after the restore.
 
-`record upgrade` (decision 0061, to-do E13t) puts the warehouse of record's running container on the pgBackRest image
+`record upgrade` (decision 0062, to-do E13t) puts the warehouse of record's running container on the pgBackRest image
 (db/pgbackrest/Dockerfile), on the same data volume, which no step touches:
   - `--check` reports only: pgdt-db exists on pgdt-db-data, the new image exists, the repository volume pgdt-db-pgbackrest exists or will
     be made, the key (BACKUP_ENCRYPT_PASSWORD of the .env that PGDT_BACKUP_ENV_FILE names) is readable, and the free space on Docker's
@@ -184,7 +184,7 @@ SERVER = (*[a for setting in TUNING for a in ("-c", setting)], "-c", "max_wal_si
 # The warehouse's lasting server settings, as docker-compose.yml's command gives them to the Windows warehouse (a test holds them equal):
 # the record keeps them for as long as its container lives.
 RECORD_SETTINGS = ("autovacuum_analyze_scale_factor=0.05", "autovacuum_naptime=30s", "timezone=Asia/Tokyo", "datestyle=ISO,YMD")
-# The record's point-in-time recovery (decision 0061): pgBackRest inside the warehouse's container, its repository on a named volume.
+# The record's point-in-time recovery (decision 0062): pgBackRest inside the warehouse's container, its repository on a named volume.
 # PITR_SETTINGS are the record's alone, on the command line of `record upgrade`'s container: neither docker-compose.yml's warehouse nor
 # the development database has them (a test holds both). The cipher key reaches the container by this environment name, from the .env.
 PITR_IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2"   # db/pgbackrest/Dockerfile's tag
@@ -757,7 +757,7 @@ def serve(docker, tables, log, profile=RECORD):
         log(line)
 
 
-# ---- the ESI account: record upgrade (decision 0061)
+# ---- the ESI account: record upgrade (decision 0062)
 
 
 def mounts(docker, container):

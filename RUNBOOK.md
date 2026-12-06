@@ -327,7 +327,7 @@ account has no state folder for the ping URLs. Its archives go off the host as t
 
 **This dump is the off-site feed and the logical copy, not the backup of record.** The backup of record of the warehouse is
 pgBackRest's repository, with WAL archiving and point-in-time recovery ("Point-in-time recovery of the warehouse (pgBackRest)",
-decision 0061), once the Lead has applied it; the dump keeps the off-site recovery point at one day until E24, and its 12 monthly
+decision 0062), once the Lead has applied it; the dump keeps the off-site recovery point at one day until E24, and its 12 monthly
 copies remain the long-term copy.
 
 **The frozen Windows warehouse is backed up too.** The systemd timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account runs the
@@ -2338,7 +2338,7 @@ write elsewhere once it has. The warehouse's tables are written on ESI only.
 ## Point-in-time recovery of the warehouse (pgBackRest) (2026-12-06)
 
 The warehouse of record, `pgdt-db` of `pgdt-svc`, is the only irreplaceable state. Its nightly 7-Zip dump has a recovery point of 24
-hours and a recovery time nobody measured. Decision 0061 (to-do E13t) adds **pgBackRest inside the container**: WAL archiving every
+hours and a recovery time nobody measured. Decision 0062 (to-do E13t) adds **pgBackRest inside the container**: WAL archiving every
 five minutes at most (`archive_timeout=300`), point-in-time recovery (PITR) to any moment since the oldest full backup, two fulls kept
 by the tool, and a monthly restore drill that measures the recovery time (RTO) and the recovery point (RPO). The repository is the
 named volume `pgdt-db-pgbackrest` on the same server, encrypted with the backups' key (`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host

@@ -35,7 +35,7 @@ Keycloak's database (--keycloak STACK, a stack whose store is PostgreSQL; the id
      realms, clients, users and credentials must hold rows, and the realm's users and clients must be the counts the archive's own export recorded. A difference
      from the running database is information only (accounts invited or removed since the archive). Nothing but table names and counts is read or printed.
      No Keycloak server is started against the copy.
-The warehouse of record (--pgbackrest STANZA --container NAME, decision 0061; the unit pgdt-restore-drill of the ESI account pgdt-svc, monthly):
+The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; the unit pgdt-restore-drill of the ESI account pgdt-svc, monthly):
   1. refuse unless the free space on Docker's data root is at least 1.2 times the newest backup's database size, read from `pgbackrest info` in the live container;
   2. start pgdt_wh_drill from the live container's own image: labelled pgdt.throwaway=true, --network none, no published port, an anonymous data volume, the live
      repository volume mounted read-only, the cipher key by environment name;
@@ -568,7 +568,7 @@ def keycloak_drill(a, step):
     return 1 if leftover else result
 
 
-# ---- the warehouse of record's point-in-time drill (--pgbackrest STANZA --container NAME; decision 0061) ------------------------------------------
+# ---- the warehouse of record's point-in-time drill (--pgbackrest STANZA --container NAME; decision 0062) ------------------------------------------
 
 WH_DATA = "/var/lib/postgresql/data"
 WH_REPO = "/var/lib/pgbackrest"                 # where the live container mounts its repository volume, and the drill, read-only

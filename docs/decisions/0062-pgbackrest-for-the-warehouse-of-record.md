@@ -1,4 +1,4 @@
-# 0061. pgBackRest for the warehouse of record: WAL archiving, point-in-time recovery and a monthly restore drill
+# 0062. pgBackRest for the warehouse of record: WAL archiving, point-in-time recovery and a monthly restore drill
 
 - Date: 2026-12-06
 - Decided by: the project lead, in the Lead session (the Lead's decisions of 2026-12-06 on issue #506); recorded by an agent job

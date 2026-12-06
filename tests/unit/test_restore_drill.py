@@ -761,7 +761,7 @@ def test_the_newest_keycloak_archive_is_the_stacks_by_the_stamp_in_its_name(tmp_
         d.newest_archive(tmp_path / "missing", d.akc.archive_pattern("prd"))
 
 
-# ---- the warehouse of record's point-in-time drill (--pgbackrest, decision 0061) ---------------------------------------------------------------
+# ---- the warehouse of record's point-in-time drill (--pgbackrest, decision 0062) ---------------------------------------------------------------
 
 import datetime  # noqa: E402
 

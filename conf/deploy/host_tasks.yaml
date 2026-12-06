@@ -699,7 +699,7 @@ user_host_services:
 # Airflow's metadata database, and the off-site writer of the kinds warehouse and airflow (each kind has one writer on the remote: two
 # would each prune the other's copies; the WSL off-site copy names pub and keycloak). The WSL Airflow database backup is disabled in the
 # same change; the WSL warehouse backup stays, for the frozen Windows copy. The four pgdt-warehouse-pitr timers (pgBackRest, decision
-# 0061) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
+# 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
 # one run by hand. No Healthchecks check pings them: the account has no state folder for the ping URLs, so the WSL check airflow-db-backup-wsl
 # stays declared on its timer and is paused (RUNBOOK, "The data platform on ESI") until the pings move here.
 svc_host_timers:
@@ -804,7 +804,7 @@ svc_host_timers:
         WantedBy=timers.target
   warehouse PITR full:
     schedule: Saturday 20:00 Tokyo time, Persistent=true
-    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup; the full backup of the warehouse of record's pgBackRest repository (decision 0061)
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup; the full backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
     # Written disabled: the Lead enables the four pgdt-warehouse-pitr timers after the first full backup, by hand (RUNBOOK, "Point-in-time
@@ -838,7 +838,7 @@ svc_host_timers:
         WantedBy=timers.target
   warehouse PITR differential:
     schedule: Sunday to Friday 00:30 Tokyo time, Persistent=true
-    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup; the differential backup of the warehouse of record's pgBackRest repository (decision 0061)
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup; the differential backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
     # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). The 90-minute limit ends
@@ -869,7 +869,7 @@ svc_host_timers:
         WantedBy=timers.target
   warehouse PITR incremental:
     schedule: 08:30, 14:30 and 20:30 Tokyo time, but not Saturday 20:30 (the full backup's start), Persistent=true
-    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup; the incremental backup of the warehouse of record's pgBackRest repository (decision 0061)
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup; the incremental backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
     # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). Saturday's 20:30 is left
@@ -906,7 +906,7 @@ svc_host_timers:
     healthchecks: []
     enabled: false
     # `pgbackrest check` forces a WAL switch and proves the archive path end to end; the freshness judge then reads the repository and
-    # pg_stat_archiver (decision 0061). A failure of either ends the unit failed, so it shows in `systemctl --user --failed` until E28
+    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, so it shows in `systemctl --user --failed` until E28
     # reports it; no Healthchecks check, as the backups' timers. Written disabled with them.
     units:
       pgdt-warehouse-pitr-check.service: |

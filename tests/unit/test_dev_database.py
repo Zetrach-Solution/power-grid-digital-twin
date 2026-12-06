@@ -997,7 +997,7 @@ def test_record_hba_keeps_the_local_socket_and_admits_dbt_runner_alone_over_tcp(
     assert "trust" not in "".join(written) and "md5" not in hba
 
 
-# ---- the warehouse of record: record upgrade (pgBackRest, decision 0061)
+# ---- the warehouse of record: record upgrade (pgBackRest, decision 0062)
 
 
 class UpgradeDocker:

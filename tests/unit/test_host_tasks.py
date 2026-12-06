@@ -1186,7 +1186,7 @@ def test_the_prd_restore_drill_runs_both_drills_against_the_production_container
 
 
 def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_disabled(monkeypatch, capsys):
-    """Decision 0061: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, each with no Healthchecks check; the Lead
+    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, each with no Healthchecks check; the Lead
     enables them. Each unit renders as declared."""
     d = ht.load(DECLARED)
     section = d[ht.SVC_HOST_SECTION]

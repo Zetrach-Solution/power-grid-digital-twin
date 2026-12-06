@@ -559,7 +559,7 @@ WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "wareh
 
 
 def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers_and_the_drill_are_written_disabled():
-    # To-do E13's cut-over: the three backups of record run here; the pgBackRest timers (decision 0061) and the monthly restore drill are written
+    # To-do E13's cut-over: the three backups of record run here; the pgBackRest timers (decision 0062) and the monthly restore drill are written
     # disabled, for the Lead. Of the WSL twins only the Airflow
     # database backup is disabled: the warehouse one backs up the frozen Windows copy, and the off-site copies split the kinds by host.
     wsl_entries = {u: entry for entry in DECLARED["wsl_timers"].values() for u in entry["units"]}

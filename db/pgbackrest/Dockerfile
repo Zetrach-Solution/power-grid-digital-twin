@@ -1,7 +1,7 @@
 FROM pgdt-postgis-h3:16-3.4-h3.4.2.2
 
 # pgBackRest (https://pgbackrest.org, MIT licence) inside the warehouse's Postgres container: WAL archiving, point-in-time
-# recovery and the tool's own retention (decision 0061, to-do E13t). A layer on the image db/Dockerfile builds, so db/Dockerfile and the
+# recovery and the tool's own retention (decision 0062, to-do E13t). A layer on the image db/Dockerfile builds, so db/Dockerfile and the
 # tag of pgdt_pub and pgdt_airflow_db do not change.
 #
 # Build (after pgdt-postgis-h3:16-3.4-h3.4.2.2 exists):
