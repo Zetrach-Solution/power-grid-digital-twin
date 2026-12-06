@@ -20,7 +20,7 @@ import check_backup_fresh as c  # noqa: E402
 import host_tasks  # noqa: E402
 
 WSL_MOUNTS = "/mnt/"                                   # where WSL mounts a Windows drive; the drive letter is added apart, so no host path literal
-FOLDER_SETTINGS = ("DT_BACKUP_DIR", "DT_SEALED_DIR", "DT_SEAL_SOURCE_DIR", "DT_PUB_BACKUP_DIR", "DT_KEYCLOAK_BACKUP_DIR", "PGDT_WSL_HOME")
+FOLDER_SETTINGS = ("DT_BACKUP_DIR", "DT_SEALED_DIR", "DT_SEAL_SOURCE_DIR", "DT_PUB_BACKUP_DIR", "DT_KEYCLOAK_BACKUP_DIR", "PGDT_WSL_HOME", "PGDT_PITR_CONTAINER")
 
 
 @pytest.fixture(autouse=True)
@@ -406,3 +406,136 @@ def test_main_fails_on_a_stale_twin_and_on_a_wsl_home_that_is_not_named(monkeypa
     _main_with(monkeypatch, tmp_path / "later", 7, twins_age_h=None)
     assert c.main(is_windows=True) == 1
     assert "FAIL  backups (WSL): their folders are not named: ${PGDT_WSL_HOME} has no value here" in capsys.readouterr().out
+
+
+# ---- the warehouse of record's pgBackRest repository (decision 0061)
+
+import copy  # noqa: E402
+import json  # noqa: E402
+
+NOW = 1_800_000_000.0
+HOUR = 3600.0
+
+
+def _backup(kind, age_h, label=None, size=70_000_000_000, repo=20_000_000_000):
+    stop = NOW - age_h * HOUR
+    return {"label": label or f"{kind}-{int(age_h)}", "type": kind, "timestamp": {"start": stop - 600, "stop": stop},
+            "info": {"size": size, "delta": size, "repository": {"size": repo, "delta": repo}}}
+
+
+# The shape `pgbackrest --output=json info` prints (one stanza), recorded as a fixture: fresh, then each fault applied to a copy.
+INFO = [{"name": "pgdt-warehouse", "status": {"code": 0, "message": "ok"}, "cipher": "aes-256-cbc",
+         "backup": [_backup("full", 60), _backup("diff", 20), _backup("incr", 3)],
+         "archive": [{"id": "16-1", "min": "000000010000000A00000010", "max": "000000010000000B00000002",
+                      "database": {"id": 1, "repo-key": 1}}], "db": [{"id": 1, "system-id": 1, "version": "16"}]}]
+ARCHIVER = {"archive_mode": "on", "last_archived_time": NOW - 120, "last_failed_time": None,
+            "last_archived_wal": "000000010000000B00000002", "now": NOW}
+
+
+def _judge(info=None, archiver=None):
+    return c.assess_pgbackrest(INFO if info is None else info, ARCHIVER if archiver is None else archiver, NOW)
+
+
+def _altered(change):
+    info = copy.deepcopy(INFO)
+    change(info[0])
+    return info
+
+
+def test_a_fresh_repository_passes_and_prints_each_kind_the_wal_range_and_the_lag():
+    problems, lines = _judge()
+    assert problems == []
+    text = "\n".join(lines)
+    assert "newest full: full-60, 2.5 d old, database 70,000,000,000 bytes, repository 20,000,000,000 bytes" in text
+    assert "newest diff: diff-20" in text and "newest incr: incr-3" in text
+    assert "WAL range: 000000010000000A00000010 to 000000010000000B00000002" in text and "archive lag: 0.0 h since" in text
+
+
+def test_a_stale_full_fails_at_eight_days_and_not_before():
+    info = _altered(lambda s: s.update(backup=[_backup("full", 8 * 24 + 1), _backup("incr", 1)]))
+    problems, _ = _judge(info)
+    assert len(problems) == 1 and "the newest full, full-193, is 8.0 d old (limit 8 d)" in problems[0]
+    assert _judge(_altered(lambda s: s.update(backup=[_backup("full", 8 * 24 - 1), _backup("incr", 1)])))[0] == []
+
+
+def test_a_newest_backup_of_any_type_older_than_max_age_fails():
+    limit = c.MAX_AGE.total_seconds() / HOUR
+    problems, _ = _judge(_altered(lambda s: s.update(backup=[_backup("full", 30), _backup("diff", 28)])))
+    assert len(problems) == 1 and "the newest backup, diff-28 (diff), is 28.0 h old (limit 26 h)" in problems[0]
+    assert _judge(_altered(lambda s: s.update(backup=[_backup("full", limit - 1)])))[0] == []
+
+
+def test_one_bound_serves_every_kind_an_incremental_counts_as_the_newest():
+    info = _altered(lambda s: s.update(backup=[_backup("full", 100), _backup("diff", 90), _backup("incr", 2)]))
+    assert _judge(info)[0] == []
+
+
+def test_a_repository_without_a_cipher_fails():
+    problems, _ = _judge(_altered(lambda s: s.update(cipher="none")))
+    assert problems == ["the repository is not encrypted (cipher none)"]
+
+
+def test_a_failed_archive_after_the_last_success_fails_and_an_older_failure_does_not():
+    later = dict(ARCHIVER, last_failed_time=NOW - 60)
+    assert any("last_failed_time is later than last_archived_time" in p for p in _judge(archiver=later)[0])
+    older = dict(ARCHIVER, last_failed_time=NOW - 7200)
+    assert _judge(archiver=older)[0] == []
+
+
+def test_archive_mode_not_on_and_nothing_archived_fail():
+    assert any("archive_mode is 'off'" in p for p in _judge(archiver=dict(ARCHIVER, archive_mode="off"))[0])
+    problems, _ = _judge(archiver=dict(ARCHIVER, last_archived_time=None))
+    assert any("no WAL has been archived yet" in p for p in problems)
+
+
+def test_a_missing_stanza_a_bad_status_and_no_backup_fail():
+    assert "is missing from `pgbackrest info`" in _judge([])[0][0]
+    problems, _ = _judge(_altered(lambda s: s.update(status={"code": 2, "message": "missing stanza path"})))
+    assert problems == ["the stanza pgdt-warehouse has status code 2: missing stanza path"]
+    problems, _ = _judge(_altered(lambda s: s.update(backup=[])))
+    assert problems == ["the stanza pgdt-warehouse has no backup"]
+
+
+def _runner(info=INFO, archiver_row=None, calls=None):
+    row = archiver_row or f"on|{NOW - 120}||000000010000000B00000002|{NOW}"
+
+    def run(argv):
+        if calls is not None:
+            calls.append(argv)
+        return json.dumps(info) if "pgbackrest" in argv else row + "\n"
+    return run
+
+
+def test_the_repository_is_read_through_docker_exec_in_the_named_container_and_writes_nothing():
+    calls = []
+    info, archiver = c.read_pgbackrest("pgdt-db", _runner(calls=calls))
+    assert info == INFO and archiver["archive_mode"] == "on" and archiver["last_failed_time"] is None and archiver["now"] == NOW
+    assert calls[0] == ["docker", "exec", "-u", "postgres", "pgdt-db", "pgbackrest", "--stanza=pgdt-warehouse", "--output=json", "info"]
+    assert calls[1][:6] == ["docker", "exec", "-u", "postgres", "pgdt-db", "psql"] and "pg_stat_archiver" in calls[1][-1]
+    assert not any(w in " ".join(a).lower() for a in calls for w in ("insert", "update", "backup ", "expire", "stanza-create"))
+
+
+def test_main_pgbackrest_passes_fails_and_survives_an_unreadable_container(capsys):
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner()) == 0
+    assert "PASS" in capsys.readouterr().out
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner(_altered(lambda s: s.update(cipher="none")))) == 1
+    assert "FAIL  the repository is not encrypted" in capsys.readouterr().out
+
+    def broken(argv):
+        raise ValueError("docker exec ... exited 1: No such container")
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=broken) == 1
+    assert "FAIL  pgBackRest in pgdt-db could not be read: docker exec ... exited 1" in capsys.readouterr().out
+
+
+def test_the_mode_is_chosen_by_the_flag_or_the_host_setting_on_linux_and_windows_is_unchanged(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(c, "main_pgbackrest", lambda container: seen.append(container) or 0)
+    assert c.main(is_windows=False, argv=["--pgbackrest", "pgdt-db"]) == 0 and seen == ["pgdt-db"]
+    assert c.main(is_windows=False, argv=["--pgbackrest=other"]) == 0 and seen[-1] == "other"
+    monkeypatch.setenv("PGDT_PITR_CONTAINER", "from-setting")
+    assert c.main(is_windows=False) == 0 and seen[-1] == "from-setting"
+    monkeypatch.delenv("PGDT_PITR_CONTAINER")
+    assert c.main(is_windows=False) == 2 and len(seen) == 3, "neither: not applicable, as before (verify.py's is_na)"
+    capsys.readouterr()
+    monkeypatch.setenv("PGDT_PITR_CONTAINER", "from-setting")
+    assert c.main(is_windows=True) == 1 and len(seen) == 3, "Windows judges the WSL folders and the sealed copy, never the repository"
