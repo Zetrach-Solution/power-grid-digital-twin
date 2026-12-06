@@ -13,8 +13,9 @@ Counts here are measured, not remembered; re-measure before trusting them.
 
 ```
 governance/db_migration_debt.txt          17 modules   (62 before IWA-62, 39 after it; 13 in dt/ + 4 in pipelines/ after IWA-111)
-governance/hardcoded_container_debt.txt   5 modules    (44 before IWA-62, 23 after it)
 ```
+
+No module hardcodes the container name any more; `tests/unit/test_no_hardcoded_db_target.py` keeps it so.
 
 **2026-09-11, IWA-62:** `dt/ingest` (21) and `dt/publish` (2) are off both
 ledgers. What was left belonged to other roles. Estimation moved `dt/calib` and
@@ -29,15 +30,13 @@ have changed what they do on error. Moving them onto the higher shapes is a
 separate, per-module change, and it is where their silent error handling gets
 fixed (see IWA-62).
 
-The second ledger is the one that matters. `CLAUDE.md` forbids writing to the
-frozen Paper A baseline, and the protection it relies on is `DT_DB_CONTAINER`.
-The 44 modules below that ledger do not read it: point the environment at the
-frozen database and they still open the development one. The protection is not
-weak there, it is absent.
+The hardcoded container name was the one that mattered. `CLAUDE.md` forbids
+writing to the frozen Paper A baseline, and the protection it relies on is
+`DT_DB_CONTAINER`. The 44 modules that once named the container did not read it:
+pointed at the frozen database, they still opened the development one. None is
+left, and a unit test fails on a new one.
 
-Contracts C20 and C25 are ratchets — a module may leave either list, never join
-it. Converting a module onto `dt/db` removes the hardcoded name as a side effect,
-so both ledgers shrink together.
+Contract C20 is a ratchet — a module may leave its list, never join it.
 
 Started in `e695a5d`: the DAO gained an `options=` passthrough for `PGOPTIONS`,
 which was the last thing call sites needed that it could not do.

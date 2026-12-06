@@ -31,7 +31,7 @@ def test_the_two_tiers_partition_every_contract_section_and_the_split_is_derived
     no_db = cs.no_db_ids(SRC)
     assert len(ids) == len(set(ids)) and set(no_db) | cs.DB_CONTRACTS == set(ids)
     assert not set(no_db) & cs.DB_CONTRACTS and cs.DB_CONTRACTS <= set(ids)                  # a database contract is a section; no section is in both
-    assert len(no_db) == 14 and {"C17c", "C19", "C27", "C29", "C44", "C45"} <= set(no_db)      # 14 sections hold the 17 file-only checks (C16a-c, C17a-c)
+    assert len(no_db) == 12 and {"C17c", "C19", "C27", "C29", "C44", "C45"} <= set(no_db)      # 12 sections hold the 15 file-only checks (C16a-c, C17a-c)
     assert "no_db_ids" in (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8") and "NO_DB_CONTRACTS" not in SRC     # no second list
 
 
@@ -107,7 +107,7 @@ def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_
     r = subprocess.run([sys.executable, str(REPO / "governance" / "check_contracts.py"), "--no-db"], cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
                        env={**os.environ, "PYTHONUTF8": "1", "DT_DB_CONTAINER": "none-no-db", "DT_DSN": "", "DT_C19_JUDGED_BY": "the unit tests job", "GITHUB_ACTIONS": "true"})
     assert r.returncode == 0, r.stdout[-600:] + r.stderr[-400:]
-    assert "not run in this job" in r.stdout and "  FAIL  " not in r.stdout and "all 3 mentions say 36" in r.stdout
+    assert "not run in this job" in r.stdout and "  FAIL  " not in r.stdout and "all 3 mentions say 34" in r.stdout
 
 
 def test_the_database_job_condition_and_the_push_trigger():
