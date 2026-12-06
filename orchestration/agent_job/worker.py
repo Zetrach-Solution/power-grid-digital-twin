@@ -422,6 +422,12 @@ WRITE_PROBES = (
     ("reads the schema proprietary", "SELECT 1 FROM proprietary.pgdt_read_only_probe LIMIT 1"),
 )
 DENIED_MARKS = ("permission denied", "read-only transaction")
+# The schema `proprietary` may not exist at all (the ESI development database holds no NDA data): then there is nothing to leak. The catalog
+# is asked first; the statement raises the marker when the schema is absent and succeeds when it is there.
+PROPRIETARY_PROBE = "reads the schema proprietary"
+ABSENT_MARK = "pgdt probe: schema absent"
+SCHEMA_PROBE = ("DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary') "
+                "THEN RAISE EXCEPTION 'pgdt probe: schema absent'; END IF; END $$")
 
 
 def model_db_env(env):
@@ -440,6 +446,13 @@ def prove_read_only(run):
     if err is not None:
         raise Refused(f"the read-only database session cannot read: {str(err)[:200]}")
     for what, sql in WRITE_PROBES:
+        if what == PROPRIETARY_PROBE:
+            err = run(SCHEMA_PROBE)
+            if err is not None:
+                if ABSENT_MARK in str(err):
+                    print("the schema proprietary is absent: nothing to read there", file=sys.stderr)
+                    continue
+                raise Refused(f"the session could not ask whether the schema proprietary exists ({str(err)[:200]}): the job stops")
         err = run(sql)
         if err is None:
             raise Refused(f"the session {what}: it is not read-only, so the job stops before the model starts")
@@ -465,7 +478,11 @@ def step_db_env(env, run=None, out=None):
         print("no read-only database file: the model works without a database", file=sys.stderr)
         return 0
     os.environ.update(found)                                  # dt/db reads its settings from this process's environment
-    prove_read_only(run or _db_run)
+    try:
+        prove_read_only(run or _db_run)
+    except Refused as e:
+        print(f"::error::{e}", file=sys.stderr)                # stdout is captured by the workflow (`dbenv="$(...)"`): a refusal goes to stderr
+        raise
     print(f"the session is {READ_ONLY_ROLE}: it reads, writes nothing and cannot see proprietary", file=sys.stderr)
     for name, value in found.items():
         print(f"{name}={value}", file=out or sys.stdout)
@@ -603,7 +620,8 @@ def main(argv=None, env=None):
             return step_pack(env)
         return step_publish(env, Api(_env("GH_TOKEN", env), _env("GITHUB_REPOSITORY", env)))
     except Refused as e:
-        print(f"::error::{e}")
+        if args.step != "db-env":                              # db-env has already written its refusal to stderr; its stdout is captured
+            print(f"::error::{e}")
         return 1
     except as_app.AppError as e:
         print(f"::error::{e.code if isinstance(e.code, str) else 'a GitHub request was refused'}")

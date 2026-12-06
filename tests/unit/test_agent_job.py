@@ -553,13 +553,15 @@ DENIED = "ERROR: permission denied for schema proprietary"
 class FakeSession:
     """Answers each statement by its kind; `allow` names the probes that succeed (a session that is not read-only)."""
 
-    def __init__(self, allow=(), connects=True, other=None):
-        self.allow, self.connects, self.other, self.seen = set(allow), connects, other, []
+    def __init__(self, allow=(), connects=True, other=None, absent=False):
+        self.allow, self.connects, self.other, self.absent, self.seen = set(allow), connects, other, absent, []
 
     def __call__(self, sql):
         self.seen.append(sql)
         if sql == "SELECT 1":
             return None if self.connects else "connection refused"
+        if sql == wk.SCHEMA_PROBE:
+            return f"ERROR: {wk.ABSENT_MARK}" if self.absent else None
         kind = next(what for what, probe in wk.WRITE_PROBES if probe == sql)
         if kind in self.allow:
             return None
@@ -578,7 +580,36 @@ def test_the_model_gets_the_two_database_variables_only_when_the_dsn_file_is_rea
 def test_a_session_that_reads_and_is_refused_every_write_passes_the_proof():
     session = FakeSession()
     wk.prove_read_only(session)
-    assert session.seen[0] == "SELECT 1" and len(session.seen) == 1 + len(wk.WRITE_PROBES)
+    assert session.seen[0] == "SELECT 1" and len(session.seen) == 2 + len(wk.WRITE_PROBES)   # the schema question is one more statement
+
+
+def test_an_absent_proprietary_schema_holds_the_proof_and_is_reported(capsys):
+    assert wk.ABSENT_MARK in wk.SCHEMA_PROBE
+    session = FakeSession(absent=True)
+    wk.prove_read_only(session)
+    assert "absent" in capsys.readouterr().err
+    assert not any("proprietary.pgdt_read_only_probe" in s for s in session.seen)           # nothing is read from a schema that is not there
+
+
+def test_a_present_proprietary_schema_must_answer_with_a_denial():
+    wk.prove_read_only(FakeSession(absent=False))
+    with pytest.raises(wk.Refused, match="not a missing privilege"):
+        wk.prove_read_only(FakeSession(absent=False, other='ERROR: relation "proprietary.x" does not exist'))
+
+
+def test_a_present_and_readable_proprietary_schema_is_refused():
+    with pytest.raises(wk.Refused, match="reads the schema proprietary"):
+        wk.prove_read_only(FakeSession(absent=False, allow={"reads the schema proprietary"}))
+
+
+def test_a_refusal_of_the_db_env_step_reaches_stderr_and_not_stdout(tmp_path, monkeypatch, capsys):
+    f = tmp_path / "dsn"
+    f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
+    monkeypatch.setenv(wk.READ_ONLY_DSN_FILE, str(f))
+    monkeypatch.setattr(wk, "_db_run", FakeSession(connects=False))
+    assert wk.main(["db-env"], env={wk.READ_ONLY_DSN_FILE: str(f)}) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "::error::" in err and "cannot read" in err
 
 
 @pytest.mark.parametrize("writable", [what for what, _ in wk.WRITE_PROBES])
