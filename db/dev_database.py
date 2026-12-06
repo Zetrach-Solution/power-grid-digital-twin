@@ -15,6 +15,7 @@ copy does, with one verb per profile:
     python db/archive_warehouse.py record --check               # Windows host: as devdb --check
     python db/archive_warehouse.py record send --host esi --as pgdt-svc   # Windows host: dump, check, stream into ~pgdt-svc/pgdt/setup/record/
     python3 ~/pgdt/repo/db/archive_warehouse.py record restore  # ESI, as the service account, by hand: restore into the empty slot
+    python3 ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check | --undo]   # ESI, as that account: pgBackRest and WAL archiving (below)
 
 The rule is the warehouse's allowed schemas, every schema but the withheld proprietary (440 MB of paid NDA smart-meter data, which
 never leaves the Windows host: docs/DATA_CONTRACT.md §5), archive and exp_estimation, held as an allowlist: the schemas of
@@ -107,6 +108,19 @@ gives it until the cut-over), and another is refused. What differs:
     and the slot stays taken until the rollback (RUNBOOK) clears it;
   - its secrets folder is ~/.config/pgdt/db (PGDT_DB_DIR names another): `superuser` and `dbt_runner`, made once and kept. The user unit
     pgdt-db.service starts the container after a restart of the server; it is enabled by hand after the restore.
+
+`record upgrade` (decision 0061, to-do E13t) puts the warehouse of record's running container on the pgBackRest image
+(db/pgbackrest/Dockerfile), on the same data volume, which no step touches:
+  - `--check` reports only: pgdt-db exists on pgdt-db-data, the new image exists, the repository volume pgdt-db-pgbackrest exists or will
+    be made, the key (BACKUP_ENCRYPT_PASSWORD of the .env that PGDT_BACKUP_ENV_FILE names) is readable, and the free space on Docker's
+    data root; no earlier upgrade's container is still there;
+  - the run stops the unit, renames pgdt-db to pgdt-db-before-<stamp> (kept; this verb never removes it), makes the repository volume
+    when it is absent, `docker create`s the new pgdt-db from the new image with everything the profile gives, the repository volume at
+    /var/lib/pgbackrest, the cipher key by environment name and PITR_SETTINGS on the command line, starts the unit, waits for the server
+    and reads back the four settings and system_identifier (equal to dbt's pin). The init files do not run again: the volume is made;
+  - `--undo` stops the unit, renames the new container to pgdt-db-upgraded-<stamp> (kept), renames pgdt-db-before-<stamp> back and starts
+    the unit. It refuses when both containers would run on the volume at once. No volume is removed in either direction;
+  - the repository volume is made here, never removed by code; its contents are pruned by pgBackRest's `expire`.
 """
 import argparse
 import dataclasses
@@ -170,6 +184,19 @@ SERVER = (*[a for setting in TUNING for a in ("-c", setting)], "-c", "max_wal_si
 # The warehouse's lasting server settings, as docker-compose.yml's command gives them to the Windows warehouse (a test holds them equal):
 # the record keeps them for as long as its container lives.
 RECORD_SETTINGS = ("autovacuum_analyze_scale_factor=0.05", "autovacuum_naptime=30s", "timezone=Asia/Tokyo", "datestyle=ISO,YMD")
+# The record's point-in-time recovery (decision 0061): pgBackRest inside the warehouse's container, its repository on a named volume.
+# PITR_SETTINGS are the record's alone, on the command line of `record upgrade`'s container: neither docker-compose.yml's warehouse nor
+# the development database has them (a test holds both). The cipher key reaches the container by this environment name, from the .env.
+PITR_IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2"   # db/pgbackrest/Dockerfile's tag
+PITR_STANZA = "pgdt-warehouse"
+PITR_VOLUME = "pgdt-db-pgbackrest"
+PITR_MOUNT = "/var/lib/pgbackrest"
+PITR_KEY_ENV = "PGBACKREST_REPO1_CIPHER_PASS"
+PITR_SETTINGS = ("wal_level=replica", "archive_mode=on", f"archive_command=pgbackrest --stanza={PITR_STANZA} archive-push %p",
+                 "archive_timeout=300")
+SYSTEM_IDENTIFIER = "7652183840304943142"          # the warehouse's, as dbt's migrations pin it (db/migrate_030_dbt_dev_schema_and_role.sql)
+ASIDE = "{container}-before-{stamp}"               # the container `record upgrade` renames aside, kept and never removed by it
+UPGRADED = "{container}-upgraded-{stamp}"          # the container `--undo` renames aside, likewise
 SHM = "4g"
 SSH_OPTIONS = ("-o", "BatchMode=yes", "-o", "ConnectTimeout=30")
 TIMEOUT = {"docker": 120, "toc": 600, "build": 3600, "cp": 3600, "ssh": 120, "scp": 7200, "restore": 8 * 3600, "send": 9 * 3600}
@@ -730,6 +757,203 @@ def serve(docker, tables, log, profile=RECORD):
         log(line)
 
 
+# ---- the ESI account: record upgrade (decision 0061)
+
+
+def mounts(docker, container):
+    """The names of the volumes `container` has mounted."""
+    return docker("container", "inspect", "--format", "{{range .Mounts}}{{.Name}} {{end}}", container).split()
+
+
+def is_running(docker, container):
+    return docker("container", "inspect", "--format", "{{.State.Running}}", container).strip() == "true"
+
+
+def asides(docker, profile=RECORD):
+    """The containers `record upgrade` renamed aside, oldest first."""
+    pattern = re.compile(rf"^{re.escape(profile.container)}-before-\d{{8}}_\d{{6}}$")
+    names = docker("container", "ls", "--all", "--filter", f"name=^{profile.container}-before-", "--format", "{{.Names}}").split()
+    return sorted(n for n in names if pattern.match(n))
+
+
+def running_on(docker, volume):
+    """The running containers that have `volume` mounted: two on the one data volume at once would corrupt it."""
+    return docker("ps", "--filter", f"volume={volume}", "--format", "{{.Names}}").split()
+
+
+def docker_root_free(docker):
+    """(Docker's data root, its free bytes or None when this account cannot measure it)."""
+    root = docker("info", "--format", "{{.DockerRootDir}}").strip()
+    try:
+        return root, shutil.disk_usage(root).free
+    except OSError:
+        return root, None
+
+
+def pitr_key(args):
+    """The repository's cipher key from the .env (--env-file, else the host setting PGDT_BACKUP_ENV_FILE); never printed."""
+    from dt import paths
+    try:
+        env_file = args.env_file or paths.setting(w.ENV_FILE_SETTING)
+    except paths.Unset as e:
+        w.stop(f"{e} (--env-file names another for one run)")
+    key = w.read_env(env_file).get(w.KEY_NAME, "")
+    if not key:
+        w.stop(f"{w.KEY_NAME} is not set in {env_file}: the repository would be unencrypted, which the freshness judge fails")
+    return key
+
+
+def upgrade_check(docker, key_reader, log, profile=RECORD):
+    """`record upgrade --check`: reports and writes nothing. Returns the number of blocking problems."""
+    problems = 0
+    volume = profile.volumes[0]
+    if docker.ok("container", "inspect", profile.container) and volume in mounts(docker, profile.container):
+        log(f"ok: the container {profile.container} exists on {volume}")
+    else:
+        problems += 1
+        log(f"BLOCKED: the container {profile.container} does not exist on the volume {volume}")
+    if docker.ok("image", "inspect", PITR_IMAGE):
+        log(f"ok: the image {PITR_IMAGE} exists")
+    else:
+        problems += 1
+        log(f"BLOCKED: the image {PITR_IMAGE} does not exist: docker build -t {PITR_IMAGE} -f db/pgbackrest/Dockerfile db/pgbackrest/ (RUNBOOK)")
+    log(f"ok: the repository volume {PITR_VOLUME} exists" if docker.ok("volume", "inspect", PITR_VOLUME)
+        else f"ok: the repository volume {PITR_VOLUME} does not exist and will be made")
+    try:
+        key_reader()
+        log(f"ok: the key {w.KEY_NAME} is readable in the .env")
+    except w.Failure as e:
+        problems += 1
+        log(f"BLOCKED: {e}")
+    left = asides(docker, profile)
+    if left:
+        problems += 1
+        log(f"BLOCKED: {left[-1]} is still there from an earlier upgrade: `record upgrade --undo` returns to it, or remove it by hand once the upgrade is trusted")
+    root, free = docker_root_free(docker)
+    log(f"free space on Docker's data root {root}: " + (f"{free / 2**30:,.1f} GiB" if free is not None else "not measurable by this account"))
+    return problems
+
+
+def pitr_create(docker, name, keys, key, profile=RECORD):
+    """`docker create` of the upgraded warehouse: everything the profile gives, the repository volume and the cipher key, and PITR_SETTINGS."""
+    env = {secret_env: (keys / secret).read_text(encoding="utf-8").strip() for secret, secret_env in profile.passwords}
+    if not all(env.values()):
+        w.stop(f"a password file of {keys} is missing or empty: the record's restore made them")
+    env[PITR_KEY_ENV] = key
+    docker("create", "--name", name, "--label", profile.label, "--network", profile.network,
+           *[a for port in profile.publish for a in ("--publish", port)], "--volume", f"{profile.volumes[0]}:/var/lib/postgresql/data",
+           "--volume", f"{PITR_VOLUME}:{PITR_MOUNT}", f"--shm-size={SHM}", *[a for n in env for a in ("--env", n)],
+           PITR_IMAGE, "postgres", *SERVER, *[a for s in (*profile.settings, *PITR_SETTINGS) for a in ("-c", s)],
+           env={**os.environ, **env}, what=f"docker create {name}")
+
+
+def stop_for_swap(docker, container, unit, log):
+    """The unit stopped, and `container` not running: an upgrade or its undo never has two servers on the one volume."""
+    if not systemctl("stop", unit):
+        w.stop(f"systemctl --user stop {unit} failed: nothing was changed")
+    if docker.ok("container", "inspect", container) and is_running(docker, container):
+        docker("stop", "--time", "60", container)
+    if docker.ok("container", "inspect", container) and is_running(docker, container):
+        w.stop(f"{container} is still running after {unit} stopped: nothing was changed")
+
+
+def start_unit(docker, unit, volume, log):
+    """The unit started, after a last look that nothing runs on the volume."""
+    busy = running_on(docker, volume)
+    if busy:
+        w.stop(f"{', '.join(busy)} runs on {volume}: not started, two servers on one volume would corrupt it")
+    if not systemctl("start", unit):
+        w.stop(f"systemctl --user start {unit} failed")
+
+
+def read_back(docker, container, log):
+    """The four settings and the system identifier, read from the server that serves; any difference stops with the undo's hint."""
+    names = ", ".join(f"'{s.split('=', 1)[0]}'" for s in PITR_SETTINGS)
+    query = (f"select name || '=' || setting from pg_settings where name in ({names}) union all "
+             f"select 'system_identifier=' || system_identifier from pg_control_system()")
+    out = docker("exec", "-u", "postgres", container, "psql", "-U", "postgres", "-d", DEFAULT_DB, "-At", "-c", query,
+                 what=f"psql in {container} (the settings read back)")
+    got = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in out.splitlines() if "=" in ln}
+    wrong = [f"{s.split('=', 1)[0]} is {got.get(s.split('=', 1)[0])!r}" for s in PITR_SETTINGS if got.get(s.split("=", 1)[0]) != s.split("=", 1)[1]]
+    if got.get("system_identifier") != SYSTEM_IDENTIFIER:
+        wrong.append("system_identifier is not the warehouse's pin")
+    if wrong:
+        w.stop("read back: " + "; ".join(wrong))
+    log("read back: " + ", ".join(f"{s.split('=', 1)[0]}={s.split('=', 1)[1]}" for s in PITR_SETTINGS) + "; system_identifier equals dbt's pin")
+
+
+def upgrade(docker, keys, key, log, stamp=None, profile=RECORD, sleep=time.sleep, clock=time.monotonic):
+    """The record's container swapped for one on the pgBackRest image, on the same volume: the old one renamed aside and kept, never
+    removed here. The data volume is not touched; neither is the repository volume once it exists, and it is made when it does not."""
+    problems = upgrade_check(docker, lambda: None, log, profile)     # the key is read by the caller; the rest is checked here
+    if problems:
+        w.stop(f"{problems} blocking problems (above): nothing was changed")
+    stamp = stamp or time.strftime(STAMP)
+    old, name, unit, volume = ASIDE.format(container=profile.container, stamp=stamp), profile.container, profile.unit, profile.volumes[0]
+    stop_for_swap(docker, name, unit, log)
+    docker("rename", name, old)
+    log(f"{name} renamed to {old}, kept; `record upgrade --undo` returns to it")
+    try:
+        if not docker.ok("volume", "inspect", PITR_VOLUME):
+            docker("volume", "create", "--label", profile.label, PITR_VOLUME)
+            log(f"the repository volume {PITR_VOLUME} made")
+        pitr_create(docker, name, keys, key, profile)
+        start_unit(docker, unit, volume, log)
+        wait_initialised(docker, name, sleep, clock)
+        read_back(docker, name, log)
+    except BaseException as e:
+        log(f"FAILED after the rename: {e}; {old} holds the old server: `record upgrade --undo` puts it back", err=True)
+        raise
+    return old
+
+
+def undo(docker, log, stamp=None, profile=RECORD, sleep=time.sleep, clock=time.monotonic):
+    """The upgrade undone: the new container renamed aside (kept), the newest `-before-` one renamed back, the unit started. Refused
+    when both would run on the volume at once. No volume is touched."""
+    left = asides(docker, profile)
+    if not left:
+        w.stop(f"no {profile.container}-before-<stamp> container: there is no upgrade to undo")
+    old, volume, name, unit = left[-1], profile.volumes[0], profile.container, profile.unit
+    if volume not in mounts(docker, old):
+        w.stop(f"{old} is not on the volume {volume}: refused")
+    if not docker.ok("container", "inspect", name):
+        w.stop(f"the container {name} does not exist: refused, nothing was changed")
+    stop_for_swap(docker, name, unit, log)
+    if is_running(docker, old):
+        w.stop(f"{old} is running: refused, two servers on one volume would corrupt it")
+    aside = UPGRADED.format(container=name, stamp=stamp or time.strftime(STAMP))
+    docker("rename", name, aside)
+    docker("rename", old, name)
+    log(f"{name} renamed to {aside}, kept; {old} renamed back to {name}")
+    start_unit(docker, unit, volume, log)
+    wait_initialised(docker, name, sleep, clock)
+    return aside
+
+
+def esi_docker(args):
+    if hasattr(os, "getuid"):                    # rootless Docker's socket, when the ssh session did not set it
+        runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+        os.environ.setdefault("DOCKER_HOST", f"unix://{runtime}/docker.sock")
+    return Docker(args.docker or shutil.which("docker") or str(pathlib.Path.home() / "bin" / "docker"))
+
+
+def run_upgrade(args, log, profile=RECORD):
+    docker = esi_docker(args)
+    docker("version", "--format", "{{.Server.Version}}", what="docker version (the Docker daemon does not answer)")
+    if args.undo:
+        aside = undo(docker, log, profile=profile)
+        return f"{profile.container} is the container before the upgrade again; the new one is kept as {aside}; no volume was touched"
+    if args.check:
+        problems = upgrade_check(docker, lambda: pitr_key(args), log, profile)
+        if problems:
+            w.stop(f"{problems} blocking problems (above)")
+        return "nothing was written"
+    keys = secrets_dir(profile)
+    old = upgrade(docker, keys, pitr_key(args), log, profile=profile)
+    return (f"{profile.container} runs on {PITR_IMAGE} with WAL archiving on; the old container is kept as {old}; next: "
+            f"pgbackrest stanza-create, check, the first full backup (RUNBOOK)")
+
+
 def run_restore(args, log, profile=DEVDB):
     if hasattr(os, "getuid"):                    # rootless Docker's socket, when the ssh session did not set it
         runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
@@ -758,10 +982,13 @@ def run_restore(args, log, profile=DEVDB):
 
 def main(argv=None, verb="devdb"):
     profile = PROFILES[verb]
-    commands = ("dump", "send", "restore", *(("runner-files",) if profile.swap else ()))   # the runners' files are devdb's alone
+    # the runners' files are devdb's alone, and the pgBackRest upgrade is the record's alone
+    commands = ("dump", "send", "restore", *(("runner-files",) if profile.swap else ("upgrade",)))
     ap = argparse.ArgumentParser(prog=f"archive_warehouse.py {verb}", description=__doc__.split("\n")[0])
-    ap.add_argument("command", nargs="?", choices=("dump", "send", "restore", "runner-files"))
-    ap.add_argument("--check", action="store_true", help="preflight of the Windows host only; writes nothing")
+    ap.add_argument("command", nargs="?", choices=("dump", "send", "restore", "runner-files", "upgrade"))
+    ap.add_argument("--check", action="store_true", help="preflight only (record upgrade: the ESI account's, reports only); writes nothing")
+    ap.add_argument("--undo", action="store_true", help="record upgrade: rename the new container aside and the one before the upgrade back; no volume is touched")
+    ap.add_argument("--env-file", help="record upgrade: the .env that holds the repository's key (default: the host setting PGDT_BACKUP_ENV_FILE)")
     ap.add_argument("--host", help="send: the ssh alias of the ESI account")
     ap.add_argument("--as", dest="account", help="record send: the account on that host the files are streamed into, through sudo -n")
     ap.add_argument("--repo", default="pgdt/repo", help="devdb send: the checkout on that account whose restore runs, under its home (a trial checkout for a branch)")
@@ -773,10 +1000,15 @@ def main(argv=None, verb="devdb"):
     ap.add_argument("--docker", help="restore: the docker CLI (default: docker on PATH, else ~/bin/docker)")
     ap.add_argument("--jobs", type=int, default=JOBS, help="restore: pg_restore's parallel jobs")
     args = ap.parse_args(argv)
+    if args.undo and args.command != "upgrade":
+        ap.error("--undo is for record upgrade")
+    if args.undo and args.check:
+        ap.error("--undo and --check are two runs")
     if not args.check and not args.command:
         ap.error(f"name {', '.join(commands[:-1])} or {commands[-1]}, or --check")
     if args.command not in (None, *commands):
-        ap.error(f"{args.command} is devdb's alone: the {verb} profile has no CI role and no database runners")
+        ap.error("upgrade is the record's alone: the development database has no pgBackRest" if args.command == "upgrade" else
+                 f"{args.command} is devdb's alone: the {verb} profile has no CI role and no database runners")
     if args.command == "send" and not args.host:
         ap.error("send needs --host")
     if args.command == "send" and profile.swap == bool(args.account):
@@ -787,7 +1019,9 @@ def main(argv=None, verb="devdb"):
         if stream is not None and hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     try:
-        if args.command == "restore":
+        if args.command == "upgrade":
+            done = run_upgrade(args, log, profile)
+        elif args.command == "restore":
             done = run_restore(args, log, profile)
         elif args.command == "runner-files":
             keys = secrets_dir(profile)

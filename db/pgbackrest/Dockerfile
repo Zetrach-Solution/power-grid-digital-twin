@@ -1,0 +1,26 @@
+FROM pgdt-postgis-h3:16-3.4-h3.4.2.2
+
+# pgBackRest (https://pgbackrest.org, MIT licence) inside the warehouse's Postgres container: WAL archiving, point-in-time
+# recovery and the tool's own retention (decision 0061, to-do E13t). A layer on the image db/Dockerfile builds, so db/Dockerfile and the
+# tag of pgdt_pub and pgdt_airflow_db do not change.
+#
+# Build (after pgdt-postgis-h3:16-3.4-h3.4.2.2 exists):
+#   docker build --no-cache -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f db/pgbackrest/Dockerfile db/pgbackrest/
+#
+# Pinned version: pgbackrest 2.54.2-1.pgdg110+1, from http://apt-archive.postgresql.org/pub/repos/apt/ (the PGDG archive; the same
+# source rewrite as db/Dockerfile, for the same reason: apt.postgresql.org dropped bullseye-pgdg). A pin that does not resolve fails the
+# build loudly; it never installs another version. A new pin is a change to this file and to the tag above, and the tag is named in
+# db/dev_database.py (PITR_IMAGE).
+#
+# The three directories are made here, owned by postgres, mode 0750. An empty named volume takes the ownership of the directory it is
+# first mounted on, which is what makes the repository volume work under rootless Docker without a chown at run time.
+#
+# The configuration holds no secret: the repository's cipher key reaches pgbackrest through the container's environment, by name.
+RUN sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgresql.org/pub/repos/apt/#' /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+       pgbackrest=2.54.2-1.pgdg110+1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest
+
+COPY pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
