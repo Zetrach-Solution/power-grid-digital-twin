@@ -493,6 +493,13 @@ deployment:
       technology: Marquez
       binds: ["127.0.0.1:13000", "127.0.0.1:15000", "127.0.0.1:15001"]
       defined_by: {compose: orchestration/lineage/docker-compose.yml, services: [db, api, web]}
+    lake:
+      name: pgdt-lake
+      node: docker
+      technology: "SeaweedFS, Apache Polaris"
+      binds: ["127.0.0.1:8333", "127.0.0.1:8181", "127.0.0.1:8182"]
+      note: "ESI development, decision 0060"
+      defined_by: {compose: conf/lake/compose.yaml, services: [seaweedfs, polaris, polaris-realm]}
     otel:
       name: OTel collector
       node: docker
@@ -733,6 +740,7 @@ concerns:
       - path: orchestration/lineage/docker-compose.yml
         why: "the lineage view (Marquez) on loopback"
       - path: conf/lake/compose.yaml
+        decision: "0060"
         why: "the lake services of decision 0060 (SeaweedFS and Polaris) on ESI development, loopback only"
     elsewhere:
       - where: "lab_database's docker-compose.yml (a second definition of the warehouse container) and docker-compose.tools.yml (pgAdmin, Metabase and Grafana on :latest), another repository"

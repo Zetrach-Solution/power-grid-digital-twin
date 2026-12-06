@@ -1,6 +1,6 @@
 """Bootstrap the lake services of decision 0060 on ESI development. Idempotent: every step looks first and leaves what it finds.
 
-    .venv/bin/python orchestration/lake/bootstrap.py
+    .venv/bin/python -c "from orchestration.lake.bootstrap import main; raise SystemExit(main())"
 
 Settings come from the environment, which RUNBOOK.md ("Lake services on ESI development") fills from the env file outside the repository; nothing
 secret is read from, or written to, the tree:
@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 
 BUCKET = "pgdt-lake"
 CATALOG = "pgdt"
@@ -90,11 +89,12 @@ def ensure_database() -> list[str]:
     if not dsn:
         return []
     import psycopg
+    from psycopg import sql
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         if conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (POLARIS_DATABASE,)).fetchone():
             return []
-        conn.execute(f'CREATE DATABASE "{POLARIS_DATABASE}"')
+        conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(POLARIS_DATABASE)))
     return [f"database {POLARIS_DATABASE} created"]
 
 
@@ -172,7 +172,3 @@ def main() -> int:
     for line in done or ["nothing to do: the lake is bootstrapped"]:
         print("bootstrap:", line)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -1,6 +1,6 @@
 """The smoke test that decides whether decision 0060 (Apache Iceberg, Apache Polaris, SeaweedFS, PyIceberg writes, DuckDB reads) is accepted.
 
-    .venv/bin/python orchestration/lake/smoke.py
+    .venv/bin/python -c "from orchestration.lake.smoke import main; raise SystemExit(main())"
 
 One line per check (`ok` or `FAIL`, the check's id and what it saw), then a last line `failures: <n>`; the exit status is 1 when n is not 0.
 The checks are the rows of `CHECKS`, the one table. Settings come from the environment (see bootstrap.py), plus:
@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from string import Template
 
+_AT_SNAPSHOT = Template('SELECT count(*) FROM lake."$namespace"."duck" AT (VERSION => $snapshot)')
 BUCKET = "pgdt-lake"
 CATALOG = "pgdt"
 NONCURRENT_DAYS = 7
@@ -108,7 +109,9 @@ def check_duckdb(ctx: Ctx) -> str:
     con.execute("LOAD iceberg")
     con.execute("CREATE SECRET lake_catalog (TYPE iceberg, TOKEN ?)", [ctx.token])
     con.execute(f"ATTACH '{CATALOG}' AS lake (TYPE iceberg, ENDPOINT ?, SECRET lake_catalog)", [f"{ctx.polaris_uri}/api/catalog"])
-    n = con.execute(f'SELECT count(*) FROM lake."{ctx.namespace}"."duck" AT (VERSION => {int(first)})').fetchone()[0]
+    # DuckDB binds no identifier and no AT clause; both parts are made here (smoke_<utc>, an int), never read from outside
+    query = _AT_SNAPSHOT.substitute(namespace=ctx.namespace, snapshot=int(first))
+    n = con.execute(query).fetchone()[0]
     assert n == 2, f"DuckDB read {n} rows at snapshot {first}, expected 2"
     return f"DuckDB attached the catalog and read snapshot {first}: 2 rows (the table has 3)"
 
@@ -224,7 +227,3 @@ def main() -> int:
     failures = run(connect())
     print(f"failures: {failures}")
     return 1 if failures else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

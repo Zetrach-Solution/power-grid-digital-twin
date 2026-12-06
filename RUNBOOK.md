@@ -2168,12 +2168,12 @@ docker compose -f conf/lake/compose.yaml up -d seaweedfs                     # s
 docker compose -f conf/lake/compose.yaml --profile bootstrap run --rm polaris-realm   # once: the realm and root credentials in the database polaris
 docker compose -f conf/lake/compose.yaml up -d polaris
 set -a; . ~/.config/pgdt/lake/env; set +a                                    # then LAKE_* as above
-.venv/bin/python orchestration/lake/bootstrap.py                             # bucket pgdt-lake (versioned, noncurrent versions expire after 7 days), catalog pgdt, five namespaces, principal pipelines; safe to repeat
-.venv/bin/python orchestration/lake/smoke.py                                 # one line per check, then `failures: <n>`; exit 1 on any failure
+.venv/bin/python -c "from orchestration.lake.bootstrap import main; raise SystemExit(main())"   # bucket pgdt-lake (versioned, noncurrent versions expire after 7 days), catalog pgdt, five namespaces, principal pipelines; safe to repeat
+.venv/bin/python -c "from orchestration.lake.smoke import main; raise SystemExit(main())"       # one line per check, then `failures: <n>`; exit 1 on any failure
 docker compose -f conf/lake/compose.yaml down                                # stop; never `down -v`, and the volume is external
 ```
 
-The database `polaris` must exist before the realm step: bootstrap makes it when `LAKE_PG_ADMIN_DSN` is set, so run `bootstrap.py` once
+The database `polaris` must exist before the realm step: bootstrap makes it when `LAKE_PG_ADMIN_DSN` is set, so run the bootstrap once
 before `polaris` starts if it is not there yet (its Polaris step then waits for the service: run it again). DuckDB fetches its `iceberg`
 extension at the first `INSTALL iceberg`, so the account needs to reach DuckDB's extension host once. The smoke test decides decision 0060:
 its output goes into the decision's record; a `FAIL` line names the check, and the decision is not accepted while any shows.
