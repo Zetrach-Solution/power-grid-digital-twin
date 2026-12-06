@@ -25,8 +25,10 @@
 # model starts, `agent_job db-env` proves the session is pgdt_ci_ro (it reads, writes nothing, cannot see proprietary) and gives the model's
 # shell DT_DB_ROLE and PGDT_CI_RO_DSN_FILE; without the file the model works with no database, as before. Discipline 1 of CLAUDE.md binds.
 #
-# The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served (worker.py, step_admit); a run waits up
-# to 30 minutes for a slot. Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
+# The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served by run id. The label is the queue and the
+# wait is the limit; there is no dispatcher. A run waits up to 5 hours for a slot in the job `wait`, on a GitHub-hosted runner, so a queued run
+# holds no ESI runner; `work` then admits the issue (worker.py, step_admit) with a short wait of its own (AGENT_JOB_WAIT_MINUTES). The scaler's
+# --max-database-runners must be at least the cap, which is the repository variable AGENT_JOB_MAX_RUNNING (3 when unset). Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
 # agent_smoke.yml). One run per issue at a time: the concurrency group below.
 
 name: agent job
@@ -53,7 +55,11 @@ concurrency:
 env:
   ISSUE: ${{ inputs.issue }}
   AGENT_JOB_LABEL: "agent:work"            # the same name as agent_job_trigger.yml's condition (tests/unit/test_agent_job.py)
-  AGENT_JOB_MAX_RUNNING: "2"
+  # The cap is the repository variable AGENT_JOB_MAX_RUNNING (Settings, Secrets and variables, Actions, Variables), 3 when it is unset: the
+  # project lead turns it up or down without a pull request, to spend more or less of the subscription. The scaler's --max-database-runners
+  # (6 on ESI) must be at least it.
+  AGENT_JOB_MAX_RUNNING: "${{ vars.AGENT_JOB_MAX_RUNNING || '3' }}"
+  AGENT_JOB_WAIT_MINUTES: "10"            # the wait of `work`'s admission; the queue's 5 hours are the job `wait` (worker.py, WAIT_LIMIT_S)
   TRIGGERING_ACTOR: ${{ github.triggering_actor }}
   PYTHONUTF8: "1"
   PYTHONIOENCODING: utf-8
@@ -61,12 +67,40 @@ env:
   DT_DSN: ""
 
 jobs:
+  wait:
+    name: "agent job: a slot for issue #${{ inputs.issue }} (the queue)"
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # GitHub-hosted: waiting in line costs no ESI runner. No checkout and no secret; it reads the runs of this workflow and nothing else.
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    permissions:
+      actions: read
+    steps:
+      - name: wait while AGENT_JOB_MAX_RUNNING runs started earlier are in progress (up to 5 hours, worker.py WAIT_LIMIT_S)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deadline=$(( $(date +%s) + 18000 ))
+          while :; do
+            ahead="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/agent_job.yml/runs?status=in_progress&per_page=100" \
+                       --jq "[.workflow_runs[] | select(.id < ${GITHUB_RUN_ID})] | length")"
+            if [ "$ahead" -lt "$AGENT_JOB_MAX_RUNNING" ]; then echo "a slot is free: ${ahead} earlier runs in progress, the cap is ${AGENT_JOB_MAX_RUNNING}"; exit 0; fi
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::${ahead} agent jobs started earlier are still running after 300 minutes (the cap is ${AGENT_JOB_MAX_RUNNING}): remove the label and add it again later"
+              exit 1
+            fi
+            echo "waiting: ${ahead} agent jobs started earlier are running, the cap is ${AGENT_JOB_MAX_RUNNING}"
+            sleep 60
+          done
+
   work:
     name: "agent job: the model's work on issue #${{ inputs.issue }}"
     # Main's copy only: a run dispatched on another branch starts nothing. The environment of `publish` holds the same line on GitHub's side.
     if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [wait]
     runs-on: [self-hosted, linux, x64, esi-db]
-    # Up to 30 minutes waiting for a slot, 45 for the model, the rest for the checkout and the bundle.
+    # Up to 10 minutes waiting for a slot (the queue's wait is the job `wait`), 45 for the model, the rest for the checkout and the bundle.
     timeout-minutes: 90
     permissions:
       contents: read
