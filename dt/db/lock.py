@@ -357,7 +357,9 @@ def describe(info: dict[str, Any], live: bool = True) -> str:
 
 
 # ---- the database's advisory lock -------------------------------------------------------------
-_sessions: dict[str, Any] = {}  # token -> the dedicated session (a libpq connection) that holds the advisory lock
+_sessions: dict[
+    str, Any
+] = {}  # token -> the dedicated session (a libpq connection) that holds the advisory lock
 
 
 def _app_name(tool: str, kind: str, phase: str = "") -> str:
@@ -589,7 +591,9 @@ def acquire(
                 if dsn is not None:
                     session = _connect_session(dsn, _app_name(tool, kind, phase))
                     got = (
-                        _query(session, "SELECT pg_try_advisory_lock($1::bigint)", (WRITE_LOCK_KEY,))[0][0]
+                        _query(
+                            session, "SELECT pg_try_advisory_lock($1::bigint)", (WRITE_LOCK_KEY,)
+                        )[0][0]
                         == "t"
                     )
                     if not got:
@@ -662,11 +666,16 @@ def release(token: str) -> bool:
     `finally` that follows a merge."""
     _held.pop(token, None)
     session = _sessions.pop(token, None)
-    if session is not None:  # the database half first: free the advisory lock, close the session, then the file
+    if (
+        session is not None
+    ):  # the database half first: free the advisory lock, close the session, then the file
         try:
             _query(session, "SELECT pg_advisory_unlock($1::bigint)", (WRITE_LOCK_KEY,))
         except Exception as e:
-            print(f"[db lock] could not unlock the advisory lock: {e}; closing its session frees it", file=sys.stderr)
+            print(
+                f"[db lock] could not unlock the advisory lock: {e}; closing its session frees it",
+                file=sys.stderr,
+            )
         _close_session(session)
     try:
         info = read()
