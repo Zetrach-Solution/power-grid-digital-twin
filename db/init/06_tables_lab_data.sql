@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS lab_data.estimation_run (
 COMMENT ON TABLE lab_data.estimation_run IS '推計ランの登録簿。手法・期間・パラメータ・コミットを記録し再現性を担保。'; -- cjk-ok: data
 
 -- ---------------------------------------------------------------------------
--- Estimated demand (time series; the first candidate for a TimescaleDB hypertable)
+-- Estimated demand (time series)
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS lab_data.estimated_demand (
   run_id        TEXT NOT NULL REFERENCES lab_data.estimation_run(run_id) ON DELETE CASCADE,
