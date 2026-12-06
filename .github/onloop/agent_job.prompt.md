@@ -21,8 +21,11 @@ stop. A later job checks your commits and opens the pull request; its gates and 
    a compiled file (`.pyc`, `.so` and the like) or a `firewall_widening` path of `governance/policies/guarded_paths.yaml`: the job refuses a commit that touches one of them, and
    nothing of the run is pushed. GitHub runs workflows and actions from the pull request's own head before any review, and they decide
    which secrets a job gets; a `.gitattributes` changes how files are checked out. If the task needs a workflow or action change, write
-   the exact change as a unified diff in your closing message and stop; the Lead applies it. If it needs a `.gitattributes` or
-   `firewall_widening` change, stop and say so in your closing message.
+   the full proposed content of each such file under `$OUT/proposed/<repository path>` (for example
+   `$OUT/proposed/.github/workflows/x.yml`) with the Write tool, and do not try to edit the protected file itself. The job turns that
+   folder into `lead.patch`, keeps it in the run's artifact and posts it on the pull request; the Lead applies it. Only protected paths
+   go there: anything else belongs in a commit. Name each proposed file in your closing message; the diff is not text of a message.
+   If the task needs a `.gitattributes` or `firewall_widening` change, stop and say so in your closing message.
 4. Never read or reference the `proprietary` schema or any NDA data. Never put a secret, a token or a key in a file.
 5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
 6. English in every file you write (CLAUDE.md, "Language").
