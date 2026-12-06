@@ -26,7 +26,17 @@ The rules, each of which fails loudly rather than skipping:
     container's name on the host; while the host setting PGDT_DB_CONTAINER_NAME gives that name, this
     lock is not taken while that older file is held (live, stale or corrupt), and --status reports both.
 
-Command line:  python -m dt.db.lock --status        exit 0 free, 1 held (live), 2 stale, 3 unusable (the worse of the two files)
+Two layers (decision 0059, the expand step; step 2 removes the file layer):
+  * the file, above, which belongs to a host and so cannot exclude a second host reaching the same database;
+  * a session-level Postgres advisory lock (WRITE_LOCK_KEY), which lives in the database: the server frees it when
+    the holder's session ends, and pg_locks with pg_stat_activity names the holder. It is taken after the file is
+    created, only on the driver route of dt/db/client.py (a DSN, as on ESI and in CI), in one dedicated session kept
+    per token. A refusal by the database removes the file this call created. On the docker exec route no session
+    lasts, so the file alone is taken, as before, and --status says so.
+  Step 2 removes the file, `--break-stale` and the older file name, once no checkout takes the file alone.
+
+Command line:  python -m dt.db.lock --status        exit 0 free, 1 held (live), 2 stale, 3 unusable (the worst of the files and the
+                                                    database's advisory lock; a database that cannot be reached on the driver route is 3)
                python -m dt.db.lock --break-stale PID  (the stale one of the two files that names PID)
 """
 
@@ -56,6 +66,13 @@ PHASE_NAME = LOCK_NAME + ".phase"  # the holder's current phase, beside the lock
 LEGACY_SETTING = "PGDT_DB_CONTAINER_NAME"
 
 
+# The advisory lock's key, one bigint for every process and every host. Derived once, never configured:
+# int.from_bytes(sha256(b"pgdt-db write lock").digest()[:8], "big") & (2**63 - 1), so it is positive and fits a bigint.
+WRITE_LOCK_KEY = 2672039329044320003
+APP_NAME_PREFIX = "pgdt-lock"
+APP_NAME_MAX = 63  # bytes: Postgres truncates application_name beyond this
+
+
 class LockError(RuntimeError):
     """Base: the lock could not be taken, read or released as asked."""
 
@@ -70,6 +87,10 @@ class LockHeld(LockError):
 
 class LockStale(LockError):
     pass
+
+
+class LockUnusable(LockError):
+    """The database half of the lock cannot be used: no connection on the driver route, or the server refused a query."""
 
 
 class LockCorrupt(LockError):
@@ -335,6 +356,134 @@ def describe(info: dict[str, Any], live: bool = True) -> str:
     )
 
 
+# ---- the database's advisory lock -------------------------------------------------------------
+_sessions: dict[str, Any] = {}  # token -> the dedicated session (a libpq connection) that holds the advisory lock
+
+
+def _app_name(tool: str, kind: str, phase: str = "") -> str:
+    """`pgdt-lock <tool> <kind>` (and the phase, when there is one), cut to 63 bytes without splitting a character."""
+    name = " ".join(x for x in (APP_NAME_PREFIX, tool, kind, phase) if x)
+    name = "".join(c if c.isprintable() else "?" for c in name)
+    return name.encode("utf-8")[:APP_NAME_MAX].decode("utf-8", errors="ignore")
+
+
+def _dsn() -> str | None:
+    """The DSN of the driver route, or None on the docker exec route (no lasting session there)."""
+    from dt.db import client
+
+    return client.dsn()
+
+
+def _query(conn: Any, sql: str, params: tuple[object, ...] = ()) -> list[list[str | None]]:
+    """The rows of one parameterised query on `conn`, values as the server's own text. A failure is LockUnusable."""
+    from psycopg import pq
+
+    res = conn.exec_params(sql.encode("utf-8"), [str(p).encode("utf-8") for p in params])
+    if res.status != pq.ExecStatus.TUPLES_OK:
+        raise LockUnusable(
+            f"the database refused the lock query: {(res.error_message or b'').decode('utf-8', 'replace').strip()}"
+        )
+    rows: list[list[str | None]] = []
+    for i in range(res.ntuples):
+        row: list[str | None] = []
+        for j in range(res.nfields):
+            v = res.get_value(i, j)
+            row.append(None if v is None else v.decode("utf-8"))
+        rows.append(row)
+    return rows
+
+
+def _connect_session(dsn: str, app_name: str) -> Any:
+    """A new dedicated session on `dsn` with its application_name set; LockUnusable when it cannot be had."""
+    from psycopg import pq
+
+    from dt.db import client
+
+    try:
+        conn = client._connect(dsn)
+    except Exception as e:  # the driver's own error: say it as ours
+        raise LockUnusable(f"the database cannot be reached for the lock: {e}") from e
+    if conn.status != pq.ConnStatus.OK:
+        msg = (conn.error_message or b"connection failed").decode("utf-8", "replace").strip()
+        _close_session(conn)
+        raise LockUnusable(f"the database cannot be reached for the lock: {msg}")
+    try:
+        _query(conn, "SELECT set_config('application_name', $1, false)", (app_name,))
+    except BaseException:
+        _close_session(conn)
+        raise
+    return conn
+
+
+def _close_session(conn: Any) -> None:
+    try:
+        conn.finish()
+    except Exception:
+        pass
+
+
+def _db_holder(conn: Any) -> dict[str, Any] | None:
+    """Who holds the advisory lock, from pg_locks joined to pg_stat_activity; None when nobody (or the session is not visible)."""
+    rows = _query(
+        conn,
+        "SELECT a.pid, a.application_name, a.backend_start, a.client_addr FROM pg_locks l "
+        "JOIN pg_stat_activity a ON a.pid = l.pid "
+        "WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1 "
+        "AND l.classid = $1::bigint AND l.objid = $2::bigint ORDER BY a.backend_start LIMIT 1",
+        (WRITE_LOCK_KEY >> 32, WRITE_LOCK_KEY & 0xFFFFFFFF),
+    )
+    if not rows:
+        return None
+    pid, app, since, addr = rows[0]
+    return {"pid": pid, "application_name": app, "backend_start": since, "client_addr": addr}
+
+
+def _describe_db_holder(h: dict[str, Any] | None) -> str:
+    if h is None:
+        return "its holder is not visible in pg_stat_activity"
+    return (
+        f"held by backend {h['pid']} ({h['application_name'] or 'no application_name'}) "
+        f"from {h['client_addr'] or 'a local socket'} since {h['backend_start']}"
+    )
+
+
+def db_status() -> dict[str, Any]:
+    """The database half: {'state': 'free'|'live'|'file-only'|'unusable', 'holder': dict|None, 'detail': str}.
+    'file-only' is the docker exec route, which has no lasting session and so no advisory lock; 'unusable' is a driver
+    route whose database cannot be reached."""
+    try:
+        dsn = _dsn()
+    except (Exception, SystemExit) as e:
+        return {"state": "unusable", "holder": None, "detail": f"no usable connection setting: {e}"}
+    if dsn is None:
+        return {
+            "state": "file-only",
+            "holder": None,
+            "detail": "docker exec route: no lasting session, so only the lock file is taken",
+        }
+    conn = None
+    try:
+        conn = _connect_session(dsn, _app_name("status", "reader"))
+        holder = _db_holder(conn)
+    except LockError as e:
+        return {"state": "unusable", "holder": None, "detail": str(e)}
+    finally:
+        if conn is not None:
+            _close_session(conn)
+    if holder is None:
+        return {"state": "free", "holder": None, "detail": "no advisory lock held"}
+    return {"state": "live", "holder": holder, "detail": _describe_db_holder(holder)}
+
+
+def _close_all_sessions() -> None:
+    """At exit: close every session still open (the server frees its advisory lock with it)."""
+    for token in list(_sessions):
+        _close_session(_sessions.pop(token))
+
+
+atexit.register(_close_all_sessions)
+
+
 # ---- taking and releasing -------------------------------------------------------------------
 _held: dict[str, str] = {}  # token -> path, for this process
 
@@ -431,6 +580,37 @@ def acquire(
                     )
                 time.sleep(min(poll, max(0.05, deadline - time.monotonic())))
                 continue
+            # The database's own lock, beside the file: on the driver route only. A refusal removes the file this call made.
+            session: Any = None
+            db_holder: dict[str, Any] | None = None
+            got = True
+            try:
+                dsn = _dsn()
+                if dsn is not None:
+                    session = _connect_session(dsn, _app_name(tool, kind, phase))
+                    got = (
+                        _query(session, "SELECT pg_try_advisory_lock($1::bigint)", (WRITE_LOCK_KEY,))[0][0]
+                        == "t"
+                    )
+                    if not got:
+                        db_holder = _db_holder(session)
+            except BaseException:
+                if session is not None:
+                    _close_session(session)
+                _remove_quietly(p)
+                raise
+            if not got:
+                _close_session(session)
+                _retry(lambda: os.remove(p))
+                if time.monotonic() >= deadline:
+                    raise LockHeld(
+                        f"the development database is locked (advisory lock {WRITE_LOCK_KEY}): "
+                        f"{_describe_db_holder(db_holder)}. {tool} refuses to run (waited {timeout:g}s)."
+                    )
+                time.sleep(min(poll, max(0.05, deadline - time.monotonic())))
+                continue
+            if session is not None:
+                _sessions[token] = session
             _held[token] = str(p)
             _remove_quietly(
                 phase_path()
@@ -466,6 +646,13 @@ def set_phase(token: str, phase: str) -> None:
         )
     except OSError as e:
         raise LockError(f"could not record phase {phase!r} in {path}: {e}") from e
+    session = _sessions.get(token)
+    if session is not None:
+        _query(
+            session,
+            "SELECT set_config('application_name', $1, false)",
+            (_app_name(str(info.get("tool", "")), str(info.get("kind", "")), phase),),
+        )
 
 
 def release(token: str) -> bool:
@@ -474,6 +661,13 @@ def release(token: str) -> bool:
     as stale once this process exits) and a line says so on stderr: releasing must not raise out of a
     `finally` that follows a merge."""
     _held.pop(token, None)
+    session = _sessions.pop(token, None)
+    if session is not None:  # the database half first: free the advisory lock, close the session, then the file
+        try:
+            _query(session, "SELECT pg_advisory_unlock($1::bigint)", (WRITE_LOCK_KEY,))
+        except Exception as e:
+            print(f"[db lock] could not unlock the advisory lock: {e}; closing its session frees it", file=sys.stderr)
+        _close_session(session)
     try:
         info = read()
     except (LockError, OSError):
@@ -561,7 +755,10 @@ def main(argv: list[str] | None = None) -> int:
             f"[db lock] {s['state'].upper()}{older}: {s['detail']}"
             + (f"  [{s['path']}]" if s["path"] else "")
         )
-    return max(EXIT.get(s["state"], 3) for s in found)
+    db = db_status()
+    print(f"[db lock] DATABASE {db['state'].upper()}: {db['detail']}")
+    db_exit = {"free": 0, "file-only": 0, "live": 1}.get(db["state"], 3)
+    return max([EXIT.get(s["state"], 3) for s in found] + [db_exit])
 
 
 if __name__ == "__main__":
