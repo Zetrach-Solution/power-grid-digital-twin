@@ -67,7 +67,7 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 
 # Type checking (decision 0037 point 4). mypy is pure Python (pyright downloads a Node binary at first run, which a CI runner without network would fail on).
 # It is not run over the repository: the engine seam's new modules are checked by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
-#   python governance/typecheck.py        (the modules are the lines of governance/typed_modules.txt; the list only grows)
+#   python -m mypy                        (the paths are `files` below; the list only grows)
 # code_structure_rules (decision 0059): only dt.db imports a database driver. `lint-imports` reads the source and runs nothing.
 [tool.importlinter]
 root_package = "dt"
@@ -107,6 +107,25 @@ ignore_missing_imports = true
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true
+# The paths mypy holds at zero errors (python -m mypy, run by tests/unit/test_typecheck.py in every pull request).
+# The list only grows: a test fails when a path that is on main is no longer checked here, by its own entry or by a package entry above it.
+# A path that is a package directory covers every module under it (mypy walks it), so a module added there is checked with no new entry.
+# The modules the override below names are the strict set: checked with disallow_untyped_defs and disallow_incomplete_defs, and a new module is
+# written to pass them. The other paths are the legacy set (their functions are not all annotated yet) and the test pins that set so it cannot quietly widen.
+files = [
+    "dt/engine/__init__.py",
+    "dt/engine/interface.py",
+    "dt/engine/registry.py",
+    "dt/engine/mlflow_registry.py",
+    "dt/api",
+    "dt/db",
+    "dt/registry",
+]
+
+[[tool.mypy.overrides]]
+module = ["dt.api", "dt.api.*", "dt.db", "dt.db.*", "dt.registry", "dt.registry.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
 
 # Unit-test coverage (2026-11-24). The full suite (.github/workflows/full_suite.yml: push to main, nightly, by hand) runs under pytest-cov with these
 # settings, prints a per-package table (orchestration/coverage_summary.py) and keeps coverage.xml as a workflow artifact. It is measured and reported,

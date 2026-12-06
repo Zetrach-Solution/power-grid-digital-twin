@@ -137,7 +137,6 @@
   "governance/review_route.py",
   "governance/review_tests.py",
   "governance/runner_labels.py",
-  "governance/typecheck.py",
   "governance/verify.py",
   "governance/watchdog.py",
   "orchestration/airflow_conf/pgdt_airflow_db.py",
