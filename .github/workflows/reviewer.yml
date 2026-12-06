@@ -18,8 +18,8 @@
 # Who: pull requests into main whose head branch is in this repository and whose author is pgdt-agents[bot] (the agent job's pull requests). Any other
 # pull request is left alone, and its approval stays a person's.
 #
-# The App key: PGDT_REVIEWER_KEY_PEM, a repository secret, reaches actions/create-github-app-token as an input and is never written to disk. The App id is the
-# repository variable PGDT_REVIEWER_APP_ID. The Lead session cannot approve: this key is for CI and the reviewer session only (decision 0021 section 7).
+# The App key: PGDT_REVIEWER_KEY_PEM, a repository secret, reaches actions/create-github-app-token as an input and is never written to disk. The App id is not a
+# secret: the repository variable PGDT_REVIEWER_APP_ID if it is set, else pgdt-reviewer's id, 4954199 (as governance/as_app.py). The Lead session cannot approve: this key is for CI and the reviewer session only (decision 0021 section 7).
 
 name: reviewer
 
@@ -242,7 +242,7 @@ jobs:
         if: ${{ steps.decision.outputs.stale != 'true' && steps.decision.outputs.approve == 'true' }}
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
         with:
-          app-id: ${{ vars.PGDT_REVIEWER_APP_ID }}
+          app-id: ${{ vars.PGDT_REVIEWER_APP_ID || '4954199' }}
           private-key: ${{ secrets.PGDT_REVIEWER_KEY_PEM }}
           permission-pull-requests: write
 
