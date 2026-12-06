@@ -3,7 +3,8 @@
 - Date: 2026-09-15
 - Decided by: project lead
 - Status: accepted, amended by 0050 (§2, the research lane's bullet "truth stays behind it": the research lane reads
-  every dataset, truth included, and a result is promoted frozen and scored forward)
+  every dataset, truth included, and a result is promoted frozen and scored forward), and by 0061 (§1: TimescaleDB is
+  dropped; time is handled by native partitioning and the lake)
 
 ## Context
 
@@ -20,7 +21,7 @@ platform is for, and the problems it has to solve.
   - research that brings in new datasets.
 - **Space.** Today the estimate is integrated over Voronoi cells around each substation.
   Spatial information should move to a grid, with every variable allocated to grid cells.
-  Time is handled well by TimescaleDB, which decision 0007 already chose.
+  Time is handled by native PostgreSQL partitioning and the lake (decision 0061).
 - **Resolution.** The smart-meter data and the licensed Zenrin data both come at a 500 m
   minimum.
 - **Pace.** Estimation work stalled here under production-grade governance: a PR and a
@@ -39,7 +40,7 @@ platform is for, and the problems it has to solve.
      service areas become one crosswalk among these, and replacing it later changes no
      engine and no stored variable.
    - **Storage.**
-     - Serving: PostgreSQL with PostGIS, h3-pg and TimescaleDB.
+     - Serving: PostgreSQL with PostGIS and h3-pg.
      - Snapshots and large gridded arrays: a GeoParquet and Zarr lake.
      - Decision 0007's choices stand.
      - Grid variables are stored in factorised form, as cell weights times shared hourly
