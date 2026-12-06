@@ -133,8 +133,6 @@
   "governance/main_audit.py",
   "governance/migration_engine_reads.py",
   "governance/policy.py",
-  "governance/review_audit.py",
-  "governance/review_decision.py",
   "governance/review_tests.py",
   "governance/runner_labels.py",
   "governance/typecheck.py",

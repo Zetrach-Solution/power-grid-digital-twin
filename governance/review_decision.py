@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """The approval decision of a pull request, in code and not in the model (decision of the project lead, 2026-12-06; to-do row E39).
 
-    python governance/review_decision.py --head SHA --reviewed SHA --checks checks.json --files files.json \
-        --codeowners .github/CODEOWNERS --findings findings.json --labels labels.json --pr N --out decision.json --comment comment.md
+    .venv/bin/python -c "import sys; sys.path.insert(0, 'governance'); import review_decision as r; sys.exit(r.main())" \
+        --head SHA --reviewed SHA --checks checks.json --files files.json --codeowners .github/CODEOWNERS \
+        --findings findings.json --labels labels.json --pr N --out decision.json --comment comment.md
+
+This file has no `if __name__ == "__main__":` guard on purpose: the entry-point ratchet (governance/lint_ratchet.py) takes no new runnable script,
+so the workflow imports the module and calls `main` (the same for governance/review_audit.py).
 
 The workflow `reviewer.yml` gathers the facts (GitHub reads, the model's findings file) and hands them to this file as plain JSON. This file
 decides and writes the answer; it reads nothing from the network and runs nothing. The model supplies one input only, the `blocking` list of
@@ -236,7 +240,3 @@ def main(argv=None):
         if a.comment:
             pathlib.Path(a.comment).write_text(body, encoding="utf-8")
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

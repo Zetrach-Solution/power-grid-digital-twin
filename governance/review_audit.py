@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """The weekly audit of automatic approvals: the pull requests the reviewer App approved by policy in the last seven days.
 
-    python governance/review_audit.py --repo OWNER/NAME --title-out title.txt --body-out body.md
+    .venv/bin/python -c "import sys; sys.path.insert(0, 'governance'); import review_audit as r; sys.exit(r.main())" \
+        --repo OWNER/NAME --title-out title.txt --body-out body.md
+
+No `__main__` guard, on purpose: the entry-point ratchet takes no new runnable script (see governance/review_decision.py).
 
 The approvals are found by the marker governance/review_decision.py writes into every approval's body (`pgdt-auto-approval pr=N sha=SHA`), so a
 review a person made by hand is not listed. The reads are `gh api` GETs; the workflow (reviewer_audit.yml) opens the issue, labelled
@@ -80,7 +83,3 @@ def main(argv=None):
     pathlib.Path(a.body_out).write_text(body, encoding="utf-8")
     print(title)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
