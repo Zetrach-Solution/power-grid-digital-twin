@@ -66,7 +66,7 @@ def test_the_declared_runners_cover_every_selected_label_set_and_no_deploy_runne
 # the database job on the runners labelled esi-db (E10), the only ones that reach the development database, and every other on those labelled esi.
 POOL = ["self-hosted", "linux", "x64", "esi"]
 DATABASE_POOL = ["self-hosted", "linux", "x64", "esi-db"]
-DATABASE_JOBS = {("gates.yml", "gates")}
+DATABASE_JOBS = {("gates.yml", "gates"), ("agent_job.yml", "work")}      # the agent job's `publish` stays on esi
 WINDOWS_HOST_JOBS = {
     ("promote.yml", "record"): "reads the host's image records (PGDT_IMAGE_RECORDS) and probes the members' site on the LAN",
     ("build_images.yml", "build"): "builds into the host's Docker image store and writes the image records",
@@ -114,7 +114,7 @@ def test_every_self_hosted_job_runs_for_a_fork_s_event_only_when_its_head_is_thi
     review = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]
     assert rl.SAME_REPOSITORY["workflow_run"] in rl.condition(review)                       # a gates run of a fork's head starts no review
     base_copy = {wf for wf, doc in rl.load_workflows(ROOT).items() if rl.triggers(doc) & rl.BASE_COPY_EVENTS}
-    assert base_copy == {f".github/workflows/{n}.yml" for n in ("authority_alert", "guard_diff", "reviewer")}, base_copy   # each checks out main only (fork_findings)
+    assert base_copy == {f".github/workflows/{n}.yml" for n in ("agent_job_trigger", "authority_alert", "guard_diff", "reviewer")}, base_copy   # each checks out main only, or nothing at all (agent_job_trigger: hosted, dispatch only; fork_findings)
 
 
 def test_a_fork_s_pull_request_fails_a_check_of_its_own_and_reaches_no_runner_of_this_repository():

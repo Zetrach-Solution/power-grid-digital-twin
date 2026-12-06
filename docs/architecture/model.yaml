@@ -40,6 +40,8 @@ decisions:
     # slice 1: the prod compose file and identity from Git; 2: build once; 3: staging runs the recorded digests (cut over on
     # 2026-11-25, the dryrun stack and api_demo retired); 5: rollback by digest. 4, 6, 7 and 8 are open.
     slices_done: [1, 2, 3, 5]
+  "0059": {status: accepted}
+  "0060": {status: proposed}
   "SO-10": {status: in force, standing_order: true}
 
 people:
@@ -601,9 +603,19 @@ views:
 # The ratchet: an entry of canonical or allow that the concern's first committed version did not hold names the decision record that
 # admits it (`decision: "NNNN"`) or the entry of that version it is part of (`extends`); a new entry with `second` always fails; a
 # registered concern is never removed. So the known second mechanisms only shrink.
+# `target` (decision 0059, the technology selection; the one source for every tool choice): tool (the chosen tool); ring (adopt, trial,
+# assess or hold, as in a technology radar); replaces (the homegrown files the tool retires, or `none`: a retired file leaves the list in
+# the change that deletes it, and the test holds every named file to the tree); row (the backlog row, free text); why (optional: the reason
+# a homegrown mechanism stays). A concern with nothing built yet is `canonical: []` with `check: manual`.
 concerns:
   host_settings:
     description: a folder or file outside the repository that code reads or writes, asked for by the name of its setting
+    target:
+      tool: "environment variables read through one module (dt/paths.py), the host env file as the fallback"
+      ring: adopt
+      replaces: none
+      row: "none yet"
+      why: "kept as domain code: the list of host settings is the project's own; the mechanism is the twelve-factor environment, with no tool to add"
     canonical: [dt/paths.py, conf/deploy/host.env.template, conf/deploy/host_env.sh]
     owns: "the one list of host settings and their meanings (names only, no value); the environment wins, then the host env file"
     check: auto
@@ -618,6 +630,11 @@ concerns:
         why: "account state outside the template's list"
   secrets:
     description: where each secret value is kept on a host, and how code finds it
+    target:
+      tool: "SOPS with age"
+      ring: trial
+      replaces: none
+      row: "none yet"
     canonical: [conf/deploy/host.env.template]
     owns: "each secret file is named by a host setting or lives under the state folder's secrets/; values never enter Git (gitleaks)"
     check: manual
@@ -628,6 +645,11 @@ concerns:
         why: "eight places and no inventory; a secret store is future work (docs/ARCHITECTURE.md section 7), and SOPS with age on ESI is its first use, for staging there only"
   scheduling:
     description: what runs on the host on a schedule, when and as whom
+    target:
+      tool: "Apache Airflow 3 (assets, the OpenLineage provider) with Astronomer Cosmos for dbt"
+      ring: adopt
+      replaces: [conf/deploy/host_tasks.yaml]      # only the timers that are data jobs; the file stays for the host's own timers
+      row: "none yet"
     canonical: [conf/deploy/host_tasks.yaml, governance/host_tasks.py]
     owns: "the Windows host's scheduled tasks and the WSL timers, compared with the live host and rendered for the Lead, the user-space host's timers and services (rendered for its installer, orchestration/host/install_user_env.sh), and the jobs checkout and the ops checkout (a clone of pgdt-ops) they run code from, each moved by `host_tasks.py checkout`; data jobs are Airflow DAGs and code checks are GitHub Actions schedules (decision 0049)"
     check: auto
@@ -638,6 +660,11 @@ concerns:
         why: "re-registering a task from host_tasks.yaml drops the wrapper; host_tasks.yaml records each target"
   backups:
     description: taking, encrypting, keeping and restoring a backup of each store
+    target:
+      tool: "pgBackRest (warehouse), restic (small stores)"
+      ring: trial
+      replaces: [db/archive_warehouse.py, db/pub/archive_pub.py, db/archive_keycloak.py, db/archive_offsite.py]
+      row: "none yet"
     canonical:
       - db/archive_warehouse.py
       - db/pub/archive_pub.py
@@ -679,6 +706,11 @@ concerns:
         why: "a third warehouse drill beside RUNBOOK's and restore_rehearsal.sh"
   alerting:
     description: how a failure or a silence reaches a person
+    target:
+      tool: "Healthchecks.io, the one alert channel (decision 0058)"
+      ring: adopt
+      replaces: none
+      row: "none yet"
     canonical: [orchestration/healthchecks_sync.py, orchestration/liveness_ping.py]
     owns: "the Healthchecks checks as code and the one ping function each job and probe calls; a missing ping or a /fail ping is the alarm, and where an alert goes is set on Healthchecks, not in code. The host check t0 also judges the disks' capacity (80% warns, 90% fails)"
     check: auto
@@ -692,6 +724,11 @@ concerns:
         why: "each job calls liveness_ping.py itself, as pgdt_verify does (review, D1 and D4)"
   service_probes:
     description: whether a running service answers
+    target:
+      tool: "Prometheus blackbox and postgres exporters"
+      ring: trial
+      replaces: [orchestration/availability_ping.py]
+      row: "E28"
     canonical: [orchestration/availability_ping.py]
     owns: "the five-minute probe of the members' site, its API (at promote.py's API path), the Docker engine and pgdt_pub (pg_isready), sent to Healthchecks; decision 0049 slice 5 makes the probes write check results (the service levels of Zetrach-Solution/power-grid-dt-history#1782)"
     check: manual
@@ -711,6 +748,11 @@ concerns:
     elsewhere: []
   status_surfaces:
     description: where a person reads whether the system is all right
+    target:
+      tool: "the web Monitoring module for the verdict, Grafana for diagnosis"
+      ring: trial
+      replaces: none
+      row: "E28"
     canonical: [web/src/pages/MonitoringModule.tsx]
     owns: "the web Monitoring module, fed by /v1/checks from pgdt_pub metadata.check_result once decision 0049 slice 1 lands (Zetrach-Solution/power-grid-dt-history#1817)"
     check: manual
@@ -724,6 +766,11 @@ concerns:
         why: "decision 0049: no new status surface before slice 1"
   stack_definitions:
     description: the compose files that define a stack of containers
+    target:
+      tool: "Docker Compose; images built and published with GitHub Actions, Dependabot, Syft, Trivy, cosign and GHCR; workflows checked with actionlint, zizmor and OpenSSF Scorecard"
+      ring: trial
+      replaces: [conf/deploy/image_digests.py, governance/runner_labels.py]      # record keeping, and parts of the runner labels
+      row: "none yet"
     canonical: [conf/gateway/compose.lan.yaml, docker-compose.yml]
     owns: "the members' site and staging (compose.lan.yaml with one identity file each, decision 0051) and the databases (docker-compose.yml)"
     check: auto
@@ -741,6 +788,11 @@ concerns:
         why: "to-do row E11 asked for user units with linger there; the containers are the release stack's (compose.yaml) without Keycloak"
   python_envs:
     description: the locked Python environments and their lock files
+    target:
+      tool: "uv with a hashed lock file"
+      ring: adopt
+      replaces: none
+      row: "none yet"
     canonical: [requirements_lock.txt]
     owns: "the host and image environment, hashed; the only dependency truth (CLAUDE.md)"
     check: auto
@@ -756,6 +808,11 @@ concerns:
         why: "five environments and their locks, stated in no one table (review B10)"
   governance_code:
     description: the governance programs the agents run, such as the GitHub App writer and the approval decision
+    target:
+      tool: "anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client"
+      ring: assess
+      replaces: [orchestration/agent_job/worker.py, governance/as_app.py, orchestration/runners/scaler.py]      # worker.py: its model runner; as_app.py: in CI
+      row: "none yet"
     canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
     owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
@@ -766,6 +823,11 @@ concerns:
         why: "one owner repository; the other imports, or vendors with a hash check"
   decision_records:
     description: the records of the decisions that bind the project
+    target:
+      tool: "MADR, MkDocs Material"
+      ring: trial
+      replaces: none
+      row: "none yet"
     canonical: [docs/decisions/]
     owns: "one numbered file per decision, indexed in docs/decisions/README.md"
     check: auto
@@ -776,6 +838,11 @@ concerns:
         why: "the links are dead here; keep every record here, or mark each moved row with its new home"
   api_process:
     description: how the API process runs
+    target:
+      tool: "FastAPI, Keycloak, Caddy"
+      ring: adopt
+      replaces: none
+      row: "none yet"
     canonical: [conf/deploy/api.Dockerfile]
     owns: "the API as a container from the release image, deployed by digest (decision 0051)"
     check: manual
@@ -786,6 +853,11 @@ concerns:
         why: "retires when a rollback of the members' site is a rollback by digest (decision 0051, slice 5)"
   dataset_catalogue:
     description: the definition and catalogue of each warehouse and publish table
+    target:
+      tool: "dbt Core with dbt tests and model contracts, dbt source freshness, dbt_utils and elementary"
+      ring: adopt
+      replaces: [governance/check_contracts.py]      # the data-state contracts only; the runner stays for the rest
+      row: "none yet"
     canonical: [dbt/models/]
     owns: "dbt sources and models, with meta carrying the dataset id (decision 0049)"
     check: auto
@@ -797,6 +869,11 @@ concerns:
         why: "decision 0049 slice 9 generates the catalogue from the dbt manifest"
   sql_access:
     description: how code reaches a database
+    target:
+      tool: "PostgreSQL with PostGIS and H3; GeoParquet in the lake"
+      ring: adopt
+      replaces: none
+      row: "none yet"
     canonical: [dt/db/]
     owns: "target resolution that fails closed, the DSN or docker exec route, the reading role, and the write lock"
     check: auto
@@ -808,6 +885,11 @@ concerns:
         why: "pgdt_pub has no dt/db route yet, so the db/pub tools reach it themselves"
   map_front_end:
     description: the map a person opens to see the stations, their series and the views derived from them
+    target:
+      tool: "the web application in web/ (MapLibre GL JS, deck.gl)"
+      ring: adopt
+      replaces: none
+      row: "none yet"
     canonical: [web/]
     owns: "the national station map: the web application in web/ (MapView and the modules over /api/v1), built to web/dist and served by the gateway; a page builder that draws its own map beside it is a second mechanism"
     check: auto
@@ -820,6 +902,11 @@ concerns:
     elsewhere: []
   telemetry:
     description: how the running services report their request rate, errors and latency over time, and where a person reads it for diagnosis
+    target:
+      tool: "OpenTelemetry Collector, Prometheus, Grafana, Loki"
+      ring: trial
+      replaces: [governance/watchdog.py]
+      row: "E28"
     canonical: [{path: docs/decisions/0058-a-metrics-store-for-diagnosis.md, decision: "0058"}, {path: dt/api/telemetry.py, decision: "0058"}]
     owns: "OpenTelemetry to the one Prometheus store (decision 0058): the API's request metrics in dt/api/telemetry.py (OTLP over HTTP, off unless OTEL_EXPORTER_OTLP_ENDPOINT is set, the attribute allowlist applied in the SDK), and the collectors and the store under conf/observability/, which arrives in a later slice and joins the canonical entries when it lands; OTLP over a Unix socket to a gateway collector, an attribute allowlist in each account; Grafana is allowed as the diagnosis surface, and nothing else reads the store for a verdict: the SLO verdict stays a metadata.check_result row and Healthchecks.io the only alert channel"
     check: manual
@@ -828,6 +915,178 @@ concerns:
       - where: "the Windows container pgdt-otel-otelcol-1 (defined outside this repository) and RUNBOOK's hand-run latency measurement"
         second: untracked
         why: "decision 0058 retires both when the collectors on the ESI server run (slice 3)"
+
+  # Concerns added by decision 0059 (the technology selection). A concern with nothing built yet is `canonical: []` with `check: manual`; its
+  # canonical list is filled when the tool lands, and the entry then names the decision record that admits it.
+  lake_table_format:
+    description: the table format and the catalogue of the data lake
+    target:
+      tool: "Apache Iceberg, Apache Polaris (REST catalog, metadata in Postgres)"
+      ring: trial
+      replaces: none
+      row: "E33"
+    canonical: []
+    owns: "nothing yet: no lake exists; decision 0060 names the target (Proposed until the smoke test of #459)"
+    check: manual
+    allow: []
+    elsewhere: []
+  object_storage:
+    description: the S3-compatible object store under the lake
+    target:
+      tool: "SeaweedFS 4.x (S3 API with STS, bucket versioning)"
+      ring: trial
+      replaces: none
+      row: "E33"
+    canonical: []
+    owns: "nothing yet: decision 0060 chooses SeaweedFS, Proposed until the smoke test of #459"
+    check: manual
+    allow: []
+    elsewhere: []
+  lake_compute:
+    description: the engine that reads and writes the lake's tables
+    target:
+      tool: "PyIceberg writes, DuckDB reads"
+      ring: trial
+      replaces: none
+      row: "E33"
+    canonical: []
+    owns: "nothing yet: decision 0060 puts every Iceberg commit in PyIceberg (Airflow tasks) and reads through DuckDB"
+    check: manual
+    allow: []
+    elsewhere: []
+  async_jobs:
+    description: work a request starts and a worker finishes later
+    target:
+      tool: "Celery with Valkey"
+      ring: assess
+      replaces: none
+      row: "none yet"
+    canonical: []
+    owns: "nothing yet: no API request starts a background job; a workload that needs one opens the concern"
+    check: manual
+    allow: []
+    elsewhere: []
+  power_system_modelling:
+    description: network models and power-flow or dispatch studies
+    target:
+      tool: "pandapower, PyPSA with linopy, CIM/CGMES vocabulary"
+      ring: assess
+      replaces: none
+      row: "none yet"
+    canonical: []
+    owns: "nothing yet: the engine reconstructs flows from public observation and does not solve a network model"
+    check: manual
+    allow: []
+    elsewhere: []
+  mlops:
+    description: tracking, registering and promoting a trained model or an engine run
+    target:
+      tool: "MLflow (tracking, registry aliases champion and challenger)"
+      ring: adopt
+      replaces: [dt/registry/run_record.py]      # the run record fields that MLflow holds too
+      row: "none yet"
+    canonical: [dt/registry/run_record.py, dt/registry/runs.py]
+    owns: "the run record of an engine run and its registry in dt/registry/"
+    check: manual
+    allow: []
+    elsewhere: []
+  host_configuration:
+    description: how a host is set up, beyond its scheduled tasks
+    target:
+      tool: "Ansible"
+      ring: assess
+      replaces: [orchestration/host/install_user_env.sh, governance/host_tasks.py]
+      row: "none yet"
+    canonical: [orchestration/host/install_user_env.sh, governance/host_tasks.py]
+    owns: "the installer of the user-space host and the renderer and comparer of its tasks (the same files as `scheduling`)"
+    check: manual
+    allow: []
+    elsewhere: []
+  lineage:
+    description: which dataset a job read and which it wrote
+    target:
+      tool: "OpenLineage, Marquez"
+      ring: adopt
+      replaces: [orchestration/lineage_datasets.py]      # once Airflow assets carry the lineage (decision 0049 slice 8)
+      row: "none yet"
+    canonical: [orchestration/lineage_datasets.py]
+    owns: "the hand list of the datasets a DAG reads and writes; Marquez runs from orchestration/lineage/docker-compose.yml"
+    check: manual
+    allow: []
+    elsewhere: []
+  migrations:
+    description: how a schema change reaches a database
+    target:
+      tool: "Flyway"
+      ring: trial
+      replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]
+      row: "none yet"
+    canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]
+    owns: "the ordered, transactional application of the migrations of the warehouse and of pgdt_pub"
+    check: manual
+    allow: []
+    elsewhere: []
+  locking:
+    description: the write lock that keeps two jobs off one database or one check run
+    target:
+      tool: "Postgres advisory locks, Actions concurrency groups"
+      ring: trial
+      replaces: [dt/db/lock.py, orchestration/with_db_lock.py, governance/contracts_lock.py]
+      row: "none yet"
+    canonical: [dt/db/lock.py, orchestration/with_db_lock.py, governance/contracts_lock.py]
+    owns: "the database write lock and the contracts' lock"
+    check: manual
+    allow: []
+    elsewhere: []
+  ingestion:
+    description: how a public source is fetched and loaded into the warehouse
+    target:
+      tool: "dlt"
+      ring: assess
+      replaces: [dt/ingest/]      # the hand-run loaders
+      row: "none yet"
+    canonical: [dt/ingest/]
+    owns: "the fetch and load programs of the public sources"
+    check: manual
+    allow: []
+    elsewhere: []
+  code_structure_rules:
+    description: the rules the code's own structure must keep, checked without a database
+    target:
+      tool: "import-linter, ruff, semgrep"
+      ring: trial
+      replaces: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py]
+      row: "none yet"
+    canonical: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py]
+    owns: "the database layer rule, the host path rule and the import rule"
+    check: manual
+    allow: []
+    elsewhere: []
+  privilege_tests:
+    description: what each database role may and may not do
+    target:
+      tool: "pgTAP"
+      ring: trial
+      replaces: [governance/check_role_grants.py, governance/role_probes.py]
+      row: "none yet"
+    canonical: [governance/check_role_grants.py, governance/role_probes.py]
+    owns: "the grant check and the probes of each role"
+    check: manual
+    allow: []
+    elsewhere: []
+  domain_logic:
+    description: the checks that have no off-the-shelf equivalent and stay as the project's own code
+    target:
+      tool: "the validation firewall (C17), golden and engine equivalence, the seal, docs/key_numbers.json and its generator"
+      ring: adopt
+      replaces: none
+      row: "none yet"
+      why: "each one encodes a rule of this project (the answer key, the sealed result, the published figures); no standard tool does it"
+    canonical: [governance/guard_diff.py, docs/key_numbers.json, dt/publish/gen_key_numbers.py]
+    owns: "the validation firewall, the published figures and their generator; the golden and engine equivalence checks and the seal are held by their own contracts"
+    check: manual
+    allow: []
+    elsewhere: []
 
 names:
   # The naming registry (the project lead's enterprise naming ruling of 2026-11-25, widened in the Lead session on 2026-12-01 to

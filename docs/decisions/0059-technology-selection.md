@@ -1,0 +1,81 @@
+# 0059. Technology selection: the single source for every tool choice
+
+- Date: 2026-12-06
+- Decided by: the project lead, in the Lead session (ruling of 2026-12-06); recorded by an agent job (issue #456)
+- Status: accepted when this pull request merges
+- Amends: nothing. It extends the concern registry of `docs/architecture/model.yaml`; decisions 0049 and 0058 stand.
+
+## Context
+
+The project has chosen tools one at a time, and some concerns still run on homegrown code where a maintained standard exists. The project
+lead ruled on 2026-12-06 that one selection is the single source of truth for every tool choice. The place for it already exists: the
+concern registry (`concerns` in `docs/architecture/model.yaml`, held by contract C44). A second list would be a second source.
+
+## Decision
+
+1. **The test order for each choice**
+   1. The tool serves the need and is maintained under an acceptable licence.
+   2. Recognisability as 2026 enterprise mainstream breaks a tie.
+   3. Recognisability never adds a component the need does not call for.
+2. **Homegrown code stays only where no standard exists**, and the reason is recorded in the concern's `target.why`.
+3. **The registry is the list.** Every concern of `model.yaml` has a `target` block: `tool`, `ring` (`adopt`, `trial`, `assess` or `hold`, as
+   in a technology radar), `replaces` (the homegrown files the tool retires, or `none`) and `row` (the backlog row, free text). The unit test
+   holds every `target` to this shape and every file named in `replaces` to the tree, so a retired file leaves the list in the change that
+   deletes it. A choice that is not in the registry is not made; a new tool changes its concern's `target` in a pull request that cites this
+   record or a later one.
+4. **The target stack.** The table is a reading of the registry, which is the source; if they differ, the registry wins.
+
+   | concern (registry id) | tool | ring |
+   |---|---|---|
+   | lake table format, catalogue (`lake_table_format`) | Apache Iceberg, Apache Polaris (REST catalogue, metadata in Postgres) | trial |
+   | object storage (`object_storage`) | S3-compatible on ESI (MinIO, Ceph RGW or SeaweedFS: chosen in the ADR of E33) | assess |
+   | warehouse, spatial (`sql_access`) | PostgreSQL with PostGIS, H3; GeoParquet in the lake | adopt |
+   | transformation, data tests (`dataset_catalogue`) | dbt Core, dbt tests and model contracts, dbt source freshness, dbt_utils, elementary | adopt |
+   | privilege tests (`privilege_tests`) | pgTAP | trial |
+   | code structure rules (`code_structure_rules`) | import-linter, ruff, semgrep | trial |
+   | lake compute (`lake_compute`) | DuckDB, PyIceberg | trial |
+   | orchestration (`scheduling`) | Apache Airflow 3 (assets, the OpenLineage provider), Astronomer Cosmos for dbt | adopt |
+   | ingestion (`ingestion`) | dlt | assess |
+   | migrations (`migrations`) | Flyway | trial |
+   | backup, PITR (`backups`) | pgBackRest (warehouse), restic (small stores) | trial |
+   | locking (`locking`) | Postgres advisory locks, Actions concurrency groups | trial |
+   | MLOps (`mlops`) | MLflow (tracking, registry aliases champion and challenger) | adopt |
+   | power-system modelling (`power_system_modelling`) | pandapower, PyPSA with linopy, CIM/CGMES vocabulary | assess |
+   | async jobs (`async_jobs`) | Celery with Valkey | assess |
+   | API, identity, gateway (`api_process`) | FastAPI, Keycloak, Caddy | adopt |
+   | observability (`telemetry`, `service_probes`, `status_surfaces`) | OpenTelemetry Collector, Prometheus with blackbox and postgres exporters, Grafana, Loki | trial |
+   | lineage (`lineage`) | OpenLineage, Marquez | adopt |
+   | host configuration (`host_configuration`) | Ansible | assess |
+   | supply chain, images (`stack_definitions`) | GitHub Actions, Dependabot, Syft, Trivy, cosign, GHCR, actionlint, zizmor, OpenSSF Scorecard | trial |
+   | agent platform (`governance_code`) | anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client | assess |
+   | docs (`decision_records`) | MADR, MkDocs Material | trial |
+
+   Where the registry has no concern for a row of the issue's table, this change adds one (`lake_compute`, `ingestion`, `migrations`,
+   `locking`, `code_structure_rules`, `privilege_tests`, `domain_logic`) so that no second list is needed.
+5. **Kept as domain logic, ring `adopt`, `replaces: none`**, because none has an off-the-shelf equivalent (concern `domain_logic`):
+   - the validation firewall (C17, `governance/guard_diff.py`);
+   - golden and engine equivalence;
+   - the seal;
+   - `docs/key_numbers.json` and its generator.
+6. **Excluded unless a workload needs it:** Kubernetes, Spark, Trino, Kafka, Flink, and a separate graph database. A workload that needs
+   one brings its measurement and a record of its own (test 3 of point 1).
+7. **Open items to verify in E33** (listed here, not decided here):
+   - DuckDB's Iceberg write support for append, partition overwrite and branches;
+   - dbt's path to Iceberg tables;
+   - the object store for one host: licence, maturity, versioning;
+   - Polaris against Lakekeeper;
+   - DuckLake as a fallback.
+
+## Mainstream equivalent
+
+Every tool above is the common open-source choice for its concern; where two are close (the object stores, the REST catalogues), the
+choice waits for E33 rather than for recognisability alone.
+
+## Consequences
+
+- A `target` block is not a promise to build. The ring says how far each choice has come; `assess` and `trial` tools are not in the tree
+  until their backlog row lands, and `canonical` stays empty (`check: manual`) until then.
+- `replaces` is the retirement list. A file named there is retired by the change that brings its tool; that change deletes the file and
+  removes it from the list.
+- Contract C44 now accepts a manual concern with an empty `canonical`, since the new concerns have no mechanism yet.
+- No view draws the registry, so no diagram changes.
