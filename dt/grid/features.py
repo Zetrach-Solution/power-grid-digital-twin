@@ -29,7 +29,7 @@ Exit 0 only when both pass. Suppressed cells ('*' in the e-Stat files) are read 
 and counted per 500 m cell in `n_suppressed`, so the understatement is visible rather than silent.
 
 `--apply` (a window step, after migrate_032 has created the five empty tables) runs check 1 first and stops on it, then
-builds four feature tables and loads them in ONE transaction that also recomputes the invariants contract C36 states
+builds four feature tables and loads them in ONE transaction that also recomputes the invariants the dbt tests `dbt/tests/contracts/c36_*.sql` state
 and rolls back on any failure:
 
 - `grid.feature_dwelling_500m`  from the 250 m files: `native_resolution` 250m, `derivation` nested_sum;
@@ -376,7 +376,7 @@ def apply_script(tables, report):
     return ("\n".join(out) + "\n").encode("utf-8")
 
 
-# The invariants of contract C36, recomputed inside the loading transaction so a bad load rolls back.
+# The invariants of the dbt tests c36_*, recomputed inside the loading transaction so a bad load rolls back.
 _INVARIANTS_SQL = """DO $$
 DECLARE bad bigint; cp double precision; sp double precision; ch double precision; sh double precision;
 BEGIN
@@ -578,7 +578,7 @@ def do_apply(a, registry_loader, source_loader, writer, lock=None, environ=None)
     if rc:
         print("FAILED, nothing was written:\n" + "\n".join(out.strip().splitlines()[-6:]))
         return 1
-    print("LOADED; run governance/check_contracts.py: C36 now bites.")
+    print("LOADED; run the dbt tests of dbt/tests/contracts/c36_*.sql: they bite now.")
     return 0
 
 

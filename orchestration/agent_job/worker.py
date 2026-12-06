@@ -23,7 +23,10 @@ Who may start one (admission, checked by `admit` and again by `publish`, on the 
     title and body become the model's task;
   - the run was dispatched by a trusted account or by the relay (agent_job_trigger.yml, which dispatches with the job token as
     github-actions[bot]); a workflow_dispatch needs write access to the repository in any case;
-  - it is an open issue, not a pull request, and no branch agent/issue-<n> exists yet.
+  - it is an open issue, not a pull request, and no branch agent/issue-<n> exists yet;
+  - no issue it is "blocked by" (GitHub's issue dependencies) is open or closed as not planned. The job `wait` holds such a run before any ESI
+    runner, and `release` (agent_job_trigger.yml) dispatches it when the last prerequisite closes; this check is the second line. A revision is
+    never held.
 
 A revision (E31 gap d, E31 gap e) is the same two jobs on an existing pull request: `REVISION=<pull request number>` in place of `ISSUE`.
 The pull request is admitted only when it is open, its head branch is `agent/issue-<n>` in this repository, every commit on it was authored
@@ -202,6 +205,54 @@ def admission(issue, events, trusted, label, dispatcher, need_label=True):
 def runs_ahead(runs, run_id):
     """The runs of this workflow in progress that started before this one (a smaller run id): the queue ahead of it."""
     return sum(1 for r in runs or [] if int(r.get("id", 0)) < int(run_id))
+
+
+# ── the order of the work: GitHub's own issue dependencies ───────────────────────────────────────────────────────────────────────────────
+#
+# "Blocked by" and "Blocking" are native relations of an issue (REST: /issues/{n}/dependencies/blocked_by and /blocking). They are the one source
+# of the order; the label is the queue and these relations say which of the queued issues may start. GitHub starts nothing on them, so two
+# event-driven steps do: the job `wait` of agent_job.yml holds a run while a prerequisite is open, and the job `release` of agent_job_trigger.yml
+# dispatches the dependents when a prerequisite closes. Both are shell on a hosted runner with no checkout (so no secret and no repository code);
+# the functions below are the rule they carry out, and the guard of `step_admit` for a run dispatched by hand.
+
+NOT_PLANNED = "not_planned"
+
+
+def unmet_prerequisites(blockers):
+    """[(number, why)] of the prerequisites in `blockers` (issues as the dependencies endpoint lists them) that still hold their dependents:
+    one that is open, and one closed as not planned (it was dropped, not done, so what depends on it waits for the project lead). One closed
+    as completed, or as a duplicate, releases."""
+    held = []
+    for b in blockers or []:
+        if b.get("state") != "closed":
+            held.append((b.get("number"), "is open"))
+        elif b.get("state_reason") == NOT_PLANNED:
+            held.append((b.get("number"), "was closed as not planned"))
+    return held
+
+
+def is_releasable(issue, blockers, label):
+    """True when a closed prerequisite's dependent may be dispatched: it is open, carries `label`, and has no unmet prerequisite left."""
+    return (issue.get("state") == "open" and label in {lb.get("name") for lb in issue.get("labels") or []}
+            and not unmet_prerequisites(blockers))
+
+
+def read_blocked_by(api, number):
+    """The issues the issue `number` is blocked by, as GitHub holds them (an answer that is not a list counts as none)."""
+    out = []
+    for page in range(1, MAX_PAGES + 1):
+        got = api.get(f"/issues/{int(number)}/dependencies/blocked_by?per_page=100&page={page}")
+        if not isinstance(got, list):
+            break
+        out += got
+        if len(got) < 100:
+            break
+    return out
+
+
+def hold_reasons(api, number):
+    """[reasons the issue waits for another], one per unmet prerequisite; empty when it may start. A revision never asks."""
+    return [f"it is blocked by #{n}, which {why}" for n, why in unmet_prerequisites(read_blocked_by(api, number))]
 
 
 # ── a revision: the same pull request, on a code owner's review ──────────────────────────────────────────────────────────────────────────
@@ -728,6 +779,7 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         reasons = admission(issue, events, trusted, label, env.get("TRIGGERING_ACTOR"))
         if branch_exists(api, branch_for(number)):
             reasons.append(f"the branch {branch_for(number)} exists already: merge or delete it, then add the label again")
+        reasons += hold_reasons(api, number)         # the guard behind the hold of the job `wait`, for a run dispatched by hand
         if reasons:
             raise Refused(f"issue #{number} may not start an agent job: " + "; ".join(reasons))
     wait_s = int(env[WAIT_ENV]) * 60 if env.get(WAIT_ENV) else WAIT_LIMIT_S
