@@ -1,16 +1,17 @@
 resource "github_repository" "this" {
   name       = var.repository
-  visibility = "private"
+  visibility = "public" # decisions 0056 and 0057
 
   has_issues   = true
-  has_projects = false
+  has_projects = true # the tracker lives in an org project
   has_wiki     = false
 
-  # Merge commits only (decision 0059; the ruleset below allows the same).
+  # The ruleset below alone limits main to merge commits; the repository allows squash as live.
   allow_merge_commit     = true
-  allow_squash_merge     = false
+  allow_squash_merge     = true
   allow_rebase_merge     = false
-  allow_auto_merge       = false
+  allow_auto_merge       = true # E31: the agent job's publish step enables auto-merge
+
   delete_branch_on_merge = true
 
   vulnerability_alerts = true
@@ -52,6 +53,23 @@ resource "github_repository_ruleset" "main" {
       required_review_thread_resolution = false
       allowed_merge_methods             = ["merge"]
     }
+
+    required_status_checks {
+      strict_required_status_checks_policy = false
+
+      required_check {
+        context        = "unit tests (no database)"
+        integration_id = 15368 # GitHub Actions
+      }
+      required_check {
+        context        = "contracts, golden, imports (needs the database)"
+        integration_id = 15368
+      }
+      required_check {
+        context        = "guard of the result (C17 diff against the base)"
+        integration_id = 15368
+      }
+    }
   }
 }
 
@@ -61,7 +79,7 @@ locals {
     "reserved"   = { color = "d93f0b", description = "The reviewer's doubt: the pull request waits for the project lead" }
   }
 
-  environments = ["agent-job", "iac", "production", "staging"]
+  environments = ["agent-job", "production", "staging"]
 }
 
 resource "github_issue_label" "this" {

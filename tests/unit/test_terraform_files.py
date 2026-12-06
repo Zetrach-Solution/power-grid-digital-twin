@@ -5,6 +5,7 @@ otherwise holds the part of the format a reader can check without one: no tabs, 
 """
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -67,6 +68,72 @@ def test_every_provider_version_is_pinned_exactly():
                 assert re.fullmatch(r"=\s*\d+\.\d+\.\d+", v), f"{path.name}: version {v!r} is not an exact pin (`= x.y.z`)"
             seen += len(sources)
     assert seen, "no required_providers block found"
+
+
+GH = TF_ROOT / "github"
+SNAP = json.loads((GH / "live_snapshot.json").read_text(encoding="utf-8"))
+
+
+def _main_tf() -> str:
+    return (GH / "main.tf").read_text(encoding="utf-8")
+
+
+def _attr(text: str, name: str) -> str:
+    m = re.search(rf"^\s*{name}\s*=\s*(\S+)", text, re.M)
+    assert m, f"main.tf has no {name}"
+    return m.group(1).strip('"')
+
+
+def _block(text: str, header: str) -> str:
+    i = text.index(header)
+    start = text.index("{", i)
+    depth, j = 0, start
+    while True:
+        depth += text[j] == "{"
+        depth -= text[j] == "}"
+        if depth == 0:
+            return text[start : j + 1]
+        j += 1
+
+
+def _tf_value(v) -> str:
+    return str(v).lower() if isinstance(v, bool) else str(v)
+
+
+@pytest.mark.parametrize("name", sorted(SNAP["repository"]))
+def test_repository_attribute_matches_the_live_snapshot(name):
+    assert _attr(_block(_main_tf(), 'resource "github_repository"'), name) == _tf_value(SNAP["repository"][name])
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["deletion", "non_fast_forward", "required_approving_review_count", "require_code_owner_review", "dismiss_stale_reviews_on_push", "strict_required_status_checks_policy"],
+)
+def test_ruleset_attribute_matches_the_live_snapshot(name):
+    assert _attr(_block(_main_tf(), 'resource "github_repository_ruleset"'), name) == _tf_value(SNAP["ruleset"][name])
+
+
+def test_ruleset_bypass_and_merge_methods_match_the_snapshot():
+    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
+    assert _attr(rs, "bypass_mode") == SNAP["ruleset"]["bypass_mode"]
+    assert re.search(r"allowed_merge_methods\s*=\s*\[\"merge\"\]", rs)
+
+
+def test_the_three_required_status_checks_are_present():
+    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
+    found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
+    want = [(c["context"], str(c["integration_id"])) for c in SNAP["ruleset"]["required_checks"]]
+    assert len(want) == 3
+    assert sorted(found) == sorted(want)
+
+
+def test_auto_merge_is_allowed():
+    assert _attr(_block(_main_tf(), 'resource "github_repository"'), "allow_auto_merge") == "true"
+
+
+def test_environments_match_the_snapshot():
+    m = re.search(r"environments\s*=\s*\[([^\]]*)\]", _main_tf())
+    assert m and sorted(re.findall(r'"([^"]+)"', m.group(1))) == sorted(SNAP["environments"])
 
 
 def test_the_state_connection_string_is_not_in_the_repository():
