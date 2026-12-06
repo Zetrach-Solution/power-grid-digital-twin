@@ -10,7 +10,8 @@ and moved those devices into public_data.flow_estimation_input, and no contract 
 interim guard).
 
 What it does instead, in one transaction, for one utility:
-  1. makes sure the utility partition and its fiscal-year leaves exist (never drops either);
+  1. checks that the utility partition and the fiscal-year leaves it needs exist, and raises if not (migrate_074
+     creates them; the loader issues no partition DDL and drops nothing);
   2. captures the (fiscal_year, equipment_id) pairs flagged is_lt_truth in the leaves about to be
      replaced;
   3. replaces the one fiscal year the caller declares (TRUNCATE of that leaf), and in an adjacent
@@ -56,8 +57,8 @@ from dt.ingest.flow_declaration import LEGACY_YEAR
 
 SCHEMA = "public_data"
 # One leaf per fiscal year the collected files cover, FY2018 (the earliest year any utility publishes, Chubu's and
-# Chugoku's) to FY2025. A leaf is created at the first load that needs it (ensure_sql), never ahead of one; a year
-# outside this range is refused (_check), never sent to the default partition.
+# Chugoku's) to FY2025. db/migrate_074_flow_measured_partitions.sql creates these leaves; the loader only checks that
+# they exist (require_sql). A year outside this range is refused (_check), never sent to the default partition.
 LEAF_YEARS = tuple(range(2018, 2026))
 COPY_COLUMNS = (
     "utility,fiscal_year,equipment_type,equipment_id,ts,flow_mw,equipment_no,equipment_name,"
@@ -171,37 +172,21 @@ def leaf(util, year, schema=SCHEMA):
     return f"{schema}.flow_measured_{util.lower()}_fy{year}"
 
 
-def ensure_sql(util, schema=SCHEMA):
-    """Create what is missing; drop nothing. Each partition is created only when to_regclass finds it absent, so a
-    reload into partitions that exist issues no DDL at all and the loader role needs no CREATE on the schema
-    (CREATE TABLE IF NOT EXISTS checks that privilege even when the table is there)."""
-    ul = util.lower()
-    parts = [
-        (
-            f"{schema}.flow_measured_{ul}",
-            f"CREATE TABLE IF NOT EXISTS {schema}.flow_measured_{ul} PARTITION OF "
-            f"{schema}.flow_measured FOR VALUES IN (''{util}'') PARTITION BY RANGE (fiscal_year)",
-        )
-    ]
-    parts += [
-        (
-            leaf(util, y, schema),
-            f"CREATE TABLE IF NOT EXISTS {leaf(util, y, schema)} PARTITION OF "
-            f"{schema}.flow_measured_{ul} FOR VALUES FROM ({y}) TO ({y + 1})",
-        )
-        for y in LEAF_YEARS
-    ]
-    parts.append(
-        (
-            f"{schema}.flow_measured_{ul}_rest",
-            f"CREATE TABLE IF NOT EXISTS {schema}.flow_measured_{ul}_rest "
-            f"PARTITION OF {schema}.flow_measured_{ul} DEFAULT",
-        )
-    )
-    body = "\n".join(
-        f"  IF to_regclass('{name}') IS NULL THEN EXECUTE '{ddl}'; END IF;" for name, ddl in parts
-    )
-    return f"DO $ensure$ BEGIN\n{body}\nEND $ensure$;"
+def require_sql(util, years, schema=SCHEMA):
+    """A DO block that raises, naming migrate_074, unless the utility partition and the leaf of each of `years`
+    exist. It issues no DDL: the partitions are declared by migrate_074 (decision 0061), so the loader role needs no
+    CREATE on the schema."""
+    ys = _check(util, years, schema)
+    needed = [f"{schema}.flow_measured_{util.lower()}"] + [leaf(util, y, schema) for y in ys]
+    arr = ",".join(f"'{n}'" for n in needed)
+    return f"""DO $require$
+DECLARE missing text;
+BEGIN
+  SELECT string_agg(n, ', ') INTO missing FROM unnest(ARRAY[{arr}]) AS n WHERE to_regclass(n) IS NULL;
+  IF missing IS NOT NULL THEN
+    RAISE EXCEPTION 'flow reload of {util}: these partitions do not exist: %; apply db/migrate_074_flow_measured_partitions.sql first; nothing loaded', missing;
+  END IF;
+END $require$;"""
 
 
 def flagged_query(util, years, schema=SCHEMA):
@@ -335,7 +320,7 @@ def build_script(
         replace_sql, others_check = f"TRUNCATE {leaf(util, fiscal_year, schema)};", ""
     else:
         replace_sql, others_check = own_year_sql(util, fiscal_year, schema, meta_schema)
-    body = f"""{guard}{ensure_sql(util, schema)}
+    body = f"""{guard}{require_sql(util, ys, schema)}
 CREATE TEMP TABLE _flagged ON COMMIT DROP AS
   SELECT DISTINCT fiscal_year, equipment_id FROM {schema}.flow_measured
    WHERE utility = '{util}' AND fiscal_year IN ({ylist}) AND is_lt_truth;
