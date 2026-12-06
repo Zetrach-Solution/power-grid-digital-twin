@@ -639,9 +639,9 @@ def test_the_worker_runs_on_the_pool_for_a_dispatch_on_main_only():
     assert doc["jobs"]["work"]["timeout-minutes"] <= 90 and doc["jobs"]["publish"]["timeout-minutes"] <= 15
 
 
-def test_the_cap_is_six_and_the_wait_is_five_hours_on_a_hosted_runner_that_holds_no_esi_runner():
+def test_the_cap_is_a_repository_variable_and_the_wait_is_five_hours_on_a_hosted_runner_that_holds_no_esi_runner():
     doc = _doc(WORKFLOW)
-    assert doc["env"]["AGENT_JOB_MAX_RUNNING"] == "6" and wk.WAIT_LIMIT_S == 5 * 3600
+    assert doc["env"]["AGENT_JOB_MAX_RUNNING"] == "${{ vars.AGENT_JOB_MAX_RUNNING || '3' }}" and wk.WAIT_LIMIT_S == 5 * 3600   # a repository variable, 3 when unset
     wait, work = doc["jobs"]["wait"], doc["jobs"]["work"]
     assert wait["runs-on"] == "ubuntu-latest" and wait["permissions"] == {"actions": "read"}
     assert not any("uses" in s for s in wait["steps"]) and "secrets." not in yaml.safe_dump(wait)        # nothing checked out, no secret

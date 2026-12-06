@@ -28,7 +28,7 @@
 # The rate limit: AGENT_JOB_MAX_RUNNING runs at once across the repository, first come first served by run id. The label is the queue and the
 # wait is the limit; there is no dispatcher. A run waits up to 5 hours for a slot in the job `wait`, on a GitHub-hosted runner, so a queued run
 # holds no ESI runner; `work` then admits the issue (worker.py, step_admit) with a short wait of its own (AGENT_JOB_WAIT_MINUTES). The scaler's
-# --max-database-runners must be at least the cap. Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
+# --max-database-runners must be at least the cap, which is the repository variable AGENT_JOB_MAX_RUNNING (3 when unset). Every run uses the one subscription the desktop sessions share (CLAUDE_CODE_OAUTH_TOKEN, as reviewer.yml and
 # agent_smoke.yml). One run per issue at a time: the concurrency group below.
 
 name: agent job
@@ -55,7 +55,10 @@ concurrency:
 env:
   ISSUE: ${{ inputs.issue }}
   AGENT_JOB_LABEL: "agent:work"            # the same name as agent_job_trigger.yml's condition (tests/unit/test_agent_job.py)
-  AGENT_JOB_MAX_RUNNING: "6"
+  # The cap is the repository variable AGENT_JOB_MAX_RUNNING (Settings, Secrets and variables, Actions, Variables), 3 when it is unset: the
+  # project lead turns it up or down without a pull request, to spend more or less of the subscription. The scaler's --max-database-runners
+  # (6 on ESI) must be at least it.
+  AGENT_JOB_MAX_RUNNING: "${{ vars.AGENT_JOB_MAX_RUNNING || '3' }}"
   AGENT_JOB_WAIT_MINUTES: "10"            # the wait of `work`'s admission; the queue's 5 hours are the job `wait` (worker.py, WAIT_LIMIT_S)
   TRIGGERING_ACTOR: ${{ github.triggering_actor }}
   PYTHONUTF8: "1"
