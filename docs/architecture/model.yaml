@@ -811,18 +811,18 @@ concerns:
         second: untracked
         why: "five environments and their locks, stated in no one table (review B10)"
   governance_code:
-    description: the governance programs the agents run, such as the GitHub App writer and the review router
+    description: the governance programs the agents run, such as the GitHub App writer and the approval decision
     target:
       tool: "anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client"
       ring: assess
       replaces: [orchestration/agent_job/worker.py, governance/as_app.py, orchestration/runners/scaler.py]      # worker.py: its model runner; as_app.py: in CI
       row: "none yet"
-    canonical: [governance/as_app.py, governance/review_route.py, governance/review_tests.py]
-    owns: "GitHub writes as the App, and how a pull request is routed for review"
+    canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
+    owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
     allow: []
     elsewhere:
-      - where: "copies of as_app.py, review_route.py and review_tests.py in the private repository pgdt-ops, governance/ (4, 101 and 0 lines differ)"
+      - where: "copies of as_app.py and review_tests.py in the private repository pgdt-ops, governance/"
         second: untracked
         why: "one owner repository; the other imports, or vendors with a hash check"
   decision_records:
