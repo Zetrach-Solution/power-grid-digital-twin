@@ -954,6 +954,21 @@ concerns:
     check: manual
     allow: []
     elsewhere: []
+  partitioning:
+    description: how a large time-based table is split into partitions, and how the partitions are created and expired
+    target:
+      tool: "PostgreSQL native declarative partitioning with pg_partman (maintenance as an Airflow task); no TimescaleDB"
+      ring: adopt
+      replaces: none      # the partition DDL of dt/ingest/flow_reload.py leaves that file in step 3 of issue #504; the file stays
+      row: "issue #504"
+    canonical: [db/migrate_008_year_agnostic_demand.sql, dt/ingest/flow_reload.py]
+    owns: "the two-level partitions (LIST utility, RANGE fiscal_year, with a DEFAULT) of the measured-flow table (public_data.flow_measured) and the estimated-demand table; decision 0061: only a table above about 100 M rows or 50 GB with a time-based lifecycle is partitioned, partition DDL is declared in migrations or by pg_partman's own configuration, never by a loader at run time, and pg_partman's run_maintenance_proc() runs as an Airflow task"
+    check: manual
+    allow: []
+    elsewhere:
+      - where: "ensure_sql() in dt/ingest/flow_reload.py, which issues partition DDL from the loader at run time, beside the DO loop of migrate_008 (fixed years 2023 to 2026)"
+        second: "#504"
+        why: "two mechanisms for one concern; step 3 of issue #504 moves the loader's DDL into a migration"
   async_jobs:
     description: work a request starts and a worker finishes later
     target:
