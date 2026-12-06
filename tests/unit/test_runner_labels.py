@@ -72,10 +72,6 @@ WINDOWS_HOST_JOBS = {
     ("build_images.yml", "build"): "builds into the host's Docker image store and writes the image records",
     ("build_images.yml", "deploy"): "starts staging on the host (18443)",
 }
-# reviewer.yml's `review` job moves to the pool when the Lead applies the workflow change of E39 (a pull request cannot change a workflow). Until then
-# the file on the tree is still the onloop job on the pgdt-ai runner; the entry holds only while that is so, and leaves with the old file.
-if "pgdt-ai" in (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"):
-    WINDOWS_HOST_JOBS[("reviewer.yml", "review")] = "the pgdt-ai account's Claude login and onloop environment (until the E39 workflow is applied)"
 
 
 def test_every_self_hosted_job_runs_on_the_pool_in_bash_except_the_ones_the_windows_host_holds():
