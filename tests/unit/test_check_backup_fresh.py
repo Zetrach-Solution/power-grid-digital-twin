@@ -496,34 +496,55 @@ def test_a_missing_stanza_a_bad_status_and_no_backup_fail():
     assert problems == ["the stanza pgdt-warehouse has no backup"]
 
 
-def _runner(info=INFO, archiver_row=None, calls=None):
-    row = archiver_row or f"on|{NOW - 120}||000000010000000B00000002|{NOW}"
-
+def _runner(info=INFO, calls=None):
     def run(argv):
         if calls is not None:
             calls.append(argv)
-        return json.dumps(info) if "pgbackrest" in argv else row + "\n"
+        return json.dumps(info)
     return run
 
 
-def test_the_repository_is_read_through_docker_exec_in_the_named_container_and_writes_nothing():
-    calls = []
-    info, archiver = c.read_pgbackrest("pgdt-db", _runner(calls=calls))
+def _query(row=None, calls=None):
+    text = row or f"on|{NOW - 120}||000000010000000B00000002|{NOW}"
+
+    def query(container, sql):
+        if calls is not None:
+            calls.append((container, sql))
+        return text + "\n"
+    return query
+
+
+def test_the_repository_is_read_in_the_named_container_and_writes_nothing():
+    calls, reads = [], []
+    info, archiver = c.read_pgbackrest("pgdt-db", _runner(calls=calls), _query(calls=reads))
     assert info == INFO and archiver["archive_mode"] == "on" and archiver["last_failed_time"] is None and archiver["now"] == NOW
-    assert calls[0] == ["docker", "exec", "-u", "postgres", "pgdt-db", "pgbackrest", "--stanza=pgdt-warehouse", "--output=json", "info"]
-    assert calls[1][:6] == ["docker", "exec", "-u", "postgres", "pgdt-db", "psql"] and "pg_stat_archiver" in calls[1][-1]
+    assert calls == [["docker", "exec", "-u", "postgres", "pgdt-db", "pgbackrest", "--stanza=pgdt-warehouse", "--output=json", "info"]]
+    assert reads == [("pgdt-db", c.ARCHIVER_QUERY)] and "pg_stat_archiver" in c.ARCHIVER_QUERY and c.ARCHIVER_QUERY.lower().startswith("select ")
     assert not any(w in " ".join(a).lower() for a in calls for w in ("insert", "update", "backup ", "expire", "stanza-create"))
 
 
+def test_the_archiver_is_read_through_dt_db_pointed_at_the_container_and_a_dsn_is_refused(monkeypatch):
+    from dt import db
+    seen = []
+    monkeypatch.delenv("DT_DSN", raising=False)
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)                  # the read-only role is a DSN session too
+    monkeypatch.setenv("DT_DB_CONTAINER", "before")
+    monkeypatch.setattr(db, "text", lambda sql: seen.append((os.environ["DT_DB_CONTAINER"], sql)) or "row")
+    assert c._archiver_row("pgdt-db", "select 1") == "row" and seen == [("pgdt-db", "select 1")] and os.environ["DT_DB_CONTAINER"] == "before"
+    monkeypatch.setenv("DT_DSN", "host=elsewhere")
+    with pytest.raises(ValueError, match="DT_DSN is set"):
+        c._archiver_row("pgdt-db", "select 1")
+
+
 def test_main_pgbackrest_passes_fails_and_survives_an_unreadable_container(capsys):
-    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner()) == 0
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner(), query=_query()) == 0
     assert "PASS" in capsys.readouterr().out
-    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner(_altered(lambda s: s.update(cipher="none")))) == 1
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=_runner(_altered(lambda s: s.update(cipher="none"))), query=_query()) == 1
     assert "FAIL  the repository is not encrypted" in capsys.readouterr().out
 
     def broken(argv):
         raise ValueError("docker exec ... exited 1: No such container")
-    assert c.main_pgbackrest("pgdt-db", now=NOW, run=broken) == 1
+    assert c.main_pgbackrest("pgdt-db", now=NOW, run=broken, query=_query()) == 1
     assert "FAIL  pgBackRest in pgdt-db could not be read: docker exec ... exited 1" in capsys.readouterr().out
 
 

@@ -74,8 +74,8 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]      # db/pub, then db/ (archive_ke
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
 import archive_keycloak as akc  # noqa: E402
 import archive_pub as ap  # noqa: E402
-import yaml  # noqa: E402
 import dev_database as dd  # noqa: E402  (the warehouse's server settings and database name, for the pgBackRest drill)
+import yaml  # noqa: E402
 from archive_warehouse import Failure  # noqa: E402
 
 from dt import paths  # noqa: E402
@@ -119,13 +119,14 @@ SELECT 'contents ' || schemaname || '.' || tablename || ' '
 """
 
 
-def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE):
+def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE, timeout=1800):
     """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the publication database's drill copy is read-only: the server
-    refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database."""
+    refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database, the warehouse drill the
+    server's role and its database, and a longer `timeout` for its counts."""
     guard = [] if container == DRILL else ["-e", apply_pub.READ_ONLY_OPTIONS]
     cmd = ["docker", "exec", "-i"] + guard + [container, "psql", "-U", user or apply_pub.ADMIN, "-d", database, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
     cmd += (["-q"] if quiet else []) + (["-1"] if single_transaction else []) + ["-f", "-"]
-    r = subprocess.run(cmd, input=data, capture_output=True, timeout=1800)
+    r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
 
@@ -578,7 +579,7 @@ WH_SHARED_BUFFERS = "shared_buffers=2GB"
 WH_CONNECTIONS = next(s for s in dd.SERVER if s.startswith("max_connections="))   # a recovered server must allow at least what the live one did
 WH_TIMEOUT = {"restore": 8 * 3600, "recovery": 8 * 3600, "sql": 8 * 3600, "docker": 300}
 WH_POLICIES = 14                                 # the warehouse's row-security policies on substation_master (8) and estimation_run (6): record_check.sql's list
-WH_FACTS_SQL = f"""
+WH_FACTS_SQL = """
 SELECT 'proprietary|' || count(*) FROM pg_namespace WHERE nspname = 'proprietary';
 SELECT 'policies|' || count(*) FROM pg_policies WHERE tablename IN ('substation_master', 'estimation_run');
 SELECT 'replay|' || coalesce(extract(epoch FROM pg_last_xact_replay_timestamp())::text, '');
@@ -605,14 +606,13 @@ def wh_run(argv, timeout, what, env=None):
     return r.stdout.decode("utf-8", "replace")
 
 
-def wh_sql(container, sql, read_only):
-    """The rows of a script sent to psql in `container`, as the warehouse's own role. In the running warehouse, `read_only`: the session cannot write."""
-    guard = ["-e", apply_pub.READ_ONLY_OPTIONS] if read_only else []
-    cmd = ["docker", "exec", "-i", *guard, container, "psql", "-U", "postgres", "-d", dd.DEFAULT_DB, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-f", "-"]
-    r = subprocess.run(cmd, input=sql.encode("utf-8"), capture_output=True, timeout=WH_TIMEOUT["sql"])
-    if r.returncode != 0:
-        sys.exit(f"psql failed in {container}: " + r.stderr.decode("utf-8", "replace")[-400:])
-    return r.stdout.decode("utf-8", "replace")
+def wh_sql(container, sql):
+    """The rows of a script sent to psql in `container` by psql_run, as the server's own role (named by dt.db.client): the drill counts every table, which a
+    session under row security would not see whole. Every session of this drill, in the copy as in the running warehouse, is read-only."""
+    code, out, err = psql_run(container, sql.encode("utf-8"), user=dd.SUPERUSER, database=dd.DEFAULT_DB, timeout=WH_TIMEOUT["sql"])
+    if code != 0:
+        sys.exit(f"psql failed in {container}: " + err[-400:])
+    return out
 
 
 def wh_pairs(text):
@@ -733,8 +733,8 @@ def warehouse_drill(a, step):
             time.sleep(10)
         recovery_s = time.monotonic() - t
         t = step("server started, recovered to the target and promoted", t)
-        copy, live = wh_pairs(wh_sql(WH_DRILL, WH_FACTS_SQL, False)), wh_pairs(wh_sql(live_name, WH_FACTS_SQL, True))
-        restored, live_tables = wh_pairs(wh_sql(WH_DRILL, WH_TABLES_SQL, False)), wh_pairs(wh_sql(live_name, WH_TABLES_SQL, True))
+        copy, live = wh_pairs(wh_sql(WH_DRILL, WH_FACTS_SQL)), wh_pairs(wh_sql(live_name, WH_FACTS_SQL))
+        restored, live_tables = wh_pairs(wh_sql(WH_DRILL, WH_TABLES_SQL)), wh_pairs(wh_sql(live_name, WH_TABLES_SQL))
         restored, live_tables = ({k: int(v) for k, v in d.items()} for d in (restored, live_tables))
         failures, notes = judge_warehouse(copy, live, target_epoch, restored, live_tables)
         checks_s = time.monotonic() - t
@@ -758,7 +758,7 @@ def warehouse_drill(a, step):
 
 
 def wh_sql_pair(container, sql, key):
-    return wh_pairs(wh_sql(container, sql, False)).get(key)
+    return wh_pairs(wh_sql(container, sql)).get(key)
 
 
 # ---- the publication database drill ---------------------------------------------------------------------------------------------------------

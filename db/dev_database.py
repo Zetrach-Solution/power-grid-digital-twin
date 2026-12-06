@@ -15,7 +15,7 @@ copy does, with one verb per profile:
     python db/archive_warehouse.py record --check               # Windows host: as devdb --check
     python db/archive_warehouse.py record send --host esi --as pgdt-svc   # Windows host: dump, check, stream into ~pgdt-svc/pgdt/setup/record/
     python3 ~/pgdt/repo/db/archive_warehouse.py record restore  # ESI, as the service account, by hand: restore into the empty slot
-    python3 ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check | --undo]   # ESI, as that account: pgBackRest and WAL archiving (below)
+    ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check | --undo]   # ESI, as that account (the clone's .venv: dt.db): pgBackRest and WAL archiving
 
 The rule is the warehouse's allowed schemas, every schema but the withheld proprietary (440 MB of paid NDA smart-meter data, which
 never leaves the Windows host: docs/DATA_CONTRACT.md §5), archive and exp_estimation, held as an allowlist: the schemas of
@@ -139,7 +139,7 @@ for p in (ROOT, ROOT / "db"):
         sys.path.insert(0, str(p))
 import archive_warehouse as w  # noqa: E402  (the backups' run, staging, dump commands and roles check)
 
-from dt.db.client import DEFAULT_DB, ESTIMATES_SCHEMA  # noqa: E402  (standard library only: the warehouse database's and a schema's names)
+from dt.db.client import DEFAULT_DB, ESTIMATES_SCHEMA, SUPERUSER  # noqa: E402,F401  (the warehouse database's, a schema's and the server's role names; SUPERUSER is re-read by db/pub/restore_drill.py)
 
 NDA_SCHEMA = "proprietary"
 # What leaves the Windows host, by name: the warehouse's allowed schemas, every schema but the withheld ones below. pg_dump takes these
@@ -866,13 +866,33 @@ def start_unit(docker, unit, volume, log):
         w.stop(f"systemctl --user start {unit} failed")
 
 
+# The four settings of PITR_SETTINGS and the server's identifier, one `name=value` row each (a test holds the names to PITR_SETTINGS).
+READ_BACK_SQL = ("select name || '=' || setting from pg_settings where name in ('wal_level', 'archive_mode', 'archive_command', 'archive_timeout') "
+                 "union all select 'system_identifier=' || system_identifier from pg_control_system()")
+
+
+def db_text(container, sql):
+    """The rows of `sql` read through dt.db (its docker route, the role dt.db gives a session) in `container`, which dt.db is pointed at for this one
+    read: a read, never a write. A session with DT_DSN set is refused, since dt.db would then read another server."""
+    from dt import db
+    if db.dsn():
+        w.stop("DT_DSN is set: dt.db would read the server it names, not the container just upgraded; unset it")
+    saved = os.environ.get("DT_DB_CONTAINER")
+    os.environ["DT_DB_CONTAINER"] = container
+    try:
+        return db.text(sql)
+    except SystemExit as e:                                          # dt.db ends the process on a failed query; here it fails the run
+        w.stop(f"the read-back in {container} failed: {e}")
+    finally:
+        if saved is None:
+            os.environ.pop("DT_DB_CONTAINER", None)
+        else:
+            os.environ["DT_DB_CONTAINER"] = saved
+
+
 def read_back(docker, container, log):
     """The four settings and the system identifier, read from the server that serves; any difference stops with the undo's hint."""
-    names = ", ".join(f"'{s.split('=', 1)[0]}'" for s in PITR_SETTINGS)
-    query = (f"select name || '=' || setting from pg_settings where name in ({names}) union all "
-             f"select 'system_identifier=' || system_identifier from pg_control_system()")
-    out = docker("exec", "-u", "postgres", container, "psql", "-U", "postgres", "-d", DEFAULT_DB, "-At", "-c", query,
-                 what=f"psql in {container} (the settings read back)")
+    out = db_text(container, READ_BACK_SQL)
     got = {ln.split("=", 1)[0]: ln.split("=", 1)[1] for ln in out.splitlines() if "=" in ln}
     wrong = [f"{s.split('=', 1)[0]} is {got.get(s.split('=', 1)[0])!r}" for s in PITR_SETTINGS if got.get(s.split("=", 1)[0]) != s.split("=", 1)[1]]
     if got.get("system_identifier") != SYSTEM_IDENTIFIER:

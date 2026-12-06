@@ -622,7 +622,7 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
 
 
 def test_the_svc_pitr_units_exec_pgbackrest_in_the_warehouse_container_as_postgres_niced_and_check_then_judges_freshness():
-    for stem, kind in zip(PITR[:3], ("full", "diff", "incr")):
+    for stem, kind in zip(PITR[:3], ("full", "diff", "incr"), strict=True):
         text = SVC_UNITS[stem + ".service"]
         assert _svc_exec(stem + ".service") == f"%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type={kind} backup", stem
         assert "Nice=10\n" in text and "IOSchedulingClass=idle\n" in text and "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in text, stem

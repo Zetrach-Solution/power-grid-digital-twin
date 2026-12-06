@@ -38,8 +38,8 @@ names included: -mhe=on). This check judges archives by their names; db/archive_
 that fails the proof.
 
 The warehouse of record on ESI (decision 0061) is judged on Linux by its pgBackRest repository: `--pgbackrest <container>`, or the host
-setting PGDT_PITR_CONTAINER, reads `pgbackrest --stanza=pgdt-warehouse --output=json info` and pg_stat_archiver through `docker exec` in that
-container (a read) and fails when: the stanza is missing or its status code is not 0; there is no backup; the newest backup of any type is
+setting PGDT_PITR_CONTAINER, reads `pgbackrest --stanza=pgdt-warehouse --output=json info` through `docker exec` in that container and
+pg_stat_archiver through dt.db (both reads) and fails when: the stanza is missing or its status code is not 0; there is no backup; the newest backup of any type is
 older than MAX_AGE; the newest full is older than FULL_MAX_AGE (8 days); the repository cipher is none; last_failed_time is later than
 last_archived_time; or archive_mode is not on. It prints the newest full, differential and incremental, the WAL range and the archive's lag.
 On Windows nothing of this changes.
@@ -436,9 +436,29 @@ ARCHIVER_QUERY = ("select current_setting('archive_mode'), extract(epoch from la
                   "coalesce(last_archived_wal, ''), extract(epoch from now()) from pg_stat_archiver")
 
 
-def read_pgbackrest(container, run=None):
-    """(info, archiver) read through `docker exec` in `container`: pgBackRest's info as postgres, and pg_stat_archiver through psql. A read,
-    no write. `run(argv)` returns the output text and raises OSError, subprocess.SubprocessError or ValueError on failure."""
+def _archiver_row(container, sql):
+    """The archiver's row through dt.db (its docker route, the role dt.db gives a session: pg_stat_archiver is readable by every role), pointed at
+    `container` for this one read. A session with DT_DSN set is refused: dt.db would then read the server that names, not `container`."""
+    from dt import db
+    if db.dsn():
+        raise ValueError("DT_DSN is set: dt.db would read the server it names, not the container; unset it")
+    saved = os.environ.get("DT_DB_CONTAINER")
+    os.environ["DT_DB_CONTAINER"] = container
+    try:
+        return db.text(sql)
+    except SystemExit as e:                                  # dt.db ends the process on a failed query; here it is a failure to report
+        raise ValueError(f"the read of pg_stat_archiver failed: {e}") from e
+    finally:
+        if saved is None:
+            os.environ.pop("DT_DB_CONTAINER", None)
+        else:
+            os.environ["DT_DB_CONTAINER"] = saved
+
+
+def read_pgbackrest(container, run=None, query=None):
+    """(info, archiver) read in `container`: pgBackRest's info through `docker exec` as postgres, and pg_stat_archiver through dt.db. A read,
+    no write. `run(argv)` returns the output text and raises OSError, subprocess.SubprocessError or ValueError on failure; `query(container, sql)`
+    returns the archiver's row as text (both are the tests' to give)."""
     import json
     import subprocess
 
@@ -450,7 +470,7 @@ def read_pgbackrest(container, run=None):
 
     run = run or default
     info = json.loads(run(["docker", "exec", "-u", "postgres", container, "pgbackrest", f"--stanza={PGBACKREST_STANZA}", "--output=json", "info"]))
-    row = run(["docker", "exec", "-u", "postgres", container, "psql", "-U", "postgres", "-At", "-F", "|", "-c", ARCHIVER_QUERY]).strip().split("|")
+    row = (query or _archiver_row)(container, ARCHIVER_QUERY).strip().split("|")
     if len(row) != 5:
         raise ValueError("pg_stat_archiver returned no row")
     num = lambda v: float(v) if v else None  # noqa: E731
@@ -458,12 +478,12 @@ def read_pgbackrest(container, run=None):
                   "last_archived_wal": row[3], "now": float(row[4])}
 
 
-def main_pgbackrest(container, now=None, run=None):
+def main_pgbackrest(container, now=None, run=None, query=None):
     """The pgBackRest judge: prints what it saw and returns 0 or 1."""
     import time
     problems, lines = [], []
     try:
-        info, archiver = read_pgbackrest(container, run)
+        info, archiver = read_pgbackrest(container, run, query)
     except (OSError, ValueError, KeyError, TypeError) as e:     # JSONDecodeError is a ValueError; a timeout is a SubprocessError, below
         problems.append(f"pgBackRest in {container} could not be read: {e}")
     except Exception as e:                                       # a hung docker is a failure too, never a crash or a pass

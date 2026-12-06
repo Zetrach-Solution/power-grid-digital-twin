@@ -1056,12 +1056,13 @@ class UpgradeDocker:
             self.envs[name] = kw["env"]
             return done(cmd, b"c0ffee\n")
         if verb == "exec":
-            if "pg_isready" in rest:
-                return done(cmd, rc=0 if self.containers[rest[0]]["running"] else 2)
-            assert rest[:2] == ["-u", "postgres"] and "psql" in rest
-            rows = [f"{k}={v}" for k, v in self.settings.items()] + [f"system_identifier={self.ident}"]
-            return done(cmd, ("\n".join(rows) + "\n").encode())
+            assert "pg_isready" in rest, f"no psql through docker here: the read-back goes through dt.db ({cmd})"
+            return done(cmd, rc=0 if self.containers[rest[0]]["running"] else 2)
         raise AssertionError(f"unexpected docker call {cmd}")   # in particular no `rm` and no `volume rm`
+
+    def rows(self):
+        """What the read-back's query returns from the server that serves."""
+        return "".join(f"{k}={v}\n" for k, v in [*self.settings.items(), ("system_identifier", self.ident)])
 
     def verbs(self, verb):
         return [c for c in self.calls if c[1] == verb]
@@ -1102,6 +1103,7 @@ def pitr(tmp_path, monkeypatch):
 def upgrade_run(state, fake, monkeypatch, *args):
     state["fake"] = fake
     monkeypatch.setattr(w.subprocess, "run", fake)
+    monkeypatch.setattr(d, "db_text", lambda container, sql: (state.setdefault("reads", []).append((container, sql)), fake.rows())[1])
     return w.main(["record", "upgrade", "--docker", "docker", *args])
 
 
@@ -1183,6 +1185,32 @@ def test_the_upgrade_renames_aside_creates_on_the_same_volume_starts_and_reads_b
     assert fake.envs["pgdt-db"]["PGBACKREST_REPO1_CIPHER_PASS"] == KEY
     assert "pgdt-db-pgbackrest" in fake.volumes and "system_identifier equals dbt's pin" in out and KEY not in out
     assert fake.containers[rename[3]]["running"] is False and fake.containers["pgdt-db"]["running"] is True
+
+
+def test_the_read_back_asks_for_the_four_settings_and_the_identifier_through_dt_db_in_the_new_container(pitr, monkeypatch):
+    state, _env = pitr
+    fake = UpgradeDocker(LIVE)
+    assert upgrade_run(state, fake, monkeypatch) == 0
+    (container, sql), = state["reads"]
+    assert container == "pgdt-db" and sql == d.READ_BACK_SQL
+    assert re.findall(r"'(\w+)'", sql.split(" in (")[1].split(")")[0]) == [s.split("=", 1)[0] for s in d.PITR_SETTINGS]
+    assert "select" in sql and "insert" not in sql.lower() and "update" not in sql.lower() and "pg_control_system()" in sql
+
+
+def test_db_text_points_dt_db_at_the_container_for_the_one_read_and_puts_the_environment_back(monkeypatch):
+    from dt import db
+    seen = []
+    monkeypatch.delenv("DT_DSN", raising=False)
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)                  # the read-only role is a DSN session too
+    monkeypatch.setenv("DT_DB_CONTAINER", "before")
+    monkeypatch.setattr(db, "text", lambda sql: seen.append((os.environ["DT_DB_CONTAINER"], sql)) or "rows")
+    assert d.db_text("pgdt-db", "select 1") == "rows" and seen == [("pgdt-db", "select 1")] and os.environ["DT_DB_CONTAINER"] == "before"
+    monkeypatch.delenv("DT_DB_CONTAINER")
+    d.db_text("pgdt-db", "select 1")
+    assert "DT_DB_CONTAINER" not in os.environ
+    monkeypatch.setenv("DT_DSN", "host=elsewhere")
+    with pytest.raises(w.Failure, match="DT_DSN is set"):
+        d.db_text("pgdt-db", "select 1")
 
 
 def test_the_upgrade_never_removes_a_container_or_a_volume_and_leaves_the_data_volume_alone(pitr, monkeypatch):
