@@ -159,6 +159,26 @@ jobs:
           echo "path=${path}" >> "$GITHUB_OUTPUT"
           echo "claude at ${path}: $("$path" --version)"
 
+      # The action installs Bun with oven-sh/setup-bun, which needs `unzip`; the pool's image has none (first live run, 2026-12-07). The same release the
+      # action pins (bun-version 1.4.4 at the commit above), from GitHub's release host, checked against its published sha256 and unpacked by Python.
+      - name: Bun for the action, at the version it pins
+        id: bun
+        if: ${{ steps.pr.outputs.pr != '' }}
+        env:
+          BUN_VERSION: "1.4.4"
+          BUN_SHA256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/bun-${BUN_VERSION}.zip"; dir="$RUNNER_TEMP/bun-${BUN_VERSION}"
+          curl -fsSL --retry 3 -o "$zip" "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip"
+          echo "${BUN_SHA256}  ${zip}" | sha256sum -c -
+          rm -rf "$dir"
+          .venv/bin/python -I -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" "$zip" "$dir"
+          rm -f "$zip"
+          chmod 0755 "$dir/bun-linux-x64/bun"
+          echo "path=$dir/bun-linux-x64/bun" >> "$GITHUB_OUTPUT"
+          echo "bun $("$dir/bun-linux-x64/bun" --version)"
+
       - name: review (Claude Code Action, read-only tools, no write token)
         id: model
         if: ${{ steps.pr.outputs.pr != '' }}
@@ -167,6 +187,7 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}      # contents, pull-requests and checks read only (the job's permissions)
           path_to_claude_code_executable: ${{ steps.claude.outputs.path }}
+          path_to_bun_executable: ${{ steps.bun.outputs.path }}
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: >-
             --allowedTools "Read,Grep,Glob"
