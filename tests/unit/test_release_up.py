@@ -145,10 +145,12 @@ def test_the_lan_compose_file_keeps_keycloak_as_it_runs_and_adds_the_api_to_the_
     for k in ("depends_on", "volumes", "extra_hosts"):
         api_lan.pop(k, None)
         api_base.pop(k, None)
-    for k in ("PGDT_JWKS_CA", "PGDT_JWKS_URL", "PGDT_AUDIT_PATH", "PGDT_EXPORT_DIR"):                               # the four the LAN stack sets for itself (next test)
+    for k in ("PGDT_JWKS_CA", "PGDT_JWKS_URL"):                                                                   # the two the LAN stack sets for itself (next test)
         api_lan["environment"].pop(k, None)
         api_base["environment"].pop(k, None)
-    assert api_lan == api_base                                                                                     # the API is the release API, only its surroundings differ
+    assert api_lan == api_base                                                                                     # the API is the release API, exports and audit included
+    assert {"audit:/audit", "exports:/exports"} <= set(lan["services"]["api"]["volumes"]) & set(base["services"]["api"]["volumes"])
+    assert lan["volumes"]["exports"] == base["volumes"]["exports"] == {} and lan["volumes"]["audit"] == base["volumes"]["audit"] == {}
     assert any(v.endswith(":/jwks-ca.crt:ro") for v in lan["services"]["api"]["volumes"]) and lan["services"]["api"]["extra_hosts"]
     script = (GW / "release_up.sh").read_text(encoding="utf-8")
     assert 'grep -h "^GATEWAY_COMPOSE_FILE=" "env/$env.env"' in script and 'compose="${compose:-compose.yaml}"' in script
@@ -156,14 +158,14 @@ def test_the_lan_compose_file_keeps_keycloak_as_it_runs_and_adds_the_api_to_the_
     assert not [l for l in script.splitlines() if "compose.yaml" in l and not l.lstrip().startswith("#") and "${compose:-compose.yaml}" not in l]       # one place chooses the file
 
 
-def test_the_lan_api_fetches_keys_from_its_own_keycloak_and_serves_no_member_export_until_decided(monkeypatch):
-    """2026-11-25 review of Zetrach-Solution/power-grid-dt-history#1832: a JWKS fetch through the origin's own address fails inside the container (every member token refused, every anonymous probe fine), and a default audit
-    path would have switched the member exports on."""
+def test_the_lan_api_fetches_keys_from_its_own_keycloak_and_keeps_its_audit_in_the_audit_volume(monkeypatch):
+    """2026-11-25 review of Zetrach-Solution/power-grid-dt-history#1832: a JWKS fetch through the origin's own address fails inside the container (every member token refused, every anonymous probe fine).
+    2026-12-08, the project lead's decision: the members' site and staging serve the dataset downloads, so their audit path is compose.yaml's, inside the audit volume."""
     import yaml
     env = yaml.safe_load((GW / "compose.lan.yaml").read_text(encoding="utf-8"))["services"]["api"]["environment"]
     assert env["PGDT_JWKS_URL"] == "${PGDT_JWKS_URL:-http://keycloak:8080/auth/realms/pgdt/protocol/openid-connect/certs}"
-    assert env["PGDT_AUDIT_PATH"] == "${PGDT_AUDIT_PATH:-}"                                      # empty: off, whatever the secrets file does not say
-    assert env["PGDT_EXPORT_DIR"] == ""                                                          # the dataset downloads: off, and no env file can turn them on
+    assert env["PGDT_AUDIT_PATH"] == "${PGDT_AUDIT_PATH:-/audit/series_export.jsonl}"            # an empty value in the secrets file cannot switch the downloads off
+    assert env["PGDT_EXPORT_DIR"] == "/exports"                                                  # the exports volume; no env file moves it
     ok = {k: v for k, v in secrets("l").items() if k not in env_check.PUB_DB and k != "KEYCLOAK_DB_PASSWORD"}
     monkeypatch.setenv(env_check.preflight.MEMBERS_SITE_SETTING, LAN_ADDR)        # the members' site address is a host setting
     ok.update(GATEWAY_BIND=LAN_ADDR, GATEWAY_TLS="/certs/leaf.crt /certs/leaf.key", PGDT_JWKS_CA_FILE="/ca/lan_ca.crt")
@@ -173,7 +175,11 @@ def test_the_lan_api_fetches_keys_from_its_own_keycloak_and_serves_no_member_exp
     origin_host = env_check.urllib.parse.urlsplit(ok["GATEWAY_ORIGIN"]).hostname
     for bad in ("https://" + origin_host + ":8443/auth/realms/pgdt/protocol/openid-connect/certs", "https://localhost/x", "http://127.0.0.1:8080/x", "http://host.docker.internal:8080/x"):
         assert "PGDT_JWKS_URL is on this machine" in got(PGDT_JWKS_URL=bad), bad
-    assert "PGDT_AUDIT_PATH is set" in got(PGDT_AUDIT_PATH="/audit/series_export.jsonl")
+    assert got(PGDT_AUDIT_PATH="/audit/series_export.jsonl") == "" and got(PGDT_AUDIT_PATH="/audit/other.jsonl") == ""
+    for bad in ("/tmp/series_export.jsonl", "audit/series_export.jsonl", "/audit/", "/audit/..", "/audit/../etc/x", "/audit/sub/x.jsonl", "C:/audit/x.jsonl"):
+        msg = got(PGDT_AUDIT_PATH=bad)
+        assert "PGDT_AUDIT_PATH is not a file directly inside /audit" in msg and bad not in msg, bad
+    assert "PGDT_AUDIT_PATH is not" in " | ".join(env_check.problems("members", MEMBERS, {**secrets("a"), "PGDT_AUDIT_PATH": "/tmp/x"}, None, DRILL))   # the same rule on every stack
     assert "GATEWAY_API_UPSTREAM is set" in got(GATEWAY_API_UPSTREAM="host.docker.internal:8001") and got(GATEWAY_API_UPSTREAM="api:8000") == ""
 
 
@@ -232,7 +238,7 @@ def test_staging_is_the_members_sites_stack_definition_on_the_loopback_run_only_
     assert "set in the secrets file" in got(PGDT_WEB_IMAGE="pgdt-web@" + STAGING_DIGEST)             # the host never chooses staging's image
     assert "set in the secrets file" in got(PGDT_IMAGE_TAG="grid-0.6.0")
     assert "identity of a stack is committed" in got(GATEWAY_BIND=LAN_ADDR)                          # nor its bind
-    assert "PGDT_AUDIT_PATH is set" in got(PGDT_AUDIT_PATH="/audit/x")                              # the members' site's rules hold here as well
+    assert got(PGDT_AUDIT_PATH="/audit/x") == "" and "PGDT_AUDIT_PATH is not" in got(PGDT_AUDIT_PATH="/x")   # the members' site's rules hold here as well
     for var, wrong in (("PGDT_PUB_DSN_RO", "postgresql://postgres:x9@h/pgdt_pub"), ("PGDT_PUB_DSN_INTERNAL", "user=pub_api_ro password=x9"),
                        ("PGDT_PUB_DSN_LOG", "postgresql://h/pgdt_pub")):
         msg = got(**{var: wrong})

@@ -17,10 +17,11 @@ services:
       PGDT_PUB_DSN_LOG: ${PGDT_PUB_DSN_LOG:?set PGDT_PUB_DSN_LOG (role pub_log_w, the access log) in the env file}
       PGDT_JWKS_URL: ${PGDT_JWKS_URL:-http://keycloak:8080/auth/realms/pgdt/protocol/openid-connect/certs}   # the Keycloak of this stack, inside its network: the origin's own address is not reachable from a container
       PGDT_JWKS_CA: ${PGDT_JWKS_CA:-}                # a path inside the container: /jwks-ca.crt when the LAN CA file is mounted
-      PGDT_AUDIT_PATH: ${PGDT_AUDIT_PATH:-}      # empty is off: the member exports answer 503 until the project lead decides to serve them here (env_check refuses a value for this stack)
-      PGDT_EXPORT_DIR: ""                        # empty is off: the dataset downloads answer 503 here until the project lead decides to serve them (compose.yaml mounts /exports)
+      PGDT_AUDIT_PATH: ${PGDT_AUDIT_PATH:-/audit/series_export.jsonl}   # inside the audit volume below, never a host path
+      PGDT_EXPORT_DIR: /exports                  # the dataset downloads' files, inside the exports volume below; the definitions are in the image
     volumes:
       - audit:/audit
+      - exports:/exports
       - ${PGDT_JWKS_CA_FILE:?set PGDT_JWKS_CA_FILE (the LAN CA's certificate file on the host) in the env file}:/jwks-ca.crt:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"      # the publication database is the host's, outside this project
@@ -88,4 +89,5 @@ volumes:
     name: ${KEYCLOAK_VOLUME:?set KEYCLOAK_VOLUME (one name for each stack) in the env file}
   basemap: {}                                     # the default of GATEWAY_BASEMAP_DIR; the LAN stack names its folder
   audit: {}                                       # the series export's delivery record
+  exports: {}                                     # the dataset downloads' whole-year files, built again from the sealed run: safe to lose
   caddy_data: {}                                  # certificates Caddy made itself; safe to lose

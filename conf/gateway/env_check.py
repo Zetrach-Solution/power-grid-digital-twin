@@ -74,13 +74,19 @@ def jwks_problems(merged, compose):
 
 
 def lan_problems(merged):
-    """What the LAN stack (compose.lan.yaml) fixes: the proxy's upstream is its own api, the member exports are off, the basemap is the file the bundle asks for."""
-    out = []
+    """What the LAN stack (compose.lan.yaml) fixes: the proxy's upstream is its own api."""
     if merged.get("GATEWAY_API_UPSTREAM", "api:8000") != "api:8000":
-        out.append("GATEWAY_API_UPSTREAM is set to something other than api:8000: this stack's proxy reaches its own api")
-    if merged.get("PGDT_AUDIT_PATH"):
-        out.append("PGDT_AUDIT_PATH is set: the member exports are off on this stack until the project lead decides to serve them (leave it unset)")
-    return out
+        return ["GATEWAY_API_UPSTREAM is set to something other than api:8000: this stack's proxy reaches its own api"]
+    return []
+
+
+def audit_problems(merged):
+    """The disclosure audit is kept only inside the audit volume, which both compose files mount at /audit. Any other path in the container is lost when the api is
+    recreated, and the API's own check (dt/disclosure audit_problem) cannot tell: it sees an absolute, writable path. Unset, the compose files' default applies."""
+    value = merged.get("PGDT_AUDIT_PATH", "")
+    if value and not re.fullmatch(r"/audit/(?!\.\.?$)[A-Za-z0-9._-]+", value):
+        return ["PGDT_AUDIT_PATH is not a file directly inside /audit, the audit volume: a record anywhere else is not kept (leave it unset for the default)"]
+    return []
 
 
 def basemap_problems(merged):
@@ -161,7 +167,7 @@ def problems(env_name, identity, secrets, other_secrets=None, other_identity=Non
         out.append("GATEWAY_HOST is an address and GATEWAY_TLS is internal: the proxy's own certificate is made for a host name (use localhost for a dry run)")
     if (host == "localhost" or (address is not None and address.is_loopback)) and not merged.get("PGDT_JWKS_URL") and compose != "compose.lan.yaml":      # the LAN compose file defaults it to its own Keycloak
         out.append("GATEWAY_HOST is this machine, which the api container cannot reach: set PGDT_JWKS_URL to the Keycloak inside the stack (see env.template)")
-    out += jwks_problems(merged, compose) + basemap_problems(merged) + pin_problems(merged)
+    out += jwks_problems(merged, compose) + basemap_problems(merged) + pin_problems(merged) + audit_problems(merged)
     if compose == "compose.lan.yaml":
         out += lan_problems(merged)
     if env_name == "staging":

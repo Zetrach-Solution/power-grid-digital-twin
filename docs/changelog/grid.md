@@ -5,6 +5,9 @@ The grid platform: the 500 m grid of PV capacity and its roll-up to substations.
 
 ## [Unreleased]
 
+### Changed (members' site)
+- **The members' site and staging serve the dataset downloads** (the project lead's decision of 2026-12-08). `conf/gateway/compose.lan.yaml` mounts the `exports` volume and sets `PGDT_EXPORT_DIR` and `PGDT_AUDIT_PATH` as `compose.yaml` does, so the Download tab lists the datasets, and the member series and station-list exports answer as well. `env_check.py` no longer refuses an audit path on these two stacks; on every stack it refuses one outside the `audit` volume.
+
 ## [grid-0.7.0] - 2026-11-26
 
 The first release the members' site runs from Git: the stack is started from a clean checkout of this tag, with the API and web images built once at the merge and named by digest (decision 0051, slices 1, 2 and 5). The Data page gains its datasets table. **The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.** No estimate and no published figure changes.

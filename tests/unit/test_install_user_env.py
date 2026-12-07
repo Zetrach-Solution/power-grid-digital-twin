@@ -256,7 +256,7 @@ def test_no_secret_is_in_a_staging_units_text_and_each_reaches_docker_by_name_th
     api = _exec_start("pgdt-stg-api.service")
     for env, role in (("PGDT_PUB_DSN_RO", "pub_api_ro"), ("PGDT_PUB_DSN_INTERNAL", "pub_api_internal"), ("PGDT_PUB_DSN_LOG", "pub_log_w")):
         assert f" --env {env} " in api and f"user={role} password=$$" in api, env
-    assert "--env PGDT_AUDIT_PATH= --env PGDT_EXPORT_DIR=" in api                              # off, as on the Windows host's staging
+    assert "--env PGDT_AUDIT_PATH= --env PGDT_EXPORT_DIR=" in api                              # off on this staging only: ESI production and the Windows host's stacks serve them
 
 
 @needs_bash
