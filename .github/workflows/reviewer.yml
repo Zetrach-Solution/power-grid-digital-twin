@@ -188,6 +188,8 @@ jobs:
           github_token: ${{ github.token }}      # contents, pull-requests and checks read only (the job's permissions)
           path_to_claude_code_executable: ${{ steps.claude.outputs.path }}
           path_to_bun_executable: ${{ steps.bun.outputs.path }}
+          # The run's actor is the agents App, which pushes every head this job reviews; the action refuses any other bot.
+          allowed_bots: pgdt-agents[bot]
           prompt: ${{ steps.prompt.outputs.prompt }}
           claude_args: >-
             --allowedTools "Read,Grep,Glob"
