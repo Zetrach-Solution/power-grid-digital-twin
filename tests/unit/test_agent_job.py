@@ -847,6 +847,16 @@ def test_a_failed_job_whose_log_is_gone_is_still_named(tmp_path):
     assert "(the log is no longer available)" in record["ci"] and "unit tests (no database)" in record["ci"]
 
 
+def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_starts_no_revision(tmp_path):
+    refused = ('2026-12-05T10:05:30.0000000Z connection to server at "pgdt-dev-db" (172.18.0.2), port 5432 failed: '
+               'FATAL:  too many connections for role "pgdt_ci_ro"')
+    with pytest.raises(wk.Refused, match="nothing to revise"):
+        _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=lambda _: refused)
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]))        # the same run with an ordinary failure still revises
+    assert record["round"] == 1
+    assert wk.is_capacity_log(refused) and not wk.is_capacity_log(LOG) and not wk.is_capacity_log(None)
+
+
 def test_the_guard_diff_run_of_a_pull_request_target_counts_through_the_pull_request_it_lists(tmp_path):
     guard = _run("guard_diff.yml", run_id=2, head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}])
     _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), guard=[guard]))

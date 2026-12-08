@@ -83,6 +83,7 @@ ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
 WAITING_LABEL = "state/waiting-human"                        # added when the rounds are used up and something is still wrong
 REQUIRED_WORKFLOWS = ("gates.yml", "guard_diff.yml")         # the workflow files whose red run on an agent pull request starts a revision
 FAILED = frozenset({"failure", "timed_out"})
+CAPACITY_RE = re.compile(r"too many connections for role|too many clients already|remaining connection slots are reserved", re.I)
 LOG_TAIL_LINES = 200                                         # of each failed step's log, in the brief
 MAX_LOG_LINE_CHARS = 400
 MAX_LOG_JOBS = 8
@@ -425,6 +426,34 @@ def failed_runs(runs):
     return [latest[n] for n in REQUIRED_WORKFLOWS if n in latest and latest[n].get("conclusion") in FAILED]
 
 
+def is_capacity_log(log):
+    """True when a job log shows the database refusing a connection for want of capacity (the role's connection limit or the server's slots)."""
+    return bool(CAPACITY_RE.search(str(log or "")))
+
+
+def real_failed_runs(api, runs):
+    """failed_runs without the runs whose every failed job died on a database connection refusal: no code change fixes that, so it must not
+    start a revision (a model run spent on capacity). A run with one other failed job, a failed job whose log is gone, or no failed job
+    listed stays red. A refusal is told from the job's whole log, not a step's excerpt."""
+    out = []
+    for run in failed_runs(runs):
+        jobs = (api.get(f"/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
+        red = [j for j in jobs if j.get("conclusion") in FAILED]
+        capacity = bool(red) and len(red) <= MAX_LOG_JOBS
+        for job in red if capacity else []:
+            try:
+                capacity = is_capacity_log(api.job_log(job["id"]))
+            except (as_app.AppError, OSError, ValueError):
+                capacity = False
+            if not capacity:
+                break
+        if capacity:
+            print(f"{run.get('path')}: red on a database connection refusal only; not a reason to revise")
+        else:
+            out.append(run)
+    return out
+
+
 def step_excerpt(log, started, completed, tail=LOG_TAIL_LINES):
     """The last `tail` lines of one step's part of a job log: the lines stamped between the step's start and end (a line without a stamp
     belongs to the line before it), the stamp removed; the whole log's tail when no line falls in that span. Long lines are cut."""
@@ -757,12 +786,13 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         conflict = in_conflict(pr)
         labelled = REVISION_LABEL in {lb.get("name") for lb in pr.get("labels") or []} and \
             revise_label_actor_trusted(api.pages(f"/issues/{int(revision)}/events"), owners, bot)
-        if not (failed_runs(runs) or wanted_by or conflict or labelled):
+        runs = real_failed_runs(api, runs)           # a run red on a connection refusal alone is capacity, not code
+        if not (runs or wanted_by or conflict or labelled):
             raise Refused(f"pull request #{revision} has nothing to revise: no required check is red on its head, no trusted review asks for "
                           f"changes after it, it does not conflict with main, and it has no {REVISION_LABEL} label added by a code owner or "
                           "the agents App")
         failures = ci_failures(api, runs)
-        names = trigger_names(failures, wanted_by, conflict, labelled, failed_runs(runs))
+        names = trigger_names(failures, wanted_by, conflict, labelled, runs)
         done = rounds_done(pr.get("labels"))
         extra = {"revision": revision, "head_sha": head_sha, "feedback": feedback_text(kept), "ci": ci_text(failures), "conflict": conflict,
                  "why": names, "round": done + 1}
