@@ -5,6 +5,8 @@ __pycache__/
 # import-linter's graph cache and semgrep's own locked environment (code_structure_rules, decision 0059)
 .import_linter_cache/
 .semgrep/.venv/
+# mypy's incremental cache (python -m mypy, the pre-commit hook)
+.mypy_cache/
 # MLflow's own local fallback when no tracking URI is set (IWA-147: the real store is
 # ~/pgdt-mlflow, outside the repository — this is only what an interactive command run
 # without MLFLOW_TRACKING_URI leaves behind by accident).
