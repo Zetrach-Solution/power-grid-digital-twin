@@ -93,6 +93,18 @@ def test_what_may_not_start_a_job_is_refused_with_its_reason(issue, events, disp
     assert reasons and any(said in r for r in reasons), reasons
 
 
+def test_an_incident_issue_of_the_job_token_is_admitted_and_nothing_near_it_is():
+    inc = wk.INCIDENT_LABEL
+    issue = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN) == []
+    no_incident_label = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE")
+    assert wk.admission(no_incident_label, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    by_person = _issue(user={"login": "stranger"}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(by_person, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled("triager")], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, "writer")
+
+
 def test_the_queue_counts_only_the_runs_that_started_earlier():
     runs = [{"id": 5}, {"id": 9}, {"id": 12}, {"id": 20}]
     assert wk.runs_ahead(runs, 12) == 2 and wk.runs_ahead(runs, 5) == 0 and wk.runs_ahead([], 1) == 0
@@ -923,6 +935,16 @@ def test_a_failed_job_whose_log_is_gone_is_still_named(tmp_path):
 
     _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=gone)
     assert "(the log is no longer available)" in record["ci"] and "unit tests (no database)" in record["ci"]
+
+
+def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_starts_no_revision(tmp_path):
+    refused = ('2026-12-05T10:05:30.0000000Z connection to server at "pgdt-dev-db" (172.18.0.2), port 5432 failed: '
+               'FATAL:  too many connections for role "pgdt_ci_ro"')
+    with pytest.raises(wk.Refused, match="nothing to revise"):
+        _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=lambda _: refused)
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]))        # the same run with an ordinary failure still revises
+    assert record["round"] == 1
+    assert wk.is_capacity_log(refused) and not wk.is_capacity_log(LOG) and not wk.is_capacity_log(None)
 
 
 def test_the_guard_diff_run_of_a_pull_request_target_counts_through_the_pull_request_it_lists(tmp_path):

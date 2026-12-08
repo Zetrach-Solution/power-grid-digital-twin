@@ -1633,10 +1633,17 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
-At most six run at once (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`), within the pool's sixteen. The ceiling is the
-connection limit of `pgdt_ci_ro` (8): six runners leave two connections of headroom. The merge queue builds four entries at once
-(`max_entries_to_build`), which leaves two database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`).
-One is started only for the database job itself: a
+**The role's connection limit follows the runner cap.** Every database runner connects as `pgdt_ci_ro`: three connections each (dbt's one
+thread, the `ci` target's `threads` in `dbt/profiles.yml`, and two sessions of the job's own), so the limit is the cap times three plus a quarter
+of headroom: 24 for the cap of 6 (`db/migrate_075_ci_ro_connection_limit.sql`). Raising `--max-database-runners` or `threads` raises the limit in
+a new migration, in the same pull request. A refusal that still happens (`too many connections for role "pgdt_ci_ro"`) is capacity, not code:
+dbt retries its connection (`retries` of the `ci` target), and the revision worker (`orchestration/agent_job/worker.py`, `real_failed_runs`) does
+not start a revision on a required run whose failed jobs all show it. Open for the Lead: the gates' database job has no retry step of its own
+(a workflow change), and PgBouncer in front of `pgdt-dev-db` is not set up.
+
+At most six run at once (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`), within the pool's sixteen. The role's connection
+limit above (24) leaves a quarter of headroom over six runners. The merge queue builds four entries at once (`max_entries_to_build`), which
+leaves two database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`). One is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
 for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
@@ -1794,6 +1801,8 @@ sessions stay interactive on Windows. The parts:
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
 
 **The database, read only.** Job `work` runs on a runner labelled `esi-db` (the scaler starts one for that job and never for `publish`), so the model reads the development database as `pgdt_ci_ro`, the role CI's database job uses: `select` and no write, nothing on `proprietary`. Before the model starts, `python -m orchestration.agent_job db-env` proves the session is read-only (a write and a read of `proprietary` must both be refused, or the job stops) and only then hands the model's shell `DT_DB_ROLE=pgdt_ci_ro` and `PGDT_CI_RO_DSN_FILE`; row values go into no commit, pull request text or comment, and discipline 1 of `CLAUDE.md` still binds.
+
+**Incident issues.** A required workflow red on main opens one issue per workflow (`incident_main_red.yml`, on `workflow_run`, a GitHub-hosted runner, `actions/github-script`), labelled `incident/main-red` and `agent:work`, and closes it on the workflow's next success on main. Labels set by the job token start no `issues` event, so that workflow dispatches `agent_job.yml` itself. The worker admits such an issue although its author and labeller are `github-actions[bot]`, only when it carries `incident/main-red` and both the issue and the label are that token's (`incident_issue` in `orchestration/agent_job/worker.py`).
 
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). By hand,
 for an issue that already carries the label: `python governance/as_app.py -- gh workflow run agent_job.yml -f issue=<n>`. The job admits
