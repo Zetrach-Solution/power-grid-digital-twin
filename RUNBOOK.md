@@ -1120,6 +1120,15 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 The author merges its own pull request through `governance/as_app.py` once GitHub allows it (SO-11):
 `python governance/as_app.py -- gh pr merge <N> --merge --match-head-commit <head>`. After the merge, the 05:00 `verify.py` on the main checkout covers main; a failure there is read by a person, and a revert is a pull request like any other.
 
+## The ruleset of main (Terraform)
+
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most two entries because the database job runs on `esi-db` runners and the scaler starts at most two (`MAX_DATABASE_RUNNERS` in `orchestration/runners/scaler.py`); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+
+1. The workflows answer `merge_group` first: `gates.yml` and `guard_diff.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
+2. Then `terraform plan` and read it: it must show the ruleset changing only by the merge queue, never a required check dropped. Then `terraform apply`.
+
+The Operator runs both; no agent does.
+
 ## Runner labels (2026-11-26)
 
 No pull request may reach a runner with Docker or a deploy label ([Zetrach-Solution/power-grid-dt-history#1809](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1809)). `.github/runners.yaml` records the intended custom labels of each self-hosted runner, and `tests/unit/test_runner_labels.py` holds the workflows and that file to it on every pull request (`governance/runner_labels.py` says what each check reads). CI cannot read the live labels, so the file is what is checked; the Operator compares it with GitHub after any change to a runner. Read-only, from the main checkout:
@@ -1624,6 +1633,14 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
+**The role's connection limit follows the runner cap.** Every database runner connects as `pgdt_ci_ro`: three connections each (dbt's one
+thread, the `ci` target's `threads` in `dbt/profiles.yml`, and two sessions of the job's own), so the limit is the cap times three plus a quarter
+of headroom: 24 for the cap of 6 (`db/migrate_075_ci_ro_connection_limit.sql`). Raising `--max-database-runners` or `threads` raises the limit in
+a new migration, in the same pull request. A refusal that still happens (`too many connections for role "pgdt_ci_ro"`) is capacity, not code:
+dbt retries its connection (`retries` of the `ci` target), and the revision worker (`orchestration/agent_job/worker.py`, `real_failed_runs`) does
+not start a revision on a required run whose failed jobs all show it. Open for the Lead: the gates' database job has no retry step of its own
+(a workflow change), and PgBouncer in front of `pgdt-dev-db` is not set up.
+
 At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
@@ -1782,6 +1799,8 @@ sessions stay interactive on Windows. The parts:
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
 
 **The database, read only.** Job `work` runs on a runner labelled `esi-db` (the scaler starts one for that job and never for `publish`), so the model reads the development database as `pgdt_ci_ro`, the role CI's database job uses: `select` and no write, nothing on `proprietary`. Before the model starts, `python -m orchestration.agent_job db-env` proves the session is read-only (a write and a read of `proprietary` must both be refused, or the job stops) and only then hands the model's shell `DT_DB_ROLE=pgdt_ci_ro` and `PGDT_CI_RO_DSN_FILE`; row values go into no commit, pull request text or comment, and discipline 1 of `CLAUDE.md` still binds.
+
+**Incident issues.** A required workflow red on main opens one issue per workflow (`incident_main_red.yml`, on `workflow_run`, a GitHub-hosted runner, `actions/github-script`), labelled `incident/main-red` and `agent:work`, and closes it on the workflow's next success on main. Labels set by the job token start no `issues` event, so that workflow dispatches `agent_job.yml` itself. The worker admits such an issue although its author and labeller are `github-actions[bot]`, only when it carries `incident/main-red` and both the issue and the label are that token's (`incident_issue` in `orchestration/agent_job/worker.py`).
 
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). By hand,
 for an issue that already carries the label: `python governance/as_app.py -- gh workflow run agent_job.yml -f issue=<n>`. The job admits

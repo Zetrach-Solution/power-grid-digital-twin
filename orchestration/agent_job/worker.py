@@ -87,6 +87,7 @@ ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
 WAITING_LABEL = "state/waiting-human"                        # added when the rounds are used up and something is still wrong
 REQUIRED_WORKFLOWS = ("gates.yml", "guard_diff.yml")         # the workflow files whose red run on an agent pull request starts a revision
 FAILED = frozenset({"failure", "timed_out"})
+CAPACITY_RE = re.compile(r"too many connections for role|too many clients already|remaining connection slots are reserved", re.I)
 LOG_TAIL_LINES = 200                                         # of each failed step's log, in the brief
 MAX_LOG_LINE_CHARS = 400
 MAX_LOG_JOBS = 8
@@ -94,6 +95,7 @@ MAX_LOG_BYTES = 30_000_000
 MAX_CI_CHARS = 40000
 WORKFLOW_FILE = "agent_job.yml"
 RELAY_LOGIN = "github-actions[bot]"                          # the job token of agent_job_trigger.yml, which dispatches this workflow
+INCIDENT_LABEL = "incident/main-red"                         # on the issue incident_main_red.yml opens for a red required workflow on main
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 WAIT_LIMIT_S = 5 * 3600                                      # a labelled issue waits in line this long; the label is the queue
 WAIT_ENV = "AGENT_JOB_WAIT_MINUTES"                          # optional: the wait of this step, in minutes (the work job's is short: see agent_job.yml)
@@ -182,6 +184,15 @@ def last_labeled(events, label):
     return found
 
 
+def incident_issue(issue, last):
+    """True for the issue that incident_main_red.yml opens for a red required workflow on main: written by the job token (RELAY_LOGIN), carrying
+    INCIDENT_LABEL, and its agent label added by that same token. Only a workflow of this repository holds that token, so it is no wider a trust
+    than the relay's own; a person's issue, or one labelled by anyone else, gets no exception."""
+    labels = {lb.get("name") for lb in issue.get("labels") or []}
+    return (INCIDENT_LABEL in labels and (issue.get("user") or {}).get("login") == RELAY_LOGIN
+            and last is not None and last[0] == RELAY_LOGIN)
+
+
 def admission(issue, events, trusted, label, dispatcher, need_label=True):
     """[reasons the issue may not start a job]; empty when it may. Reads the issue and its events as GitHub holds them. A revision passes
     need_label=False: `publish` removed the label when it opened the pull request, and what admits the revision is the pull request (its
@@ -197,10 +208,13 @@ def admission(issue, events, trusted, label, dispatcher, need_label=True):
             reasons.append(f"the issue does not carry the label {label}")
         if last is None:
             reasons.append(f"no event shows who added the label {label}")
-        elif last[0] not in trusted:
+        elif last[0] not in trusted and not incident_issue(issue, last):
             reasons.append(f"the label {label} was last added by {last[0]}, who is not a trusted account")
     author = (issue.get("user") or {}).get("login")
-    if author not in trusted and issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
+    if need_label and incident_issue(issue, last):
+        # An incident issue opened by incident_main_red.yml: no trusted account touches it, the job token of a workflow of this repository does.
+        pass
+    elif author not in trusted and issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
         reasons.append(f"the issue's author {author} is neither a trusted account nor an owner, member or collaborator "
                        f"({issue.get('author_association')})")
     if dispatcher not in trusted and dispatcher != RELAY_LOGIN:
@@ -429,6 +443,34 @@ def failed_runs(runs):
         if name in REQUIRED_WORKFLOWS and (name not in latest or int(run.get("id", 0)) > int(latest[name].get("id", 0))):
             latest[name] = run
     return [latest[n] for n in REQUIRED_WORKFLOWS if n in latest and latest[n].get("conclusion") in FAILED]
+
+
+def is_capacity_log(log):
+    """True when a job log shows the database refusing a connection for want of capacity (the role's connection limit or the server's slots)."""
+    return bool(CAPACITY_RE.search(str(log or "")))
+
+
+def real_failed_runs(api, runs):
+    """failed_runs without the runs whose every failed job died on a database connection refusal: no code change fixes that, so it must not
+    start a revision (a model run spent on capacity). A run with one other failed job, a failed job whose log is gone, or no failed job
+    listed stays red. A refusal is told from the job's whole log, not a step's excerpt."""
+    out = []
+    for run in failed_runs(runs):
+        jobs = (api.get(f"/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
+        red = [j for j in jobs if j.get("conclusion") in FAILED]
+        capacity = bool(red) and len(red) <= MAX_LOG_JOBS
+        for job in red if capacity else []:
+            try:
+                capacity = is_capacity_log(api.job_log(job["id"]))
+            except (as_app.AppError, OSError, ValueError):
+                capacity = False
+            if not capacity:
+                break
+        if capacity:
+            print(f"{run.get('path')}: red on a database connection refusal only; not a reason to revise")
+        else:
+            out.append(run)
+    return out
 
 
 def step_excerpt(log, started, completed, tail=LOG_TAIL_LINES):
@@ -804,7 +846,10 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         conflict = in_conflict(pr)
         labelled = REVISION_LABEL in {lb.get("name") for lb in pr.get("labels") or []} and \
             revise_label_actor_trusted(api.pages(f"/issues/{int(revision)}/events"), owners, bot)
-        if not (failed_runs(runs) or wanted_by or conflict or labelled):
+        # A run red on a connection refusal alone is capacity, not code: failure_class.py calls it cause/infra, so it is rerun once below
+        # without a round (the work of real_failed_runs, which this replaces); a second failure on the same head is revised, labelled infra.
+        runs = failed_runs(runs)
+        if not (runs or wanted_by or conflict or labelled):
             raise Refused(f"pull request #{revision} has nothing to revise: no required check is red on its head, no trusted review asks for "
                           f"changes after it, it does not conflict with main, and it has no {REVISION_LABEL} label added by a code owner or "
                           "the agents App")

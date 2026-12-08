@@ -40,3 +40,6 @@ pgdt:
       dbname: "{{ env_var('DBT_DBNAME') }}"
       schema: dbt_ci
       threads: 1
+      # A refused connection (the role's limit reached while many database jobs start together) is retried, so capacity shows as a slower
+      # run, not a red one. The role's limit is sized from the runner cap and from threads (db/migrate_075_ci_ro_connection_limit.sql).
+      retries: 5
