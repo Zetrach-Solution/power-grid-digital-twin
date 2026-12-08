@@ -231,6 +231,15 @@ def read_only_dsn() -> str:
     return value
 
 
+NO_DATABASE = "none-no-db"  # the DT_DB_CONTAINER of the CI jobs that have no database
+
+
+def no_database() -> bool:
+    """True only when this process declares that it has no database: DT_DB_CONTAINER is NO_DATABASE and DT_DSN is empty
+    (the same test as governance/engine_equivalence.py). Reads no host name and opens nothing."""
+    return os.environ.get("DT_DB_CONTAINER") == NO_DATABASE and not os.environ.get("DT_DSN")
+
+
 def dsn() -> str | None:
     """libpq connection string, or None to use docker exec. With DT_DB_ROLE=pgdt_ci_ro, the read-only role's (`read_only_dsn`), whatever DT_DSN says."""
     if read_only():

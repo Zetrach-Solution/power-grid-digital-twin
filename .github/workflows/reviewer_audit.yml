@@ -1,0 +1,51 @@
+# The weekly audit of automatic approvals (to-do row E39): one issue, labelled kind/audit, that lists the pull requests the reviewer App approved by policy in the
+# last seven days (governance/review_audit.py). reviewer.yml leaves the line of each approval in its job summary; this is the list a person reads.
+
+name: reviewer audit
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"          # Mondays, 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONUTF8: "1"
+  DT_DB_CONTAINER: none-no-db
+  DT_DSN: ""
+
+jobs:
+  audit:
+    name: "audit: automatic approvals of the week"
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi]
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+    steps:
+      - name: check out main, no credential kept
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: the Python environment from the lock file (main's code only)
+        uses: ./.github/actions/setup-pgdt
+        with:
+          install-repository: "false"
+
+      - name: list the week's automatic approvals and open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          .venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_audit; sys.exit(review_audit.main())' --repo "$GITHUB_REPOSITORY" --title-out "$RUNNER_TEMP/title.txt" --body-out "$RUNNER_TEMP/body.md"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$(cat "$RUNNER_TEMP/title.txt")" --body-file "$RUNNER_TEMP/body.md" --label kind/audit

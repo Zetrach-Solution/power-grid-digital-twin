@@ -248,6 +248,14 @@ both through the command below, not by hand.) One command reads it and says whic
 python -m dt.db.lock --status     # exit 0 free, 1 held by a live process, 2 stale, 3 unusable; a second line for the older file
 ```
 
+The last line, `DATABASE FREE|LIVE|UNUSABLE|FILE-ONLY`, is the database's own half: a session-level Postgres advisory lock taken
+beside the file, so a second host reaching the same database is excluded too. When it is live, the line names the backend, its
+`application_name` (`pgdt-lock <tool> <kind> <phase>`), the client address and the start of the session. The exit code is the
+worst of the files and that line; a database that cannot be reached on the DSN route is 3. On the docker exec route there is no lasting session,
+so the line says `FILE-ONLY` and the file alone excludes, as before. **Ending the holder's session frees the database half**:
+`SELECT pg_terminate_backend(<pid>)` with the backend pid from that line (the server frees an advisory lock with its session).
+That does not remove the file; a stale file is still cleared with `--break-stale`.
+
 - **FREE**: go ahead; a tool that writes takes the lock itself and releases it when it exits.
 - **held (live)**: the line names the holder, the tool, the pull request and the phase.
   Writers refuse to start; do not work around it.
