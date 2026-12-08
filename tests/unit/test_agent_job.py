@@ -93,6 +93,18 @@ def test_what_may_not_start_a_job_is_refused_with_its_reason(issue, events, disp
     assert reasons and any(said in r for r in reasons), reasons
 
 
+def test_an_incident_issue_of_the_job_token_is_admitted_and_nothing_near_it_is():
+    inc = wk.INCIDENT_LABEL
+    issue = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN) == []
+    no_incident_label = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE")
+    assert wk.admission(no_incident_label, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    by_person = _issue(user={"login": "stranger"}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(by_person, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled("triager")], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, "writer")
+
+
 def test_the_queue_counts_only_the_runs_that_started_earlier():
     runs = [{"id": 5}, {"id": 9}, {"id": 12}, {"id": 20}]
     assert wk.runs_ahead(runs, 12) == 2 and wk.runs_ahead(runs, 5) == 0 and wk.runs_ahead([], 1) == 0
