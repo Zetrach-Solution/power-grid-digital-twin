@@ -1122,7 +1122,7 @@ The author merges its own pull request through `governance/as_app.py` once GitHu
 
 ## The ruleset of main (Terraform)
 
-The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most four entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other two serve agent jobs; its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most three entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other three serve agent jobs (`AGENT_JOB_MAX_RUNNING`, 3 when unset); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
 
 1. The workflows answer `merge_group` first: `gates.yml` and `guard_diff.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
 2. Then `terraform plan` and read it: it must show the ruleset changing only by the merge queue, never a required check dropped. Then `terraform apply`.
@@ -1642,8 +1642,8 @@ not start a revision on a required run whose failed jobs all show it. Open for t
 (a workflow change), and PgBouncer in front of `pgdt-dev-db` is not set up.
 
 At most six run at once (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`), within the pool's sixteen. The role's connection
-limit above (24) leaves a quarter of headroom over six runners. The merge queue builds four entries at once (`max_entries_to_build`), which
-leaves two database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`). One is started only for the database job itself: a
+limit above (24) leaves a quarter of headroom over six runners. The merge queue builds three entries at once (`max_entries_to_build`), which
+leaves three database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`, 3 when unset; builds plus the cap stay within six). One is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
 for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
