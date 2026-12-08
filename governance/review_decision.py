@@ -21,6 +21,12 @@ A pull request is approved only if all four conditions hold, and only at the hea
 Anything that cannot be read (a missing check, a findings file that is not the expected shape, a head that moved since the review) fails
 its condition: the decision is closed by default.
 
+Routing (to-do row E40, 2026-12-08): the decision also names an action. A required check that has not completed means `wait`: nothing is decided,
+no label. Red checks alone leave no label (the agent revision loop starts from the red check). Blocking findings (c) go to the agent first, as a
+review with changes requested, within the three rounds of the loop; a person is asked (label `state/waiting-human`) only at the cap or when a finding
+concerns what only a person may approve (CODEOWNERS paths, workflows and actions, firewall_widening paths, the firewall and disclosure rules). A label
+the policy set (the actor of the issue events) is cleared by the policy when its cause is gone; a person's label stays.
+
 Mainstream equivalent: policy-as-code approval bots (for example Kodiak or Mergify rules) decide from a rule file. Why not that: the rules
 here read the model's findings and CODEOWNERS together, and the approval must name a reviewed sha; a few pure functions are shorter than the
 configuration of a bot that would still need this glue.
@@ -38,6 +44,10 @@ REQUIRED_CHECKS = (*main_audit.CHECKS, main_audit.GUARD)
 WAITING_LABEL = "state/waiting-human"
 MARKER = "pgdt-auto-approval"           # in the approval's body: the audit finds the week's approvals by it
 CONDITIONS = ("checks", "owners", "blocking", "label")
+POLICY_ACTORS = ("github-actions[bot]",)  # the actor of a label the workflow sets with its own token
+MAX_ROUNDS = 3                            # agent revision rounds per pull request (orchestration/agent_job/worker.py MAX_ROUNDS; labels revision/1..3)
+ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
+HUMAN_ONLY_WORDS = ("firewall", "disclosure", "proprietary", "codeowners")   # a finding that names these concerns what only a person approves
 
 
 def parse_codeowners(text):
@@ -122,9 +132,43 @@ def pending(check_runs, head, required=REQUIRED_CHECKS):
     return [n for n in required if (standing.get(n) or {}).get("status") != "completed"]
 
 
-def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS):
-    """The decision. Pure. Returns {approve, head, reviewed, conditions: {name: bool}, reasons: [str]}."""
+def policy_set_label(label_events, label=WAITING_LABEL, actors=POLICY_ACTORS):
+    """True when the latest `labeled` event of `label` in the issue events was made by the policy itself (the workflow's token).
+    A label with no such event, or set by anyone else, is a person's: the policy never clears it (closed by default)."""
+    last = None
+    for e in label_events or []:
+        if isinstance(e, dict) and e.get("event") == "labeled" and (e.get("label") or {}).get("name", e.get("label_name")) == label:
+            last = e
+    return bool(last) and str((last.get("actor") or {}).get("login", last.get("actor_login", ""))) in actors
+
+
+def revision_round(labels):
+    """How many revision rounds the pull request has had: the highest N of its labels `revision/N` (as orchestration/agent_job/worker.py counts)."""
+    return max([int(m.group(1)) for m in (ROUND_LABEL_RE.fullmatch(str(x)) for x in labels) if m] or [0])
+
+
+def human_only_paths(paths, firewall_paths=()):
+    """Changed paths that only a person may approve beyond CODEOWNERS: workflows and actions (an agent job must not widen its own CI), and the
+    firewall_widening paths of governance/policies/guarded_paths.yaml (a rule is a file, or a directory ending in `/`)."""
+    out = set()
+    for p in paths:
+        q = p.lstrip("/")
+        if q.startswith((".github/workflows/", ".github/actions/")) or any(q == f or (f.endswith("/") and q.startswith(f)) for f in firewall_paths):
+            out.add(q)
+    return sorted(out)
+
+
+def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS, label_events=None, firewall_paths=()):
+    """The decision. Pure. Returns {approve, action, clear_label, head, reviewed, conditions: {name: bool}, reasons: [str]}.
+
+    action: `approve`; `wait` (a required check has not completed: nothing is decided, no label); `revise` (findings go to the agent revision loop as a
+    review with changes requested); `human` (a person decides: label set, with the reason); `none` (required checks are red and nothing else needs
+    a person: the revision loop starts from the red check by itself, no label).
+    clear_label: the label `state/waiting-human` is on the pull request, the policy set it, and the decision below ignores it."""
     reasons = []
+    clear_label = WAITING_LABEL in set(labels) and policy_set_label(label_events)
+    if clear_label:
+        labels = [x for x in labels if x != WAITING_LABEL]
     conditions = {}
     said = findings.get("reviewed_head") if isinstance(findings, dict) else None
     if not re.fullmatch(r"[0-9a-f]{40}", head or "") or reviewed != head or (findings is not None and said != head):
@@ -155,8 +199,34 @@ def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findin
     conditions["label"] = WAITING_LABEL not in set(labels)
     if not conditions["label"]:
         reasons.append(f"(d) the pull request carries the label `{WAITING_LABEL}`")
-    approve = all(conditions.values()) and not any(r.startswith("the review was made") for r in reasons)
-    return {"approve": approve, "head": head, "reviewed": reviewed, "conditions": conditions, "reasons": reasons}
+    stale = any(r.startswith("the review was made") for r in reasons)
+    approve = all(conditions.values()) and not stale
+    # The route. A person is asked only for what only a person may decide, or for what the bounded loop did not settle.
+    person = [r for r in reasons if r.startswith(("(b)", "the review was made", "(d)"))]
+    human_paths = human_only_paths(changed_paths, firewall_paths)
+    round_now = revision_round(labels)
+    if approve:
+        action = "approve"
+    elif pending(check_runs, head, required) and not stale:
+        action = "wait"      # the reasons stay for the log; nothing is posted and no label is set
+    elif person:
+        action = "human"
+    elif blocking is None or blocking:
+        text = " ".join(blocking or []).lower()
+        if human_paths or any(k in text for k in HUMAN_ONLY_WORDS):
+            action = "human"
+            reasons.append("a person decides, not the agent: a finding concerns what only a person may approve ("
+                           + (", ".join(f"`{p}`" for p in human_paths) or "the firewall or the disclosure rules") + ")")
+        elif blocking is not None and round_now >= MAX_ROUNDS:
+            action = "human"
+            reasons.append(f"a person decides, not the agent: the agent revision loop reached its cap of {MAX_ROUNDS} rounds and findings remain")
+        elif blocking is None:
+            action = "human"      # findings that cannot be read are not something the agent can fix
+        else:
+            action = "revise"
+    else:
+        action = "none"
+    return {"approve": approve, "action": action, "clear_label": bool(clear_label), "head": head, "reviewed": reviewed, "conditions": conditions, "reasons": reasons}
 
 
 def summary_line(pr, decision):
@@ -167,8 +237,14 @@ def summary_line(pr, decision):
 
 
 def comment_body(decision):
-    """The one comment posted when the decision is not to approve."""
-    lines = [f"Automatic review: not approved at `{decision['head']}`. The project lead or a person decides; label `{WAITING_LABEL}` is set.", ""]
+    """The one comment (or, for `revise`, the body of the review with changes requested) posted when the decision is not to approve. Empty for `wait` and `none`."""
+    action = decision.get("action", "human")
+    if action in ("wait", "none"):
+        return ""
+    if action == "revise":
+        lines = [f"Automatic review: changes requested at `{decision['head']}`. The findings go to the agent revision loop first (at most {MAX_ROUNDS} rounds); no person is asked yet.", ""]
+    else:
+        lines = [f"Automatic review: not approved at `{decision['head']}`. The project lead or a person decides; label `{WAITING_LABEL}` is set.", ""]
     lines += [f"- {r}" for r in decision["reasons"]]
     return "\n".join(lines) + "\n"
 
@@ -188,6 +264,18 @@ def _load_or_none(path):
         return _load(path)
     except (OSError, ValueError):
         return None
+
+
+def _firewall_paths(path):
+    """The firewall_widening rules of guarded_paths.yaml; none when the file is not given or cannot be read (the CODEOWNERS condition still holds)."""
+    if not path:
+        return ()
+    try:
+        import yaml
+        rules = (yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}).get("paths") or {}
+    except (OSError, ValueError, ImportError):
+        return ()
+    return tuple(p for p, v in rules.items() if isinstance(v, dict) and v.get("class") == "firewall_widening")
 
 
 def main_pending(argv):
@@ -215,16 +303,20 @@ def main(argv=None):
     ap.add_argument("--codeowners", required=True)
     ap.add_argument("--findings", required=True, help="JSON the review wrote, with a `blocking` list")
     ap.add_argument("--labels", required=True, help="JSON: the pull request's label names")
+    ap.add_argument("--label-events", help="JSON: the issue's `labeled`/`unlabeled` events ({event, label: {name}, actor: {login}}); tells a label the policy set from a person's")
+    ap.add_argument("--guarded", help="governance/policies/guarded_paths.yaml: its firewall_widening paths are for a person only")
     ap.add_argument("--out", required=True)
     ap.add_argument("--comment", help="write the refusal comment here when not approving")
     ap.add_argument("--summary", help="append the audit line here (the job summary) when approving")
     ap.add_argument("--approval", help="write the approval's body here when approving")
     a = ap.parse_args(argv)
     runs = _load(a.checks)
+    events = _load_or_none(a.label_events) if a.label_events else None
     d = decide(head=a.head, reviewed=a.reviewed, check_runs=runs if isinstance(runs, list) else [],
                changed_paths=[p for p in _load(a.files) if isinstance(p, str)],
                codeowners_text=pathlib.Path(a.codeowners).read_text(encoding="utf-8"),
-               findings=_load_or_none(a.findings), labels=_load(a.labels))
+               findings=_load_or_none(a.findings), labels=_load(a.labels),
+               label_events=events if isinstance(events, list) else None, firewall_paths=_firewall_paths(a.guarded))
     pathlib.Path(a.out).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
     if d["approve"]:
         line = summary_line(a.pr, d)
@@ -236,7 +328,7 @@ def main(argv=None):
                 f.write(line + "\n")
     else:
         body = comment_body(d)
-        print(body)
-        if a.comment:
+        print(body or f"decision: {d['action']}; nothing posted")
+        if a.comment and body:
             pathlib.Path(a.comment).write_text(body, encoding="utf-8")
     return 0
