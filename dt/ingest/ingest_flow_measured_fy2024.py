@@ -736,9 +736,17 @@ def main():
         # exists in the live database through an untracked ALTER); migrate_004 defines the two views over it.
         # A rebuilt table without them would break the reload guard and the estimating side's input view.
         psql(RESTORE_COLUMN_SQL)
-        with open(f"{ROOT}/db/migrate_004_kyushu_datefix.sql", encoding="utf-8") as f:
+        # The partitions are declared by migrate_074, not by the loader (decision 0061), so a rebuilt empty table
+        # gets them from the same psql run, after migrate_004.
+        with (
+            open(f"{ROOT}/db/migrate_004_kyushu_datefix.sql", encoding="utf-8") as f,
+            open(f"{ROOT}/db/migrate_074_flow_measured_partitions.sql", encoding="utf-8") as g,
+        ):
             _db.psql(
-                ["-v", "ON_ERROR_STOP=1"], input=f.read().encode(), capture_output=True, check=True
+                ["-v", "ON_ERROR_STOP=1"],
+                input=(f.read() + "\n" + g.read()).encode(),
+                capture_output=True,
+                check=True,
             )
         _missing = [
             v for v in REBUILT_VIEWS if psql(f"SELECT to_regclass('{v}') IS NOT NULL") != "t"
