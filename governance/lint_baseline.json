@@ -15,6 +15,7 @@
   "conf/gateway/keycloak_users.py",
   "conf/gateway/preflight.py",
   "conf/gateway/realm_locale.py",
+  "conf/gateway/staging_client.py",
   "db/archive_keycloak.py",
   "db/archive_warehouse.py",
   "db/pub/apply_pub.py",
