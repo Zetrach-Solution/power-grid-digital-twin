@@ -9,10 +9,12 @@ ops checkout: a small repository whose origin names pgdt-ops, run in a stand-in 
 """
 import importlib.util
 import io
+import json
 import pathlib
 import re
 import subprocess
 import sys
+import types
 
 import pytest
 import yaml
@@ -1942,3 +1944,214 @@ def test_the_command_line_moves_and_shows_the_ops_checkout_apart_from_the_jobs_c
     assert not (ops["record"].parent / ht.RECORD_PARTS[-1]).exists(), "the jobs checkout's record is untouched"
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "ops", "--to", ops["c3"]])
     assert rc == 2 and out.startswith("refused:") and "is not on origin/main" in out
+
+
+# ---- the clone of an ESI account: a clone whose origin names GitHub's repository, real git, a stand-in for the environment step
+
+GITHUB_SSH = f"git@github.com:{ht.CLONE_ORIGIN_NAME}.git"
+
+
+@pytest.fixture
+def clone(tmp_path):
+    """A clone at main (c2) of the product repository's name: c1 and c2 on origin/main, c3 on a branch that is not; the tags
+    data-platform-0.1.0 (c1), data-platform-0.2.0 (c2), data-platform-0.3.0 (c3, off main) and nightly-1 (c1, not a release name)."""
+    path = tmp_path / "home" / "pgdt" / "repo"
+    path.mkdir(parents=True)
+    _g(path, "init", "-q", "-b", "main")
+    for k, v in (("user.email", "test@example.invalid"), ("user.name", "test"), ("core.autocrlf", "false")):
+        _g(path, "config", k, v)
+    (path / ".gitignore").write_text(".venv/\n", encoding="utf-8")
+    c1 = _commit(path, "one\n", "c1")
+    _g(path, "tag", "data-platform-0.1.0")
+    _g(path, "tag", "nightly-1")
+    c2 = _commit(path, "two\n", "c2")
+    _g(path, "tag", "data-platform-0.2.0")
+    _g(path, "remote", "add", "origin", GITHUB_SSH)
+    _g(path, "update-ref", "refs/remotes/origin/main", c2)
+    _g(path, "checkout", "-q", "-b", "side")
+    c3 = _commit(path, "three\n", "c3, not merged")
+    _g(path, "tag", "data-platform-0.3.0")
+    _g(path, "checkout", "-q", "main")
+    return {"path": path, "record": tmp_path / "home" / "pgdt" / "logs" / "clone_checkout.jsonl", "c1": c1, "c2": c2, "c3": c3}
+
+
+def _move(c, ref, role="svc", prepare=None, tag=True):
+    return ht.move_clone(c["path"], role, ref, c["record"], tag=tag, prepare=prepare or _smoke_standin())
+
+
+@pytest.mark.parametrize("url", [GITHUB_SSH, f"git@github.com:{ht.CLONE_ORIGIN_NAME}", f"https://github.com/{ht.CLONE_ORIGIN_NAME}.git",
+                                 f"https://github.com/{ht.CLONE_ORIGIN_NAME}", f"ssh://git@github.com/{ht.CLONE_ORIGIN_NAME}.git"])
+def test_the_clone_accepts_githubs_repository_by_https_or_ssh(clone, url):
+    _g(clone["path"], "remote", "set-url", "origin", url)
+    entry, _ = _move(clone, "data-platform-0.1.0")
+    assert entry["to"] == clone["c1"] and entry["tag"] == "data-platform-0.1.0" and _head(clone["path"]) == clone["c1"]
+
+
+@pytest.mark.parametrize("url", ["/srv/clones/power-grid-digital-twin", "https://github.com/someone-else/power-grid-digital-twin.git",
+                                 f"https://github.com/Zetrach-Solution/pgdt-ops.git", f"https://example.test/github.com/{ht.CLONE_ORIGIN_NAME}.git",
+                                 f"git@github.com:{ht.CLONE_ORIGIN_NAME}-fork.git"])
+def test_an_origin_that_is_not_githubs_repository_is_refused_with_the_command_that_fixes_it(clone, url):
+    _g(clone["path"], "remote", "set-url", "origin", url)
+    with pytest.raises(ht.Refused, match=r"remote set-url origin git@github\.com:Zetrach-Solution/power-grid-digital-twin\.git"):
+        _move(clone, "data-platform-0.1.0")
+    assert _head(clone["path"]) == clone["c2"] and not clone["record"].exists()
+
+
+def test_a_clone_with_no_origin_is_refused(clone):
+    _g(clone["path"], "remote", "remove", "origin")
+    with pytest.raises(ht.Refused, match="origin"):
+        _move(clone, "data-platform-0.1.0")
+
+
+@pytest.mark.parametrize("name, message", [("nightly-1", "not a release tag name"), ("c1", "not a release tag name"), ("grid-1.0", "not a release tag name"),
+                                           ("estimate-0.6.5", "not a release tag name"), ("origin/main", "not a release tag name"),
+                                           ("data-platform-9.9.9", "not a commit this repository knows"),
+                                           ("data-platform-0.3.0", "is not on origin/main")])
+def test_a_name_that_is_not_a_release_tag_an_unknown_tag_or_one_off_main_is_refused_and_nothing_moves(clone, name, message):
+    with pytest.raises(ht.Refused, match=message):
+        _move(clone, clone.get(name, name))
+    assert _head(clone["path"]) == clone["c2"] and not clone["record"].exists()
+
+
+def test_a_sha_is_not_a_tag_name_and_a_branch_is_not_either(clone):
+    for ref in (clone["c1"], "main", "side"):
+        with pytest.raises(ht.Refused, match="not a release tag name"):
+            _move(clone, ref)
+
+
+@pytest.mark.parametrize("plant", [lambda p: (p / "job.txt").write_text("edited\n", encoding="utf-8"),
+                                   lambda p: (p / "left_behind.log").write_text("a job wrote here\n", encoding="utf-8")])
+def test_a_clone_with_a_change_or_an_untracked_file_is_refused_but_bytecode_caches_are_not_a_change(clone, plant):
+    plant(clone["path"])
+    with pytest.raises(ht.Refused, match="changes or untracked files"):
+        _move(clone, "data-platform-0.1.0")
+    assert _head(clone["path"]) == clone["c2"]
+
+
+def test_a_bytecode_cache_is_not_a_change(clone):
+    (clone["path"] / "pkg" / "__pycache__").mkdir(parents=True)
+    (clone["path"] / "pkg" / "__pycache__" / "x.cpython-312.pyc").write_bytes(b"\0")
+    _move(clone, "data-platform-0.1.0")
+    assert _head(clone["path"]) == clone["c1"]
+
+
+def test_a_missing_folder_and_a_folder_that_is_no_clone_of_its_own_are_refused(clone, tmp_path):
+    with pytest.raises(ht.Refused, match="no clone"):
+        ht.move_clone(tmp_path / "none", "svc", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
+    plain = tmp_path / "plain" / "inner"
+    plain.mkdir(parents=True)
+    with pytest.raises(ht.Refused, match="not a git clone of its own"):
+        ht.move_clone(plain, "svc", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
+    with pytest.raises(ht.Refused, match="role"):
+        ht.move_clone(clone["path"], "root", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
+
+
+def test_the_clone_is_refused_on_windows_and_nothing_changes(clone, monkeypatch, capsys):
+    monkeypatch.setattr(ht, "os", types.SimpleNamespace(name="nt"))
+    with pytest.raises(ht.Refused, match="Windows"):
+        _move(clone, "data-platform-0.1.0")
+    assert ht.clone_main(types.SimpleNamespace(show=False, back=False, role="svc", to="data-platform-0.1.0")) == 2
+    assert "Windows" in capsys.readouterr().out and _head(clone["path"]) == clone["c2"]
+
+
+def test_a_move_detaches_at_the_tags_commit_and_records_one_json_line_per_run(clone):
+    entry, said = _move(clone, "data-platform-0.1.0", role="svc")
+    assert _g(clone["path"], "rev-parse", "--abbrev-ref", "HEAD") == "HEAD" and said == ["smoke import at one"]
+    _move(clone, "data-platform-0.2.0", role="svc")
+    lines = clone["record"].read_text(encoding="utf-8").splitlines()
+    records = [json.loads(ln) for ln in lines]
+    assert len(lines) == 2 and b"\r" not in clone["record"].read_bytes()
+    assert [(r["role"], r["from"], r["to"], r["tag"], r["outcome"]) for r in records] == [
+        ("svc", clone["c2"], clone["c1"], "data-platform-0.1.0", "moved"), ("svc", clone["c1"], clone["c2"], "data-platform-0.2.0", "moved")]
+    assert re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}.[0-9]{2}.[0-9]{2}Z", records[0]["time"]) and entry["time"] == records[0]["time"]
+
+
+def test_back_moves_to_the_commit_the_newest_move_came_from_and_records_it_with_its_tag(clone):
+    _move(clone, "data-platform-0.1.0")
+    _move(clone, "data-platform-0.2.0")
+    back = ht.back_target(ht.read_records(clone["record"]))
+    assert back == clone["c1"]
+    entry, _ = _move(clone, back, tag=False)
+    assert _head(clone["path"]) == clone["c1"] and entry["tag"] == "data-platform-0.1.0"
+    assert ht.back_target(ht.read_records(clone["record"])) == clone["c2"]            # back again goes to where it was
+    _move(clone, clone["c2"], tag=False)
+    assert ht.read_records(clone["record"])[-1]["tag"] == "data-platform-0.2.0"
+    with pytest.raises(ht.Refused, match="not on origin/main"):
+        _move(clone, clone["c3"], tag=False)
+
+
+def test_a_failed_environment_or_import_puts_the_previous_commit_back_and_records_it(clone):
+    _move(clone, "data-platform-0.1.0")
+    prepare = _smoke_standin(fail_on={"two"})
+    with pytest.raises(ht.MoveFailed, match="back at"):
+        _move(clone, "data-platform-0.2.0", prepare=prepare)
+    assert prepare.seen == ["two", "one"] and _head(clone["path"]) == clone["c1"]       # the environment is prepared again at the commit put back
+    last = ht.read_records(clone["record"])[-1]
+    assert (last["role"], last["from"], last["to"], last["tag"], last["outcome"]) == ("svc", clone["c1"], clone["c2"], "data-platform-0.2.0", "failed, restored")
+    assert "at two" in last["detail"]
+    with pytest.raises(ht.Refused, match="nothing to go back from|no earlier"):
+        ht.back_target(ht.read_records(clone["record"])[-1:])                              # a failed move is not the one --back undoes
+    with pytest.raises(ht.MoveFailed, match="failed too"):
+        _move(clone, "data-platform-0.2.0", prepare=_smoke_standin(fail_on={"one", "two"}))
+    assert ht.read_records(clone["record"])[-1]["outcome"] == "failed, not restored"
+
+
+def test_the_plan_runs_the_env_installer_then_imports_the_roles_scripts_in_the_clones_venv(tmp_path):
+    checkout = tmp_path / "repo"
+    (checkout / "conf" / "deploy").mkdir(parents=True)
+    unit = ("[Service]\nExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py record\n"
+            "ExecStart=/usr/bin/python3 -m orchestration.docker_hygiene\n")
+    other = "[Service]\nExecStart=%h/pgdt/repo/.venv/bin/python orchestration/other_role.py\n"
+    doc = {"user_host_timers": {"a": {"enabled": True, "units": {"a.service": "[Service]\nExecStart=/bin/bash %h/pgdt/repo/orchestration/host/install_user_env.sh --disk-budget\n"}}},
+           "svc_host_timers": {"b": {"enabled": True, "units": {"b.service": unit}}},
+           "prd_host_timers": {"c": {"enabled": True, "units": {"c.service": other}}}}
+    (checkout / "conf" / "deploy" / "host_tasks.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    assert ht.clone_scripts(checkout, "svc") == ["db/archive_warehouse.py"]            # a script's own path; `bash x.sh` is not a Python script
+    assert ht.clone_scripts(checkout, "prd") == ["orchestration/other_role.py"]
+    calls = []
+
+    def run(argv, cwd=None):
+        calls.append(([str(a) for a in argv], cwd))
+        return 0, "smoke import: dt and 1 scripts"
+    said = ht.prepare_clone(checkout, "svc", run=run)
+    py = str(ht.venv_python(checkout))
+    assert calls[0] == (["bash", "orchestration/wsl/install_linux_env.sh", "--env"], checkout)
+    assert calls[1][0][:5] == [py, "-I", "-B", "-c", ht.SMOKE] and calls[1][0][5:] == ["db/archive_warehouse.py"] and calls[1][1] == checkout
+    assert said == ["smoke import: dt and 1 scripts"] * 2
+    with pytest.raises(ht.MoveFailed, match=r"rebuild the environments failed \(exit 3\)"):
+        ht.prepare_clone(checkout, "svc", run=lambda argv, cwd=None: (3, "uv failed"))
+    seen = []
+
+    def import_fails(argv, cwd=None):
+        seen.append(argv[0])
+        return (1, "ModuleNotFoundError") if len(seen) == 2 else (0, "built")
+    with pytest.raises(ht.MoveFailed, match=r"import the scripts failed \(exit 1\)"):
+        ht.prepare_clone(checkout, "svc", run=import_fails)
+
+
+def test_every_script_each_roles_units_run_in_this_repository_is_found_for_the_import():
+    for role in ht.HOST_ROLES:
+        scripts = ht.clone_scripts(ht.ROOT, role)
+        assert scripts == sorted(set(scripts), key=scripts.index)
+        assert all((ht.ROOT / s).is_file() for s in scripts), role
+
+
+def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(clone, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: [f"prepared for {role}"])
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
+    assert rc == 0 and f"clone at {clone['c2']}, clean" in out and "0 recorded moves" in out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--to", "data-platform-0.1.0"])
+    assert rc == 2 and "--role" in out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
+    assert rc == 0 and "prepared for svc" in out and f"from {clone['c2']} to {clone['c1']} (tag data-platform-0.1.0)" in out, out
+    assert clone["record"].is_file() and _head(clone["path"]) == clone["c1"]
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])
+    assert rc == 0 and _head(clone["path"]) == clone["c2"], out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
+    assert rc == 0 and "2 recorded moves" in out and f"{clone['c1'][:10]} -> {clone['c2'][:10]}  moved" in out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.3.0"])
+    assert rc == 2 and out.startswith("refused:") and "is not on origin/main" in out
+    monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: (_ for _ in ()).throw(ht.MoveFailed("import failed")))
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
+    assert rc == 1 and out.startswith("failed:") and _head(clone["path"]) == clone["c2"]
