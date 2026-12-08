@@ -92,6 +92,7 @@ MAX_LOG_BYTES = 30_000_000
 MAX_CI_CHARS = 40000
 WORKFLOW_FILE = "agent_job.yml"
 RELAY_LOGIN = "github-actions[bot]"                          # the job token of agent_job_trigger.yml, which dispatches this workflow
+INCIDENT_LABEL = "incident/main-red"                         # on the issue incident_main_red.yml opens for a red required workflow on main
 TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 WAIT_LIMIT_S = 5 * 3600                                      # a labelled issue waits in line this long; the label is the queue
 WAIT_ENV = "AGENT_JOB_WAIT_MINUTES"                          # optional: the wait of this step, in minutes (the work job's is short: see agent_job.yml)
@@ -180,6 +181,15 @@ def last_labeled(events, label):
     return found
 
 
+def incident_issue(issue, last):
+    """True for the issue that incident_main_red.yml opens for a red required workflow on main: written by the job token (RELAY_LOGIN), carrying
+    INCIDENT_LABEL, and its agent label added by that same token. Only a workflow of this repository holds that token, so it is no wider a trust
+    than the relay's own; a person's issue, or one labelled by anyone else, gets no exception."""
+    labels = {lb.get("name") for lb in issue.get("labels") or []}
+    return (INCIDENT_LABEL in labels and (issue.get("user") or {}).get("login") == RELAY_LOGIN
+            and last is not None and last[0] == RELAY_LOGIN)
+
+
 def admission(issue, events, trusted, label, dispatcher, need_label=True):
     """[reasons the issue may not start a job]; empty when it may. Reads the issue and its events as GitHub holds them. A revision passes
     need_label=False: `publish` removed the label when it opened the pull request, and what admits the revision is the pull request (its
@@ -195,10 +205,13 @@ def admission(issue, events, trusted, label, dispatcher, need_label=True):
             reasons.append(f"the issue does not carry the label {label}")
         if last is None:
             reasons.append(f"no event shows who added the label {label}")
-        elif last[0] not in trusted:
+        elif last[0] not in trusted and not incident_issue(issue, last):
             reasons.append(f"the label {label} was last added by {last[0]}, who is not a trusted account")
     author = (issue.get("user") or {}).get("login")
-    if author not in trusted and issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
+    if need_label and incident_issue(issue, last):
+        # An incident issue opened by incident_main_red.yml: no trusted account touches it, the job token of a workflow of this repository does.
+        pass
+    elif author not in trusted and issue.get("author_association") not in TRUSTED_ASSOCIATIONS:
         reasons.append(f"the issue's author {author} is neither a trusted account nor an owner, member or collaborator "
                        f"({issue.get('author_association')})")
     if dispatcher not in trusted and dispatcher != RELAY_LOGIN:
