@@ -65,8 +65,66 @@ def test_no_writer_that_guards_with_allow_db_write_forgets_the_lock():
     assert not forgetting, f"these guard a write with ALLOW_DB_WRITE but never take the lock: {forgetting}"
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test of the lock resolves a host name or opens a socket: either one raises."""
+    import socket
+
+    def refuse(*a, **k):
+        raise AssertionError("a unit test of the lock reached the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
+def test_the_network_guard_fails_a_lookup_and_a_socket():
+    import socket
+
+    with pytest.raises(AssertionError):
+        socket.getaddrinfo("db", 5432)
+    with pytest.raises(AssertionError):
+        socket.socket().connect(("127.0.0.1", 9))
+
+
+def test_no_database_takes_the_file_lock_only_and_says_so(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path / "s"))
+    monkeypatch.setenv("DT_DB_CONTAINER", "none-no-db")
+    monkeypatch.setattr(lock, "_connect_session", lambda *a, **k: (_ for _ in ()).throw(AssertionError("session opened")))
+    monkeypatch.setenv("DT_DSN", "")
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)
+    lock._held.clear()
+    tok = lock.acquire("a_tool")
+    try:
+        assert tok in lock._held and tok not in lock._sessions
+    finally:
+        lock.release(tok)
+    assert "file lock only" in capsys.readouterr().err
+
+
+def test_a_database_session_comes_from_the_factory_which_a_test_replaces(monkeypatch, tmp_path):
+    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path / "s"))
+    monkeypatch.setenv("DT_DSN", "host=db")
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)
+    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
+    seen = []
+    monkeypatch.setattr(lock, "_connect_session", lambda dsn, app: seen.append(dsn) or object())
+    monkeypatch.setattr(lock, "_query", lambda conn, sql, params=(): [["t"]])
+    monkeypatch.setattr(lock, "_close_session", lambda conn: None)
+    lock._held.clear()
+    tok = lock.acquire("a_tool")
+    try:
+        assert seen == ["host=db"] and tok in lock._sessions
+    finally:
+        lock.release(tok)
+
+
 def test_a_writer_refuses_while_the_gate_holds_the_lock_and_names_it(monkeypatch, tmp_path):
     monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path / "s"))
+    monkeypatch.setenv("DT_DB_CONTAINER", "none-no-db")
+    monkeypatch.setenv("DT_DSN", "")
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)
     lock._process_token.clear()
     tok = lock.acquire("merge_gate", kind="gate", pr=9, phase="post-merge verify")
     try:
