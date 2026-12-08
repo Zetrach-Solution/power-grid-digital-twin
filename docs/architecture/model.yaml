@@ -44,6 +44,7 @@ decisions:
   "0060": {status: proposed}
   "0063": {status: proposed}
   "0064": {status: proposed}
+  "0065": {status: proposed}
   "SO-10": {status: in force, standing_order: true}
 
 people:
@@ -1098,7 +1099,7 @@ concerns:
       tool: "pgTAP"
       ring: trial
       replaces: [governance/check_role_grants.py, governance/role_probes.py]
-      row: "none yet"
+      row: "V9"
     canonical: [governance/check_role_grants.py, governance/role_probes.py]
     owns: "the grant check and the probes of each role"
     check: manual
@@ -1172,6 +1173,8 @@ names:
        note: "a new migration on each side (warehouse and pgdt_pub), the CHECK accepting both for the release; the pgdt_pub side is publication"}
     - {name: "student_ro, researcher_rw, pi_admin", kind: database role, target: open, ratchet: false, stage: 3,
        decide: "project lead: retire if no login role is a member, else pgdt_public_ro, pgdt_internal_rw, pgdt_admin"}
+    - {name: pgdt_service_ro, kind: database role, target: pgdt_serve, stage: 3, ratchet: false,
+       note: "decision 0065: the serve layer's NOLOGIN group role keeps its name until stage 3; there is no second serve role"}
     - {name: "metadata.table_catalog rows naming lab_data", kind: stored value, target: "the schema's new name", stage: 3}
     # Docker objects
     - {name: "the warehouse container's name on the host", kind: container, target: pgdt-db, stage: 3, host_setting: PGDT_DB_CONTAINER_NAME, ratchet: false,
@@ -1243,6 +1246,14 @@ names:
     # an entry moves to the section that holds it once the object exists everywhere.
     - {name: pgdt_migrator, kind: database role,
        note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
+    - {name: pgdt_engine, kind: database role,
+       note: "the production engine's own login role of decision 0065: no rights on validation, the examiner statistics or proprietary, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
+    - {name: pgdt_ingest, kind: database role,
+       note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
+    - {name: pgdt_transform, kind: database role,
+       note: "the transform layer's NOLOGIN group role of decision 0065; member: dbt_runner"}
+    - {name: pgdt_read, kind: database role,
+       note: "the read-only layer's NOLOGIN group role of decision 0065; member: pgdt_ci_ro"}
   forbidden:
     # Names that appear nowhere in the tree, in any case: not in a file, not in a path, not here (the project lead's ruling of 2026-12-03, before
     # the publication freeze). Each is held as its length in characters and the sha256 of its lowercase UTF-8 text; governance/lint_ratchet.py
