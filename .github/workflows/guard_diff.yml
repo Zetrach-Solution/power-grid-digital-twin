@@ -91,11 +91,14 @@ jobs:
           git worktree add -q -f --detach "$wt" refs/guard/pr-merge
           echo "tree=$wt" >> "$GITHUB_OUTPUT"
           echo "head=$(git -C "$wt" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # The base is the merge ref's first parent: the main GitHub merged the head into. The event's own base sha can be an older main
+          # (2026-12-06: #474 and #501 were judged against a main before #515, so main's own change of dbt/grants.yml read as theirs).
+          echo "base=$(git rev-parse "refs/guard/pr-merge^1")" >> "$GITHUB_OUTPUT"
 
       - name: guard diff against the base (main's copy judges)
         if: ${{ !cancelled() && steps.merged.outcome != 'skipped' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ steps.merged.outputs.base }}
           PGDT_GUARD_DIFF_REPO: ${{ steps.merged.outputs.tree }}
           GH_TOKEN: ""                        # the pull request's checkers run in this step: no token in their environment
           MERGED_HEAD: ${{ steps.merged.outputs.head }}

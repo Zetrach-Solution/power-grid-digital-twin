@@ -1116,7 +1116,8 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     assert ht.enabled_host_timers(d, "svc") == ht.enabled_host_timers(d, "user") + ["pgdt-warehouse-backup.timer", "pgdt-airflow-db-backup.timer",
                                                                                    "pgdt-offsite-backup.timer"]
     assert {name: t["enabled"] for name, t in d[ht.SVC_HOST_SECTION].items()} == {
-        "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "restore drill": False}
+        "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "warehouse PITR full": False,
+        "warehouse PITR differential": False, "warehouse PITR incremental": False, "warehouse PITR check": False, "restore drill": False}
     assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc) | set(ht.user_host_units(d, "prd"))
 
 
@@ -1182,6 +1183,26 @@ def test_the_prd_restore_drill_runs_both_drills_against_the_production_container
     assert ht.unit_environment(service) == ["DOCKER_HOST", "DT_PUB_CONTAINER"] and "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in service
     assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service and "Nice=" not in service
     assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
+
+
+def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_disabled(monkeypatch, capsys):
+    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, each with no Healthchecks check; the Lead
+    enables them. Each unit renders as declared."""
+    d = ht.load(DECLARED)
+    section = d[ht.SVC_HOST_SECTION]
+    names = ["warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill"]
+    units = ht.user_host_units(d, "svc")
+    for name in names:
+        assert section[name]["enabled"] is False and section[name]["healthchecks"] == [], name
+        for unit in section[name]["units"]:
+            assert unit in units
+            rc, out = _run(monkeypatch, capsys, ["render", unit])
+            assert rc == 0 and out == section[name]["units"][unit], unit
+    assert not [t for t in ht.enabled_host_timers(d, "svc") if "pitr" in t or "restore-drill" in t]
+    drill = section["restore drill"]["units"]
+    assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in drill["pgdt-restore-drill.timer"] and "Nice=" not in drill["pgdt-restore-drill.service"]
+    assert "ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db\n" in drill["pgdt-restore-drill.service"]
+    assert "TimeoutStartSec=8h\n" in drill["pgdt-restore-drill.service"]
 
 
 @pytest.mark.parametrize("change, message", [
