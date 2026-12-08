@@ -854,7 +854,7 @@ _COLS = "[{'name': 'utility', 'description': 'The utility area.'}, {'name': 'sta
 
 def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_writes_them():
     out = _scaffold(f"scaffold_model('station_peak', 'The peak of each station.', ['lab_data', 'estimated_demand_fy2024'], {_COLS}, ['utility', 'station_id'])")
-    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_key_unique.sql", "tests/station_peak_not_empty.sql"}
+    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_not_empty.sql"}
     sql = out["models/station_peak.sql"]
     assert "{{ source('lab_data', 'estimated_demand_fy2024') }}" in sql                                  # the rules a model is held to
     assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", re.sub(r"--[^\n]*", "", sql), re.I) and "schema=" not in sql
@@ -863,8 +863,9 @@ def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_
     cols = {c["name"]: c for c in entry[0]["columns"]}
     assert cols["station_id"]["description"] == 'The station, "as" the register names it.' and all(c["description"] for c in cols.values())
     assert cols["utility"]["data_tests"] == cols["station_id"]["data_tests"] == ["not_null"] and "data_tests" not in cols["peak_mw"]
-    unique = out["tests/station_peak_key_unique.sql"]                                                     # a two-column key: the singular test, as tests/*_key_unique.sql
-    assert "from {{ ref('station_peak') }}" in unique and "group by utility, station_id\nhaving count(*) > 1" in unique
+    assert entry[0]["data_tests"] == [{"dbt_utils.unique_combination_of_columns": {                       # a two-column key: dbt_utils' generic test on the model
+        "description": "utility, station_id is the key; any row returned is a key held by more than one row.",
+        "arguments": {"combination_of_columns": ["utility", "station_id"]}}}]
     assert "not exists (select 1 from {{ ref('station_peak') }})" in out["tests/station_peak_not_empty.sql"]
 
 
@@ -872,7 +873,8 @@ def test_a_one_column_key_is_unique_in_the_entry_and_needs_no_singular_test():
     out = _scaffold("scaffold_model('mesh_peak', 'The peak of each mesh.', ['canonical', 'mesh_substation_allocation'], "
                     "[{'name': 'mesh_code', 'description': 'The mesh.'}], ['mesh_code'])")
     assert set(out) == {"models/mesh_peak.sql", "models/schema.yml", "tests/mesh_peak_not_empty.sql"}
-    assert yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]["columns"][0]["data_tests"] == ["not_null", "unique"]
+    entry = yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]
+    assert entry["columns"][0]["data_tests"] == ["not_null", "unique"] and "data_tests" not in entry
 
 
 @pytest.mark.parametrize("call, refusal", [
@@ -1292,7 +1294,8 @@ def test_the_substation_pv_model_is_a_materialized_view_dbt_never_replaces_with_
     assert not (REPO / "dt" / "foundation" / "build_substation_pv.py").exists()
     assert not (REPO / "tests" / "unit" / "test_build_substation_pv_sums.py").exists()           # its D49 guard reads the model now (test_substation_pv_sums.py)
     assert not [f.name for f in (DBT / "tests").glob("*.sql") if "substation_pv'" in f.read_text(encoding="utf-8") and "strangler" in f.name]
-    for name in ("substation_pv_key_unique.sql", "substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
+    assert model["data_tests"][0]["dbt_utils.unique_combination_of_columns"]["arguments"] == {"combination_of_columns": ["utility", "station_id"]}
+    for name in ("substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
         assert "{{ ref('substation_pv') }}" in _text(f"tests/{name}"), name
     declared = next(t for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "canonical"
                     for t in s["tables"] if t["name"] == "substation_pv")
