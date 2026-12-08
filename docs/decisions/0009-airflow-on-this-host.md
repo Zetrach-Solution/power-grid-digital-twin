@@ -2,7 +2,7 @@
 
 - Date: 2026-09-13
 - Decided by: project lead
-- Status: accepted
+- Status: accepted; superseded by 0063
 - Amends: 0007 §1 and its Consequences, for Airflow only: the timing, and the IWA-87
   condition
 

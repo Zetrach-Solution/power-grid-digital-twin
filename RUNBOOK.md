@@ -2063,9 +2063,21 @@ first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-pr
 made again from the bundle folder the served deploy log entry names, checked against its manifest. The units are stopped (and refused
 while any container mounts the volume), the volume is copied to `<volume>-quarantine-<UTC stamp>` and the copy proved (the same files,
 bytes and sha256 list), the volume is removed and restored from the snapshot, and the units are started and probed. A failed restore or
-probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it; **the
-Lead removes it by hand after 14 days (`docker volume rm`) and adds a line to the deploy log**. No timer removes volumes. A `rebuild`
-entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it with the
+rule and its expiry date. A `rebuild` entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+
+**Expiring the quarantine volumes.** The rule is *quarantine, 14 days* (decision 0055): `staging_deploy.py expire --environment production`
+is a dry run that lists the quarantine volumes under the database prefix that are at least 14 days old by the stamp in their name (never
+Docker's creation time). It never selects the served release's volumes, the rollback target's, a volume any container mounts, or a name
+whose stamp does not parse. With `--apply` it runs `docker volume rm <name>` on each (never `prune`, never `--force`) and appends one
+`expire` line to the deploy log (`outcome` `removed` or `failed`, the volume, its stamp and age, the rule); a dry run writes nothing, and
+`show`, `rollback` and the served entry ignore these lines. **The breaker:** when more than 2 volumes are selected, none is removed, they
+are named and the command exits 1; look at them, then remove by hand and add a line to the deploy log. The timer
+`pgdt-prd-quarantine-expiry` (daily 05:30 Tokyo time, `Persistent=true`) runs the `--apply` form from `~/pgdt/repo` as the deploy is run
+in "Staging on ESI" (uv with the locked PyYAML); a breaker stop fails the unit and shows in `systemctl --user --failed`. It is written
+disabled and in no role's list: after one dry run by hand shows what the timer would remove, as `pgdt-prd` run
+`install_user_env.sh --role prd` and `systemctl --user enable --now pgdt-prd-quarantine-expiry.timer`. Until the timer is enabled, an
+expired copy is removed by running `expire --apply` by hand.
 
 **Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
 its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of
@@ -2178,6 +2190,39 @@ runner-files`, `pgdt_ci_ro`'s password, its `work_mem` and the copy's mark in `c
 `user_host_services` and `install_user_env.sh`, the label `esi-db` with its parts (the scaler's database half, the database lines of
 `egress-allowlist.sh` and `entrypoint.sh`, the C43 set-aside in `governance/declared_tables.py`), this section and the glossary row; the
 module and `db/dev_database_init/` stay while the warehouse of record uses them.
+
+## Lake services on ESI development (2026-12-06)
+
+The lake of decision 0060 on the development account: SeaweedFS (S3 API with STS, one volume) and Apache Polaris (the Iceberg REST catalog)
+in the Compose project `pgdt-lake` (`conf/lake/compose.yaml`), rootless. Both publish on 127.0.0.1 only (S3 on 8333, Polaris on 8181 and
+its management port 8182); on a shared server a loopback port is open to every account, so the S3 keys and Polaris credentials are the
+only guard. Polaris keeps its metadata in the database `polaris` of the development Postgres (`pgdt-dev-db`, reached on the docker
+network `pgdt-dev`). Nothing secret is in the repository.
+
+**Outside the repository**, in `~/.config/pgdt/lake/` (mode 0700, each file 0600): `env` (the env file: `PGDT_LAKE_SEAWEED_IMAGE`,
+`PGDT_LAKE_POLARIS_IMAGE`, `PGDT_LAKE_POLARIS_ADMIN_IMAGE`, each `<name>@sha256:<hex>`, resolved by the Lead when the pin is chosen and
+never a tag; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for SeaweedFS's admin identity; `POLARIS_ROOT_CLIENT_ID` and
+`POLARIS_ROOT_CLIENT_SECRET`; `QUARKUS_DATASOURCE_USERNAME` and `QUARKUS_DATASOURCE_PASSWORD` for the database `polaris`), and `s3.json`
+(SeaweedFS's identity and STS configuration). The scripts read `LAKE_S3_ENDPOINT`, `LAKE_S3_ACCESS_KEY`, `LAKE_S3_SECRET_KEY`,
+`LAKE_POLARIS_URI`, `POLARIS_ROOT_CLIENT_ID`, `POLARIS_ROOT_CLIENT_SECRET`, `LAKE_PIPELINE_CREDENTIALS_FILE` (`~/.config/pgdt/lake/pipelines.json`,
+written once by bootstrap) and, to make the database `polaris`, `LAKE_PG_ADMIN_DSN`, from the shell.
+
+```bash
+export PGDT_LAKE_ENV=~/.config/pgdt/lake/env PGDT_LAKE_SECRET_DIR=~/.config/pgdt/lake
+docker volume create pgdt-lake-seaweed                                       # once
+docker compose -f conf/lake/compose.yaml up -d seaweedfs                     # start
+docker compose -f conf/lake/compose.yaml --profile bootstrap run --rm polaris-realm   # once: the realm and root credentials in the database polaris
+docker compose -f conf/lake/compose.yaml up -d polaris
+set -a; . ~/.config/pgdt/lake/env; set +a                                    # then LAKE_* as above
+.venv/bin/python -c "from orchestration.lake.bootstrap import main; raise SystemExit(main())"   # bucket pgdt-lake (versioned, noncurrent versions expire after 7 days), catalog pgdt, five namespaces, principal pipelines; safe to repeat
+.venv/bin/python -c "from orchestration.lake.smoke import main; raise SystemExit(main())"       # one line per check, then `failures: <n>`; exit 1 on any failure
+docker compose -f conf/lake/compose.yaml down                                # stop; never `down -v`, and the volume is external
+```
+
+The database `polaris` must exist before the realm step: bootstrap makes it when `LAKE_PG_ADMIN_DSN` is set, so run the bootstrap once
+before `polaris` starts if it is not there yet (its Polaris step then waits for the service: run it again). DuckDB fetches its `iceberg`
+extension at the first `INSTALL iceberg`, so the account needs to reach DuckDB's extension host once. The smoke test decides decision 0060:
+its output goes into the decision's record; a `FAIL` line names the check, and the decision is not accepted while any shows.
 
 ## Warehouse of record on ESI (2026-12-03)
 

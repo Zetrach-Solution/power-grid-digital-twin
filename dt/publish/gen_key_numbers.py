@@ -21,7 +21,7 @@ import sys
 
 # 2026-08-01, Phase 9: moving this file from scripts/ to dt/publish/ put it one level deeper, and
 #   parent.parent came to point at dt/ (the third break of this kind caused by a move). A hard-coded depth
-#   breaks on every move, so the root is found by walking up to its marker. Contract C24 watches for this pattern everywhere.
+#   breaks on every move, so the root is found by walking up to its marker. tests/unit/test_fixed_depth_roots.py watches for this pattern everywhere.
 from dt.core.repo import repo_root as _repo_root
 
 ROOT = _repo_root()

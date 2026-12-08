@@ -30,6 +30,8 @@ COPY requirements_lock.txt ./
 RUN python -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir --require-hashes -r requirements_lock.txt
 COPY dt/ dt/
 COPY db/pub/ db/pub/
+# dt/paths.py (imported by the loader) reads the list of host settings from this one file; it is the only file of conf/ the build needs.
+COPY conf/deploy/host.env.template conf/deploy/host.env.template
 COPY docs/product/copy/ docs/product/copy/
 COPY web/package.json web/package-lock.json web/
 RUN cd web && npm ci

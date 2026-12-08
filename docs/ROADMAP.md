@@ -47,9 +47,9 @@ Read as three tiers rather than five phases.
 ### Tier 1 — now, because it shortens the accuracy loop
 
 - **The first two batches of the DAO migration** (`docs/BACKLOG.md` item 1).
-  The 44 modules in `governance/hardcoded_container_debt.txt` do not read
-  `DT_DB_CONTAINER`: point the environment at the frozen database and they open
-  the development one anyway. Accuracy work is a candidate compared against a
+  The 44 modules that once hardcoded the container name did not read
+  `DT_DB_CONTAINER`: pointed at the frozen database, they opened
+  the development one anyway. None is left, and a unit test keeps it so. Accuracy work is a candidate compared against a
   fixed baseline, dozens of times. That comparison needs an isolated database,
   and today the isolation is absent rather than weak.
 - **The migration-completeness contract** (BACKLOG item 3). `canonical.hosting_capacity`
@@ -141,8 +141,8 @@ already; it appears again because this is a second reason it matters.
       opens the development database.
       *Progress 2026-09-11 (IWA-62):* the platform batch is done: `dt/ingest`
       and `dt/publish`, 23 modules, now off both ledgers. PR [Zetrach-Solution/power-grid-dt-history#10](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/10) (estimation) then
-      moved `dt/calib` and `dt/foundation`. The 5 left in
-      `hardcoded_container_debt.txt` are the validator's (`dt/validate`).
+      moved `dt/calib` and `dt/foundation`. The last
+      hardcoded container names, the validator's (`dt/validate`), have since gone.
 - [ ] **A database role per standing agent, and an experiment schema for
       estimation.** Grants follow `governance/policies/layering.yaml`; where two
       roles write one schema, the split is pinned table by table.

@@ -5,7 +5,7 @@
 # known produces an input, the declaration is None, with a reason. That keeps the
 # gap visible, but on its own it would let a new None be added silently.
 #
-# Contract C17b uses this file as a ratchet, the same way C20, C21 and C25 use
+# Contract C17b uses this file as a ratchet, the same way C20 and C21 use
 # their ledgers: an input may leave the list, never join it. A None declaration
 # that is not listed here fails the build. When an input gets its producer,
 # delete its line in the same commit.
