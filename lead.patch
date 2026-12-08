@@ -1,0 +1,11 @@
+--- a/.github/workflows/gates.yml
++++ b/.github/workflows/gates.yml
+@@ -439,6 +439,7 @@
+             (
+               conn="$(.venv/bin/python -c 'from psycopg.conninfo import conninfo_to_dict; from dt.db import client; d = conninfo_to_dict(client.read_only_dsn()); print(d["host"], d.get("port") or 5432, d["dbname"])')"
+               read -r DBT_HOST DBT_PORT DBT_DBNAME <<< "$conn"
+               export DBT_HOST DBT_PORT DBT_DBNAME DBT_PROFILES_DIR="$PWD/dbt"
++              dbt/.venv/bin/dbt deps --project-dir dbt
+               .venv/bin/python dbt/firewall_check.py
+               cd dbt
+               .venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse --target-path "$RUNNER_TEMP/dbt-tests" --log-path "$RUNNER_TEMP/dbt-tests"
