@@ -522,22 +522,25 @@ def is_protected(path, rules):
     return False
 
 
-def edit_denials(rules):
-    """The Edit rules that deny the protected paths to the model's file tools (Edit rules bind every tool that edits a file)."""
+def edit_denials(rules, checkout):
+    """The Edit rules that deny the protected paths to the model's file tools (Edit rules bind every tool that edits a file).
+    `checkout` is the checkout's absolute path. Claude Code resolves a `./` pattern against every working directory, `--add-dir` folders
+    included, so a `./` rule would also deny the same path under the proposed folder; the `//` form is absolute and names the checkout only."""
+    root = "/" + pathlib.PurePath(checkout).as_posix().rstrip("/")   # `//` + the path without its leading slash
     out = []
     for rule in rules:
         if rule.endswith("/"):
-            out.append(f"Edit(./{rule}**)")
+            out.append(f"Edit({root}/{rule}**)")
             if "/" not in rule[:-1]:
                 out.append(f"Edit(**/{rule}**)")                     # as is_protected: one folder's name matches anywhere
         elif "*" in rule:
             out.append(f"Edit({rule})" if rule.startswith("**/") else f"Edit(**/{rule})")
         else:
-            out.append(f"Edit(./{rule})")
+            out.append(f"Edit({root}/{rule})")
     return out
 
 
-def claude_args(rules, max_turns=MAX_TURNS, add_dir=None):
+def claude_args(rules, checkout, max_turns=MAX_TURNS, add_dir=None):
     """The flags of `claude -p`, in the form onloop's governed command gives the reviewer (.github/onloop/reviewer.*.yaml): the built-in tools
     limited to TOOLS, anything not allowed denied without asking, no settings from the checkout, no MCP server, no saved session, JSON out.
     `add_dir` is the one folder outside the checkout the file tools may write: where the model proposes protected files (PROPOSED_DIR)."""
@@ -546,7 +549,7 @@ def claude_args(rules, max_turns=MAX_TURNS, add_dir=None):
             "--max-turns", str(max_turns), "--output-format", "json",
             "--tools", ",".join(TOOLS),
             "--allowedTools", ",".join(ALLOWED_TOOLS),
-            "--disallowedTools", ",".join([*DENIED_TOOLS, *edit_denials(rules)])]
+            "--disallowedTools", ",".join([*DENIED_TOOLS, *edit_denials(rules, checkout)])]
 
 
 def build_prompt(brief, issue, revision=None, proposed=None):
@@ -845,7 +848,8 @@ def step_claude_args():
     folder = pathlib.Path(out) / PROPOSED_DIR if out else None
     if folder:
         folder.mkdir(parents=True, exist_ok=True)             # an empty folder gives no patch
-    print("\n".join(claude_args(protected_rules(), add_dir=str(folder) if folder else None)))
+    checkout = pathlib.Path(os.environ.get("GITHUB_WORKSPACE") or os.getcwd()).resolve()   # the step runs in the checkout
+    print("\n".join(claude_args(protected_rules(), checkout, add_dir=str(folder) if folder else None)))
     return 0
 
 
