@@ -110,6 +110,7 @@ number stays taken here.
 | [0058](0058-a-metrics-store-for-diagnosis.md) | A metrics store for diagnosis: Prometheus 3 on the ESI server, Grafana as a diagnosis surface only, telemetry as OTLP over a Unix socket (amends 0049) | 2026-12-04 | Project lead |
 | [0059](0059-technology-selection.md) | Technology selection: one test order for every tool choice, a target per concern in the architecture model, what stays excluded, the open items of E33 | 2026-12-06 | Project lead |
 | [0060](0060-lakehouse.md) | The lakehouse: Iceberg, Polaris and SeaweedFS; PyIceberg writes, DuckDB reads (Proposed until the smoke test of #459; extends 0045) | 2026-12-06 | Project lead |
+| [0061](0061-partitioning-native-and-pg-partman.md) | Partitioning: PostgreSQL native declarative partitioning with pg_partman, no TimescaleDB (amends 0007 §1 and 0019 §1) | 2026-12-06 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,

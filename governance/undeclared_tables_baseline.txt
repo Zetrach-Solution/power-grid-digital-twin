@@ -41,11 +41,6 @@ lab_database.exp_estimation.h1240_c_mesh_allocation_unallocated  estimation
 lab_database.exp_estimation.h1240_c_mesh_substation_allocation   estimation
 lab_database.exp_estimation.h1240_c_substation_master            estimation
 lab_database.exp_estimation.h1240_c_substation_pv                estimation
-lab_database.grid.feature_census_500m                            platform
-lab_database.grid.feature_climate_500m                           platform
-lab_database.grid.feature_dwelling_500m                          platform
-lab_database.grid.feature_landuse_500m                           platform
-lab_database.grid.feature_report                                 platform
 lab_database.lab_data.champion                                   platform
 lab_database.lab_data.estimated_demand                           estimation
 lab_database.lab_data.estimated_demand_fy2024_ub                 estimation
@@ -76,7 +71,6 @@ lab_database.metadata.table_catalog                              platform
 lab_database.metadata.table_doc                                  platform
 lab_database.public_data.chubu_syscapa                           data_engineer
 lab_database.public_data.chugoku_syscapa                         data_engineer
-lab_database.public_data.climate_mesh_1km                        data_engineer
 lab_database.public_data.econ_census_mesh_1km                    data_engineer
 lab_database.public_data.fit_area_pv                             platform
 lab_database.public_data.fit_setsubi_pv                          data_engineer

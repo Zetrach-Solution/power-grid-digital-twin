@@ -1573,3 +1573,107 @@ def test_the_ci_selector_selects_c35s_tests_and_they_read_the_grid_and_the_pv_al
     for name, n in c35.items():
         deps = set(n["depends_on"]["nodes"])
         assert grid <= deps <= grid | {"source.pgdt.canonical.substation_pv"}, name
+
+
+# Contract C36 as dbt tests on sources (E29 slice 3): one test per predicate, each named in the folder README's table by what it holds. The tests are C36's only form.
+C36_TESTS = {
+    "c36_feature_tables_carry_their_provenance": "every table holds the provenance pair its source implies",
+    "c36_no_undefined_weighted_mean": "no weighted mean is undefined",
+    "c36_census_conserves_the_1km_totals": "the census conserves the 1 km totals",
+    "c36_climate_copies_the_parent": "the climate copies the parent",
+    "c36_landuse_is_not_doubled": "land use is not doubled",
+    "c36_dwelling_has_at_most_four_source_cells": "a dwelling cell has at most four source cells",
+    "c36_loader_report_equals_the_tables": "the loader's report equals the tables",
+}
+GRID_FEATURES_032 = ("feature_dwelling_500m", "feature_landuse_500m", "feature_census_500m", "feature_climate_500m", "feature_report")
+C36_GATE = "{% call pgdt_pending_until('032', pgdt_migrate_032_relations(), pgdt_migrate_032_ready()) %}"
+
+
+def test_c36s_tests_are_in_the_contracts_folder_on_sources_behind_the_migrate_032_gate():
+    folder = DBT / "tests" / "contracts"
+    assert {f.stem for f in folder.glob("c36_*.sql")} == set(C36_TESTS)
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    rows = {ln.split("|")[2].strip(" `"): ln.split("|")[1].strip() for ln in readme.splitlines() if ln.startswith("| ") and "`c36_" in ln}
+    for stem, holds in C36_TESTS.items():
+        text = (folder / f"{stem}.sql").read_text(encoding="utf-8")
+        body = re.sub(r"--[^\n]*", "", text)
+        assert text.startswith("-- Contract C36") and "check_contracts" not in text, stem              # names its contract, and no runner section
+        assert body.lstrip().startswith(C36_GATE), stem                                               # PENDING until migrate_032 and the load
+        assert body.rstrip().endswith("{% endcall %}"), stem
+        assert "source(" in body and "ref(" not in body, stem                                         # the ci target builds nothing: sources only
+        assert rows.get(f"{stem}.sql") == holds, stem                                                 # the mapping a reviewer reads: one row per test
+
+
+def test_the_gate_waits_for_the_load_with_a_readiness_query_and_one_macro():
+    gate = _text("macros/contract_gates.sql")
+    assert gate.count("{% macro pgdt_pending_until(") == 1                                        # no second gate macro
+    assert "{% macro pgdt_pending_until(migration, relations, ready=none) -%}" in gate
+    assert "run_query(ready)" in gate and "PENDING" in gate
+    assert "adapter.get_relation" in gate and "{%- if not execute -%}" in gate
+    relations = gate.split("{% macro pgdt_migrate_032_relations() -%}")[1].split("{%- endmacro %}")[0]
+    assert re.findall(r"source\('grid_features', '(\w+)'\)", relations) == list(GRID_FEATURES_032)
+    ready = gate.split("{% macro pgdt_migrate_032_ready() -%}")[1].split("{%- endmacro %}")[0]
+    assert "source('grid_features', 'feature_report')" in ready and "where item = 'loaded' having count(*) = 1" in ready
+
+
+def test_c36s_thresholds_are_the_ones_the_readme_states():
+    folder = DBT / "tests" / "contracts"
+
+    def sql(stem):
+        return re.sub(r"--[^\n]*", "", (folder / f"{stem}.sql").read_text(encoding="utf-8"))
+
+    readme = (folder / "README.md").read_text(encoding="utf-8")
+    assert "1e-6 of the 1 km sum and of 1\nat least for the census totals, 1e-9 for the land-use classes" in readme
+    census = sql("c36_census_conserves_the_1km_totals")
+    assert len(re.findall(r"abs\(sum_500m - sum_1km\) > 1e-6 \* greatest\(sum_1km, 1\)", census)) == 1
+    assert "left(g.mesh_code, 8) = c.mesh_1km" in census and "'population'" in census and "'households'" in census
+    undefined = sql("c36_no_undefined_weighted_mean")
+    assert undefined.count("derivation = 'undefined_zero_weight'") == 4 and "n_undefined > bound" in undefined and "0 as bound" in undefined
+    landuse = sql("c36_landuse_is_not_doubled")
+    assert "n100 > 25" in landuse and "n100 <> n_source_cells" in landuse and "> 1e-9" in landuse
+    assert len(re.findall(r"\b(paddy|agri|forest|waste|building|road|rail|other|water|beach|sea|golf)\b", landuse.split("where")[1])) == 12
+    assert "n_source_cells > 4" in sql("c36_dwelling_has_at_most_four_source_cells")
+    climate = sql("c36_climate_copies_the_parent")
+    assert len(re.findall(r"is distinct from c\.\w+::float8", climate)) == 5 and "left(f.mesh_code, 8)" in climate
+    provenance = sql("c36_feature_tables_carry_their_provenance")
+    for res, deriv in (("250m", "nested_sum"), ("100m", "nested_sum"), ("1km", "equal_split"), ("1km", "replicated")):
+        assert f"native_resolution <> '{res}' or derivation <> '{deriv}'" in provenance
+    report = sql("c36_loader_report_equals_the_tables")
+    assert "'rows_' || t.kind" in report and "trunc(r.value) <> t.n_rows" in report and "r.item is null" in report
+    for kind in ("dwelling", "landuse", "census", "climate"):
+        assert f"'{kind}'" in report
+
+
+def test_the_contract_runner_no_longer_defines_c36():
+    runner = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
+    assert "C36" not in re.findall(r"^# (C\d+[a-z]?)(?=[  ])", runner, re.M)                    # no section (contract_scope.HEADING)
+    assert "C36" not in runner                                                                    # no name, no check() of it
+    scope = (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8")
+    assert '"C36"' not in scope.split("DB_CONTRACTS = frozenset(", 1)[1].split(")", 1)[0]       # not a database contract either
+    assert "C36" not in scope.split('"""', 2)[1]                                                  # nor in the docstring that lists them
+
+
+@pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
+                    reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
+def test_the_ci_selector_selects_c36s_tests_and_they_read_the_feature_tables_and_their_parents_alone(tmp_path):
+    """The selector the gates workflow runs, `path:tests/contracts`, through dbt itself (`dbt ls` reads no database), with C43's parse settings."""
+    import json
+    import os
+    import subprocess
+    sys.path.insert(0, str(REPO / "governance"))
+    import declared_tables as dtb
+    p = subprocess.run([str(dtb.dbt_executable(REPO)), "ls", "--no-partial-parse", "--select", "path:tests/contracts", "--output", "json",
+                        "--output-keys", "name resource_type depends_on", "--target-path", str(tmp_path), "--log-path", str(tmp_path), "--quiet"],
+                       cwd=str(DBT), env={**os.environ, **dtb.PARSE_ENV}, capture_output=True, text=True, encoding="utf-8", timeout=600)
+    assert p.returncode == 0, (p.stdout + p.stderr)[-800:]
+    nodes = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    c36 = {n["name"]: n for n in nodes if n["name"].startswith("c36_")}
+    assert set(c36) == set(C36_TESTS) and all(n["resource_type"] == "test" for n in c36.values())
+    assert {n["name"] for n in nodes if n["name"].startswith("c35_")} == set(C35_TESTS)             # beside C35's
+    features = {f"source.pgdt.grid_features.{r}" for r in GRID_FEATURES_032}
+    parents = {"source.pgdt.public_data_fit_census.census_mesh_1km", "source.pgdt.grid.cell_500m", "source.pgdt.public_data_climate.climate_mesh_1km"}
+    for name, n in c36.items():
+        deps = set(n["depends_on"]["nodes"])
+        assert features <= deps <= features | parents, name
+    assert {"source.pgdt.public_data_fit_census.census_mesh_1km", "source.pgdt.grid.cell_500m"} <= set(c36["c36_census_conserves_the_1km_totals"]["depends_on"]["nodes"])
+    assert "source.pgdt.public_data_climate.climate_mesh_1km" in c36["c36_climate_copies_the_parent"]["depends_on"]["nodes"]

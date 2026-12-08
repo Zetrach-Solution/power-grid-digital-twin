@@ -149,6 +149,71 @@ def test_admit_refuses_an_existing_branch_and_a_queue_that_does_not_move(tmp_pat
     assert not (tmp_path / "out" / wk.WORK_RECORD).exists()
 
 
+# ---- the order of the work: GitHub's issue dependencies
+
+BLOCKED_BY = ("GET", "/issues/7/dependencies/blocked_by")
+
+
+def _dep(number, state="open", reason=None):
+    return {"number": number, "state": state, "state_reason": reason}
+
+
+def test_an_open_prerequisite_holds_and_a_closed_one_releases():
+    assert wk.unmet_prerequisites([_dep(3), _dep(4, "closed", "completed"), _dep(5, "closed", "duplicate")]) == [(3, "is open")]
+    assert wk.unmet_prerequisites([_dep(4, "closed", "completed")]) == [] and wk.unmet_prerequisites([]) == [] and wk.unmet_prerequisites(None) == []
+    issue = _issue()
+    assert wk.is_releasable(issue, [_dep(4, "closed", "completed")], LABEL)
+    assert not wk.is_releasable(issue, [_dep(3), _dep(4, "closed", "completed")], LABEL)            # one still open
+    assert not wk.is_releasable(_issue(labels=[]), [], LABEL) and not wk.is_releasable(_issue(state="closed"), [], LABEL)
+
+
+def test_a_prerequisite_closed_as_not_planned_releases_nothing_and_the_reason_says_so():
+    held = wk.unmet_prerequisites([_dep(4, "closed", "not_planned")])
+    assert held == [(4, "was closed as not planned")]
+    assert not wk.is_releasable(_issue(), [_dep(4, "closed", "not_planned")], LABEL)
+
+
+def test_a_chain_of_three_starts_one_issue_at_a_time():
+    """#1 <- #2 <- #3 (each blocked by the one before): closing a prerequisite releases only its own dependents that have nothing else left."""
+    issues = {n: _issue(number=n) for n in (1, 2, 3)}
+    blocked_by = {1: [], 2: [1], 3: [2]}
+    blocking = {1: [2], 2: [3], 3: []}
+
+    def ready(n):
+        return wk.is_releasable(issues[n], [issues[b] for b in blocked_by[n]], LABEL)
+
+    assert [n for n in issues if ready(n)] == [1]                                                  # only the head of the chain starts
+    issues[1].update(state="closed", state_reason="completed")
+    assert [n for n in blocking[1] if ready(n)] == [2] and not ready(3)
+    issues[2].update(state="closed", state_reason="completed")
+    assert [n for n in blocking[2] if ready(n)] == [3]
+
+
+def test_a_held_issue_is_refused_by_the_admission_with_the_open_prerequisites_named(tmp_path):
+    fake = FakeApi({("GET", "/issues/7/events"): [_labeled(LEAD)], BLOCKED_BY: [_dep(3), _dep(4, "closed", "completed"), _dep(5, "closed", "not_planned")],
+                    ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): []})
+    with pytest.raises(wk.Refused) as stopped:
+        wk.step_admit(_admit_env(tmp_path), fake.api(), trusted=TRUSTED)
+    assert "blocked by #3, which is open" in str(stopped.value) and "#5, which was closed as not planned" in str(stopped.value)
+    assert "#4" not in str(stopped.value) and not (tmp_path / "out" / wk.WORK_RECORD).exists()
+
+
+def test_a_released_issue_is_admitted_and_one_without_the_relation_is_not_held(tmp_path):
+    for blockers in ([_dep(3, "closed", "completed")], [], None):
+        answers = {("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(), ("GET", "/git/matching-refs/"): [],
+                   ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}}
+        if blockers is not None:
+            answers = {BLOCKED_BY: blockers, **answers}
+        assert wk.step_admit(_admit_env(tmp_path), FakeApi(answers).api(), trusted=TRUSTED) == 0
+
+
+def test_the_dependencies_are_read_page_by_page():
+    pages = iter([[_dep(n) for n in range(100)], [_dep(100)]])
+    fake = FakeApi({BLOCKED_BY: lambda _: next(pages)})
+    assert len(wk.read_blocked_by(fake.api(), 7)) == 101
+    assert [c[1] for c in fake.calls][-1].endswith("per_page=100&page=2")
+
+
 # ---- what the model may change
 
 
@@ -520,10 +585,12 @@ def test_only_code_owners_comments_after_the_head_commit_are_kept_and_the_log_sa
     assert wk.code_owners() and all(o == o.lower() and "/" not in o for o in wk.code_owners())
     pr = _pr(head={"ref": "agent/issue-7", "sha": "b" * 40, "repo": {"full_name": "o/r"}})
     fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9/reviews"): reviews, ("GET", "/pulls/9/comments"): inline,
-                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): _issue(),
+                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], BLOCKED_BY: [_dep(3)], ("GET", "/issues/7"): _issue(),
                     ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}})
     env = {**_admit_env(tmp_path), "REVISION": "9", "GITHUB_REPOSITORY": "o/r"}
+    # an open prerequisite of the issue does not hold a revision, and the revision never reads the relation
     assert wk.step_admit(env, fake.api(), clock=lambda: 0, sleep=lambda _: None, trusted=TRUSTED, bot=BOT, owners=frozenset({OWNER})) == 0
+    assert not any("dependencies" in path for _, path, _ in fake.calls)
     assert "ignored 2 comment(s) by accounts that are not code owners" in capsys.readouterr().out
     record = json.loads((tmp_path / "out" / wk.WORK_RECORD).read_text(encoding="utf-8"))
     assert record["revision"] == 9 and record["issue"] == 7 and record["head_sha"] == "b" * 40 and "Rename it." in record["feedback"]
@@ -966,13 +1033,13 @@ def _flat(text):
 def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     doc, work = _doc(TRIGGER), _doc(WORKFLOW)
     assert rl.triggers(doc) == {"issues", "workflow_run", "pull_request_review", "pull_request_target", "push"} and doc["permissions"] == {}
-    assert doc[True]["issues"] == {"types": ["labeled"]} and doc[True]["push"] == {"branches": ["main"]}
+    assert doc[True]["issues"] == {"types": ["labeled", "closed"]} and doc[True]["push"] == {"branches": ["main"]}
     assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff"], "types": ["completed"]}
     assert doc[True]["pull_request_review"] == {"types": ["submitted"]} and doc[True]["pull_request_target"] == {"types": ["labeled"]}
     assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "guard_diff.yml")] == ["gates", "guard diff"]
-    assert set(doc["jobs"]) == {"dispatch", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
+    assert set(doc["jobs"]) == {"dispatch", "release", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
     for name, job in doc["jobs"].items():
-        assert job["runs-on"] == "ubuntu-latest" and job["permissions"].get("actions") == "write" and set(job["permissions"]) <= {"actions", "pull-requests"}
+        assert job["runs-on"] == "ubuntu-latest" and job["permissions"].get("actions") == "write" and set(job["permissions"]) <= {"actions", "pull-requests", "issues"}
         assert all("uses" not in s for s in job["steps"]), name                       # no checkout, no action: nothing of the repository runs
         for step in job["steps"]:
             assert "${{" not in step["run"], name                                      # an event's text reaches the shell only through env
@@ -980,6 +1047,13 @@ def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     assert doc["jobs"]["dispatch"]["if"] == (f"${{{{ github.event_name == 'issues' && github.event.label.name == '{work['env']['AGENT_JOB_LABEL']}' "
                                              "&& !github.event.issue.pull_request }}")
     assert doc["jobs"]["dispatch"]["permissions"] == {"actions": "write"}
+    # the release: a closed issue (read from GitHub, not the event) lets its dependents go, through the same dispatch and nothing else
+    release = doc["jobs"]["release"]
+    assert release["permissions"] == {"actions": "write", "issues": "read"}
+    assert _flat(release["if"]) == "${{ github.event_name == 'issues' && github.event.action == 'closed' && !github.event.issue.pull_request }}"
+    run = _flat(release["steps"][0]["run"])
+    assert "dependencies/blocking" in run and "dependencies/blocked_by" in run and f'.name == "{work["env"]["AGENT_JOB_LABEL"]}"' in run
+    assert "not_planned" in run and '-f "issue=$n"' in run
 
 
 def test_each_trigger_of_the_relay_admits_only_what_the_worker_could_admit():
@@ -1043,10 +1117,11 @@ def test_the_cap_is_a_repository_variable_and_the_wait_is_five_hours_on_a_hosted
     doc = _doc(WORKFLOW)
     assert doc["env"]["AGENT_JOB_MAX_RUNNING"] == "${{ vars.AGENT_JOB_MAX_RUNNING || '3' }}" and wk.WAIT_LIMIT_S == 5 * 3600   # a repository variable, 3 when unset
     wait, work = doc["jobs"]["wait"], doc["jobs"]["work"]
-    assert wait["runs-on"] == "ubuntu-latest" and wait["permissions"] == {"actions": "read"}
+    assert wait["runs-on"] == "ubuntu-latest" and wait["permissions"] == {"actions": "read", "issues": "write"}   # issues: write for the one hold comment
     assert not any("uses" in s for s in wait["steps"]) and "secrets." not in yaml.safe_dump(wait)        # nothing checked out, no secret
     assert wait["timeout-minutes"] * 60 >= wk.WAIT_LIMIT_S and wait["timeout-minutes"] <= 360          # covers the wait; GitHub's hosted limit
-    assert "18000" in wait["steps"][0]["run"] and "GITHUB_RUN_ID" in wait["steps"][0]["run"]
+    slot = wait["steps"][-1]["run"]
+    assert "18000" in slot and "GITHUB_RUN_ID" in slot and wait["steps"][-1]["if"] == "${{ steps.gate.outputs.ready == 'true' }}"
     assert work["needs"] == ["wait"] and work["runs-on"][-1] == "esi-db"
     assert int(doc["env"][wk.WAIT_ENV]) * 60 <= 15 * 60 and work["timeout-minutes"] * 60 >= int(doc["env"][wk.WAIT_ENV]) * 60 + 2700
 
@@ -1070,7 +1145,12 @@ def test_the_model_s_job_holds_no_write_credential_and_only_publish_holds_the_ap
     work, publish = doc["jobs"]["work"], doc["jobs"]["publish"]
     assert work["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read", "actions": "read"} and "environment" not in work
     assert publish["permissions"] == {"contents": "read", "issues": "read", "pull-requests": "read"} and publish["environment"] == "agent-job"
-    assert publish["needs"] == ["work"]
+    assert publish["needs"] == ["wait", "work"]
+    for name in ("work", "publish"):                                  # a run held for an open prerequisite starts neither
+        assert "needs.wait.outputs.ready == 'true'" in doc["jobs"][name]["if"], name
+    assert doc["jobs"]["wait"]["outputs"] == {"ready": "${{ steps.gate.outputs.ready }}"}
+    gate = doc["jobs"]["wait"]["steps"][0]
+    assert gate["id"] == "gate" and "dependencies/blocked_by" in gate["run"] and 'if [ -n "${REVISION:-}" ]' in gate["run"]   # a revision is never held
     key = "secrets.PGDT_AGENTS_KEY_PEM"
     assert not any(key in t for t in _step_texts(work))
     assert [i for i, t in enumerate(_step_texts(publish)) if key in t] == [3]

@@ -554,12 +554,17 @@ def _svc_exec(unit):
     return next(v for k, v in _sections(SVC_UNITS[unit])["Service"] if k == "ExecStart")
 
 
-def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_drill_is_weekly_and_disabled():
-    # To-do E13's cut-over: the three backups of record run here; the restore drill waits for its script. Of the WSL twins only the Airflow
+PITR = ("pgdt-warehouse-pitr-full", "pgdt-warehouse-pitr-diff", "pgdt-warehouse-pitr-incr", "pgdt-warehouse-pitr-check")
+WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill")
+
+
+def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers_and_the_drill_are_written_disabled():
+    # To-do E13's cut-over: the three backups of record run here; the pgBackRest timers (decision 0062) and the monthly restore drill are written
+    # disabled, for the Lead. Of the WSL twins only the Airflow
     # database backup is disabled: the warehouse one backs up the frozen Windows copy, and the off-site copies split the kinds by host.
     wsl_entries = {u: entry for entry in DECLARED["wsl_timers"].values() for u in entry["units"]}
     for name, entry in DECLARED[ht.SVC_HOST_SECTION].items():
-        assert entry["enabled"] is (name != "restore drill") and entry["healthchecks"] == [], name
+        assert entry["enabled"] is (name not in WRITTEN_DISABLED) and entry["healthchecks"] == [], name
     assert {twin: wsl_entries[twin]["enabled"] for twin in BACKUPS.values()} == {
         "pgdt-warehouse-backup-wsl.service": True, "pgdt-airflow-db-backup-wsl.service": False, "pgdt-offsite-backup-wsl.service": True}
     calendar = {}
@@ -567,15 +572,19 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_drill_is_we
         parsed = _sections(SVC_UNITS[unit])
         timer = dict(parsed["Timer"])
         assert timer["Persistent"] == "true" and parsed["Install"] == [("WantedBy", "timers.target")], unit
-        calendar[unit] = timer["OnCalendar"]
+        calendar[unit] = [v for k, v in parsed["Timer"] if k == "OnCalendar"]
         service = _sections(SVC_UNITS[unit[:-len(".timer")] + ".service"])
         assert ("Type", "oneshot") in service["Service"] and "Install" not in service, unit
-    assert calendar == {"pgdt-airflow-db-backup.timer": "*-*-* 03:15:00 Asia/Tokyo", "pgdt-offsite-backup.timer": "*-*-* 04:00:00 Asia/Tokyo",
-                        "pgdt-restore-drill.timer": "Sun *-*-* 06:00:00 Asia/Tokyo", "pgdt-warehouse-backup.timer": "*-*-* 02:00:00 Asia/Tokyo"}
+    assert calendar == {"pgdt-airflow-db-backup.timer": ["*-*-* 03:15:00 Asia/Tokyo"], "pgdt-offsite-backup.timer": ["*-*-* 04:00:00 Asia/Tokyo"],
+                        "pgdt-restore-drill.timer": ["Sun *-*-01..07 06:00:00 Asia/Tokyo"], "pgdt-warehouse-backup.timer": ["*-*-* 02:00:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-full.timer": ["Sat *-*-* 20:00:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-diff.timer": ["Sun..Fri *-*-* 00:30:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-incr.timer": ["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun..Fri *-*-* 20:30:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-check.timer": ["*-*-* *:20:00 Asia/Tokyo"]}
     wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
     for svc, twin in BACKUPS.items():                                                        # each at its WSL twin's time
         twin_timer = dict(_sections(wsl[twin.replace(".service", ".timer")])["Timer"])["OnCalendar"]
-        assert calendar[svc.replace(".service", ".timer")] == twin_timer, svc
+        assert calendar[svc.replace(".service", ".timer")] == [twin_timer], svc
 
 
 def test_every_svc_unit_reaches_the_accounts_rootless_docker_and_names_no_placeholder_or_setting():
@@ -607,8 +616,25 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
         assert args(run) == args(twin_run), svc                                                  # the same program and arguments
         assert re.search(r"--log %h/pgdt/logs/archive_\w+\.log$", run) and "--healthcheck" not in run, svc
         assert ht.unit_scripts(SVC_UNITS[svc]) == ["db/archive_warehouse.py"] and (REPO / "db" / "archive_warehouse.py").is_file()
-    drill = _svc_exec("pgdt-restore-drill.service")
-    assert drill.endswith("exit 1'") and "no restore drill script yet" in drill               # fails, naming the gap, until a script exists
+    drill = SVC_UNITS["pgdt-restore-drill.service"]
+    assert _svc_exec("pgdt-restore-drill.service") == "%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db"
+    assert ht.unit_scripts(drill) == ["db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
+
+
+def test_the_svc_pitr_units_exec_pgbackrest_in_the_warehouse_container_as_postgres_niced_and_check_then_judges_freshness():
+    for stem, kind in zip(PITR[:3], ("full", "diff", "incr"), strict=True):
+        text = SVC_UNITS[stem + ".service"]
+        assert _svc_exec(stem + ".service") == f"%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type={kind} backup", stem
+        assert "Nice=10\n" in text and "IOSchedulingClass=idle\n" in text and "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in text, stem
+    limits = {stem: next(v for k, v in _sections(SVC_UNITS[stem + ".service"])["Service"] if k == "TimeoutStartSec") for stem in PITR}
+    assert limits == {"pgdt-warehouse-pitr-full": "6h", "pgdt-warehouse-pitr-diff": "90min", "pgdt-warehouse-pitr-incr": "60min",
+                      "pgdt-warehouse-pitr-check": "30min"}
+    check = [v for k, v in _sections(SVC_UNITS["pgdt-warehouse-pitr-check.service"])["Service"] if k == "ExecStart"]
+    assert check == ["%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check",
+                     "%h/pgdt/repo/.venv/bin/python governance/check_backup_fresh.py --pgbackrest pgdt-db"]
+    assert (REPO / "governance" / "check_backup_fresh.py").is_file()
+    for stem in PITR:
+        assert "BACKUP_ENCRYPT" not in SVC_UNITS[stem + ".service"] and "PASSWORD" not in SVC_UNITS[stem + ".service"], "no secret in a unit"
 
 
 def test_the_svc_databases_are_the_record_profiles_container_and_docker_composes_airflow_db_on_loopback():
@@ -703,8 +729,8 @@ def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_time
     enabled = re.findall(r"^\+ systemctl --user enable --now (\S+)$", out, re.M)
     assert sorted(enabled) == ["pgdt-airflow-db-backup.timer", "pgdt-disk-budget.timer", "pgdt-docker-hygiene.timer", "pgdt-offsite-backup.timer",
                                "pgdt-warehouse-backup.timer", "systemd-tmpfiles-clean.timer"]
-    assert "pgdt-restore-drill.timer" not in enabled
-    assert "summary (check, role svc):" in out and "pgdt-restore-drill written, disabled until its script" in out
+    assert "pgdt-restore-drill.timer" not in enabled and not [t for t in enabled if "pitr" in t]
+    assert "summary (check, role svc):" in out and "pgdt-restore-drill written, disabled until the Lead enables them" in out
     again = _run(env, "--role", "svc", "--check")                     # the options in either order
     assert again.returncode == 1 and "summary (check, role svc):" in again.stdout and _tree(home) == before
     for bad in (["--role"], ["--role", "dev"], ["--check", "--disk-budget"]):

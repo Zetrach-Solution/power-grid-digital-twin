@@ -543,10 +543,13 @@ deployment:
 # scheduler: Task Scheduler (the default; the deployment view lists the class in its box) or Airflow (a DAG in Ubuntu; listed under
 # the Airflow instance), so a class is drawn where it runs.
 host_jobs:
+  # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, and ping no check (E28),
+  # so they are listed in `tasks` and add nothing to the drawn line.
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
-            off-site copy WSL timer]
+            off-site copy WSL timer, pgdt-warehouse-pitr-full (ESI), pgdt-warehouse-pitr-diff (ESI), pgdt-warehouse-pitr-incr (ESI),
+            pgdt-warehouse-pitr-check (ESI)]
     checks: [keycloak-backup-wsl, warehouse-backup-wsl, seal-backups, pub-backup-wsl, airflow-db-backup-wsl, offsite-backup-wsl]
   housekeeping:
     line: "retention 03:40; frozen exposure 07:30"
@@ -674,7 +677,8 @@ concerns:
       - {path: db/dev_database.py, extends: db/archive_warehouse.py}
       - {path: db/dev_database_init/, extends: db/archive_warehouse.py}
       - {path: db/e13_freeze.py, extends: db/archive_warehouse.py}
-    owns: "one encrypted, verified archive per store per night, its off-site copy (db/archive_offsite.py: the newest encrypted archive of each store to the project lead's OneDrive with rclone, the ruling of 2026-12-01, decision 0054), the development database on ESI (db/dev_database.py with its init files db/dev_database_init/, reached only as `archive_warehouse.py devdb`: the warehouse's allowed schemas dumped by archive_warehouse.py's own dump, restored into a checked container on the ESI server), the Windows warehouse's freeze at T0 when the warehouse of record moves to ESI (db/e13_freeze.py, reached only as `archive_warehouse.py freeze`, to-do E13: read-only by default, dbt_runner NOLOGIN, undone exactly), and the drill that restores it (db/pub/restore_drill.py: the publication database's archive, and with --keycloak a Keycloak PostgreSQL archive, each into a labelled throwaway; db/archive_warehouse.py also takes Airflow's metadata database, the container pgdt_airflow_db); governance/check_backup_fresh.py judges freshness; the gateway Keycloak's backup (db/archive_keycloak.py, admitted by decision 0052), encrypted with the backups' key, nightly for the members' site by the WSL timer pgdt-keycloak-backup-wsl and by hand before a gateway change, both under one retention (decision 0053, amending 0052 point 6)"
+      - {path: db/pgbackrest/, decision: "0062"}
+    owns: "one encrypted, verified archive per store per night, its off-site copy (db/archive_offsite.py: the newest encrypted archive of each store to the project lead's OneDrive with rclone, the ruling of 2026-12-01, decision 0054), the development database on ESI (db/dev_database.py with its init files db/dev_database_init/, reached only as `archive_warehouse.py devdb`: the warehouse's allowed schemas dumped by archive_warehouse.py's own dump, restored into a checked container on the ESI server), the Windows warehouse's freeze at T0 when the warehouse of record moves to ESI (db/e13_freeze.py, reached only as `archive_warehouse.py freeze`, to-do E13: read-only by default, dbt_runner NOLOGIN, undone exactly), and WAL archiving and point-in-time recovery of the warehouse of record on ESI with pgBackRest (db/pgbackrest/: the image layer and its configuration, decision 0062; the container is swapped by `archive_warehouse.py record upgrade` and put back with --undo; the repository is a local named volume, retention is the tool's own, and the nightly 7-Zip dump stays as the off-site feed), and the drill that restores it (db/pub/restore_drill.py: the publication database's archive, with --keycloak a Keycloak PostgreSQL archive, and with --pgbackrest a point-in-time restore of the warehouse of record, each into a labelled throwaway; db/archive_warehouse.py also takes Airflow's metadata database, the container pgdt_airflow_db); governance/check_backup_fresh.py judges freshness; the gateway Keycloak's backup (db/archive_keycloak.py, admitted by decision 0052), encrypted with the backups' key, nightly for the members' site by the WSL timer pgdt-keycloak-backup-wsl and by hand before a gateway change, both under one retention (decision 0053, amending 0052 point 6)"
     check: auto
     allow:
       - path: db/pub/make_snapshot.py
@@ -807,18 +811,18 @@ concerns:
         second: untracked
         why: "five environments and their locks, stated in no one table (review B10)"
   governance_code:
-    description: the governance programs the agents run, such as the GitHub App writer and the review router
+    description: the governance programs the agents run, such as the GitHub App writer and the approval decision
     target:
       tool: "anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client"
       ring: assess
       replaces: [orchestration/agent_job/worker.py, governance/as_app.py, orchestration/runners/scaler.py]      # worker.py: its model runner; as_app.py: in CI
       row: "none yet"
-    canonical: [governance/as_app.py, governance/review_route.py, governance/review_tests.py]
-    owns: "GitHub writes as the App, and how a pull request is routed for review"
+    canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
+    owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
     allow: []
     elsewhere:
-      - where: "copies of as_app.py, review_route.py and review_tests.py in the private repository pgdt-ops, governance/ (4, 101 and 0 lines differ)"
+      - where: "copies of as_app.py and review_tests.py in the private repository pgdt-ops, governance/"
         second: untracked
         why: "one owner repository; the other imports, or vendors with a hash check"
   decision_records:
@@ -951,6 +955,18 @@ concerns:
       row: "E33"
     canonical: []
     owns: "nothing yet: decision 0060 puts every Iceberg commit in PyIceberg (Airflow tasks) and reads through DuckDB"
+    check: manual
+    allow: []
+    elsewhere: []
+  partitioning:
+    description: how a large time-based table is split into partitions, and how the partitions are created and expired
+    target:
+      tool: "PostgreSQL native declarative partitioning with pg_partman (maintenance as an Airflow task); no TimescaleDB"
+      ring: adopt
+      replaces: none      # the loader issues no partition DDL: migrate_074 declares the measured-flow partitions, flow_reload.py only checks them
+      row: "issue #504"
+    canonical: [db/migrate_008_year_agnostic_demand.sql, {path: db/migrate_074_flow_measured_partitions.sql, decision: "0061"}]
+    owns: "the two-level partitions (LIST utility, RANGE fiscal_year, with a DEFAULT) of the measured-flow table (public_data.flow_measured) and the estimated-demand table; decision 0061: only a table above about 100 M rows or 50 GB with a time-based lifecycle is partitioned, partition DDL is declared in migrations or by pg_partman's own configuration, never by a loader at run time, and pg_partman's run_maintenance_proc() runs as an Airflow task"
     check: manual
     allow: []
     elsewhere: []

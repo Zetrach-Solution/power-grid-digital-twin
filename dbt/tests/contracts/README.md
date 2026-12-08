@@ -35,3 +35,28 @@ report test requires the border loss's row, and no test bounds either.
   the missing ones.
 - **A report total held twice** fails the report test. `grid.pv_rollup_report` is a view over the model `pv_rollup_report`, whose key is unique by
   its own test, so this cannot happen without another test failing too.
+
+## C36: the grid feature tables
+
+The grid feature tables (migrate_032, IWA-154, grid step 2) put the public covariates on the 500 m cell, each row labelled with where its value came from
+(`native_resolution`, `derivation`). They are feature tables only: nothing reads them. The tests check that each table holds the pair its source implies, that no
+weighted mean is undefined, that the census totals equal the 1 km table's (recomputed from the tables, not read from the loader's report), that the climate values
+are exactly the parent's, that land use and dwellings are not doubled, and that the loader's report equals the tables. The thresholds: 1e-6 of the 1 km sum and of 1
+at least for the census totals, 1e-9 for the land-use classes against `n100`, a bound of 0 rows for an undefined weighted mean, at most 25 cells of 100 m and at
+most 4 cells of 250 m per 500 m cell. C36 is not in `governance/check_contracts.py`.
+
+| what holds | test file | fails (returns a row) when |
+|---|---|---|
+| every table holds the provenance pair its source implies | `c36_feature_tables_carry_their_provenance.sql` | per table, it has zero rows, or any row whose `(native_resolution, derivation)` is not 250m/nested_sum (dwelling), 100m/nested_sum (landuse), 1km/equal_split (census) or 1km/replicated (climate) |
+| no weighted mean is undefined | `c36_no_undefined_weighted_mean.sql` | the rows with derivation `undefined_zero_weight` over the four tables are more than the bound 0 |
+| the census conserves the 1 km totals | `c36_census_conserves_the_1km_totals.sql` | per measure (population, households), `abs(500 m sum - 1 km sum) > 1e-6 * greatest(1 km sum, 1)`, the 1 km sum over the meshes with a child in `grid.cell_500m` (`left(mesh_code, 8)`) |
+| the climate copies the parent | `c36_climate_copies_the_parent.sql` | a 500 m row has any of the five values `IS DISTINCT FROM` its 1 km parent's `::float8` |
+| land use is not doubled | `c36_landuse_is_not_doubled.sql` | `n100 > 25`, or `n100 <> n_source_cells`, or `abs(sum of the 12 classes - n100) > 1e-9` |
+| a dwelling cell has at most four source cells | `c36_dwelling_has_at_most_four_source_cells.sql` | `n_source_cells > 4` |
+| the loader's report equals the tables | `c36_loader_report_equals_the_tables.sql` | per table, the report row `rows_<dwelling\|landuse\|census\|climate>` is missing, or its `trunc(value)` is unequal to the table's row count |
+| PENDING until migrate_032 is applied and the loader has run | every test, through `pgdt_pending_until` in `macros/contract_gates.sql` | never while none of migrate_032's five relations exists, or while `grid.feature_report` does not hold exactly one `'loaded'` row (no row, and the log says PENDING); a row per missing relation when some exist and others do not |
+
+- **PENDING** has two parts. The catalogue tells whether the migration is applied: the five relations migrate_032 created (`grid.feature_dwelling_500m`,
+  `feature_landuse_500m`, `feature_census_500m`, `feature_climate_500m`, `feature_report`) are looked for through `adapter.get_relation`. The migration makes
+  them empty, so the gate also runs a readiness query at execute time, `select 1 from grid.feature_report where item = 'loaded' having count(*) = 1`: the loader
+  (`dt/grid/features.py --apply`) writes that row last.

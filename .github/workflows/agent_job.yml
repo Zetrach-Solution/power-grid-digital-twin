@@ -90,8 +90,36 @@ jobs:
     timeout-minutes: 330
     permissions:
       actions: read
+      issues: write         # the one comment on a held issue
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
     steps:
+      # The order of the work: GitHub's own issue dependencies (RUNBOOK, "The order of the work"; worker.py, unmet_prerequisites). A run whose
+      # issue is blocked by an open issue, or by one closed as not planned, ends here green with ready=false: no ESI runner starts and the label
+      # stays on. The job `release` of agent_job_trigger.yml dispatches it again when the last prerequisite closes. A revision is never held.
+      - name: the gate (is the issue blocked by an open issue?)
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -n "${REVISION:-}" ]; then echo "a revision is never held"; echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          case "${ISSUE:-}" in ''|*[!0-9]*) echo "::error::not an issue number"; exit 1 ;; esac
+          held="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/dependencies/blocked_by?per_page=100" \
+                    --jq '.[] | select(.state != "closed" or .state_reason == "not_planned")
+                          | "#\(.number) (\(if .state != "closed" then "open" else "closed as not planned" end))"')"
+          if [ -z "$held" ]; then echo "no open prerequisite"; echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          echo "ready=false" >> "$GITHUB_OUTPUT"
+          list="$(paste -sd, <<< "$held" | sed 's/,/, /g')"
+          echo "held: issue #${ISSUE} is blocked by ${list}; it starts when the last one closes as completed" | tee -a "$GITHUB_STEP_SUMMARY"
+          marker="<!-- pgdt-agent-job-hold -->"
+          if ! gh api --paginate "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/comments?per_page=100" --jq '.[].body' | grep -qF "$marker"; then
+            body="Queued and held: this issue is blocked by ${list}. Its agent job starts when the last prerequisite closes as completed. A prerequisite closed as not planned releases nothing: remove the relation or close this issue. ${marker}"
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${ISSUE}/comments" -f body="$body" --jq .html_url
+          fi
+
       - name: wait while AGENT_JOB_MAX_RUNNING runs started earlier are in progress (up to 5 hours, worker.py WAIT_LIMIT_S)
+        if: ${{ steps.gate.outputs.ready == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -113,7 +141,7 @@ jobs:
     # The name's beginning is the scaler's key for an esi-db runner (orchestration/runners/scaler.py, AGENT_WORK_JOB_PREFIX): a revision keeps it.
     name: "agent job: the model's work on issue #${{ inputs.revision != '' && format('pr{0}, a revision of pull request #{0}', inputs.revision) || inputs.issue }}"
     # Main's copy only: a run dispatched on another branch starts nothing. The environment of `publish` holds the same line on GitHub's side.
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (needs.wait.outputs.ready == 'true' && github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     needs: [wait]
     runs-on: [self-hosted, linux, x64, esi-db]
     # Up to 10 minutes waiting for a slot (the queue's wait is the job `wait`), 45 for the model, the rest for the checkout and the bundle.
@@ -210,8 +238,8 @@ jobs:
 
   publish:
     name: "agent job: check and publish the work on ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"
-    needs: [work]
-    if: ${{ (!cancelled() && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    needs: [wait, work]
+    if: ${{ (!cancelled() && needs.wait.outputs.ready == 'true' && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 15
     # Holds the agents App's key (PGDT_AGENTS_KEY_PEM). Its deployment branches are main only, so a copy of this file on another branch,

@@ -17,10 +17,26 @@ sys.path.insert(0, str(REPO))
 from dt.db import lock  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test of the lock resolves a host name or opens a socket: either one raises."""
+    import socket
+
+    def refuse(*a, **k):
+        raise AssertionError("a unit test of the lock reached the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv(lock.ENV, str(tmp_path))
     monkeypatch.delenv("PGDT_ROLE", raising=False)
+    monkeypatch.delenv("DT_DSN", raising=False)  # the docker exec route: the file alone, no database session
+    monkeypatch.delenv("DT_DB_ROLE", raising=False)
     lock._held.clear()
     lock._process_token.clear()
     yield tmp_path
@@ -516,3 +532,190 @@ def test_a_free_older_name_lets_the_lock_be_taken_under_the_constant(state, monk
     assert lock.lock_path().exists() and not (state / "locks" / (OLD + ".lock")).exists()
     assert lock.main(["--status"]) == 1                                         # held: ours, live
     assert lock.release(tok) is True and lock.main(["--status"]) == 0
+
+
+# ---- the advisory lock beside the file (fake connection, no database) ---------------------------
+from psycopg import pq  # noqa: E402
+
+from dt.db import client  # noqa: E402
+
+
+class FakeResult:
+    def __init__(self, rows, ok=True, err=b""):
+        self.rows, self.status = rows, (pq.ExecStatus.TUPLES_OK if ok else pq.ExecStatus.FATAL_ERROR)
+        self.error_message, self.ntuples = err, len(rows)
+        self.nfields = len(rows[0]) if rows else 0
+
+    def get_value(self, i, j):
+        v = self.rows[i][j]
+        return None if v is None else str(v).encode()
+
+
+class FakeServer:
+    """One advisory lock key and the sessions that may hold it, as the server would keep them."""
+
+    def __init__(self):
+        self.holder = None  # the FakeConn holding the key
+        self.conns = []
+        self.unreachable = False
+
+
+class FakeConn:
+    def __init__(self, server):
+        self.server, self.app, self.closed, self.queries = server, "", False, []
+        self.status = pq.ConnStatus.OK
+        self.error_message = b""
+        server.conns.append(self)
+
+    def exec_params(self, sql, params):
+        sql = sql.decode()
+        params = [p.decode() for p in params]
+        self.queries.append((sql, params))
+        s = self.server
+        if "set_config" in sql:
+            self.app = params[0]
+            return FakeResult([[params[0]]])
+        if "pg_try_advisory_lock" in sql:
+            if s.holder is None or s.holder is self:
+                s.holder = self
+                return FakeResult([["t"]])
+            return FakeResult([["f"]])
+        if "pg_advisory_unlock" in sql:
+            ok = s.holder is self
+            if ok:
+                s.holder = None
+            return FakeResult([["t" if ok else "f"]])
+        if "pg_locks" in sql:
+            h = s.holder
+            return FakeResult([] if h is None else [[4242, h.app, "2026-12-06 10:00:00+09", "10.0.0.7"]])
+        return FakeResult([], ok=False, err=b"unexpected query")
+
+    def finish(self):
+        self.closed = True
+        if self.server.holder is self:  # the server frees a session's advisory locks with the session
+            self.server.holder = None
+
+
+@pytest.fixture
+def db(state, monkeypatch):
+    server = FakeServer()
+
+    def connect(conninfo):
+        if server.unreachable:
+            c = FakeConn(server)
+            c.status, c.error_message = pq.ConnStatus.BAD, b"could not connect"
+            return c
+        return FakeConn(server)
+
+    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")  # the job may declare no database (none-no-db); this fixture has a fake one
+    monkeypatch.setattr(client, "dsn", lambda: "host=fake dbname=fake")
+    monkeypatch.setattr(client, "_connect", connect)
+    yield server
+    for t in list(lock._held):
+        lock.release(t)
+    lock._close_all_sessions()
+
+
+def test_acquire_takes_the_advisory_lock_and_release_frees_it(db):
+    tok = lock.acquire("loader", kind="writer")
+    assert db.holder is not None and lock.lock_path().exists()
+    assert db.holder.app == "pgdt-lock loader writer"
+    assert any(p == [str(lock.WRITE_LOCK_KEY)] for _, p in db.holder.queries)
+    conn = db.holder
+    assert lock.release(tok) is True
+    assert db.holder is None and conn.closed and not lock.lock_path().exists()
+    assert lock.release(tok) is False  # idempotent
+
+
+def test_an_advisory_lock_held_elsewhere_raises_lockheld_and_leaves_no_file(db):
+    other = FakeConn(db)
+    other.app = "pgdt-lock gate gate"
+    db.holder = other
+    with pytest.raises(lock.LockHeld) as e:
+        lock.acquire("loader")
+    assert "4242" in str(e.value) and "pgdt-lock gate gate" in str(e.value)
+    assert not lock.lock_path().exists() and not lock._held and not lock._sessions
+    assert all(c.closed for c in db.conns if c is not other)
+
+
+def test_a_phase_sets_application_name(db):
+    tok = lock.acquire("merge_gate", kind="gate")
+    lock.set_phase(tok, "post-merge")
+    assert db.holder.app == "pgdt-lock merge_gate gate post-merge"
+    lock.release(tok)
+
+
+def test_application_name_is_cut_to_63_bytes(db):
+    tok = lock.acquire("é" * 40, kind="writer")
+    assert len(db.holder.app.encode()) <= 63
+    lock.release(tok)
+
+
+def test_status_reports_the_database_holder_and_exit_codes(db, capsys):
+    assert lock.main(["--status"]) == 0
+    assert "DATABASE FREE" in capsys.readouterr().out
+    tok = lock.acquire("loader")
+    assert lock.db_status()["state"] == "live"
+    assert lock.main(["--status"]) == 1
+    out = capsys.readouterr().out
+    assert "DATABASE LIVE" in out and "4242" in out and "pgdt-lock loader writer" in out
+    lock.release(tok)
+    # a stale file is the worse state, whatever the database says
+    _write(state=lock.state_dir(), pid=_dead_pid())
+    assert lock.main(["--status"]) == 2
+    lock.lock_path().unlink()
+    # the database held by another host while no file is here: live
+    other = FakeConn(db)
+    db.holder = other
+    assert lock.main(["--status"]) == 1
+    db.holder = None
+    # a database that cannot be reached on the driver route is unusable
+    db.unreachable = True
+    assert lock.db_status()["state"] == "unusable" and lock.main(["--status"]) == 3
+
+
+def test_an_unreachable_database_refuses_the_lock_and_leaves_no_file(db):
+    db.unreachable = True
+    with pytest.raises(lock.LockUnusable):
+        lock.acquire("loader")
+    assert not lock.lock_path().exists()
+
+
+def test_the_exit_handler_closes_a_session_left_open(db):
+    lock.acquire("loader")
+    conn = db.holder
+    lock._close_all_sessions()
+    assert conn.closed and db.holder is None and not lock._sessions
+
+
+def test_the_docker_exec_route_takes_the_file_only(state, monkeypatch, capsys):
+    def no_session(_):
+        raise AssertionError("no session on the docker exec route")
+
+    monkeypatch.setattr(client, "dsn", lambda: None)
+    monkeypatch.setattr(client, "_connect", no_session)
+    tok = lock.acquire("loader")
+    assert lock.lock_path().exists() and not lock._sessions
+    assert lock.main(["--status"]) == 1
+    out = capsys.readouterr().out
+    assert "FILE-ONLY" in out and "only the lock file" in out
+    assert lock.release(tok) is True and lock.main(["--status"]) == 0
+
+
+def test_the_real_database_takes_and_frees_an_advisory_lock_with_a_test_key():
+    f = os.environ.get("PGDT_CI_RO_DSN_FILE")
+    if not f:
+        pytest.skip("PGDT_CI_RO_DSN_FILE is not set")
+    key = 7_523_000_000_523  # test-only: never WRITE_LOCK_KEY, so it can never block a real writer
+    assert key != lock.WRITE_LOCK_KEY
+    dsn = pathlib.Path(f).read_text(encoding="utf-8").strip()
+    a, b = client._connect(dsn), client._connect(dsn)
+    try:
+        take = "SELECT pg_try_advisory_lock($1::bigint)"
+        assert lock._query(a, take, (key,)) == [["t"]]
+        assert lock._query(b, take, (key,)) == [["f"]]
+        assert lock._query(a, "SELECT pg_advisory_unlock($1::bigint)", (key,)) == [["t"]]
+        assert lock._query(b, take, (key,)) == [["t"]]
+    finally:
+        a.finish()
+        b.finish()
