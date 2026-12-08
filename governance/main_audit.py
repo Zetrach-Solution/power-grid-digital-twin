@@ -43,6 +43,7 @@ CONFIG = "governance/policies/merge_gate.yaml"
 EXCEPTIONS = "governance/policies/audit_exceptions.yaml"
 CHECKS = ("unit tests (no database)", "contracts, golden, imports (needs the database)")
 GUARD = "guard of the result (C17 diff against the base)"
+E2E = "end-to-end (web/e2e)"                       # the ruleset's fourth required check (tiered gates, 2026-12-08): its work runs in the merge queue, on a pull request it passes at once, so the audit of a pull request's head does not ask for it
 GUARD_REQUIRED_SINCE = "2026-11-24T01:59:00Z"      # the project lead made the guard the ruleset's third required check at 10:59 JST on 2026-11-24
 PASSING = {"success", "neutral", "skipped"}        # a job skipped by its `if` counts as passed for a required check
 REVERT = re.compile(r"^Gate-Revert:\s*#(\d+)\s+([0-9a-f]{7,40})\s*$", re.M)

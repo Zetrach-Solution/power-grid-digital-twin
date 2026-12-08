@@ -119,11 +119,11 @@ def test_ruleset_bypass_and_merge_methods_match_the_snapshot():
     assert re.search(r"allowed_merge_methods\s*=\s*\[\"merge\"\]", rs)
 
 
-def test_the_three_required_status_checks_are_present():
+def test_the_four_required_status_checks_are_present():
     rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
     found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
     want = [(c["context"], str(c["integration_id"])) for c in SNAP["ruleset"]["required_checks"]]
-    assert len(want) == 3
+    assert len(want) == 4
     assert sorted(found) == sorted(want)
 
 
@@ -140,7 +140,7 @@ def test_the_ruleset_requires_the_contexts_main_audit_names():
     audit = _main_audit()
     rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
     found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
-    assert sorted(c for c, _ in found) == sorted([*audit.CHECKS, audit.GUARD])
+    assert sorted(c for c, _ in found) == sorted([*audit.CHECKS, audit.GUARD, audit.E2E])
     assert {i for _, i in found} == {"15368"}
 
 

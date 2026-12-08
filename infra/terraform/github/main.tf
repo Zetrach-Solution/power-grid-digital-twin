@@ -69,6 +69,14 @@ resource "github_repository_ruleset" "main" {
         context        = "guard of the result (C17 diff against the base)"
         integration_id = 15368
       }
+      # Tiered gates (2026-12-08; RUNBOOK, "Tiered gates"): the database job and this check run their work in the merge queue only. On a pull request each one is
+      # a job skipped by its `if` (or, here, a step that passes at once), and a skipped required check counts as passed, so a pull request waits for the unit
+      # tests and the guard alone, and the queue waits for all four. Apply this after the workflows of the same change are on main: a required check that
+      # no workflow reports would hold every pull request and every merge group.
+      required_check {
+        context        = "end-to-end (web/e2e)"
+        integration_id = 15368
+      }
     }
 
     merge_queue {
