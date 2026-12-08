@@ -259,14 +259,35 @@ def test_the_protected_rules_are_the_workflows_the_actions_and_the_firewall_path
     firewall = {p for p, r in guarded.items() if r["class"] == "firewall_widening"}
     compiled = {"*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/"}
     assert firewall and set(rules) == {".github/workflows/", ".github/actions/", "**/.gitattributes"} | compiled | firewall
-    expected = {"Edit(./.github/workflows/**)", "Edit(./.github/actions/**)", "Edit(**/.gitattributes)",
-                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", "Edit(./__pycache__/**)", "Edit(**/__pycache__/**)"}
-    expected |= {f"Edit(./{p})" for p in firewall}
-    assert set(wk.edit_denials(rules)) == expected
+    expected = {f"Edit({CHECKOUT_RULE}/.github/workflows/**)", f"Edit({CHECKOUT_RULE}/.github/actions/**)", "Edit(**/.gitattributes)",
+                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", f"Edit({CHECKOUT_RULE}/__pycache__/**)",
+                "Edit(**/__pycache__/**)"}
+    expected |= {f"Edit({CHECKOUT_RULE}/{p})" for p in firewall}
+    assert set(wk.edit_denials(rules, CHECKOUT)) == expected
+
+
+CHECKOUT = "/work/repo"
+CHECKOUT_RULE = "//work/repo"                                   # Claude Code's absolute form: `//` + the path
+
+
+def test_the_denials_are_anchored_to_the_checkout_and_do_not_reach_the_proposed_folder():
+    denials = wk.edit_denials(wk.protected_rules(), CHECKOUT)
+    assert "Edit(//work/repo/.github/workflows/**)" in denials and "Edit(//work/repo/.github/actions/**)" in denials
+    assert not [d for d in denials if d.startswith("Edit(./")]  # a `./` pattern is resolved against every --add-dir folder too
+    # the folder rules (and the single files) carry the checkout's path, so none matches `<out>/proposed/.github/workflows/x.yml`
+    assert all(d.startswith(f"Edit({CHECKOUT_RULE}/") or d.startswith("Edit(**/") for d in denials)
+    anchored = [d for d in denials if d.startswith(f"Edit({CHECKOUT_RULE}/")]
+    assert anchored and not any("proposed" in d for d in anchored)
+
+
+def test_the_unanchored_rules_are_unchanged():
+    denials = set(wk.edit_denials(wk.protected_rules(), CHECKOUT))
+    assert {"Edit(**/.gitattributes)", "Edit(**/__pycache__/**)", "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)"} <= denials
+    assert wk.edit_denials(wk.protected_rules(), CHECKOUT + "/") == wk.edit_denials(wk.protected_rules(), CHECKOUT)
 
 
 def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from_the_checkout():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
 
     def value(flag):
         assert args.count(flag) == 1, flag
@@ -279,8 +300,10 @@ def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from
     allowed = value("--allowedTools").split(",")
     assert not [t for t in allowed if any(w in t for w in ("Web", "push", "curl", "gh ", "sudo", "docker", "ssh", "config", "remote"))]
     denied = value("--disallowedTools").split(",")
-    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", "Edit(./.github/workflows/**)", "Edit(./.github/actions/**)"} <= set(denied)
-    assert not [t for t in denied if t in ("Edit(./.github/**)", "Edit(./CLAUDE.md)", "Edit(./governance/policies/**)")]
+    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", f"Edit({CHECKOUT_RULE}/.github/workflows/**)",
+            f"Edit({CHECKOUT_RULE}/.github/actions/**)"} <= set(denied)
+    assert not [t for t in denied if t in (f"Edit({CHECKOUT_RULE}/.github/**)", f"Edit({CHECKOUT_RULE}/CLAUDE.md)",
+                                           f"Edit({CHECKOUT_RULE}/governance/policies/**)")]
 
 
 def _bash_rule_admits(command, rules):
@@ -307,7 +330,7 @@ def _bash_rule_admits(command, rules):
     ("git config user.email x@example.com", False), ("curl https://example.com", False), ("gh issue list", False),
 ])
 def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitted):
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     denied = args[args.index("--disallowedTools") + 1].split(",")
     assert (_bash_rule_admits(command, allowed) and not _bash_rule_admits(command, denied)) is admitted, command
@@ -315,7 +338,7 @@ def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitte
 
 
 def test_the_only_uv_rule_is_uv_pip_compile():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     assert [t for t in allowed if "uv" in t.replace("Bash(", "").split()[:1] or t.startswith("Bash(uv")] == ["Bash(uv pip compile *)"]
     assert not [t for t in allowed if "uvx" in t]
