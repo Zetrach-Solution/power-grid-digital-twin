@@ -1038,7 +1038,7 @@ def _limit(tmp_path, monkeypatch, labels, why=("gates.yml: unit tests", "a confl
 def test_at_the_limit_publish_marks_the_pull_request_for_the_project_lead_and_names_what_is_still_red(tmp_path, monkeypatch):
     code, calls, pushed, summary = _limit(tmp_path, monkeypatch, ("revision/1", "revision/2", "revision/3", wk.REVISION_LABEL))
     assert code == 0 and pushed == [] and summary["outcome"] == "round_limit" and summary["waiting_already"] is False
-    assert ("POST", "/issues/9/labels", {"labels": [wk.WAITING_LABEL]}) in calls and ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
+    assert ("POST", "/issues/9/labels", {"labels": [wk.WAITING_LABEL, "cause/policy"]}) in calls and ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
     (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
     assert "3 revision rounds, the most" in body and "- gates.yml: unit tests" in body and "- a conflict with main" in body
     assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
@@ -1384,3 +1384,63 @@ def test_the_brief_has_the_database_rule():
     brief = (ROOT / ".github" / "onloop" / "agent_job.prompt.md").read_text(encoding="utf-8")
     low = brief.lower()
     assert "pgdt_ci_ro" in brief and "discipline 1" in low and "row values" in low and "dt/db" in brief
+
+
+# ---- failure taxonomy: an infrastructure failure is rerun and uses no round (E40)
+
+DB_LIMIT_LOG = "\n".join(["2026-12-05T10:05:01.1000000Z psycopg.OperationalError: connection failed: FATAL:  too many connections for role \"pgdt_ci_ro\"",
+                          "2026-12-05T10:05:02.5000000Z ##[error]Process completed with exit code 1.", ""])
+
+
+def _infra_fake(pr, attempt=1, main_red=False):
+    fake = _revision_fake(pr, gates=[{**_run(), "run_attempt": attempt}])
+    on_main = {"workflow_runs": [_run(run_id=2, head="m" * 40)]} if main_red else {"workflow_runs": []}
+    fake.answers = {("GET", GATES + "?branch=main"): on_main, **fake.answers}
+    if main_red:
+        fake.answers[("GET", "/actions/runs/2/jobs")] = JOBS
+    return fake
+
+
+def test_an_infrastructure_failure_is_rerun_without_a_model_run_or_a_round(tmp_path, capsys):
+    code, record = _admit_revision(tmp_path, _infra_fake(_rpr("revision/1")), text=lambda _: DB_LIMIT_LOG)
+    assert code == 0 and record["limit"] is True and record["rerun"] == [1] and record["cause"] == "infra" and record["round"] == 2
+    assert "too many connections for role" in record["evidence"]
+    out = capsys.readouterr().out
+    assert "cause/infra" in out and "rerun" in out and "no revision round" in out
+
+
+def test_publish_reruns_the_failed_jobs_labels_the_class_and_does_not_advance_the_round(tmp_path, monkeypatch):
+    checkout, art = _work(tmp_path, {"a.py": "x = 1\n"})
+    (art / wk.BUNDLE).unlink()
+    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "limit": True, "rerun": [1], "cause": "infra", "evidence": "db", "head_sha": HEAD,
+                                                  "revision": 9}), encoding="utf-8")
+    monkeypatch.chdir(checkout)
+    fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9"): _rpr("revision/1"), ("GET", "/issues/7/events"): [_labeled(LEAD)],
+                    ("GET", "/issues/7"): _issue(labels=[])})
+    env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN}
+    pushed = []
+    assert wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL), push=lambda a: pushed.append(a) or 0,
+                           trusted=TRUSTED, bot=BOT) == 0
+    summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
+    assert summary["outcome"] == "rerun" and summary["cause"] == "infra" and summary["action"] == "rerun failed jobs" and pushed == []
+    assert ("POST", "/actions/runs/1/rerun-failed-jobs", None) in fake.calls
+    assert ("POST", "/issues/9/labels", {"labels": ["cause/infra"]}) in fake.calls
+    assert not [c for c in fake.calls if c[0] == "POST" and "revision/" in json.dumps(c[2])]
+
+
+def test_a_second_infrastructure_failure_on_the_same_head_goes_to_a_revision_labelled_infra(tmp_path):
+    code, record = _admit_revision(tmp_path, _infra_fake(_rpr(), attempt=2), text=lambda _: DB_LIMIT_LOG)
+    assert code == 0 and "limit" not in record and "rerun" not in record and record["cause"] == "infra" and record["round"] == 1
+
+
+def test_a_code_failure_goes_to_a_revision_and_one_also_red_on_main_is_drift(tmp_path):
+    _, record = _admit_revision(tmp_path, _infra_fake(_rpr()))
+    assert "rerun" not in record and record["cause"] == "code" and record["round"] == 1
+    _, record = _admit_revision(tmp_path / "drift", _infra_fake(_rpr(), main_red=True))
+    assert "rerun" not in record and record["cause"] == "drift"
+
+
+def test_infrastructure_with_a_review_or_conflict_is_not_rerun_alone(tmp_path):
+    _, record = _admit_revision(tmp_path, _infra_fake(_rpr(mergeable=False, mergeable_state="dirty")), text=lambda _: DB_LIMIT_LOG)
+    assert "rerun" not in record and record["cause"] == "infra"
