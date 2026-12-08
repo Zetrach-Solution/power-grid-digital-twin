@@ -94,7 +94,7 @@ AIRFLOW_LOGS_AGE=30d              # ~/airflow-pgdt/logs, the role svc's: Airflow
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
   [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
-  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
+  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
   [user]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer"
@@ -475,7 +475,7 @@ install_units() {
     return 0
   fi
   if [ "$role" = prd ]; then
-    summary+=("timers:   pgdt-prd-keycloak-backup (01:45), pgdt-prd-pub-backup (02:50) and pgdt-prd-offsite-backup (04:00) enabled; pgdt-prd-availability-ping written, disabled until its checks; pgdt-prd-restore-drill written, disabled until the Lead's first run by hand (host_tasks.yaml prd_host_timers)")
+    summary+=("timers:   pgdt-prd-keycloak-backup (01:45), pgdt-prd-pub-backup (02:50) and pgdt-prd-offsite-backup (04:00) enabled; pgdt-prd-availability-ping written, disabled until its checks; pgdt-prd-restore-drill written, disabled until the Lead's first run by hand; pgdt-prd-quarantine-expiry written, disabled until the Lead's first dry run (host_tasks.yaml prd_host_timers)")
     summary+=("services: pgdt-prd-pubdb, pgdt-prd-api, pgdt-prd-web, pgdt-prd-kcdb and pgdt-prd-keycloak written, enabled by hand (RUNBOOK, Production on ESI)")
     return 0
   fi
