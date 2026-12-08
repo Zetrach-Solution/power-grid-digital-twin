@@ -225,7 +225,9 @@ jobs:
           BASE_SHA="$base" MODEL_STARTED_AT="$started" MODEL_ENDED_AT="$ended" MODEL_EXIT="$status" .venv/bin/python -m orchestration.agent_job pack
 
       - name: keep the model's commits and the run's record for publish
+        id: keep
         if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' }}
+        continue-on-error: true   # one failed connection must not lose the run: the second attempt below
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
@@ -236,6 +238,28 @@ jobs:
             ${{ runner.temp }}/agent_job/claude.json
           if-no-files-found: warn
           retention-days: 30
+
+      # EHOSTUNREACH here may be the runner's egress allowlist refusing an address (icmp-admin-prohibited), not the network: a second failure
+      # names the host in the log (RUNBOOK, "Agent jobs on ESI").
+      - name: the first upload failed; wait 30 seconds
+        if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.keep.outcome == 'failure' }}
+        run: |
+          echo "::warning::the first upload of the model's commits failed; trying once more in 30 seconds"
+          sleep 30
+
+      - name: keep the model's commits and the run's record for publish
+        if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.keep.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/agent_job/work.json
+            ${{ runner.temp }}/agent_job/work.bundle
+            ${{ runner.temp }}/agent_job/lead.patch
+            ${{ runner.temp }}/agent_job/claude.json
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: true
 
   publish:
     name: "agent job: check and publish the work on ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"
@@ -301,6 +325,7 @@ jobs:
 
       - name: keep the run's measurement (label to pull request)
         if: ${{ !cancelled() }}
+        continue-on-error: true   # a measurement, and the pull request exists by now
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: agent-job-summary-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
