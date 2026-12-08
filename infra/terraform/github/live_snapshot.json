@@ -26,8 +26,7 @@
     "required_checks": [
       {"context": "unit tests (no database)", "integration_id": 15368},
       {"context": "contracts, golden, imports (needs the database)", "integration_id": 15368},
-      {"context": "guard of the result (C17 diff against the base)", "integration_id": 15368},
-      {"context": "end-to-end (web/e2e)", "integration_id": 15368}
+      {"context": "guard of the result (C17 diff against the base)", "integration_id": 15368}
     ]
   },
   "environments": ["agent-job", "production", "staging"]

@@ -1109,8 +1109,8 @@ of the publication run). Whoever stops it for a window checks that 8001 stays fr
 
 ## The GitHub rulesets (2026-10-09)
 
-`main` and the release tags are protected by rulesets: no direct push, no force push, four required checks (`unit tests (no
-database)`, `contracts, golden, imports (needs the database)`, the guard of the result and `end-to-end (web/e2e)`; the second and the fourth do their work in the merge queue, see "Tiered gates" below), tags immutable. The ruleset's code-owner review (the project lead for the files listed
+`main` and the release tags are protected by rulesets: no direct push, no force push, three required checks (`unit tests (no
+database)`, `contracts, golden, imports (needs the database)` and the guard of the result; the second does its work in the merge queue, see "Tiered gates" below), tags immutable. The ruleset's code-owner review (the project lead for the files listed
 as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **off until the project lead switches it on** (Settings, Rules, Rulesets, `main`, "Require review from Code Owners"); until then CODEOWNERS names the files and nothing asks for the review. The project lead is the one bypass actor; `governance/main_audit.py` lists every bypass. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
@@ -1122,23 +1122,24 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 | Tier | Runs on | Content |
 |---|---|---|
 | T1, the pull request gate | every push to a pull request | `changes` (the path filter); the front end's types, lint, formatting and unit tests when `web/` changed; `unit tests (no database)`: the imports check, the contracts that read no database (`check_contracts.py --no-db`) and the suite in shards; the guard of the result |
-| T2, the merge queue | each merge group (`merge_group`) | T1's jobs on the merge group's commit, and the database job `contracts, golden, imports (needs the database)` (every contract, including the validation firewall C17, the golden reference, the imports check) and the end-to-end specs (`end-to-end (web/e2e)`, every shard) |
+| T2, the merge queue | each merge group (`merge_group`) | T1's jobs on the merge group's commit, and the database job `contracts, golden, imports (needs the database)` (every contract, including the validation firewall C17, the golden reference, the imports check) |
 | T3, after the merge | a push to `main`, the schedule | the database job again (a bypass merge does not go through the queue), `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
 
-The ruleset's required checks are the same on a pull request and in the queue; what differs is which of them have work. On a pull request the database job is skipped by its `if` and the end-to-end aggregate passes at once with no shard, and a skipped required check counts as passed, so the names stay as they were. The database contracts therefore run first in the queue: a pull request that breaks one is green until it is queued, and the queue then stops it. The same contract runner and the same contracts run in every tier (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request and in the queue, every contract in the queue and on `main`. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards; the end-to-end shards run in the queue whatever changed, because a merge group lists no pull request's files.
+The ruleset's required checks are the same on a pull request and in the queue; what differs is which of them have work. On a pull request the database job is skipped by its `if`, and a skipped required check counts as passed, so the names stay as they were. The database contracts therefore run first in the queue: a pull request that breaks one is green until it is queued, and the queue then stops it. The same contract runner and the same contracts run in every tier (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request and in the queue, every contract in the queue and on `main`. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards.
 
-A failure in the queue removes the pull request from it. The relay `agent_job_trigger.yml` listens for the `workflow_run` of `gates`, `guard diff` and `e2e`; the run of a merge group lists no pull request, so `revise_red_check` reads the number from its branch, `gh-readonly-queue/<base>/pr-<number>-<head sha>`, and dispatches a revision for an agent pull request. The worker matches the same branch name to the pull request's current head (`run_matches`, `orchestration/agent_job/worker.py`), so a queue run of an older head starts nothing. Adding the fourth required check is the Operator's step after the workflows are on `main` (next section).
+**The end-to-end specs are in no tier.** The project lead ruled on 2026-12-08 that they leave CI: the product is not live yet, and a front-end change is checked by hand in the UI inner loop. `e2e.yml` answers `workflow_dispatch` alone, no `pull_request`, no `merge_group`, no `push`, and the ruleset requires none of its checks. They run on request (see "The end-to-end specs run in eight shards" below).
 
+A failure in the queue removes the pull request from it. The relay `agent_job_trigger.yml` listens for the `workflow_run` of `gates`, `guard diff` and `e2e`; the run of a merge group lists no pull request, so `revise_red_check` reads the number from its branch, `gh-readonly-queue/<base>/pr-<number>-<head sha>`, and dispatches a revision for an agent pull request. The worker matches the same branch name to the pull request's current head (`run_matches`, `orchestration/agent_job/worker.py`), so a queue run of an older head starts nothing.
 The author merges its own pull request through `governance/as_app.py` once GitHub allows it (SO-11):
 `python governance/as_app.py -- gh pr merge <N> --merge --match-head-commit <head>`. After the merge, the 05:00 `verify.py` on the main checkout covers main; a failure there is read by a person, and a revert is a pull request like any other.
 
 ## The ruleset of main (Terraform)
 
-The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the four required checks (read from `governance/main_audit.py`'s `CHECKS`, `GUARD` and `E2E` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most two entries because the database job runs on `esi-db` runners and the scaler starts at most two (`MAX_DATABASE_RUNNERS` in `orchestration/runners/scaler.py`); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most two entries because the database job runs on `esi-db` runners and the scaler starts at most two (`MAX_DATABASE_RUNNERS` in `orchestration/runners/scaler.py`); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
 
 1. The workflows answer `merge_group` first: `gates.yml` and `guard_diff.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
-2. For the tiered gates (decision 0066): `gates.yml`, `e2e.yml` and `agent_job_trigger.yml` of that change are on `main` before the plan is applied, because the new required check `end-to-end (web/e2e)` is reported by `e2e.yml` only after it. Applied earlier, it holds every pull request and every merge group.
-3. Then `terraform plan` and read it: it must show the ruleset changing only by the merge queue and by the end-to-end check added, never a required check dropped. Then `terraform apply`, and record the ruleset's new state in `infra/terraform/github/live_snapshot.json`.
+2. For the tiered gates (decision 0066): `gates.yml`, `e2e.yml` and `agent_job_trigger.yml` of that change are on `main` before the plan is applied, and `e2e.yml` is enabled again on GitHub (it was disabled; it now answers `workflow_dispatch` only).
+3. Then `terraform plan` and read it: it must show the ruleset changing only by the end-to-end check `end-to-end (web/e2e)` removed from the required checks (no workflow reports it on a pull request or in the queue any more), never another required check dropped. Then `terraform apply`, and record the ruleset's new state in `infra/terraform/github/live_snapshot.json`.
 
 The Operator runs both; no agent does.
 
@@ -1455,7 +1456,7 @@ controller's loop on the account's rootless Docker, without the cluster.
 
 Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
 `gates.yml` the jobs `changes`, `web`, `unit_checks`, `unit_pytest` (four shards), `unit`, the guard of the result
-(`guard_diff.yml`), the end-to-end specs (`e2e.yml`: `changes`, eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
+(`guard_diff.yml`), the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
 of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below), the agent job's two jobs (`agent_job.yml`, "Agent jobs on ESI") and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
 required checks among them (`unit tests (no database)`, the guard of the result and the database job) all run here, so while the
 scaler is stopped every pull request waits in GitHub's queue and none can merge. The jobs that stay on the Windows host's runners, and
@@ -1480,17 +1481,14 @@ checked against that hash; a test holds both equal to the lock's). A pull reques
 there too, from the lock's `node_modules/playwright-core` entry, and the image is rebuilt (below) before it merges: until then the e2e
 jobs stop at their version check.
 
-**The end-to-end specs run in eight shards** (2026-12-03), in the merge queue and not on a pull request (tiered gates, 2026-12-08; "Tiered gates" under
-"The GitHub rulesets"): `e2e.yml` answers `merge_group` and runs every shard on the merge group's commit. A merge group lists no pull
-request's files, so the rule `gates.yml`'s `changes` applies to the `web` job (`governance/contract_scope.py` `front_end_needed`) cannot
-choose the shards there; they run whatever changed, and asking the rule by the merge group's two commits is a follow-up. `contract_scope.py --needs-e2e` is not
-called by a workflow now. The full set on demand is a manual run of `e2e.yml` (workflow_dispatch; an agent dispatches it through
-`governance/as_app.py`). `e2e.yml` stays a workflow of its own: the reviewer starts on `gates.yml`'s success, which a red end-to-end run must not hold.
-Its aggregate, `end-to-end (web/e2e)`, is the ruleset's fourth required check: on a pull request it passes at once, with no shard. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
+**The end-to-end specs run in eight shards** (2026-12-03), on request only (tiered gates, 2026-12-08; "Tiered gates" under
+"The GitHub rulesets"): `e2e.yml` answers `workflow_dispatch` and nothing else, so no pull request, merge group or push starts it, and the ruleset requires none of its
+checks. A manual run (an agent dispatches it through `governance/as_app.py`) runs every shard whatever changed; `contract_scope.py --needs-e2e` is not called by a
+workflow now. `e2e.yml` stays a workflow of its own: the reviewer starts on `gates.yml`'s success, which a red end-to-end run must not hold. Its aggregate,
+`end-to-end (web/e2e)`, passes only when every shard passed. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
-1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They do not run on a push to main, as the `web` job never
-did; a manual run of `e2e.yml` runs them in full. In the queue and on a manual run `end-to-end (web/e2e)` passes only when every shard passed.
+1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They run in full on each manual run.
 
 The image also carries the locked Python environment (`/opt/venv`, built from `requirements_lock.txt` with every hash checked) and
 that lock's sha256 beside it (`/opt/venv/.pgdt-lock-sha256`). `.github/actions/setup-pgdt` links the job's `.venv` to it when the
