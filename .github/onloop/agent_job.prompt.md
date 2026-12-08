@@ -33,6 +33,10 @@ stop. A later job checks your commits and opens the pull request; its gates and 
    then `.venv/bin/python governance/lint_changed.py --base origin/main` and `.venv/bin/python governance/lint_ratchet.py --check`.
    For a data-layer change also run `.venv/bin/python governance/check_contracts.py --no-db`. For `web/`, run
    `npm --prefix web ci` once, then `npm --prefix web run typecheck`, `npm --prefix web run lint` and `npm --prefix web test`.
+   `.venv/bin/python governance/fast_checks.py` runs the PR gate's fast checks for your change in one command (ruff, mypy, the unit
+   tests it reaches, the contracts that read no database, the front end when `web/` changed). A Stop hook runs it when you try to
+   finish: while it is red it blocks the stop and shows you the failures, at most 3 times; after that the session ends and the
+   failures go into the pull request's description. Fix them and commit before you finish.
 8. Commit with `git commit` (the author is set for you; do not change it). Commit early, once a coherent step is done, and again as
    you go: work that is not committed when the run ends is lost. The subject starts with the owning role of the main path changed, in
    brackets, as `governance/policies/roles.yaml` names it, for example `[platform] ...` or `[product] ...`. End every message with a

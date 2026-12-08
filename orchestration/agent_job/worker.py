@@ -4,6 +4,8 @@
     python -m orchestration.agent_job prompt        # job `work`: the fixed brief (.github/onloop/agent_job.prompt.md) and the issue, on stdout
     python -m orchestration.agent_job claude-args   # job `work`: the CLI's flags and tool rules, one per line
     python -m orchestration.agent_job db-env        # job `work`, before the model: NAME=value lines for its shell when the read-only database file is there
+    python -m orchestration.agent_job stop-hook     # the model's Claude Code Stop hook (claude-args passes it by --settings): governance/fast_checks.py
+                                                    # must pass before the session ends; at most MAX_STOP_BLOCKS stops are blocked
     python -m orchestration.agent_job pack          # job `work`, after the model: the model's commits as a git bundle, the run's record, and
                                                     # lead.patch, the model's proposed protected files ($OUT/proposed/) as one diff for the Lead
     python -m orchestration.agent_job publish       # job `publish`, a new container: check the bundle, push it as the agents App, open the PR
@@ -60,6 +62,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -537,11 +540,81 @@ def edit_denials(rules):
     return out
 
 
-def claude_args(rules, max_turns=MAX_TURNS, add_dir=None):
+# ── the Stop hook: the PR gate's fast checks, before the session may end ─────────────────────────────────────────────────────────────────────
+#
+# Claude Code runs the hook each time the model tries to stop. It runs governance/fast_checks.py (the one list of the T1 checks). Red, and fewer
+# than MAX_STOP_BLOCKS stops blocked so far: the hook blocks the stop and the report goes back to the model. Red at the cap: the session ends,
+# and the failures go to the pull request's description. The counter lives in a file of $OUT, since each call of the hook is a new process.
+
+STOP_STATE = "stop_hook.json"
+MAX_STOP_BLOCKS = 3                                          # blocked stops at most; the next one ends the session
+STOP_HOOK_TIMEOUT_S = 1200                                   # the hook's own limit in the CLI's settings: fast_checks has 900 s per check
+MAX_FAST_REPORT_CHARS = 3000                                 # of the report kept in the record and the pull request's description
+SETTINGS_FILE = "claude_settings.json"
+
+
+def stop_hook_settings(command, timeout=STOP_HOOK_TIMEOUT_S):
+    """The CLI settings (`--settings`) that register `command` as the Stop hook. It is passed by flag because `--setting-sources user` leaves
+    out the checkout's own settings files."""
+    return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command, "timeout": timeout}]}]}}
+
+
+def stop_hook_command(python=None):
+    return f"{shlex.quote(python or sys.executable)} -m orchestration.agent_job stop-hook"
+
+
+def stop_decision(state, ok, report, cap=MAX_STOP_BLOCKS):
+    """(the hook's answer or None, the new state). None lets the session end; a dict blocks the stop and gives the model `report`."""
+    blocked = int((state or {}).get("blocked") or 0)
+    if ok:
+        return None, {"blocked": blocked, "passed": True, "report": ""}
+    if blocked < cap:
+        reason = (f"The PR gate's fast checks are red (stop blocked {blocked + 1} of at most {cap}). Fix what fails, commit, and finish again.\n\n"
+                  + report)
+        return {"decision": "block", "reason": reason[:MAX_CI_CHARS]}, {"blocked": blocked + 1, "passed": False, "report": report}
+    return None, {"blocked": blocked, "passed": False, "report": report}
+
+
+def _run_fast_checks(env):
+    base = f"origin/{env.get('DEFAULT_BRANCH') or 'main'}"
+    try:
+        done = subprocess.run([sys.executable, str(ROOT / "governance" / "fast_checks.py"), "--base", base], cwd=ROOT, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=3000, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return False, f"fast_checks did not finish: {type(e).__name__}"
+    return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+
+def step_stop_hook(env, run=None, stdout=None):
+    """The Stop hook. Always exits 0: a block is the JSON answer on stdout, never an error exit."""
+    path = _out(env) / STOP_STATE
+    state = _read_json(path)
+    ok, report = (run or _run_fast_checks)(env)
+    answer, state = stop_decision(state if isinstance(state, dict) else {}, ok, report)
+    _write_json(path, state)
+    if answer:
+        print(json.dumps(answer), file=stdout or sys.stdout)
+    return 0
+
+
+def fast_check_record(out):
+    """What the hook left: {passed: True/False/None (None: it never ran), blocked, report}."""
+    state = _read_json(pathlib.Path(out) / STOP_STATE)
+    if not isinstance(state, dict):
+        return {"passed": None, "blocked": 0, "report": ""}
+    return {"passed": state.get("passed"), "blocked": int(state.get("blocked") or 0), "report": str(state.get("report") or "")[-MAX_FAST_REPORT_CHARS:]}
+
+
+def fast_check_line(rec):
+    state = {True: "passed", False: "FAILED", None: "did not run"}[rec.get("passed")]
+    return f"T1 fast checks at the end of the session: {state}; stops blocked: {rec.get('blocked', 0)} of at most {MAX_STOP_BLOCKS}"
+
+
+def claude_args(rules, max_turns=MAX_TURNS, add_dir=None, settings=None):
     """The flags of `claude -p`, in the form onloop's governed command gives the reviewer (.github/onloop/reviewer.*.yaml): the built-in tools
     limited to TOOLS, anything not allowed denied without asking, no settings from the checkout, no MCP server, no saved session, JSON out.
     `add_dir` is the one folder outside the checkout the file tools may write: where the model proposes protected files (PROPOSED_DIR)."""
-    return [*(["--add-dir", add_dir] if add_dir else []),
+    return [*(["--add-dir", add_dir] if add_dir else []), *(["--settings", settings] if settings else []),
             "--permission-mode", "dontAsk", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence",
             "--max-turns", str(max_turns), "--output-format", "json",
             "--tools", ",".join(TOOLS),
@@ -634,6 +707,20 @@ def patch_comment(patch, run_url, secrets=()):
     return body
 
 
+def fast_check_text(rec, secrets=()):
+    """The paragraph of the pull request's description about the T1 fast checks: one line, and the failures when the session ended red."""
+    if not isinstance(rec, dict) or rec.get("passed") is None:
+        return ""
+    text = fast_check_line(rec) + ".\n\n"
+    if rec.get("passed") is False and rec.get("report"):
+        report = str(rec["report"]).replace("```", "'''").replace("@", "@​")
+        for secret in secrets:
+            if secret and len(secret) >= 8:
+                report = report.replace(secret, "[a secret's value, removed]")
+        text += f"The failures it ended with:\n\n```\n{report}\n```\n\n"
+    return text
+
+
 def pr_body(issue, record, model, run_url, labeled, secrets=()):
     """The pull request's description: what the job did, the model's last message (closing_message) and the measurement marker."""
     quoted = closing_message(model, MAX_REPORT_CHARS, secrets)
@@ -645,6 +732,7 @@ def pr_body(issue, record, model, run_url, labeled, secrets=()):
             f"An agent job wrote this change for issue #{issue['number']} (RUNBOOK.md, \"Agent jobs on ESI\"; run {run_url}). The job ran the "
             "model with no database and no write credential; this pull request's own gates are the checks that count. The job's checks "
             "before the push: no protected path, the bot's identity on every commit, a linear branch on main, no secret in the diff.\n\n"
+            f"{fast_check_text(record.get('fast_checks'), secrets)}"
             f"The model's closing message:\n\n{quoted}\n\n"
             f"<!-- pgdt-agent-job {json.dumps(marker, separators=(',', ':'))} -->\n")
 
@@ -845,7 +933,11 @@ def step_claude_args():
     folder = pathlib.Path(out) / PROPOSED_DIR if out else None
     if folder:
         folder.mkdir(parents=True, exist_ok=True)             # an empty folder gives no patch
-    print("\n".join(claude_args(protected_rules(), add_dir=str(folder) if folder else None)))
+    settings = None
+    if out:                                                   # the Stop hook needs $OUT for its counter
+        settings = str(pathlib.Path(out) / SETTINGS_FILE)
+        _write_json(settings, stop_hook_settings(stop_hook_command()))
+    print("\n".join(claude_args(protected_rules(), add_dir=str(folder) if folder else None, settings=settings)))
     return 0
 
 
@@ -948,6 +1040,12 @@ def step_pack(env):
                    "model_exit": int(env.get("MODEL_EXIT") or -1)})
     count = int(_git(["rev-list", "--count", f"{record['base']}..refs/heads/{record['branch']}"]).strip() or 0)   # the branch, wherever HEAD is
     record["commits"] = count
+    record["fast_checks"] = fast_check_record(out)
+    line = fast_check_line(record["fast_checks"])
+    print(line)
+    if env.get("GITHUB_STEP_SUMMARY"):                                   # the job summary: whether the T1 checks passed, and how many stops were blocked
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(f"{line}\n")
     if count:
         _git(["bundle", "create", str(out / BUNDLE), f"refs/heads/{record['branch']}", f"^{record['base']}"])
     _write_json(out / WORK_RECORD, record)
@@ -1058,7 +1156,9 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
     record, model = (record if isinstance(record, dict) else {}), (model if isinstance(model, dict) else {})
     summary = {"issue": number, "run_id": env.get("GITHUB_RUN_ID"), "model_exit": record.get("model_exit"), "commits": record.get("commits"),
                "admitted_at": record.get("admitted_at"), "model_started_at": record.get("model_started_at"),
-               "model_ended_at": record.get("model_ended_at"), "turns": model.get("num_turns"), "outcome": None}
+               "model_ended_at": record.get("model_ended_at"), "turns": model.get("num_turns"), "outcome": None,
+               "fast_checks_passed": (record.get("fast_checks") or {}).get("passed"),
+               "stops_blocked": (record.get("fast_checks") or {}).get("blocked")}
     trusted = load_trusted() if trusted is None else trusted
     issue, events = read_issue(api, number)
     labeled = last_labeled(events, label)
@@ -1196,7 +1296,7 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
 
 def main(argv=None, env=None):
     ap = argparse.ArgumentParser(prog="python -m orchestration.agent_job", description=__doc__.splitlines()[0])
-    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "db-env", "pack", "publish"])
+    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "db-env", "stop-hook", "pack", "publish"])
     args = ap.parse_args(argv)
     env = dict(os.environ if env is None else env)
     try:
@@ -1208,6 +1308,8 @@ def main(argv=None, env=None):
             return step_claude_args()
         if args.step == "db-env":
             return step_db_env(env)
+        if args.step == "stop-hook":
+            return step_stop_hook(env)
         if args.step == "pack":
             return step_pack(env)
         return step_publish(env, Api(_env("GH_TOKEN", env), _env("GITHUB_REPOSITORY", env)))
