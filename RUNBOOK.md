@@ -1122,7 +1122,7 @@ The author merges its own pull request through `governance/as_app.py` once GitHu
 
 ## The ruleset of main (Terraform)
 
-The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most two entries because the database job runs on `esi-db` runners and the scaler starts at most two (`MAX_DATABASE_RUNNERS` in `orchestration/runners/scaler.py`); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most four entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other two serve agent jobs; its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
 
 1. The workflows answer `merge_group` first: `gates.yml` and `guard_diff.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
 2. Then `terraform plan` and read it: it must show the ruleset changing only by the merge queue, never a required check dropped. Then `terraform apply`.
@@ -1633,7 +1633,10 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
-At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
+At most six run at once (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`), within the pool's sixteen. The ceiling is the
+connection limit of `pgdt_ci_ro` (8): six runners leave two connections of headroom. The merge queue builds four entries at once
+(`max_entries_to_build`), which leaves two database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`).
+One is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
 for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
@@ -1723,7 +1726,7 @@ cd ~ && git -C ~/pgdt/repo worktree remove ~/pgdt/trial-db-job
 
 ```bash
 journalctl --user -u pgdt-runner-scaler.service -n 50 | grep -E 'label=esi-db|refuse-start'
-docker ps --filter label=pgdt.runner-pool=esi-db                   # at most two, while database jobs run
+docker ps --filter label=pgdt.runner-pool=esi-db                   # at most six, while database jobs run
 ```
 
 In the job's log the first step ends with `database answering as pgdt_ci_ro`, and the container's start (`docker logs` of a running
@@ -1836,7 +1839,7 @@ At most `AGENT_JOB_MAX_RUNNING` runs at once across the repository (a repository
 waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
 next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
 holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
-`--max-database-runners` must be at least the cap. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+`--max-database-runners` (6) must be at least the cap plus the merge queue's four builds. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
 45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
 sessions are short of it.
 

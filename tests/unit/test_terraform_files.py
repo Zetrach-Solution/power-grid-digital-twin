@@ -172,6 +172,20 @@ def test_environments_match_the_snapshot():
     assert m and sorted(re.findall(r'"([^"]+)"', m.group(1))) == sorted(SNAP["environments"])
 
 
+def test_the_merge_queue_builds_and_the_agent_cap_fit_the_database_runner_limit():
+    """One limit: the scaler's flag in host_tasks.yaml. The queue's builds and the agent jobs' `work` each take a database runner."""
+    hosts = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
+    flags = re.findall(r"--max-database-runners[ =](\d+)", hosts)
+    assert len(flags) == 1, "the scaler unit states --max-database-runners once"
+    limit = int(flags[0])
+    agent = (ROOT / ".github" / "workflows" / "agent_job.yml").read_text(encoding="utf-8")
+    cap = int(re.search(r"AGENT_JOB_MAX_RUNNING:\s*\"\$\{\{ vars\.AGENT_JOB_MAX_RUNNING \|\| '(\d+)' \}\}\"", agent).group(1))
+    mq = _block(_block(_main_tf(), 'resource "github_repository_ruleset"'), "merge_queue")
+    builds = int(_attr(mq, "max_entries_to_build"))
+    assert int(_attr(mq, "max_entries_to_merge")) == builds
+    assert builds + cap <= limit <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"
+
+
 def test_the_state_connection_string_is_not_in_the_repository():
     for path in TF_FILES:
         text = path.read_text(encoding="utf-8")

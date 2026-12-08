@@ -76,10 +76,11 @@ resource "github_repository_ruleset" "main" {
 
       grouping_strategy = "ALLGREEN"
 
-      # The database job runs on runners labelled esi-db and the scaler starts at most two:
-      # MAX_DATABASE_RUNNERS = 2 in orchestration/runners/scaler.py (the --max-database-runners default).
-      max_entries_to_build = 2
-      max_entries_to_merge = 2 # the provider requires it; as many as are built at once
+      # The database job runs on runners labelled esi-db and the scaler starts at most six:
+      # --max-database-runners 6 in conf/deploy/host_tasks.yaml (the connection limit of pgdt_ci_ro is 8). The queue builds four at
+      # once and leaves two database runners for agent jobs (AGENT_JOB_MAX_RUNNING in agent_job.yml).
+      max_entries_to_build = 4
+      max_entries_to_merge = 4 # the provider requires it; as many as are built at once
 
       min_entries_to_merge              = 1
       min_entries_to_merge_wait_minutes = 0
