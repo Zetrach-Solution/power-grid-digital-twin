@@ -1,19 +1,23 @@
-# The reviewer: an AI review in CI, and an approval decided by policy as code (to-do row E39; the project lead's ruling of 2026-12-06: development
+# The reviewer: an AI review in CI, and an approval decided by policy as code (to-do rows E39 and E40; the project lead's ruling of 2026-12-06: development
 # pull requests no longer wait for their approval; the paths of .github/CODEOWNERS still need the project lead, which the ruleset of main enforces by itself).
 #
-# Two jobs, so that the model never holds a credential that writes (as agent_job.yml):
+# The review runs alongside CI (E40, issue #608; the project lead approved it on 2026-12-08). It starts when the pull request opens and on every push, and
+# the decision waits for the required checks. Two jobs, so that the model never holds a credential that writes (as agent_job.yml):
 #   review   the model's container. It reads the pull request's diff as files and has Read, Grep and Glob only; the job token reads only. It writes
-#            its findings, a JSON file with a `blocking` list (.github/onloop/reviewer.schema.json), and nothing else.
-#   decide   no model. governance/review_decision.py decides from facts it reads again from GitHub: (a) every required check is success on the head sha,
-#            (b) no changed file has an owner in .github/CODEOWNERS, (c) the findings' `blocking` list is empty, (d) no label `state/waiting-human`.
-#            All four: the reviewer App approves, naming the sha it reviewed. Otherwise one comment with the reasons and the label.
-#            Auto-merge, enabled by the agent job, then merges.
+#            its findings, a JSON file with a `blocking` list (.github/onloop/reviewer.schema.json), and nothing else. Event: pull_request_target.
+#            One review per pull request; a push cancels the superseded one.
+#   decide   no model. It waits (a bounded poll) until every required check has completed at the head, then governance/review_decision.py decides from facts it
+#            reads again from GitHub: (a) every required check is success on the head sha, (b) no changed file has an owner in .github/CODEOWNERS,
+#            (c) the findings' `blocking` list is empty, (d) no label `state/waiting-human`. All four: the reviewer App approves, naming the sha it reviewed.
+#            Otherwise the routing of review_decision.py. Auto-merge, enabled by the agent job, then merges.
+#            Events: the end of `review` (pull_request_target), and the end of a required check's workflow (workflow_run of gates or guard diff), which runs
+#            `decide` alone on the findings the review left as the artifact reviewer-findings-<head sha>.
 #
-# Why `workflow_run` on `gates`, not `check_suite`: a check suite is one per app and per head, and GitHub Actions makes one for each workflow, so
-# `check_suite: completed` would start a review for every workflow's end. `workflow_run` names the workflow whose end matters: `gates` carries the two heavy
-# required checks. The third, "guard of the result", is a job of guard_diff.yml, so the review job waits for it (a bounded poll) before it reads the checks.
-# Like `pull_request_target`, `workflow_run` runs main's copy of this file with a token of this repository, so the job checks out main only and writes the
-# head's tree, diff and log as plain files; it never checks the head out or runs it.
+# Why `workflow_run` on `gates` and `guard diff`, not `check_suite`: a check suite is one per app and per head, and GitHub Actions makes one for each workflow, so
+# `check_suite: completed` would start a run for every workflow's end. `workflow_run` names the workflows whose end matters: `gates` carries the two heavy
+# required checks and `guard diff` the third, "guard of the result". The model never runs for a workflow_run.
+# Like `pull_request_target`, `workflow_run` runs main's copy of this file with a token of this repository, so the jobs check out main only and the review job
+# writes the head's tree, diff and log as plain files; nothing checks the head out or runs it.
 #
 # Who: pull requests into main whose head branch is in this repository and whose author is pgdt-agents[bot] (the agent job's pull requests). Any other
 # pull request is left alone, and its approval stays a person's.
@@ -24,8 +28,10 @@
 name: reviewer
 
 on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_run:
-    workflows: [gates]
+    workflows: [gates, guard diff]
     types: [completed]
 
 permissions:
@@ -35,10 +41,7 @@ defaults:
   run:
     shell: bash
 
-concurrency:
-  # One review per head. A review is not cancelled; a run for a head that has moved on finds that and ends without a verdict.
-  group: reviewer-${{ github.event.workflow_run.head_sha }}
-  cancel-in-progress: false
+# The concurrency groups are on the jobs, not here: a workflow_run for `decide` must never cancel a model review.
 
 env:
   PYTHONUTF8: "1"
@@ -46,18 +49,24 @@ env:
   DT_DB_CONTAINER: none-no-db
   DT_DSN: ""
   REPO: ${{ github.repository }}
-  HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
 
 jobs:
   review:
     name: "review: the model reads the diff"
-    # Only the end of a pull request's gates run, from this repository's own head; a cancelled run starts nothing. The author is read from GitHub in the first step.
+    # Only a pull request event, for a pull request of this repository's own head by the agents App that is not a draft. The review never runs for a workflow_run.
     if: >-
-      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled') &&
+      (github.event_name == 'pull_request_target' && github.event.pull_request.user.login == 'pgdt-agents[bot]' && github.event.pull_request.draft == false &&
+      github.event.pull_request.base.ref == github.event.repository.default_branch) &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 60
+    concurrency:
+      # One review per pull request. A push cancels the review of the head it superseded; its decide job is skipped with it.
+      group: reviewer-review-${{ github.event.pull_request.number || github.run_id }}
+      cancel-in-progress: true
     permissions:
       contents: read
       pull-requests: read
@@ -72,18 +81,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: true      # for the one fetch below; removed before the model step
 
-      - name: the pull request of this head, if it is the agents App's, into main, from this repository
+      - name: the pull request of this event, read from GitHub again
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
           . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
-          # The list of a workflow_run event is filled by branch name, so a fork's branch can list this repository's pull request: read the pull request itself.
-          pr="$(rest_get "commits/${HEAD_SHA}/pulls" | jq -r \
-            ".[] | select(.state == \"open\" and .base.ref == \"${DEFAULT_BRANCH}\" and .head.sha == \"${HEAD_SHA}\" and .head.repo.full_name == \"${REPO}\" and .user.login == \"pgdt-agents[bot]\") | .number" | head -n 1)"
-          if [ -z "$pr" ]; then echo "no open pull request of pgdt-agents[bot] at ${HEAD_SHA}: nothing to review"; exit 0; fi
+          pr="$(rest_get "pulls/${PR_NUMBER}" | jq -r \
+            "select(.state == \"open\" and .draft == false and .base.ref == \"${DEFAULT_BRANCH}\" and .head.sha == \"${HEAD_SHA}\" and .head.repo.full_name == \"${REPO}\" and .user.login == \"pgdt-agents[bot]\") | .number")"
+          if [ -z "$pr" ]; then echo "pull request #${PR_NUMBER} is not an open, ready pull request of pgdt-agents[bot] at ${HEAD_SHA}: nothing to review"; exit 0; fi
           echo "pr=${pr}" >> "$GITHUB_OUTPUT"
           echo "pull request #${pr} at ${HEAD_SHA}"
 
@@ -92,22 +101,6 @@ jobs:
         uses: ./.github/actions/setup-pgdt
         with:
           install-repository: "false"
-
-      # The guard of the result belongs to another workflow and may still run when gates ends. At most 15 minutes; the decision job reads the checks again.
-      - name: wait for the required checks to complete at the head
-        if: ${{ steps.pr.outputs.pr != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
-          for i in $(seq 1 30); do
-            rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$RUNNER_TEMP/checks.json"
-            left="$(.venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' pending --head "$HEAD_SHA" --checks "$RUNNER_TEMP/checks.json")"
-            [ -z "$left" ] && { echo "the required checks have completed"; exit 0; }
-            echo "waiting for: ${left//$'\n'/, }"; sleep 30
-          done
-          echo "::warning::required checks still pending after 15 minutes; the decision will refuse"
 
       # The model reads these through Read, Grep and Glob. The tree is extracted by Python's tarfile with the 'data' filter, which refuses absolute paths,
       # links that leave the folder and device files.
@@ -207,27 +200,39 @@ jobs:
           if [ -n "$STRUCTURED" ] && printf '%s' "$STRUCTURED" | jq -e . > "$RUNNER_TEMP/findings/findings.json"; then echo "findings written"; else rm -f "$RUNNER_TEMP/findings/findings.json"; echo "::warning::no findings"; fi
           printf '%s\n' "$HEAD_SHA" > "$RUNNER_TEMP/findings/reviewed_sha.txt"
 
+      # Named by the head, so that a decide started by a required check's end finds it. A second review of the same head (a reopened pull request) replaces it.
       - name: keep the findings for the decision
         if: ${{ !cancelled() && steps.pr.outputs.pr != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
-          name: reviewer-findings-${{ github.run_id }}
+          name: reviewer-findings-${{ env.HEAD_SHA }}
           path: ${{ runner.temp }}/findings
           retention-days: 30
+          overwrite: true
 
   decide:
     name: "decide: approval by policy"
     needs: [review]
-    if: ${{ (!cancelled() && needs.review.outputs.pr != '') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository) }}
+    # After the review of a pull request event, or alone for the end of a required check's workflow (the review is then skipped). The pull request is found in the first step.
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'pull_request_target' && needs.review.result == 'success' && needs.review.outputs.pr != '') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled')) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 15
+    timeout-minutes: 30
+    concurrency:
+      # One decision at a time per head, never cancelled: a later one for the same head waits, reads the facts again and posts nothing that is already there.
+      group: reviewer-decide-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write     # the refusal comment
       issues: write            # the label state/waiting-human
       checks: read
-    env:
-      PR: ${{ needs.review.outputs.pr }}
+      actions: read            # the findings artifact of the review's run
     steps:
       - name: check out main, no credential kept
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
@@ -235,21 +240,73 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
+      - name: the agents' pull request of this head, still open at it, and the review's findings
+        id: found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          # The list of a workflow_run event is filled by branch name, so a fork's branch can list this repository's pull request: read the pull request itself.
+          pr="$(rest_get "commits/${HEAD_SHA}/pulls" | jq -r \
+            ".[] | select(.state == \"open\" and .base.ref == \"${DEFAULT_BRANCH}\" and .head.sha == \"${HEAD_SHA}\" and .head.repo.full_name == \"${REPO}\" and .user.login == \"pgdt-agents[bot]\") | .number" | head -n 1)"
+          if [ -z "$pr" ]; then echo "no open pull request of pgdt-agents[bot] at ${HEAD_SHA}: nothing to decide"; exit 0; fi
+          echo "pr=${pr}" >> "$GITHUB_OUTPUT"
+          echo "pull request #${pr} at ${HEAD_SHA}"
+          art="$(rest_get "actions/artifacts?name=reviewer-findings-${HEAD_SHA}&per_page=100" | jq -r '[.artifacts[] | select(.expired | not)] | sort_by(.created_at) | last | select(. != null) | "\(.id) \(.workflow_run.id)"')"
+          if [ -z "$art" ]; then echo "the review of ${HEAD_SHA} has left no findings yet: its own decide job follows it"; exit 0; fi
+          echo "artifact=${art% *}" >> "$GITHUB_OUTPUT"
+          echo "run=${art#* }" >> "$GITHUB_OUTPUT"
+
       - name: the Python environment from the lock file (main's code only)
+        if: ${{ steps.found.outputs.artifact != '' }}
         uses: ./.github/actions/setup-pgdt
         with:
           install-repository: "false"
 
       - name: the findings, as data
+        if: ${{ steps.found.outputs.artifact != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
         with:
-          name: reviewer-findings-${{ github.run_id }}
+          artifact-ids: ${{ steps.found.outputs.artifact }}
+          run-id: ${{ steps.found.outputs.run }}
+          github-token: ${{ github.token }}
+          merge-multiple: true
           path: ${{ runner.temp }}/findings
+
+      # A required check can still be running: at most 20 minutes here. A check that completes later starts this job again through its workflow's end.
+      - name: wait for the required checks to complete at the head
+        id: wait
+        if: ${{ steps.found.outputs.artifact != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.found.outputs.pr }}
+        run: |
+          set -euo pipefail
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          for i in $(seq 1 40); do
+            now="$(rest_get "pulls/${PR}" | jq -r .head.sha)"
+            if [ "$now" != "$HEAD_SHA" ]; then echo "the head is now ${now}, not ${HEAD_SHA}: a later run decides for it; nothing posted"; exit 0; fi
+            rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$RUNNER_TEMP/checks.json"
+            left="$(.venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' pending --head "$HEAD_SHA" --checks "$RUNNER_TEMP/checks.json")"
+            if [ -z "$left" ]; then
+              echo "the required checks have completed"
+              # A repeat of a decision made already (two required workflows end close together): the approval of this head stands.
+              n="$(rest_list "pulls/${PR}/reviews?per_page=100" . | jq --arg sha "$HEAD_SHA" '[.[] | select(.commit_id == $sha and .state == "APPROVED" and ((.body // "") | contains("by policy")))] | length')"
+              if [ "$n" != "0" ]; then echo "this head is approved already: nothing to decide"; exit 0; fi
+              echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "waiting for: ${left//$'\n'/, }"; sleep 30
+          done
+          echo "::warning::required checks still pending after 20 minutes; the end of the last of them decides"
 
       - name: the facts as GitHub holds them now, and the decision
         id: decision
+        if: ${{ steps.wait.outputs.ready == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.found.outputs.pr }}
         run: |
           set -euo pipefail
           t="$RUNNER_TEMP/facts"; mkdir -p "$t"
@@ -271,10 +328,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FACTS: ${{ steps.decision.outputs.facts }}
+          PR: ${{ steps.found.outputs.pr }}
         run: |
           set -euo pipefail
           . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          # No comment when the decision wrote none (a wait, or red checks alone), and none that the pull request holds word for word already.
+          [ -s "$FACTS/comment.md" ] || { echo "no comment to post"; exit 0; }
           jq -n --rawfile body "$FACTS/comment.md" '{body: $body}' > "$FACTS/comment.json"
+          same="$(rest_list "issues/${PR}/comments?per_page=100" . | jq --rawfile body "$FACTS/comment.md" '[.[] | select(.body == $body or (.body + "\n") == $body)] | length')"
+          if [ "$same" != "0" ]; then echo "the same comment is on #${PR} already"; exit 0; fi
           rest_post "issues/${PR}/comments" "$FACTS/comment.json"
           jq -n '{labels: ["state/waiting-human"]}' > "$FACTS/label.json"
           rest_post "issues/${PR}/labels" "$FACTS/label.json"
@@ -293,6 +355,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           FACTS: ${{ steps.decision.outputs.facts }}
+          PR: ${{ steps.found.outputs.pr }}
         run: |
           set -euo pipefail
           . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
