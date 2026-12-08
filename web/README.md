@@ -47,6 +47,14 @@ By default the screens read synthetic fixtures. Set `VITE_API_URL` (empty means 
 the fixtures; `src/data/api.test.ts` shows the client returns what the fixtures return, for both audiences. `npx vite-node scripts/export-api-examples.ts <dir>`
 writes one example response per operation and audience.
 
+Three modes:
+
+1. **Fixtures (the default).** `npm run dev` with no env file reads the synthetic fixtures. E2E and every test run this way.
+2. **Dev proxy to staging.** Copy `.env.development.example` to `.env.development.local` (ignored by git; personal values go there) and run `npm run dev`. With `PGDT_DEV_PROXY_TARGET` set, the dev server forwards `/api` to that target, and the page signs in directly against staging's Keycloak (`VITE_OIDC_AUTHORITY`) with the dev client `pgdt-web-dev` (`VITE_OIDC_CLIENT_ID`), so the token issuer matches what the staging API checks. The client's redirect is `http://127.0.0.1:18950/oidc/callback`; the page derives it from its own origin. Staging's TLS certificate comes from Caddy's internal CA: start the server with `NODE_EXTRA_CA_CERTS=<path to Caddy's root certificate>` so Node trusts it, and the browser needs the same root in its trust store. Certificate checks are never turned off.
+3. **Production build.** `npm run build` requires `VITE_API_URL` and reads the publication API of the host that serves it; there is no proxy and no fixture fallback.
+
+Data rule: staging reads the publication database, so what the dev proxy shows is real. Screenshots of real data stay under `PGDT_state` and never enter the repository or a pull request.
+
 ## Basemap and place names: the demo configuration
 
 The demo is built with both on:
