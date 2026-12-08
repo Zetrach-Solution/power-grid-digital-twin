@@ -112,7 +112,7 @@ def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_
 
 def test_the_database_job_condition_and_the_push_trigger():
     assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
-    assert "github.event.pull_request.draft" in JOBS["gates"]["if"] and "outputs" not in JOBS["gates"]["if"]
+    assert JOBS["gates"]["if"].startswith("${{ (github.event_name != 'pull_request') && ")              # T2 (2026-12-08): the queue, a push to main and a manual run; skipped on a pull request, which a required check counts as passed
     assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
     for name in ("unit", "unit_checks", "unit_pytest", "web"):
         assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
@@ -143,7 +143,9 @@ def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_co
     assert ON["merge_group"] == {"types": ["checks_requested"]} and "push" in ON           # the push runs on main stay: a bypass merge does not go through the queue
     for name in ("web", "unit_checks", "unit_pytest", "unit", "gates"):
         assert _if_holds(JOBS[name]["if"], "merge_group"), name                                # runs, and reads no pull request field (a merge group has none)
-        assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # the pull request's own run is as before
+    for name in ("web", "unit_checks", "unit_pytest", "unit"):
+        assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # T1: the pull request's own run is as before
+    assert not _if_holds(JOBS["gates"]["if"], "pull_request")                                  # T2 only: skipped on a pull request, the required check counts as passed
     assert not _if_holds(JOBS["changes"]["if"], "merge_group")
     assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && ")      # `changes` runs on a pull request only; `web`'s answer is then empty, not 'false'
     assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"]
@@ -416,16 +418,9 @@ def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are
     e2e = yaml.safe_load((REPO / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))
     E2E = e2e["jobs"]
     assert "paths" not in e2e[True]["pull_request"] and "push" not in e2e[True]                  # no second rule in a paths list; not on a push, as `web`
-    for jobs, name in ((JOBS, "web"), (E2E, "e2e"), (E2E, "e2e_all")):
-        cond = jobs[name]["if"]
-        assert "needs.changes.outputs.web != 'false'" in cond and "!cancelled()" in cond, name
-        assert "changes" in jobs[name]["needs"], name
-    assert "github.event_name != 'push'" in JOBS["web"]["if"]
-    ask = next(s for s in E2E["changes"]["steps"] if s.get("id") == "n")
-    assert 'python3 -I -S governance/contract_scope.py --needs-e2e' in ask["run"] and 'echo "web=$answer"' in ask["run"]
-    assert ask["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}" and E2E["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}"}
-    base = next(s for s in E2E["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
-    assert base["with"] == next(s for s in JOBS["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]   # the base's copy, as gates.yml
+    assert e2e[True]["merge_group"] == {"types": ["checks_requested"]} and "changes" not in E2E   # T2 (2026-12-08): the shards run in the queue, every one; no file list there to ask
+    assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"] and "changes" in JOBS["web"]["needs"] and "github.event_name != 'push'" in JOBS["web"]["if"]
+    assert E2E["e2e"]["if"].startswith("${{ (github.event_name != 'pull_request') && ")                     # no shard on a pull request
     shards = E2E["e2e"]
     assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["matrix"]["shard"] == list(range(1, len(shards["strategy"]["matrix"]["shard"]) + 1))
     spec = next(s for s in shards["steps"] if s.get("name") == "the specs of this shard")
@@ -433,8 +428,10 @@ def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are
     report = next(s for s in shards["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
     assert "${{ matrix.shard }}" in report["with"]["name"] and report["if"] == "${{ failure() }}"           # one report per failed shard, no name clash
     gather = E2E["e2e_all"]
-    assert gather["name"] == "end-to-end (web/e2e)" and gather["needs"] == ["changes", "e2e"] and not [s for s in gather["steps"] if "uses" in s]
-    assert gather["steps"][0]["env"] == {"SHARDS": "${{ needs.e2e.result }}"} and gather["steps"][0]["run"].rstrip().endswith('[ "$SHARDS" = success ]')
+    assert gather["name"] == "end-to-end (web/e2e)" and gather["needs"] == ["e2e"] and not [s for s in gather["steps"] if "uses" in s]
+    assert "!cancelled()" in gather["if"] and "head.repo.full_name == github.repository" in gather["if"]                  # runs whatever the shards concluded; no fork's pull request on the pool
+    assert gather["steps"][0]["env"] == {"SHARDS": "${{ needs.e2e.result }}", "EVENT": "${{ github.event_name }}"}
+    assert 'if [ "$EVENT" = pull_request ]; then' in gather["steps"][0]["run"] and gather["steps"][0]["run"].rstrip().endswith('[ "$SHARDS" = success ]')   # a pull request passes at once
 
 
 def test_contract_scope_runs_on_the_standard_library_alone_as_the_changes_job_runs_it():
