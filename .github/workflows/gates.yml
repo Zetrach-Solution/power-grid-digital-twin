@@ -1,27 +1,27 @@
-# The gates, run by machine on every pull request.
+# The gates, in three tiers (the project lead's decision of 2026-12-08; RUNBOOK.md, "Tiered gates"). A pull request's checks stay fast; the heavy ones run once per
+# merge, in the merge queue, and still block main.
+#   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (the imports check, the contracts that read no
+#       database, the suite in shards). The suite takes about a minute in parallel shards, so it stays here until the unit tests a change reaches are chosen by path (#547).
+#   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit, and the database job `gates`: every contract (the validation firewall C17 among them),
+#       the golden reference, the imports check. e2e.yml runs the browser specs on the merge group too.
+#   T3, a push to main (and a manual run): the database job again, in full, because a bypass merge does not go through the queue; full_suite.yml, main_audit.yml,
+#       build_images.yml and the scans are their own workflows.
+# The ruleset requires `unit tests (no database)` and the guard of the result on a pull request and in the queue, and `contracts, golden, imports (needs the database)`
+# and `end-to-end (web/e2e)` as well. Those two do their work in the queue only: on a pull request the job is skipped (or passes at once), and a skipped required check counts
+# as passed. The names are the ones the ruleset has always held, so the ruleset's required checks change by the end-to-end one only.
 #
-# Pull requests and manual runs only, not pushes (IWA-71, 2026-09-11). With both
-# triggers, every commit to an open pull request ran the gates twice, once per
-# event, and the single self-hosted runner does them one at a time: on
-# 2026-09-11 seven runs queued at once. A commit that reaches main has already
-# passed on its pull request. A push straight to main is not checked here;
-# requiring the gates before a merge is branch protection, a separate item.
-#
-# One exception to "pull requests only" (2026-11-24): the database job also runs on a push to main, with no skip predicate (every contract, the golden
-# reference), so a database contract broken by a change that a pull request's skip rule judged safe is found by the next merge's push run. The other jobs do not run on a push.
-# The golden reference is not read again, on a push or a pull request, while its recorded pass holds: the same database fingerprint and the same inputs, within a day
+# One database run at a time on a push to main follows the pull request's old rule (2026-11-24, 2026-11-27): the five state contracts run when the merge touches one of their
+# inputs, and in full when the database is written and daily. They were 1,269 s of the push run's 1,669 s contracts step and held a database runner.
+# The golden reference is not read again, on a push or in the queue, while its recorded pass holds: the same database fingerprint and the same inputs, within a day
 # (2026-12-03; governance/state_cache.py, the step's comment).
-# The five state contracts follow the pull request's state rule on a push too (2026-11-27): a merge does not write the database, so they run when the merge touches one
-# of their inputs, and in full when the database is written and daily. They were 1,269 s of the push run's 1,669 s contracts step and held a database runner,
-# and the database, beside the pull requests' own jobs.
 #
 # Two tiers of contracts (2026-11-24). `unit_checks` (no database) runs the 16 contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
-# side; the database job runs the rest (`--db-only`), and only when a path a database contract can read changed, or a file that defines the job (its own first step
-# asks the base's contract_scope.py, `db_job_needed`; until 2026-12-04 the `changes` job asked, and the database job waited for it).
+# side, on every pull request and in the queue; the database job runs every contract on the merge group's commit and on main. The count of contracts does not change
+# (C27 counts them against the runner).
 #
-# The merge queue (2026-12-06): `merge_group` runs every job in full on the merge group's commit, so each of the three required checks reports there: `changes` and
-# the database job's scope step run on a pull request only (the queue has no pull request to list files of), so the queue runs `web` and every contract
-# (no `--db-only`), the imports check and the golden reference. The `push` runs on main stay: a bypass merge does not go through the queue.
+# The merge queue (2026-12-06): `merge_group` runs every job in full on the merge group's commit, so each required check reports there: `changes` runs on a pull request
+# only (the queue has no pull request to list files of), so the queue runs `web` and every contract, the imports check and the golden reference. A failed run in the queue
+# removes the pull request from the queue; agent_job_trigger.yml sees the failed run and dispatches a revision (RUNBOOK, "Revise a pull request").
 #
 # Everything here already existed and was run by hand. That is the problem this
 # file solves: a check somebody has to remember is a check that lapses. Three
@@ -306,12 +306,10 @@ jobs:
     # 120, not 45 (2026-12-03): a run that touches the inputs of the five state contracts runs them in full; they took 1,269 s on the Windows
     # runner and outran 45 minutes on ESI's rotational disk (C2 alone over 33 minutes). The state cache and a faster C2 are the follow-up.
     timeout-minutes: 120
-    # Beside the unit job, not after it (2026-11-22): a failing test must not hide a database regression, nor the reverse (the reason for two
-    # jobs), and the two legs no longer add up. Nothing comes first (2026-12-04): whether the database is needed at all is the job's own first step
-    # (`scope`), which costs a second or two on a runner already started, where waiting for `changes` cost a runner wave (27 s queued and 12 s run at the
-    # median, 2026-12-04). When the answer is 'false' every later step is skipped and the job, so the required check, succeeds. A push to main and a manual
-    # run have no answer, which is not 'false', so they run in full.
-    if: ${{ ((github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Tier T2 (2026-12-08): the merge queue, a push to main and a manual run, never a pull request. On a pull request the job is skipped, which a required check counts as
+    # passed, so the name stays what the ruleset requires and a pull request's checks do not wait for a database runner. Beside the unit job, not after it (2026-11-22): a
+    # failing test must not hide a database regression, nor the reverse (the reason for two jobs). Nothing comes first: a merge group and a push run every contract in full.
+    if: ${{ (github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     defaults:
       run:
         shell: bash
