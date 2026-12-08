@@ -128,6 +128,7 @@ paths:
   dbt/firewall_check.py: {owner: control_plane, tier: full}   # the dbt firewall's second line, and C17's reader of the source declarations (guarded_paths.yaml: firewall_widening)
   dbt/grants.yml:    {owner: control_plane, tier: full}     # what dbt_runner may read; its views_by_migration block is an input of C17 (guarded_paths.yaml: firewall_widening, conditional)
   .semgrep/:         {owner: platform, tier: full}          # code_structure_rules (decision 0059): the semgrep rules and their fixtures
+  lead.patch:        {owner: platform, tier: light}   # a job's change to .github/ for the Lead to apply (agent job brief, rule 3); the Lead removes it once applied (#535)
   RUNBOOK.md:        {owner: platform, tier: light}
   PORTABILITY.md:    {owner: platform, tier: light}
   docs/ARCHITECTURE.md:  {owner: platform, tier: light}
