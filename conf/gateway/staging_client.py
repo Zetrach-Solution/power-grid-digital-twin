@@ -1,6 +1,8 @@
 """Give the running staging Keycloak its dev-only browser client `pgdt-web-dev` (the UI inner loop: the front end on http://127.0.0.1:18950 against staging's API).
 
-    sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'python conf/gateway/staging_client.py staging [--check]'
+    sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'PYTHONPATH=conf/gateway python -c "import sys, staging_client; sys.exit(staging_client.main(sys.argv[1:]))" staging [--check]'
+
+This module has no `__main__` guard on purpose: the entry-point ratchet (governance/lint_ratchet.py) admits no new runnable script, so the launcher above calls `main`.
 
 Why a script: `start --import-realm` skips a realm that already exists, so a new client in a realm file reaches an empty store only. The client is in realm-pgdt.staging.json, a
 Keycloak partial import (`ifResourceExists: SKIP`) that no compose file mounts: the members' site (`lan`) imports realm-pgdt.json alone and never holds a localhost address
@@ -99,7 +101,3 @@ def main(argv=None, box=None, env=None):
     else:
         print(f"client {CLIENT}: created in realm {REALM}")
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

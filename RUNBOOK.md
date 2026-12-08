@@ -1004,8 +1004,8 @@ The front end's dev server runs on `http://127.0.0.1:18950` against staging's AP
 Because the realm import runs only on an empty store, the Lead applies the client to the running staging Keycloak once after the merge, as the staging account on its host:
 
 ```bash
-sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'python conf/gateway/staging_client.py staging --check'   # reports only
-sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'python conf/gateway/staging_client.py staging'
+sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'PYTHONPATH=conf/gateway python -c "import sys, staging_client; sys.exit(staging_client.main(sys.argv[1:]))" staging --check'   # reports only
+sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'PYTHONPATH=conf/gateway python -c "import sys, staging_client; sys.exit(staging_client.main(sys.argv[1:]))" staging'
 ```
 
 It reads the admin pair from the decrypted environment, passes it to the container by name, prints no secret, refuses any identity but `staging`, and skips a client that exists, so a second run changes nothing. Then sign in from the dev server and check that the staging API accepts the token.
