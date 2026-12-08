@@ -10,7 +10,7 @@ resource "github_repository" "this" {
   allow_merge_commit     = true
   allow_squash_merge     = true
   allow_rebase_merge     = false
-  allow_auto_merge       = true # E31: the agent job's publish step enables auto-merge
+  allow_auto_merge       = true # orchestration/agent_job/worker.py enables auto-merge on every ready pull request (E31); slice 3 of E18 decides whether it enqueues
 
   delete_branch_on_merge = true
 
@@ -69,6 +69,24 @@ resource "github_repository_ruleset" "main" {
         context        = "guard of the result (C17 diff against the base)"
         integration_id = 15368
       }
+    }
+
+    merge_queue {
+      merge_method = "MERGE" # the only method pull_request.allowed_merge_methods allows
+
+      grouping_strategy = "ALLGREEN"
+
+      # The database job runs on runners labelled esi-db and the scaler starts at most two:
+      # MAX_DATABASE_RUNNERS = 2 in orchestration/runners/scaler.py (the --max-database-runners default).
+      max_entries_to_build = 2
+      max_entries_to_merge = 2 # the provider requires it; as many as are built at once
+
+      min_entries_to_merge              = 1
+      min_entries_to_merge_wait_minutes = 0
+
+      # The longest timeout-minutes of a required job is 120 (the database job `gates` in gates.yml; guard-diff in
+      # guard_diff.yml is 25). 150 leaves 30 minutes for a runner to start and for the status to be reported.
+      check_response_timeout_minutes = 150
     }
   }
 }
