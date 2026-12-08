@@ -1633,6 +1633,14 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
+**The role's connection limit follows the runner cap.** Every database runner connects as `pgdt_ci_ro`: three connections each (dbt's one
+thread, the `ci` target's `threads` in `dbt/profiles.yml`, and two sessions of the job's own), so the limit is the cap times three plus a quarter
+of headroom: 24 for the cap of 6 (`db/migrate_075_ci_ro_connection_limit.sql`). Raising `--max-database-runners` or `threads` raises the limit in
+a new migration, in the same pull request. A refusal that still happens (`too many connections for role "pgdt_ci_ro"`) is capacity, not code:
+dbt retries its connection (`retries` of the `ci` target), and the revision worker (`orchestration/agent_job/worker.py`, `real_failed_runs`) does
+not start a revision on a required run whose failed jobs all show it. Open for the Lead: the gates' database job has no retry step of its own
+(a workflow change), and PgBouncer in front of `pgdt-dev-db` is not set up.
+
 At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
