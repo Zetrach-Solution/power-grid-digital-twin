@@ -43,6 +43,7 @@ decisions:
   "0059": {status: accepted}
   "0060": {status: proposed}
   "0063": {status: proposed}
+  "0064": {status: proposed}
   "SO-10": {status: in force, standing_order: true}
 
 people:
@@ -1036,8 +1037,8 @@ concerns:
     target:
       tool: "Flyway"
       ring: trial
-      replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]
-      row: "none yet"
+      replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]      # decision 0064: a CI job applies them as pgdt_migrator
+      row: "S2"
     canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]
     owns: "the ordered, transactional application of the migrations of the warehouse and of pgdt_pub"
     check: manual
@@ -1225,6 +1226,11 @@ names:
     # Records never rewritten for a name; the scan does not count them (NAMING_EXEMPT in governance/lint_ratchet.py, with any archive folder).
     paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "contracts/CHANGELOG.md",
             "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
+  new:
+    # Names that do not exist yet and enter here before code or a document uses them. Fields: name; kind; note. The name is never renamed;
+    # an entry moves to the section that holds it once the object exists everywhere.
+    - {name: pgdt_migrator, kind: database role,
+       note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
   forbidden:
     # Names that appear nowhere in the tree, in any case: not in a file, not in a path, not here (the project lead's ruling of 2026-12-03, before
     # the publication freeze). Each is held as its length in characters and the sha256 of its lowercase UTF-8 text; governance/lint_ratchet.py
