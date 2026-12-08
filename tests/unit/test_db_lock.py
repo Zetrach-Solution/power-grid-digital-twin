@@ -17,6 +17,20 @@ sys.path.insert(0, str(REPO))
 from dt.db import lock  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """No test of the lock resolves a host name or opens a socket: either one raises."""
+    import socket
+
+    def refuse(*a, **k):
+        raise AssertionError("a unit test of the lock reached the network")
+
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+
+
 @pytest.fixture
 def state(tmp_path, monkeypatch):
     monkeypatch.setenv(lock.ENV, str(tmp_path))
@@ -593,6 +607,7 @@ def db(state, monkeypatch):
             return c
         return FakeConn(server)
 
+    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")  # the job may declare no database (none-no-db); this fixture has a fake one
     monkeypatch.setattr(client, "dsn", lambda: "host=fake dbname=fake")
     monkeypatch.setattr(client, "_connect", connect)
     yield server
