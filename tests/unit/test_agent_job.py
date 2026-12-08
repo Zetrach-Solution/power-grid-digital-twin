@@ -1166,7 +1166,7 @@ def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     doc, work = _doc(TRIGGER), _doc(WORKFLOW)
     assert rl.triggers(doc) == {"issues", "workflow_run", "pull_request_review", "pull_request_target", "push"} and doc["permissions"] == {}
     assert doc[True]["issues"] == {"types": ["labeled", "closed"]} and doc[True]["push"] == {"branches": ["main"]}
-    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff"], "types": ["completed"]}
+    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff", "e2e"], "types": ["completed"]}
     assert doc[True]["pull_request_review"] == {"types": ["submitted"]} and doc[True]["pull_request_target"] == {"types": ["labeled"]}
     assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "guard_diff.yml")] == ["gates", "guard diff"]
     assert set(doc["jobs"]) == {"dispatch", "release", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
