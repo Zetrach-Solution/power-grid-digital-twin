@@ -14,14 +14,9 @@ def test_in_the_merge_queue_the_base_shas_copy_judges_the_head_sha_tree_and_fork
     assert on["merge_group"] == {"types": ["checks_requested"]} and "pull_request" not in on
     job = wf["jobs"]["guard-diff"]
     steps = job["steps"]
-    checkouts = [s for s in steps if str(s.get("uses", "")).startswith("actions/checkout")]
-    assert len(checkouts) == 2                                              # one per event: test_guard_diff.py reads the first one's ref as the default branch
-    by_event = {s["if"]: s for s in checkouts}
-    pr_checkout = by_event["${{ github.event_name == 'pull_request_target' }}"]
-    mg_checkout = by_event["${{ github.event_name == 'merge_group' }}"]
-    assert checkouts[0] is pr_checkout and pr_checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
-    assert mg_checkout["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
-    assert all(c["with"]["persist-credentials"] is False for c in checkouts) and "head_sha" not in str(checkouts)   # the queue's own tree is never what is checked out to judge
+    checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout"))
+    assert checkout["with"]["ref"] == "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.repository.default_branch }}"
+    assert checkout["with"]["persist-credentials"] is False and "head_sha" not in str(checkout)             # the queue's own tree is never what is checked out to judge
     assert job["concurrency"]["group"] == "guard-diff-${{ github.event_name == 'merge_group' && github.ref || github.event.pull_request.number }}"
     head_check = steps[0]
     assert head_check["if"] == "${{ github.event_name == 'pull_request_target' }}" and "pull_request.head.repo" in str(head_check["env"])       # a merge group has no head repository
