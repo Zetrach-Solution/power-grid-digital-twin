@@ -42,6 +42,7 @@ decisions:
     slices_done: [1, 2, 3, 5]
   "0059": {status: accepted}
   "0060": {status: proposed}
+  "0063": {status: proposed}
   "SO-10": {status: in force, standing_order: true}
 
 people:
@@ -651,8 +652,8 @@ concerns:
     target:
       tool: "Apache Airflow 3 (assets, the OpenLineage provider) with Astronomer Cosmos for dbt"
       ring: adopt
-      replaces: [conf/deploy/host_tasks.yaml]      # only the timers that are data jobs; the file stays for the host's own timers
-      row: "none yet"
+      replaces: [conf/deploy/host_tasks.yaml]      # only the timers that are data jobs; the file stays for the host's own timers (decision 0063)
+      row: "E17"
     canonical: [conf/deploy/host_tasks.yaml, governance/host_tasks.py]
     owns: "the Windows host's scheduled tasks and the WSL timers, compared with the live host and rendered for the Lead, the user-space host's timers and services (rendered for its installer, orchestration/host/install_user_env.sh), and the jobs checkout and the ops checkout (a clone of pgdt-ops) they run code from, each moved by `host_tasks.py checkout`; data jobs are Airflow DAGs and code checks are GitHub Actions schedules (decision 0049)"
     check: auto
