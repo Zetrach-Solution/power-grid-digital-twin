@@ -3049,6 +3049,30 @@ The one-time steps, in this order:
 **Undo.** Unset `DT_DB_ROLE` in the sessions (they are back on their earlier route), then the reversal in the header of
 migrate_072, run by the Lead.
 
+## Migrations through Flyway
+
+`db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064). The normal route is the CI
+job of slice 4; the operator calls the same file:
+
+```bash
+python db/flyway/migrate.py --target warehouse|pub info|validate|migrate|baseline
+```
+
+- `info` lists what Flyway knows of the target: the history table `metadata.flyway_schema_history`, and the pending files.
+- `validate` checks the applied entries against the files and the file names (`validateMigrationNaming`), and changes nothing.
+- `migrate` applies the pending files in version order, each in one transaction. It never runs out of order, and `clean` is disabled.
+- `baseline` writes the baseline entry (073 for the warehouse, 011 for pgdt_pub) once. It is the operator's, by hand, and
+  `baselineOnMigrate` is off: see `operator_478.md`.
+
+The file reads the connection from the DSN file that a host setting names (`PGDT_MIGRATOR_DSN_FILE` for the warehouse,
+`PGDT_PUB_MIGRATOR_DSN_FILE` for pgdt_pub; one line, user `pgdt_migrator`, no password: that is in the pgpass file). It stops before Flyway
+starts when the setting is unset or its file is wrong, when the server is the frozen baseline, when the warehouse is not the warehouse of
+record (`system_identifier`), or when the publication database is not `pgdt_pub`. It copies only the files above the baseline into a
+temporary folder and points Flyway there, so `db/pub`, `db/rollback` and `db/rehearsal` are never read as warehouse migrations.
+A migration above the baseline has no psql meta-command, no superuser statement, no `BEGIN` or `COMMIT`, and a file that needs
+`CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
+checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
+
 ## Things that cost someone an afternoon
 
 - A single non-TEPCO area cannot be estimated alone. TEPCO is the calibration

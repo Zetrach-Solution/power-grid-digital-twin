@@ -1,0 +1,16 @@
+# Flyway's configuration for pgdt_pub, baselined at pub_011 (011 here: the prefix carries the "pub_"). Read by db/flyway/migrate.py, which adds the
+# connection and the location (a temporary folder of the files above the baseline) on the command line. No URL, user or secret belongs in this file.
+[flyway]
+sqlMigrationPrefix = "migrate_pub_"
+sqlMigrationSeparator = "_"
+sqlMigrationSuffixes = [".sql"]
+validateMigrationNaming = true
+
+baselineVersion = "011"
+baselineOnMigrate = false      # the operator baselines once, by hand (migrate.py ... baseline)
+outOfOrder = false
+cleanDisabled = true
+createSchemas = false
+
+defaultSchema = "metadata"
+table = "flyway_schema_history"

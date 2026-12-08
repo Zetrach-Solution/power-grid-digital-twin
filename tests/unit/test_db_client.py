@@ -637,3 +637,20 @@ def test_a_dsn_password_never_reaches_a_log_line_or_a_message():
         assert "s3cret" not in out and "s3 cret" not in out and "***" in out
     assert client._redact("plain_container") == "plain_container"
 
+
+def test_the_dsn_reader_takes_the_setting_and_the_role_of_the_migration_route(monkeypatch, tmp_path):
+    f = tmp_path / "dsn.txt"
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
+    f.write_text("host=h dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    assert client.read_only_dsn("PGDT_MIGRATOR_DSN_FILE", "pgdt_migrator") == "host=h dbname=some_database user=pgdt_migrator"
+    with pytest.raises(SystemExit) as e:
+        client.read_only_dsn("PGDT_MIGRATOR_DSN_FILE")                                # the read-only role is the default: this user is not it
+    assert "not pgdt_ci_ro" in str(e.value)
+    f.write_text("host=h user=pgdt_migrator password=stand-in\n", encoding="utf-8")
+    with pytest.raises(SystemExit) as e:
+        client.read_only_dsn("PGDT_MIGRATOR_DSN_FILE", "pgdt_migrator")
+    assert "carries a password" in str(e.value) and "stand-in" not in str(e.value)
+    monkeypatch.delenv("PGDT_MIGRATOR_DSN_FILE")
+    with pytest.raises(SystemExit) as e:
+        client.read_only_dsn("PGDT_MIGRATOR_DSN_FILE", "pgdt_migrator")
+    assert "PGDT_MIGRATOR_DSN_FILE is not set" in str(e.value)

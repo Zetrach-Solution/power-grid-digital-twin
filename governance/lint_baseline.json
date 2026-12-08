@@ -17,6 +17,7 @@
   "conf/gateway/realm_locale.py",
   "db/archive_keycloak.py",
   "db/archive_warehouse.py",
+  "db/flyway/migrate.py",
   "db/pub/apply_pub.py",
   "db/pub/archive_pub.py",
   "db/pub/generate_pub_003.py",

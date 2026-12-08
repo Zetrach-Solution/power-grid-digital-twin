@@ -143,26 +143,28 @@ def read_only() -> bool:
     return os.environ.get("DT_DB_ROLE") == READ_ONLY_ROLE
 
 
-def read_only_dsn() -> str:
-    """The read-only role's DSN: the first line of the file the environment variable PGDT_CI_RO_DSN_FILE names. Anything else stops the process.
+def read_only_dsn(setting: str = READ_ONLY_DSN_SETTING, role: str = READ_ONLY_ROLE) -> str:
+    """The DSN of `role` (the read-only role by default): the first line of the file the environment variable `setting` names
+    (PGDT_CI_RO_DSN_FILE by default). Anything else stops the process.
 
     The variable is the session's own (the CI job's, a read-only agent session's); no host env file is read here. There is no fallback, to
     DT_DSN or to docker exec: either could be the superuser, and a session that asked for the read-only role must not end up holding more.
-    So the process stops, naming the reason, when a write opt-in is set, when the variable is unset, when the file is missing, unreadable or
-    empty, when its first line is not a libpq connection string, when it carries a password (the password is in the account's pgpass file,
-    never in a DSN), or when its user is not pgdt_ci_ro. The DSN itself is never printed."""
+    So the process stops, naming the reason, when (for the read-only role) a write opt-in is set, when the variable is unset, when the file is
+    missing, unreadable or empty, when its first line is not a libpq connection string, when it carries a password (the password is in the
+    account's pgpass file, never in a DSN), or when its user is not `role`. The DSN itself is never printed. db/flyway/migrate.py calls it with
+    the migration role's setting and name."""
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
 
-    asked = f"DT_DB_ROLE={READ_ONLY_ROLE}"
-    if _writing():
+    asked = f"DT_DB_ROLE={role}" if role == READ_ONLY_ROLE else setting
+    if role == READ_ONLY_ROLE and _writing():
         sys.exit(
             f"[FATAL] {asked} is the read-only role, and a write opt-in ({' or '.join(WRITE_OPT_INS)}) is set. Refusing."
         )
-    named = (os.environ.get(READ_ONLY_DSN_SETTING) or "").strip()
+    named = (os.environ.get(setting) or "").strip()
     if not named:
         sys.exit(
-            f"[FATAL] {asked} connects only over the DSN in its file, and {READ_ONLY_DSN_SETTING} is not set in this session's "
+            f"[FATAL] {asked} connects only over the DSN in its file, and {setting} is not set in this session's "
             "environment. Not falling back to DT_DSN or docker exec."
         )
     file = pathlib.Path(named)
@@ -170,13 +172,13 @@ def read_only_dsn() -> str:
         lines = file.read_text(encoding="utf-8-sig").splitlines()
     except OSError as e:
         sys.exit(
-            f"[FATAL] {asked}: the file {READ_ONLY_DSN_SETTING} names ({file}) cannot be read ({type(e).__name__}). "
+            f"[FATAL] {asked}: the file {setting} names ({file}) cannot be read ({type(e).__name__}). "
             "Not falling back to DT_DSN or docker exec."
         )
     value = lines[0].strip() if lines else ""
     if not value:
         sys.exit(
-            f"[FATAL] {asked}: the file {READ_ONLY_DSN_SETTING} names ({file}) has no DSN on its first line. Refusing."
+            f"[FATAL] {asked}: the file {setting} names ({file}) has no DSN on its first line. Refusing."
         )
     try:
         parts = conninfo_to_dict(value)
@@ -188,9 +190,9 @@ def read_only_dsn() -> str:
         sys.exit(
             f"[FATAL] {asked}: the DSN in {file} carries a password. Remove it: the password belongs in the account's pgpass file. Refusing."
         )
-    if parts.get("user") != READ_ONLY_ROLE:
+    if parts.get("user") != role:
         sys.exit(
-            f"[FATAL] {asked}: the DSN in {file} names the user {parts.get('user')!r}, not {READ_ONLY_ROLE}. Refusing."
+            f"[FATAL] {asked}: the DSN in {file} names the user {parts.get('user')!r}, not {role}. Refusing."
         )
     return value
 
