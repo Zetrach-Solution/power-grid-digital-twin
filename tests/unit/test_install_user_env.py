@@ -171,7 +171,8 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
         if unit.endswith(".timer"):
             assert unit[:-len(".timer")] + ".service" in HOST_UNITS, unit
             timer = dict(parsed["Timer"])
-            assert timer["Persistent"] == "true" and re.fullmatch(r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo", timer["OnCalendar"]), unit
+            when = r"hourly" if unit == "pgdt-clone-fetch.timer" else r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo"
+            assert timer["Persistent"] == "true" and re.fullmatch(when, timer["OnCalendar"]), unit
             assert parsed["Install"] == [("WantedBy", "timers.target")], unit
         elif unit in SERVICE_UNITS:                                      # a long-running service: restarted on failure, enabled by hand
             service = parsed["Service"]
@@ -183,7 +184,23 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
             assert ("Type", "oneshot") in service and [v for k, v in service if k == "ExecStart"], unit
             assert "Install" not in parsed, unit                        # a service runs from its timer alone
     for name, timer in DECLARED[ht.USER_HOST_SECTION].items():
-        assert timer["enabled"] is True and timer["healthchecks"] == [], name
+        assert timer["enabled"] is (name != "clone fetch") and timer["healthchecks"] == [], name
+
+
+def test_the_clone_fetch_timer_is_written_disabled_and_only_fetches():
+    """pgdt-clone-fetch: hourly `git fetch --prune --tags origin` of ~/pgdt/repo, niced, limited to 300 s; written for every role, enabled by
+    hand (RUNBOOK), so the installer never enables it and the unit never moves the checkout."""
+    service = _sections(HOST_UNITS["pgdt-clone-fetch.service"])["Service"]
+    assert [v for k, v in service if k == "ExecStart"] == ["/usr/bin/git -C %h/pgdt/repo fetch --prune --tags origin"]
+    assert ("Nice", "10") in service and ("TimeoutStartSec", "300") in service and ("Type", "oneshot") in service
+    assert "pgdt-clone-fetch.timer" not in ht.enabled_host_timers(DECLARED, "user")
+    for role in ht.HOST_ROLES:
+        assert {"pgdt-clone-fetch.service", "pgdt-clone-fetch.timer"} <= set(_role_list("ROLE_UNITS", role)), role
+        assert "pgdt-clone-fetch.timer" not in _role_list("ROLE_TIMERS", role), role
+
+
+def test_the_origin_the_installer_accepts_is_the_one_checkout_clone_accepts():
+    assert _setting("CLONE_ORIGIN") == ht.CLONE_ORIGIN_NAME
 
 
 def test_docker_hygiene_runs_the_retention_module_from_the_clone_with_the_hosts_python():
@@ -398,6 +415,40 @@ def test_check_reports_every_change_and_makes_none(tmp_path):
         "printf '%s\\n' xt_set | sudo tee /etc/modules-load.d/pgdt-egress-allowlist.conf"]
     assert f"ok: linger is on for {user}" in out and f"ok: /etc/subuid has a range for {user}" in out
     assert re.search(r"^--check: \d+ change\(s\) to make", out, re.M)
+
+
+def _clone(home, origin, tag=None):
+    """A git clone at ~/pgdt/repo with one commit, the given origin and, when `tag` is named, that tag at HEAD."""
+    clone = home / "pgdt" / "repo"
+    clone.mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(clone)]
+    for args in (["init", "-q"], ["remote", "add", "origin", origin], ["commit", "-q", "--allow-empty", "-m", "x"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    if tag:
+        subprocess.run([*git, "tag", tag], check=True, capture_output=True)
+
+
+@needs_bash
+@pytest.mark.parametrize("origin,ok", [
+    ("git@github.com:Zetrach-Solution/power-grid-digital-twin.git", True),
+    ("https://github.com/Zetrach-Solution/power-grid-digital-twin", True),
+    ("/srv/clones/power-grid-digital-twin", False),
+    ("https://github.com/someone-else/power-grid-digital-twin.git", False)])
+def test_step_4_prints_the_clones_origin_and_pinned_tag_and_fails_an_origin_that_is_not_githubs(tmp_path, origin, ok):
+    env, _ = _stand_in(tmp_path)
+    _clone(tmp_path / "home", origin, tag="data-platform-0.3.0")
+    out = _run(env, "--check").stdout
+    assert f"clone origin: {origin}; pinned tag: data-platform-0.3.0" in out
+    fix = "git -C " + str(tmp_path / "home" / "pgdt" / "repo") + " remote set-url origin git@github.com:Zetrach-Solution/power-grid-digital-twin.git"
+    assert (fix not in out) is ok, out
+    assert ("pgdt/repo's origin is not GitHub's" in out) is not ok
+
+
+@needs_bash
+def test_a_clone_on_a_branch_has_no_pinned_tag(tmp_path):
+    env, _ = _stand_in(tmp_path)
+    _clone(tmp_path / "home", "git@github.com:Zetrach-Solution/power-grid-digital-twin.git")
+    assert "pinned tag: none" in _run(env, "--check").stdout
 
 
 @needs_bash

@@ -1220,6 +1220,37 @@ fails, it puts the previous commit back and exits 1. Every run appends a line, i
 venv the ops checkout runs in, so after one, run `checkout --target ops --to` the commit `--show` names: a move that stays repeats the
 smoke import in the new venv.
 
+### The clone of an ESI account
+
+The accounts of the ESI server (`pgdt-svc`, `pgdt-stg`, `pgdt-prd` and the personal account) run their code from `~/pgdt/repo`. Each
+clone is pinned to one release tag from one source, GitHub, moved by one command with a record and a rollback, as the jobs checkout is
+(`host_tasks.py checkout --target clone`, Linux only). The WSL clone is not covered: it follows `main` under `sync_clone.sh`.
+
+1. **Re-point the origin** (once per account; a clone made from another clone on the server has that clone as its origin):
+   `git -C ~/pgdt/repo remote set-url origin git@github.com:Zetrach-Solution/power-grid-digital-twin.git`.
+   `install_user_env.sh` prints the origin and the pinned tag in step 4, and ends with a `not done` line holding this command when the
+   origin is not GitHub's.
+2. **Read key.** One read-only deploy key per account: `ssh-keygen -t ed25519` on the account, the private key never leaves it, the
+   public key added to the repository as read-only by the project lead (by Terraform once #501 lands). No script here makes or places a key.
+3. **Move** to a release tag: `git -C ~/pgdt/repo fetch --tags origin`, then
+   `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>`. It refuses, changing nothing, an
+   origin that is not GitHub's, a name that is not a `conf/deploy/promote.py` tag, a tag the clone does not know or whose commit is not
+   on `origin/main`, and a clone with any change or untracked file (bytecode caches aside). Then it detaches the clone at the tag,
+   rebuilds the environments (`install_linux_env.sh --env`) and imports, in the clone's `.venv`, every repository script the role's units
+   run. Any failure puts the previous commit back and exits 1. Afterwards restart the long-running services (`pgdt-airflow` on
+   `pgdt-svc`) and run `install_user_env.sh --role <role>`, which writes the units of the new tag.
+4. **Back**: `checkout --target clone --role <role> --back` moves to the commit the newest successful move came from.
+5. **Show**: `checkout --target clone --show` says where the clone is and lists the recorded moves. Every run appends one JSON line (UTC
+   time, role, from, to, tag, outcome) to `~/pgdt/logs/clone_checkout.jsonl`.
+6. **The fetch timer.** `pgdt-clone-fetch.timer` runs `git fetch --prune --tags origin` hourly, niced, so a new tag is already in the
+   clone. It never moves the checkout. It is written disabled; enable it once the origin is GitHub's and the key reads it:
+   `systemctl --user enable --now pgdt-clone-fetch.timer`.
+7. **A pinned clone under `sync_clone.sh`.** The DAGs of `pgdt-svc` run `orchestration/wsl/sync_clone.sh`. On a clone detached at the
+   commit of the newest successful record line it moves nothing, checks and rebuilds the environments as usual, and prints
+   `[sync] pinned at <tag> (<commit>)`. Detached anywhere else it refuses (exit 3); on `main` (the WSL host) it is unchanged.
+
+Move `pgdt-svc` outside 01:45-07:00 Tokyo time with no DAG running. Moving to new tags automatically is not done here (S6, #497).
+
 ## Development environment (WSL) (2026-12-01)
 
 Development moves into WSL2 `Ubuntu-24.04` on this host (the project lead's ruling of 2026-12-01, option B): agent sessions run in
@@ -1568,7 +1599,7 @@ cd ~/pgdt/repo && DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock python3 -s -E 
 journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove and build cache lines
 ```
 
-To install it after a pull request that changes the unit: `git -C ~/pgdt/repo pull --ff-only`, then
+To install it after a pull request that changes the unit: `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role <role> --to <tag>` ("The clone of an ESI account"), then
 `bash ~/pgdt/repo/orchestration/host/install_user_env.sh` (it writes `pgdt-docker-hygiene.service` again and keeps the timer enabled), and
 `systemctl --user start pgdt-docker-hygiene.service` for a first run now.
 
@@ -2492,7 +2523,7 @@ Outside 01:45-07:00 Tokyo time, with the DAGs that write the warehouse paused (t
 their connections for the length of a stop and a start).
 
 ```bash
-git -C ~/pgdt/repo pull --ff-only
+~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>
 docker build -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f ~/pgdt/repo/db/pgbackrest/Dockerfile ~/pgdt/repo/db/pgbackrest/
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade --check      # reports only; exit 1 on anything that blocks
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade
@@ -2668,7 +2699,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the
 off-site copy's 3-hour limit):
 
-1. ESI, as `pgdt-svc`: `git -C ~/pgdt/repo pull --ff-only`, so the clone is at the merged commit.
+1. ESI, as `pgdt-svc`: `~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>`, so the clone is at the release tag that holds the merged commit.
 2. WSL host: `PGDT_OFFSITE_KINDS=pub,keycloak` in the host env file of the account that runs the WSL off-site copy, then its dry run
    lists `pub` and `keycloak` alone ("Off-site copy (OneDrive)", On the WSL host). This comes before step 5, so no kind ever has two
    writers.

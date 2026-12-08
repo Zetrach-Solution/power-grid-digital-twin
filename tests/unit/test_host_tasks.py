@@ -1105,7 +1105,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     render --system-units the WSL host's."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[:4] == list(ht.user_host_units(d, "user"))[:4]
+    assert list(svc)[:6] == list(ht.user_host_units(d, "user"))[:6]
     assert {"pgdt-db.service", "pgdt-airflow-db.service", "pgdt-airflow.service", "pgdt-mlflow.service"} <= set(svc)
     for unit, (_, text) in svc.items():
         rc, out = _run(monkeypatch, capsys, ["render", unit])
@@ -1128,8 +1128,10 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
     Every one of its own units is named pgdt-prd-*, so no unit of another account's role is installed or replaced by it."""
     d = ht.load(DECLARED)
     prd = ht.user_host_units(d, "prd")
-    assert list(prd)[:4] == list(ht.user_host_units(d, "user"))[:4]
-    own = list(prd)[4:]
+    housekeeping = list(d[ht.USER_HOST_SECTION]["Docker hygiene"]["units"]) + list(d[ht.USER_HOST_SECTION]["disk budget"]["units"]) \
+        + list(d[ht.USER_HOST_SECTION]["clone fetch"]["units"])
+    assert list(prd)[:6] == housekeeping
+    own = list(prd)[6:]
     assert own and all(u.startswith("pgdt-prd-") for u in own)
     assert not set(own) & (set(ht.user_host_units(d, "user")) | set(ht.user_host_units(d, "svc")))
     assert {"pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service", "pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"} <= set(prd)
