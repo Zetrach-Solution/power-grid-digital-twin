@@ -89,9 +89,6 @@ def _mismatches(pol):
 
 def test_every_reader_sees_the_guard_of_the_result_as_the_literal_above():
     assert _mismatches(policy.load()) == []
-    if (ROOT / "governance" / "review_route.py").exists():                      # the CI Reviewer's route, where it lives with the product, reads the same merged policy
-        import review_route as rr
-        assert _mismatches(rr.policy_from_ref("HEAD")[0]) == []
 
 
 def test_the_literal_check_fails_when_any_one_guarded_rule_or_class_is_removed():

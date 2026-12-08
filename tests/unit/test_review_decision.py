@@ -1,0 +1,184 @@
+"""The approval decision (governance/review_decision.py): four conditions, and only at the head that was reviewed."""
+import json
+import pathlib
+import sys
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "governance"))
+import review_decision as rd  # noqa: E402
+
+HEAD = "a" * 40
+OTHER = "b" * 40
+OWNERS = (ROOT / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+
+
+def runs(**over):
+    out = [{"name": n, "status": "completed", "conclusion": "success", "head_sha": HEAD, "started_at": "2026-12-06T01:00:00Z"} for n in rd.REQUIRED_CHECKS]
+    for r in out:
+        r.update(over.get(r["name"], {}))
+    return out
+
+
+def decide(**over):
+    kw = dict(head=HEAD, reviewed=HEAD, check_runs=runs(), changed_paths=["dt/foo.py", "docs/x.md"], codeowners_text=OWNERS,
+              findings={"reviewed_head": HEAD, "blocking": []}, labels=["agent:work"])
+    kw.update(over)
+    return rd.decide(**kw)
+
+
+def test_all_four_conditions_approve():
+    d = decide()
+    assert d["approve"] and d["reasons"] == [] and all(d["conditions"].values())
+
+
+def test_required_checks_are_the_rulesets_three():
+    assert len(rd.REQUIRED_CHECKS) == 3
+
+
+@pytest.mark.parametrize("state", [{"conclusion": "failure"}, {"conclusion": "skipped"}, {"conclusion": None, "status": "in_progress"}])
+def test_a_required_check_that_is_not_success_refuses(state):
+    d = decide(check_runs=runs(**{rd.REQUIRED_CHECKS[0]: state}))
+    assert not d["approve"] and not d["conditions"]["checks"] and "(a)" in d["reasons"][0]
+
+
+def test_a_missing_required_check_refuses():
+    d = decide(check_runs=runs()[1:])
+    assert not d["approve"] and "missing" in d["reasons"][0]
+
+
+def test_checks_of_another_sha_do_not_count():
+    other = [dict(r, head_sha=OTHER) for r in runs()]
+    assert not decide(check_runs=other)["approve"]
+
+
+def test_the_latest_run_of_a_check_stands():
+    old = dict(runs()[0], conclusion="failure", started_at="2026-12-06T00:00:00Z")
+    assert decide(check_runs=[old] + runs())["approve"]
+    new = dict(runs()[0], conclusion="failure", started_at="2026-12-06T02:00:00Z")
+    assert not decide(check_runs=runs() + [new])["approve"]
+
+
+@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/gates.yml", "governance/policy.py", "dt/engine/registry.py",
+                                  "conf/model/engines/estimate.yaml", "x/y/z.pyc", "a/__pycache__/m.txt", "sub/.gitattributes"])
+def test_a_path_with_an_owner_refuses(path):
+    d = decide(changed_paths=["dt/foo.py", path])
+    assert not d["approve"] and not d["conditions"]["owners"] and path in d["reasons"][0]
+
+
+@pytest.mark.parametrize("path", [".github/workflows/reviewer.yml", "governance/review_decision.py", "dt/engine/other.py", "docs/policy.py.md", "dt/__init__.pyx"])
+def test_a_path_without_an_owner_passes(path):
+    assert decide(changed_paths=[path])["conditions"]["owners"]
+
+
+def test_the_last_matching_rule_wins_and_a_rule_without_owner_clears():
+    text = "/a/ @lead\n/a/free/ \n*.md @lead\n"
+    rules = rd.parse_codeowners(text)
+    assert rd.owners_of("a/x.py", rules) == ["@lead"]
+    assert rd.owners_of("a/free/x.py", rules) == []
+    assert rd.owners_of("docs/n.md", rules) == ["@lead"]
+    assert rd.owners_of("b/a/x.py", rules) == []          # anchored
+
+
+def test_no_changed_files_read_refuses():
+    assert not decide(changed_paths=[])["approve"]
+
+
+@pytest.mark.parametrize("findings", [None, [], "ok", {"reviewed_head": HEAD}, {"reviewed_head": HEAD, "blocking": "none"}, {"reviewed_head": HEAD, "blocking": [1]}, {"reviewed_head": HEAD, "blocking": None}])
+def test_findings_that_are_not_the_expected_shape_refuse(findings):
+    d = decide(findings=findings)
+    assert not d["approve"] and not d["conditions"]["blocking"]
+
+
+def test_findings_made_at_another_head_refuse():
+    d = decide(findings={"reviewed_head": OTHER, "blocking": []})
+    assert not d["approve"] and "not at the current head" in d["reasons"][0]
+    assert not decide(findings={"blocking": []})["approve"]
+
+
+def test_a_blocking_finding_refuses_and_is_quoted():
+    d = decide(findings={"reviewed_head": HEAD, "blocking": ["dt/foo.py:3: types a published figure"]})
+    assert not d["approve"] and "types a published figure" in " ".join(d["reasons"])
+
+
+def test_a_blank_blocking_entry_is_not_a_finding():
+    assert decide(findings={"reviewed_head": HEAD, "blocking": ["  "]})["approve"]
+
+
+def test_the_waiting_label_refuses():
+    d = decide(labels=["agent:work", "state/waiting-human"])
+    assert not d["approve"] and not d["conditions"]["label"]
+
+
+@pytest.mark.parametrize("head,reviewed", [(HEAD, OTHER), (HEAD, ""), (HEAD, None), ("short", "short"), ("", "")])
+def test_a_head_that_was_not_reviewed_is_never_approved(head, reviewed):
+    d = decide(head=head, reviewed=reviewed, check_runs=[dict(r, head_sha=head) for r in runs()])
+    assert not d["approve"]
+
+
+def test_every_failed_condition_is_reported_once():
+    d = decide(check_runs=[], changed_paths=[".github/CODEOWNERS"], findings={"reviewed_head": HEAD, "blocking": ["x"]}, labels=["state/waiting-human"])
+    assert not d["approve"] and not any(d["conditions"].values())
+    assert [r[:3] for r in d["reasons"]] == ["(a)", "(b)", "(c)", "(d)"]
+
+
+def test_the_audit_line_names_the_pull_request_the_sha_and_the_four_conditions():
+    line = rd.summary_line(7, decide())
+    assert line == f"auto-approved: pull request #7, sha {HEAD}, checks=yes owners=yes blocking=yes label=yes"
+
+
+def test_the_approval_names_the_sha_in_a_marker_the_audit_reads():
+    body = rd.approval_body(7, decide())
+    assert f"<!-- {rd.MARKER} pr=7 sha={HEAD} -->" in body
+
+
+def test_the_refusal_comment_lists_the_reasons_and_names_the_label():
+    body = rd.comment_body(decide(labels=["state/waiting-human"]))
+    assert rd.WAITING_LABEL in body and "(d)" in body
+
+
+def _write(tmp_path, name, data):
+    p = tmp_path / name
+    p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    return str(p)
+
+
+def _cli(tmp_path, findings, labels=()):
+    return ["--pr", "7", "--head", HEAD, "--reviewed", HEAD, "--checks", _write(tmp_path, "c.json", runs()),
+            "--files", _write(tmp_path, "f.json", ["dt/foo.py"]), "--codeowners", str(ROOT / ".github" / "CODEOWNERS"),
+            "--findings", findings, "--labels", _write(tmp_path, "l.json", list(labels)), "--out", str(tmp_path / "d.json"),
+            "--comment", str(tmp_path / "comment.md"), "--summary", str(tmp_path / "summary.md")]
+
+
+def test_cli_approves_and_writes_one_summary_line(tmp_path):
+    assert rd.main(_cli(tmp_path, _write(tmp_path, "r.json", {"reviewed_head": HEAD, "blocking": []}))) == 0
+    assert json.loads((tmp_path / "d.json").read_text())["approve"] is True
+    assert len((tmp_path / "summary.md").read_text().splitlines()) == 1
+    assert not (tmp_path / "comment.md").exists()
+
+
+def test_pending_names_the_required_checks_that_have_not_completed():
+    assert rd.pending(runs(), HEAD) == []
+    assert rd.pending(runs(**{rd.REQUIRED_CHECKS[1]: {"status": "queued", "conclusion": None}}), HEAD) == [rd.REQUIRED_CHECKS[1]]
+    assert rd.pending(runs()[:1], HEAD) == list(rd.REQUIRED_CHECKS[1:])
+    assert rd.pending(runs(), OTHER) == list(rd.REQUIRED_CHECKS)
+
+
+def test_cli_pending_prints_the_names(tmp_path, capsys):
+    assert rd.main(["pending", "--head", HEAD, "--checks", _write(tmp_path, "c.json", runs()[:2])]) == 0
+    assert capsys.readouterr().out.split("\n")[:-1] == [rd.REQUIRED_CHECKS[2]]
+
+
+def test_cli_writes_the_approval_body_only_when_approving(tmp_path):
+    args = _cli(tmp_path, _write(tmp_path, "r.json", {"reviewed_head": HEAD, "blocking": []})) + ["--approval", str(tmp_path / "a.md")]
+    rd.main(args)
+    assert f"sha={HEAD}" in (tmp_path / "a.md").read_text()
+
+
+def test_cli_refuses_on_a_missing_or_broken_findings_file(tmp_path):
+    for name, text in (("missing.json", None), ("bad.json", "{not json")):
+        path = str(tmp_path / name) if text is None else _write(tmp_path, name, text)
+        assert rd.main(_cli(tmp_path, path)) == 0
+        assert json.loads((tmp_path / "d.json").read_text())["approve"] is False
+    assert not (tmp_path / "summary.md").exists() and (tmp_path / "comment.md").exists()

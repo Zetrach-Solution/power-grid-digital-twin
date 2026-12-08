@@ -1,19 +1,11 @@
 {
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "reviewed_head", "tier", "must_fix", "risks", "look_at_by_eye", "not_checked", "reserved",
-               "reserved_class"],
+  "required": ["reviewed_head", "blocking", "notes", "not_checked"],
   "properties": {
-    "verdict": {"type": "string", "enum": ["merge", "merge_after_notes", "do_not_merge"]},
     "reviewed_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
-    "tier": {"type": "string", "enum": ["full", "routine", "light"]},
-    "must_fix": {"type": "array", "items": {"type": "string"}},
-    "risks": {"type": "array", "items": {"type": "string"}},
-    "look_at_by_eye": {"type": "array", "items": {"type": "string"}},
-    "not_checked": {"type": "array", "items": {"type": "string"}},
-    "reserved": {"type": "boolean"},
-    "reserved_class": {"type": ["string", "null"]},
-    "lane_clear": {"type": "boolean"},
-    "envelope": {"type": ["string", "null"], "pattern": "^[a-z0-9][a-z0-9-]*$"}
+    "blocking": {"type": "array", "items": {"type": "string"}},
+    "notes": {"type": "array", "items": {"type": "string"}},
+    "not_checked": {"type": "array", "items": {"type": "string"}}
   }
 }
