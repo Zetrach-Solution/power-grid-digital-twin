@@ -222,6 +222,8 @@ def dataset_definitions():
     exe = next((p for p in (folder / ".venv" / "Scripts" / "dbt.exe", folder / ".venv" / "bin" / "dbt") if p.is_file()), None)
     if exe is None:
         die("dbt/.venv holds no dbt: run `uv sync --frozen` in dbt/ once (it installs dbt/uv.lock), then build again")
+    log(f"$ {exe} deps   (in dbt/: the locked packages of dbt/package-lock.yml)")
+    subprocess.run([str(exe), "deps"], check=True, cwd=folder, env=dict(os.environ, **PARSE_ENV))
     log(f"$ {exe} parse --no-partial-parse   (in dbt/, no database is read)")
     subprocess.run([str(exe), "parse", "--no-partial-parse"], check=True, cwd=folder, env=dict(os.environ, **PARSE_ENV))
     if str(ROOT) not in sys.path:

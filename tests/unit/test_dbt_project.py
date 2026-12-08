@@ -226,6 +226,7 @@ def test_every_dbt_command_of_the_dag_runs_the_prod_target_and_nothing_else_name
     check reads and the relations the build writes are the prod target's, dbt_prod."""
     tasks = _load_dag()
     assert _load_dag.module.TARGET == "prod"
+    assert '/dbt/.venv/bin/dbt" deps && "' in tasks["firewall_check"].kw["bash_command"]                # the locked packages (dbt/package-lock.yml) first
     assert '/dbt/.venv/bin/dbt" parse --target prod && ' in tasks["firewall_check"].kw["bash_command"]
     for name in DBT_TASKS:
         cmd = tasks[name].kw["bash_command"]

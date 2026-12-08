@@ -1,12 +1,17 @@
 """The dependencies' licences: every locked package is permissive, or a reviewed exception says why it may stay (contract C45, to-do row B5).
 
-The repository's own code is under the PolyForm Shield License 1.0.0 (LICENSE, decision 0057), which the licensor may also grant on other terms. This check reads the three locks and judges the licence each locked package declares:
+The repository's own code is under the PolyForm Shield License 1.0.0 (LICENSE, decision 0057), which the licensor may also grant on other terms. This check reads the four locks and judges the licence each locked package declares:
 
   pypi  the pins of requirements_lock.txt, every platform's (a pin with a marker such as sys_platform == 'linux' included), and the packages
         of dbt/uv.lock, dbt's own environment (dbt/pyproject.toml says why it is apart). Each licence comes from an installed package's
         metadata (importlib.metadata): the interpreter's environment, built from requirements_lock.txt, then dbt/.venv when it is built
         here. A pin of requirements_lock.txt that applies here and is missing or at another version fails as "cannot judge" instead of
         being judged on the wrong files.
+  dbt   the hub packages of dbt/package-lock.yml (dbt_utils), which `dbt deps` installs into dbt/dbt_packages/. Each needs a line
+        `dbt:owner/name==version | declared` in governance/licence_declarations.txt. Where the package is installed at the locked version, the
+        line is checked against its LICENSE file (it must name the declared licence); where it is not, the line is judged in its place; a
+        package with no line fails, as a Python pin installed nowhere does, and a line the lock does not need fails too. A package from
+        git, a tarball or a folder cannot be judged and stops the check.
   npm   every package in web/package-lock.json, with the `license` field the lock records. Development tools are judged as well.
 
 The declarations. Not every environment holds every Python pin: a Linux-only pin is not installed on Windows (pywin32 the reverse), and
@@ -44,14 +49,18 @@ import re
 import tempfile
 import tomllib
 
+import yaml
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PY_LOCK_REL = "requirements_lock.txt"
 DBT_LOCK_REL = "dbt/uv.lock"
 DBT_ENV_REL = "dbt/.venv"
+DBT_PKG_LOCK_REL = "dbt/package-lock.yml"
+DBT_PKG_DIR_REL = "dbt/dbt_packages"
 NPM_LOCK_REL = "web/package-lock.json"
 EXCEPTIONS_REL = "governance/licence_exceptions.txt"
 DECLARATIONS_REL = "governance/licence_declarations.txt"
-ECOSYSTEMS = ("pypi", "npm")
+ECOSYSTEMS = ("pypi", "npm", "dbt")
 
 # SPDX identifiers, upper-cased. A WITH exception widens what its licence allows, so the licence before it is judged.
 PERMISSIVE = {"MIT", "MIT-0", "MIT-CMU", "X11", "BSD-2-CLAUSE", "BSD-3-CLAUSE", "0BSD", "APACHE-2.0", "ISC", "PSF-2.0", "PYTHON-2.0",
@@ -226,19 +235,23 @@ def environment(venv):
 
 
 def read_declarations(text):
-    """({(name, version): declared}, [malformed lines]). A line is `pypi:name==version | declared`."""
+    """({(name, version): declared}, [malformed lines]). A line is `pypi:name==version | declared`, or `dbt:owner/name==version | declared` for a
+    package of dbt/package-lock.yml, whose key name is `dbt:owner/name`."""
     got, bad = {}, []
     for n, line in enumerate(text.splitlines(), 1):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         parts = [p.strip() for p in line.split(" | ")]
-        m = re.fullmatch(r"pypi:([A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)", parts[0])
+        m = re.fullmatch(r"(pypi:[A-Za-z0-9][A-Za-z0-9._-]*|dbt:[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)==(\S+)", parts[0])
         if len(parts) != 2 or not m or not parts[1]:
-            bad.append(f"{DECLARATIONS_REL} line {n}: not `pypi:name==version | declared`: {line[:80]}")
+            bad.append(f"{DECLARATIONS_REL} line {n}: not `pypi:name==version | declared` or `dbt:owner/name==version | declared`: {line[:80]}")
             continue
-        key = (normalise(m.group(1)), m.group(2))
+        eco, name = m.group(1).split(":", 1)
+        key = (normalise(name) if eco == "pypi" else name, m.group(2))
+        if eco == "dbt":
+            key = ("dbt:" + key[0], key[1])
         if key in got:
-            bad.append(f"{DECLARATIONS_REL} line {n}: pypi:{key[0]}=={key[1]} is listed twice")
+            bad.append(f"{DECLARATIONS_REL} line {n}: {eco}:{key[0].removeprefix('dbt:')}=={key[1]} is listed twice")
         got[key] = parts[1]
     return got, bad
 
@@ -298,9 +311,77 @@ def pypi_packages(lock_text, dbt_lock_text, declarations, metadata=importlib.met
             continue
         rows.append((name, ver, shown, cls))
     for name, ver in sorted(declarations):
+        if name.startswith("dbt:"):
+            continue                                                      # a dbt package's line: dbt_packages() judges it
         if (name, ver) not in needed:
             where = f"every environment built from {PY_LOCK_REL} installs" if (name, ver) in plain else "no lock holds"
             failures.append(f"pypi {name}=={ver}: a declaration for a pin {where}; delete the line")
+    return rows, recorded, problems, failures
+
+
+# ---------------------------------------------------------------- the dbt package lock
+def dbt_locked(text):
+    """([(owner/name, version)] of the hub packages of a dbt package-lock.yml, [what stops the judging])."""
+    doc = yaml.safe_load(text)
+    if not isinstance(doc, dict) or not isinstance(doc.get("packages", []), list):
+        return [], ["has no `packages` list"]
+    rows, problems = [], []
+    for entry in doc.get("packages") or []:
+        if isinstance(entry, dict) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", str(entry.get("package", ""))) \
+                and entry.get("version") is not None:
+            rows.append((str(entry["package"]), str(entry["version"])))
+        else:
+            problems.append(f"a package of {DBT_PKG_LOCK_REL} is not a hub package with a version (only `package:` and `version:` are judged): {str(entry)[:80]}")
+    return rows, problems
+
+
+def dbt_installed(root, name):
+    """(version, LICENSE text) of a hub package installed in `root`/dbt/dbt_packages, or None when it is not installed. A package folder is named by the
+    package's project name, the part of the hub name after the slash; a folder without a LICENSE file has the text ''."""
+    folder = pathlib.Path(root) / DBT_PKG_DIR_REL / name.split("/", 1)[1]
+    try:
+        version = str((yaml.safe_load((folder / "dbt_project.yml").read_text(encoding="utf-8")) or {}).get("version", "?"))
+    except (OSError, ValueError, yaml.YAMLError, AttributeError):
+        return None
+    text = next((p.read_text(encoding="utf-8", errors="replace") for p in sorted(folder.iterdir()) if re.fullmatch(r"(?i)licen[cs]e(\.\w+)?", p.name)), "")
+    return version, text
+
+
+def dbt_packages(lock_text, declarations, root=ROOT):
+    """([(name, version, declared, class)], the number judged from a recorded declaration, [problems that stop the check], [failures of the
+    declarations]) for dbt/package-lock.yml. A package installed under `root`/dbt/dbt_packages has its declaration checked against its LICENSE
+    file; one that is not installed is judged from its declaration, and with none the check cannot judge."""
+    locked, problems = dbt_locked(lock_text)
+    rows, failures, recorded = [], [], 0
+    for name, ver in locked:
+        record = declarations.get(("dbt:" + name, ver))
+        got = dbt_installed(root, name)
+        if got is not None and got[0] != ver:
+            problems.append(f"dbt {name} is locked at {ver} but {got[0]} is installed: run `dbt deps` in dbt/")
+            continue
+        if got is not None:
+            seen = sorted({n for n, _ in names_in(got[1])})
+            if not got[1].strip():
+                problems.append(f"dbt {name}=={ver} is installed with no LICENSE file: its licence cannot be read")
+                continue
+            if record is None:
+                failures.append(f"dbt {name}=={ver} ({DBT_PKG_LOCK_REL}) has no line in {DECLARATIONS_REL}: add `dbt:{name}=={ver} | <its SPDX licence>`; "
+                                f"its LICENSE file names {', '.join(seen) or 'no licence the check knows'}")
+                continue
+            wanted = {n for n, _ in names_in(record)}
+            if not wanted or not wanted <= set(seen):
+                failures.append(f"dbt {name}=={ver}: {DECLARATIONS_REL} records `{record}`, its LICENSE file names {', '.join(seen) or 'no licence the check knows'}; correct the line")
+        elif record is None:
+            problems.append(f"dbt {name}=={ver} ({DBT_PKG_LOCK_REL}) is installed nowhere here and {DECLARATIONS_REL} records no declaration for it: "
+                            f"run `dbt deps` in dbt/ and add the line the check prints, or record its licence")
+            continue
+        else:
+            recorded += 1
+        rows.append((name, ver, record or "none", judge(*undeclared(record)) if record else "unknown"))
+    held = set(locked)
+    for name, ver in sorted(declarations):
+        if name.startswith("dbt:") and (name[4:], ver) not in held:
+            failures.append(f"dbt {name[4:]}=={ver}: a declaration for a package {DBT_PKG_LOCK_REL} does not hold; delete the line")
     return rows, recorded, problems, failures
 
 
@@ -375,7 +456,7 @@ def summary(eco, rows, recorded=0):
 
 
 def scan(root=ROOT, metadata=importlib.metadata.metadata, version=importlib.metadata.version, applies=None, dbt_env=None):
-    """(failures, summaries, excepted) for the three locks under `root` against its exceptions and declarations. What stops the judging (a
+    """(failures, summaries, excepted) for the four locks under `root` against its exceptions and declarations. What stops the judging (a
     file that cannot be read, a pin not installed as locked, a pin installed nowhere here with no declaration) is a failure too, so the
     contract fails closed. `dbt_env` looks a package up in dbt's environment; by default, `root`/dbt/.venv when it is built."""
     root = pathlib.Path(root)
@@ -401,6 +482,17 @@ def scan(root=ROOT, metadata=importlib.metadata.metadata, version=importlib.meta
         excepted += lines
         failures += fails + more
     try:
+        rows, recorded, more_problems, fails = dbt_packages((root / DBT_PKG_LOCK_REL).read_text(encoding="utf-8"), declarations, root)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        problems.append(f"{DBT_PKG_LOCK_REL} cannot be read ({e})")
+    else:
+        problems += more_problems
+        if not more_problems:
+            lines, more = verdict("dbt", rows, exceptions)
+            summaries.append(summary("dbt", rows, recorded))
+            excepted += lines
+            failures += fails + more
+    try:
         rows = npm_packages(json.loads((root / NPM_LOCK_REL).read_text(encoding="utf-8")))
     except (OSError, ValueError) as e:
         problems.append(f"{NPM_LOCK_REL} cannot be read ({e})")
@@ -423,7 +515,8 @@ _PLANTED_UV = "".join(f'[[package]]\nname = "{n}"\nversion = "{v}"\nsource = {s}
     ("epsilon", "5.0", '{ registry = "https://pypi.org/simple" }')))
 _PLANTED_NPM = {"packages": {"": {}, "node_modules/c": {"version": "1.0.0"}, "node_modules/d": {"version": "1.0.0", "license": "MIT"}}}
 _PLANTED_OK = "pypi:alpha | GPL-3.0-only | planted\nnpm:c | none | planted\n"
-_PLANTED_DECL = "pypi:delta==4.0 | MIT\npypi:epsilon==5.0 | MIT\n"
+_PLANTED_PKG_LOCK = "packages:\n- package: acme/planted\n  version: 1.0.0\nsha1_hash: 00\n"
+_PLANTED_DECL = "pypi:delta==4.0 | MIT\npypi:epsilon==5.0 | MIT\ndbt:acme/planted==1.0.0 | MIT\n"
 _PLANTED_CASES = (       # (what, the pypi lock, the exceptions, the declarations, a text one failure must hold)
     ("a copyleft pin without an exception", _PLANTED_LOCK, "npm:c | none | planted\n", _PLANTED_DECL, "pypi alpha 1.0: `GPL-3.0-only`"),
     ("a package that names no licence, without an exception", _PLANTED_LOCK, "pypi:alpha | GPL-3.0-only | planted\n", _PLANTED_DECL,
@@ -441,6 +534,12 @@ _PLANTED_CASES = (       # (what, the pypi lock, the exceptions, the declaration
     ("a declaration the installed metadata contradicts", _PLANTED_LOCK, _PLANTED_OK, "pypi:delta==4.0 | MIT\npypi:epsilon==5.0 | Apache-2.0\n",
      "records `Apache-2.0`, the installed metadata declares `MIT`"),
     ("a declaration no pin needs", _PLANTED_LOCK, _PLANTED_OK, _PLANTED_DECL + "pypi:beta==2.0 | MIT\n", "pypi beta==2.0: a declaration for a pin"),
+    ("a dbt package with no declaration", _PLANTED_LOCK, _PLANTED_OK, "pypi:delta==4.0 | MIT\npypi:epsilon==5.0 | MIT\n",
+     "cannot judge: dbt acme/planted==1.0.0"),
+    ("a copyleft dbt package, judged from its declaration", _PLANTED_LOCK, _PLANTED_OK,
+     "pypi:delta==4.0 | MIT\npypi:epsilon==5.0 | MIT\ndbt:acme/planted==1.0.0 | GPL-3.0-only\n", "dbt acme/planted 1.0.0: `GPL-3.0-only`"),
+    ("a declaration for a dbt package the lock does not hold", _PLANTED_LOCK, _PLANTED_OK, _PLANTED_DECL + "dbt:acme/gone==2.0.0 | MIT\n",
+     "dbt acme/gone==2.0.0: a declaration for a package"),
 )
 
 
@@ -468,6 +567,7 @@ def self_test():
         for rel in (NPM_LOCK_REL, EXCEPTIONS_REL, DBT_LOCK_REL):
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / NPM_LOCK_REL).write_text(json.dumps(_PLANTED_NPM), encoding="utf-8")
+        (root / DBT_PKG_LOCK_REL).write_text(_PLANTED_PKG_LOCK, encoding="utf-8")
         (root / DBT_LOCK_REL).write_text(_PLANTED_UV, encoding="utf-8")
 
         def failures(lock_text, exc_text, decl_text):

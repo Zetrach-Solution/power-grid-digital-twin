@@ -309,6 +309,10 @@ def parse_manifest(root=ROOT, timeout=600):
     if exe is None:
         raise ManifestError("dbt/.venv holds no dbt: run `uv sync --frozen` in dbt/ once (it installs dbt/uv.lock)")
     with tempfile.TemporaryDirectory(prefix="pgdt_c43_") as tmp:
+        d = subprocess.run([str(exe), "deps", "--log-path", tmp], cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV},
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)   # the locked packages, before the parse reads their macros
+        if d.returncode:
+            raise ManifestError(f"dbt deps failed (exit {d.returncode}): {(d.stdout + d.stderr).strip()[-400:]}")
         p = subprocess.run([str(exe), "parse", "--no-partial-parse", "--target-path", tmp, "--log-path", tmp],
                            cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV}, capture_output=True,
                            text=True, encoding="utf-8", errors="replace", timeout=timeout)

@@ -12,6 +12,11 @@
 # Windows-only line (pywin32) and the dbt lines are proved only on a push run to main (the database job runs every contract on Windows, after
 # `uv sync --frozen --project dbt`) and on a developer checkout with dbt/.venv built. So a wrong dbt or Windows line passes a pull request and
 # fails on main after the merge. The Linux-only lines were read from PyPI's JSON API, not from installed metadata.
+#
+# The dbt packages of dbt/package-lock.yml have a line each, `dbt:owner/name==version | SPDX licence`. Where `dbt deps` has installed the
+# package (dbt/dbt_packages/), the line must be a licence its LICENSE file names; where it has not, the check judges the line in its place.
+# With no line, or with a line for another version than the lock's, the check fails.
+dbt:dbt-labs/dbt_utils==1.3.0 | Apache-2.0
 pypi:agate==1.9.1 | License: MIT; Classifier: MIT License
 pypi:babel==2.18.0 | License: BSD-3-Clause; Classifier: BSD License
 pypi:charset-normalizer==3.5.2 | License: MIT

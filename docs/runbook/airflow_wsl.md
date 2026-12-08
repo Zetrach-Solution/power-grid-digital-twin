@@ -323,7 +323,8 @@ when triggered. Four tasks, in order; a red task skips the ones after it, and so
    `dt/ingest/coverage_refresh.py --check`. It skips the run (exit 99) when `public_data.input_coverage` is fresh, or while
    the lock is held (a load or a migration is running; the next run looks again). It is red when the lock is stale or
    unusable, when the coverage cannot be read, and when a manual run finds the lock held;
-2. `firewall_check`: `dbt parse --target prod`, then `dbt/firewall_check.py` over the manifest it wrote; it connects to no database;
+2. `firewall_check`: `dbt deps` (installs the packages `dbt/package-lock.yml` locks, dbt_utils, into `dbt/dbt_packages/`; the
+   host needs the dbt package hub, `hub.getdbt.com`, or the task goes red), `dbt parse --target prod`, then `dbt/firewall_check.py` over the manifest it wrote; it connects to no database;
 3. `dbt_build`: `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
 4. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
 
@@ -370,7 +371,7 @@ for a task after a red one. A red task's log (click the task, then **Logs**) sho
 when no load or migration holds the lock: a manual run does not wait, it goes red at `due`. Two dbt runs at once can exceed
 `dbt_runner`'s connection limit, and the later one goes red. The tasks that connect need the host settings
 `PGDT_DAG_STATE_DIR` and `PGDT_DBT_PASSWORD_FILE` in `~/.config/pgdt/host.env`, and the dbt tasks the clone's dbt
-environment (`cd dbt && uv sync --frozen`); without them the task refuses and says why.
+environment (`cd dbt && uv sync --frozen`, and `dbt deps` once for its packages, which the `firewall_check` task also runs); without them the task refuses and says why.
 
 **Known state, 2026-11-30.** No model has a strangler proof. For `station_features`, `substation_mesh`, `mesh_city_map`,
 `fit_pv_city_solar`, `pv_mesh_1km`, `pv_capacity_cell`, `substation_pv_area_weighted`, `pv_rollup_report`, `pv_rollup_movement`,

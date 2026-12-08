@@ -306,9 +306,10 @@ def test_a_stale_exception_fails():
                         "pypi gone: an exception for a package no lock holds any more; delete the line"]
 
 
-def _tree(tmp_path, lock, npm, exceptions, declarations="", uv=""):
+def _tree(tmp_path, lock, npm, exceptions, declarations="", uv="", pkg_lock="packages: []\n"):
     for folder in ("web", "governance", "dbt"):
         (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / lc.DBT_PKG_LOCK_REL).write_text(pkg_lock, encoding="utf-8")
     (tmp_path / lc.PY_LOCK_REL).write_text(lock, encoding="utf-8")
     (tmp_path / lc.DBT_LOCK_REL).write_text(uv, encoding="utf-8")
     (tmp_path / lc.DECLARATIONS_REL).write_text(declarations, encoding="utf-8")
@@ -332,7 +333,7 @@ def test_scan_fails_on_a_flagged_package_and_passes_with_its_exceptions(tmp_path
     lock = "alpha==1.0 \\\n    --hash=sha256:00\n"
     failures, summaries, excepted = _scan(_tree(tmp_path, lock, NPM, ""))
     assert len(failures) == 3 and all("no reviewed exception" in f for f in failures)
-    assert summaries[0].startswith("pypi: 1 locked packages judged") and summaries[1].startswith("npm: 4 locked packages judged")
+    assert summaries[0].startswith("pypi: 1 locked packages judged") and summaries[2].startswith("npm: 4 locked packages judged")
     failures, _, excepted = _scan(_tree(tmp_path, lock, NPM, 'npm:@s/b | GPL-3.0-or-later | r\nnpm:c | none | r\nnpm:d | {"type": "MIT"} | r\n'))
     assert not failures and len(excepted) == 3
 
@@ -350,6 +351,63 @@ def test_scan_fails_closed_when_it_cannot_judge(tmp_path):
     assert lc.scan(tmp_path)[0][0].startswith("cannot judge: governance/licence_declarations.txt cannot be read")
     (tmp_path / lc.EXCEPTIONS_REL).unlink()
     assert lc.scan(tmp_path)[0][0].startswith("cannot judge: governance/licence_exceptions.txt cannot be read")
+
+
+PKG_LOCK = "packages:\n- package: dbt-labs/dbt_utils\n  version: 1.3.0\nsha1_hash: 00\n"
+LOCKED_PIN = "alpha==1.0 \\\n    --hash=sha256:00\n"
+APACHE = "                                 Apache License\n                           Version 2.0, January 2004\n"
+
+
+def _install(root, version="1.3.0", licence=APACHE):
+    folder = root / lc.DBT_PKG_DIR_REL / "dbt_utils"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "dbt_project.yml").write_text(f"name: 'dbt_utils'\nversion: '{version}'\n", encoding="utf-8")
+    if licence is not None:
+        (folder / "LICENSE").write_text(licence, encoding="utf-8")
+
+
+def test_a_locked_dbt_package_with_no_declaration_fails(tmp_path):
+    root = _tree(tmp_path, LOCKED_PIN, NPM, 'npm:@s/b | GPL-3.0-or-later | r\nnpm:c | none | r\nnpm:d | {"type": "MIT"} | r\n', pkg_lock=PKG_LOCK)
+    failures, _, _ = _scan(root)
+    assert failures == ["cannot judge: dbt dbt-labs/dbt_utils==1.3.0 (dbt/package-lock.yml) is installed nowhere here and "
+                        "governance/licence_declarations.txt records no declaration for it: run `dbt deps` in dbt/ and add the line the check prints, or record its licence"]
+    _install(root)                                                                       # installed: the LICENSE file is read, and the line is asked for
+    failures, _, _ = _scan(root)
+    assert len(failures) == 1 and "has no line in governance/licence_declarations.txt: add `dbt:dbt-labs/dbt_utils==1.3.0 | " in failures[0]
+    assert "its LICENSE file names Apache" in failures[0]
+
+
+def test_a_dbt_package_is_judged_from_its_declaration_and_checked_against_its_license_file(tmp_path):
+    exceptions = 'npm:@s/b | GPL-3.0-or-later | r\nnpm:c | none | r\nnpm:d | {"type": "MIT"} | r\n'
+    root = _tree(tmp_path, LOCKED_PIN, NPM, exceptions, "dbt:dbt-labs/dbt_utils==1.3.0 | Apache-2.0\n", pkg_lock=PKG_LOCK)
+    failures, summaries, _ = _scan(root)                                                  # not installed: the line is judged in its place
+    assert not failures and any(s.startswith("dbt: 1 locked packages judged") and "1 of them not installed here" in s for s in summaries)
+    _install(root)
+    assert not _scan(root)[0]                                                             # installed: the line equals what the file names
+    _install(root, licence="MIT License\n\nPermission is hereby granted\n")
+    failures, _, _ = _scan(root)
+    assert len(failures) == 1 and "records `Apache-2.0`, its LICENSE file names MIT" in failures[0]
+    _install(root, licence=None)
+    (root / lc.DBT_PKG_DIR_REL / "dbt_utils" / "LICENSE").unlink(missing_ok=True)
+    assert _scan(root)[0][0].startswith("cannot judge: dbt dbt-labs/dbt_utils==1.3.0 is installed with no LICENSE file")
+    _install(root, version="1.2.0")
+    assert _scan(root)[0][0].startswith("cannot judge: dbt dbt-labs/dbt_utils is locked at 1.3.0 but 1.2.0 is installed")
+
+
+def test_a_dbt_declaration_the_lock_does_not_need_and_a_flagged_licence_fail(tmp_path):
+    exceptions = 'npm:@s/b | GPL-3.0-or-later | r\nnpm:c | none | r\nnpm:d | {"type": "MIT"} | r\n'
+    failures, _, _ = _scan(_tree(tmp_path, LOCKED_PIN, NPM, exceptions, "dbt:dbt-labs/dbt_utils==1.3.0 | Apache-2.0\n"))
+    assert failures == ["dbt dbt-labs/dbt_utils==1.3.0: a declaration for a package dbt/package-lock.yml does not hold; delete the line"]
+    failures, _, _ = _scan(_tree(tmp_path, LOCKED_PIN, NPM, exceptions, "dbt:dbt-labs/dbt_utils==1.3.0 | GPL-3.0-only\n", pkg_lock=PKG_LOCK))
+    assert failures == ["dbt dbt-labs/dbt_utils 1.3.0: `GPL-3.0-only` (copyleft) and no reviewed exception in governance/licence_exceptions.txt"]
+
+
+def test_a_dbt_package_that_is_not_from_the_hub_or_a_lock_that_is_missing_stops_the_check(tmp_path):
+    exceptions = 'npm:@s/b | GPL-3.0-or-later | r\nnpm:c | none | r\nnpm:d | {"type": "MIT"} | r\n'
+    root = _tree(tmp_path, LOCKED_PIN, NPM, exceptions, pkg_lock="packages:\n- git: https://example.org/x.git\n  revision: abc\nsha1_hash: 00\n")
+    assert _scan(root)[0][0].startswith("cannot judge: a package of dbt/package-lock.yml is not a hub package with a version")
+    (root / lc.DBT_PKG_LOCK_REL).unlink()
+    assert _scan(root)[0][0].startswith("cannot judge: dbt/package-lock.yml cannot be read")
 
 
 def test_the_self_test_finds_every_planted_fault():
@@ -385,5 +443,7 @@ def test_the_real_declarations_hold_exactly_the_pins_that_need_one():
     plain = {(name, ver) for name, ver, marker in pins if not marker}
     needed = {(name, ver) for name, ver, marker in pins if marker}
     needed |= set(lc.uv_locked((ROOT / lc.DBT_LOCK_REL).read_text(encoding="utf-8"))) - plain
-    assert set(declarations) == needed
+    assert {k for k in declarations if not k[0].startswith("dbt:")} == needed
+    locked, problems = lc.dbt_locked((ROOT / lc.DBT_PKG_LOCK_REL).read_text(encoding="utf-8"))    # every locked dbt package has its line, and only those
+    assert not problems and {k for k in declarations if k[0].startswith("dbt:")} == {("dbt:" + n, v) for n, v in locked}
     assert any(marker and "linux" in marker for *_, marker in pins), "the lock holds a Linux-only pin, which this file must cover"

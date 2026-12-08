@@ -205,7 +205,7 @@ def firewall_step(minutes):
             f'if [ ! -x "{DBT}" ] || [ ! -x "{PYTHON}" ]; then '
             f'echo "need {DBT} (cd dbt && uv sync --frozen) and {PYTHON}" >&2; exit 1; fi && '
             f"{NO_PASSWORD} && "
-            f'"{DBT}" parse --target {TARGET} && "{PYTHON}" firewall_check.py target/manifest.json'
+            f'"{DBT}" deps && "{DBT}" parse --target {TARGET} && "{PYTHON}" firewall_check.py target/manifest.json'
         ),
         env=ENV,
         append_env=True,

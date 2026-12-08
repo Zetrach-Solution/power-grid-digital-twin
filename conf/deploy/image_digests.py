@@ -68,7 +68,7 @@ NO_PIN = ("the local image store does not resolve a pin by digest ({ref}): the s
           "(Docker Desktop: Settings > General > Use containerd for pulling and storing images)")
 
 # supply chain: the lock files whose committed bytes the provenance hashes, the SBOM format, grype's severities (most severe first) and the thresholds
-LOCK_FILES = ("requirements_lock.txt", "dbt/uv.lock", "web/package-lock.json")
+LOCK_FILES = ("requirements_lock.txt", "dbt/uv.lock", "dbt/package-lock.yml", "web/package-lock.json")
 SBOM_FORMAT = "spdx-json"
 SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
 FAIL_ON = {"none": (), "critical": ("critical",), "high": ("critical", "high")}

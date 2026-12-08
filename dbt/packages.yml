@@ -1,0 +1,5 @@
+# The project's dbt packages (decision 0059, ring adopt). `dbt deps` installs the version dbt/package-lock.yml locks into dbt_packages/ (untracked).
+# governance/licence_check.py (contract C45) judges each locked package against governance/licence_declarations.txt.
+packages:
+  - package: dbt-labs/dbt_utils
+    version: 1.3.0
