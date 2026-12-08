@@ -13,7 +13,10 @@ so it can change anything a later step of that job reads: the checkout's .git (h
 such as BASH_ENV or LD_PRELOAD for the next step), the files under RUNNER_TEMP. `work` therefore holds no write credential: the job token reads
 only, and the agents App's key never reaches it. `publish` starts in a new container of the pool, checks out main, takes the model's commits
 from the artifact as data (a git bundle is fetched, never checked out or executed), refuses them unless every check below holds, and only then
-pushes them and opens the pull request as pgdt-agents[bot] (governance/as_app.py: its key, its push guard, its request). This is GitHub's own
+pushes them and opens the pull request as pgdt-agents[bot]. The App's installation token is minted by the step before it
+(actions/create-github-app-token, which reads the key from the environment secret, narrows the token to contents, pull requests and issues
+of this repository, and revokes it when the job ends) and reaches `publish` as APP_TOKEN; no key file is written in the job. The push goes
+through governance/as_app.py's command check, environment and root guard. This is GitHub's own
 split for untrusted output: build without secrets, publish from a clean job that reads the build's artifact as data.
 
 Who may start one (admission, checked by `admit` and again by `publish`, on the issue as GitHub holds it, never on the event's payload):
@@ -1079,7 +1082,7 @@ def _round_limit(app, pr_now, record, revision, run_url, summary, out):
     return 0
 
 
-def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
+def step_publish(env, api, push=None, trusted=None, bot=None):
     """Check the model's commits from the artifact and, when every check holds, push them and open the pull request as the agents App. For a
     revision (REVISION set), the commits go to the pull request's own branch as a fast-forward of the head the job started from, and the
     pull request gets a comment."""
@@ -1106,9 +1109,17 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
     issue, events = read_issue(api, number)
     labeled = last_labeled(events, label)
     summary.update({"labeled_by": labeled[0] if labeled else None, "labeled_at": labeled[1] if labeled else None})
-    mint = mint or as_app.mint
-    token, _, _, bot_email = mint()
-    app = Api(token, repo, getattr(api, "_call", None))
+    token = (env.get("APP_TOKEN") or "").strip()
+    if not token:
+        raise Refused("APP_TOKEN is empty: the step that mints the agents App's installation token (actions/create-github-app-token) gave none, "
+                      "so nothing was pushed; read that step's log, the secret PGDT_AGENTS_KEY_PEM is the likely cause")
+    call = getattr(api, "_call", None)
+    login = bot_login() if bot is None else bot
+    account = (call or as_app._call)("GET", f"{as_app.API}/users/{urllib.parse.quote(login, safe='')}", f"Bearer {token}") or {}
+    if not isinstance(account.get("id"), int):
+        raise Refused(f"GitHub gave no account id for {login}; nothing was pushed")
+    bot_name, bot_email = as_app.git_identity(as_app.IDENTITIES["agents"]["slug"], account["id"])
+    app = Api(token, repo, call)
     secrets = [env.get(k, "") for k in ("CLAUDE_CODE_OAUTH_TOKEN",)]
 
     def stop(outcome, message, detail=None):
@@ -1188,8 +1199,19 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
         stop("refused", "nothing was pushed, because " + "; ".join(refusals) + ".")
     if not revision and branch_exists(api, branch):
         stop("refused", f"the branch {branch} appeared while the job ran; nothing was pushed.")
-    push = push or (lambda argv: as_app.main(argv))
-    code = push(["--", "git", "push", "--quiet", "origin", f"{head}:refs/heads/{branch}"])   # never forced: GitHub refuses a non-fast-forward
+    def run_push(argv):
+        """The push as the agents App: the command checked, its environment built around the token, the root guard, then the command."""
+        try:
+            cmd = as_app.check_command(argv)
+            cmd_env = as_app.command_env(token, bot_name, bot_email)
+            as_app.check_push(cmd, cmd_env)
+        except as_app.AppError as e:
+            print(e.code if isinstance(e.code, str) else "[as_app] refused", file=sys.stderr)
+            return 2
+        return subprocess.run(cmd, env=cmd_env).returncode
+
+    push = push or run_push
+    code = push(["git", "push", "--quiet", "origin", f"{head}:refs/heads/{branch}"])   # never forced: GitHub refuses a non-fast-forward
     if code:
         stop("push_failed", f"the push of {branch} failed (exit {code}).")
     if revision:
