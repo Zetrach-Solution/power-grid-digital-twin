@@ -1636,6 +1636,14 @@ the unit's journal only. No alert path reaches the scaler today: the dead-man sw
 needs a check of its own, its URL file under a state folder the ESI account does not have, and a period, none of which exists for the
 scaler. Until one is added, the waiting required check on the pull request is the signal, and `journalctl` says why.
 
+**A job queued with no runner (2026-12-06).** Symptom: a job labelled `esi` or `esi-db` stays `queued` for many minutes while the scaler's
+`poll` lines say `queued=0` for its label (on 2026-12-06 a database job of a gates run waited 30 minutes after the scaler had started one
+runner for it, and that runner took another job). A queued job that never gets a runner looks like a healthy queue. Remedy by hand:
+cancel the run, then rerun the failed jobs; a new runner starts within a minute. The scaler now guards against it: it also reads the
+newest page of runs that are not completed, whatever the status filters list, and a job queued longer than `--stale-minutes` (default
+10) while no runner of its label is online and idle is logged `stale job=<id>` and gets one more runner. The change reaches the host only
+when the scaler's checkout there moves (#476); until then, use the manual remedy and look for `stale` in the journal afterwards.
+
 **Enable it, once, on the ESI account.** The copy must be live first ("Development database on ESI"). The pull request that moves the
 job runs its own database job before it merges, and its `gates.yml` already asks for `esi-db`, which the unit's scaler (main's code)
 does not serve. The branch's scaler serves it instead, for both labels, while the unit is stopped: two scalers side by side would each

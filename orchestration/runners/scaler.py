@@ -78,6 +78,10 @@ The HTTP and JWT path is governance/as_app.py's (one mechanism per concern: the 
 the scaler needs only the standard library and runs on the host's own Python 3.10 or later. Each action is one line on standard output,
 which the unit's journal keeps.
 
+Watchdog (--stale-minutes, 10). A job queued longer than that while no runner of its label is online and idle is logged `stale` with its
+job id, once, and gets one more runner (within the caps). The runs are read from the queued and in-progress lists and from the newest page
+of every run not completed, since on 2026-12-06 a database job stayed queued for 30 minutes and no poll listed it.
+
 A failed poll is one line and the next poll tries again. One that failed for a passing reason (as_app's AppError.transient: the network
 failed or an answer was cut short, or GitHub answered a 5xx or 429) is logged `transient`, and the next poll waits twice as long as the
 last, from twice the interval up to BACKOFF_MAX_S; a good poll goes back to the interval. Any other failure (a 4xx but 429: a bad token, a
@@ -122,6 +126,7 @@ MAX_RUNNERS = 16                                                      # both lab
 MAX_DATABASE_RUNNERS = 2                                              # one database: as many as the Windows host had contracts runners
 WARM_RUNNERS = 0                                                      # idle esi containers kept ahead of the queue (module docstring); the host's unit sets more
 MAX_AGE_S = 6 * 3600
+STALE_MINUTES = 10                                                    # a job queued this long with no idle runner of its label: the watchdog
 IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
 CPUS = "6"
 MEMORY = "16g"
@@ -449,14 +454,27 @@ def database_job(run, job):
     return (path == DATABASE_WORKFLOW and name == DATABASE_JOB) or (path == AGENT_WORKFLOW and name.startswith(AGENT_WORK_JOB_PREFIX))
 
 
-def queued_jobs(gh, repositories, labels, refused, foreign=None):
+def created_s(job):
+    """A job's `created_at` (when it was queued) as Unix seconds, or None when it has none or GitHub's form changed."""
+    try:
+        return expires_at(str(job.get("created_at")))
+    except ValueError:
+        return None
+
+
+def queued_jobs(gh, repositories, labels, refused, foreign=None, ages=None):
     """{label: [(repository, run id, job id, job name)]}: every queued job a runner of each label can take, from one read of the runs and
     their jobs. A refused run, and a job labelled esi-db that is not the database job, is logged once (`refused` holds what was logged).
 
     `foreign`, when given, is filled with what a refused run of a configured repository holds: under each label [(repository, run id, job
     id)] for each of its queued jobs a runner of that label could take (an esi-db job whatever its name: a runner takes any queued job its
     labels match), and under the key None [(repository, run id, job id, runner name)] for each of its jobs in progress. Its jobs are read
-    as data and never counted for a runner."""
+    as data and never counted for a runner.
+
+    The runs are those GitHub lists as queued or in progress, and also the newest page of all runs whose status is anything but completed:
+    on 2026-12-06 a database job stayed queued for 30 minutes while no poll listed it (its run was `queued` while other jobs of it had
+    completed), so the status filter alone is not trusted. `ages`, when given, is filled with {job id: Unix seconds it was queued} for
+    each queued job counted."""
     out = {label: [] for label in labels}
     if foreign is not None:
         foreign.update({**{label: [] for label in labels}, None: []})
@@ -465,6 +483,10 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
         for status in ("queued", "in_progress"):
             for r in gh.pages(f"/repos/{repo}/actions/runs?status={status}", "workflow_runs"):
                 runs[r["id"]] = r
+        newest = (gh.request("GET", f"/repos/{repo}/actions/runs?per_page={PER_PAGE}&page=1") or {}).get("workflow_runs") or []
+        for r in newest:
+            if r.get("status") != "completed":
+                runs.setdefault(r["id"], r)
         for run_id, run in sorted(runs.items()):
             why = refusal(run, repo)
             if why:
@@ -494,6 +516,8 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
                                     f"gets a runner of {label}")
                         continue
                     out[label].append((repo, run_id, job["id"], job.get("name", "")))
+                    if ages is not None and created_s(job) is not None:
+                        ages[job["id"]] = created_s(job)
     return out
 
 
@@ -567,7 +591,8 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
                 log("delete", runner=r["name"], id=r["id"], why="offline with no running container")
             deleted += 1
     foreign = {}
-    queued = queued_jobs(gh, cfg.repositories, cfg.labels, refused, foreign)
+    ages = {}
+    queued = queued_jobs(gh, cfg.repositories, cfg.labels, refused, foreign, ages)
 
     def stop(label, name, **why):
         if cfg.dry_run:
@@ -607,6 +632,17 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
         cap = min(cfg.max_database_runners, cfg.max_runners) if label == DATABASE_LABEL else cfg.max_runners
         warm = cfg.warm_runners if label == POOL_LABEL else 0         # never a database runner ahead of its job: the folder's checks are per start
         want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)), warm)
+        # Watchdog: a job queued longer than --stale-minutes while no runner of its label is online and idle (a container that has not
+        # connected, or that took another job, is no such runner) gets one more runner, once for each job, and is logged `stale`.
+        idle_online = any(r.get("status") == "online" and not r.get("busy") and r["name"] in alive and pool_label(r) == label
+                          for r in runners)
+        for _, _, job_id, _ in queued[label]:
+            if job_id in ages and now - ages[job_id] > cfg.stale_minutes * 60 and not idle_online and not held_jobs:
+                if ("stale", job_id) not in refused:
+                    refused.add(("stale", job_id))
+                    log("stale", label=label, job=job_id, queued_s=now - ages[job_id], idle_runners=0)
+                    if want == 0 and len(alive) < cap and total < cfg.max_runners:
+                        want = 1
         database = None
         if want and label == DATABASE_LABEL:
             try:
@@ -645,6 +681,8 @@ def parse(argv, environ):
                     help=f"the folder mounted into the {DATABASE_LABEL} runners (default: {DATABASE_DIR_ENV}, else ~/{'/'.join(DATABASE_DIR_DEFAULT)})")
     ap.add_argument("--state", default=str(state_dir(environ)),
                     help=f"the scaler's state folder, which keeps its copy of GitHub's /meta (default: {STATE_ENV}, else ~/{'/'.join(STATE_DEFAULT)})")
+    ap.add_argument("--stale-minutes", type=float, default=STALE_MINUTES,
+                    help="minutes after which a queued job with no online idle runner of its label is logged `stale` and gets one more runner")
     ap.add_argument("--max-age", type=int, default=MAX_AGE_S, help="seconds after which a runner container is stopped")
     ap.add_argument("--runner-group-id", type=int, default=RUNNER_GROUP_ID)
     ap.add_argument("--cpus", default=CPUS)
