@@ -1,9 +1,9 @@
 """The fast checks of a change (T1), as one command: what the agent job's Stop hook runs before a session may end, and what anyone can run before a push.
 
-    python governance/fast_checks.py                  # the change since the merge-base with origin/main, committed or not
-    python governance/fast_checks.py --base REF       # ... since another base
-    python governance/fast_checks.py --list           # the plan only: which checks the change calls for
-    python governance/fast_checks.py --only ruff,mypy # a subset, by name
+    python -m orchestration.agent_job fast-checks                  # the change since the merge-base with origin/main, committed or not
+    python -m orchestration.agent_job fast-checks --base REF       # ... since another base
+    python -m orchestration.agent_job fast-checks --list           # the plan only: which checks the change calls for
+    python -m orchestration.agent_job fast-checks --only ruff,mypy # a subset, by name
 
 The checks, each only when the change reaches it:
   ruff       governance/lint_changed.py on the changed Python files (defect rules, held families, formatting of formatted packages)
@@ -170,7 +170,3 @@ def main(argv: list[str] | None = None) -> int:
     ok, report = run_plan(checks)
     print(report)
     return 0 if ok else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

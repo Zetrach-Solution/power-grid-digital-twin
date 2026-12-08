@@ -71,9 +71,9 @@ def test_the_settings_register_the_hook_by_flag_and_claude_args_passes_them():
     settings = wk.stop_hook_settings(wk.stop_hook_command("/venv/bin/python"))
     (entry,) = settings["hooks"]["Stop"][0]["hooks"]
     assert entry["type"] == "command" and entry["command"].endswith("-m orchestration.agent_job stop-hook")
-    args = wk.claude_args(["x/"], settings="/tmp/s.json")
+    args = wk.claude_args(["x/"], "/work/checkout", settings="/tmp/s.json")
     assert args[args.index("--settings") + 1] == "/tmp/s.json"
-    assert "--settings" not in wk.claude_args(["x/"])
+    assert "--settings" not in wk.claude_args(["x/"], "/work/checkout")
 
 
 def test_the_pull_request_names_the_failures_only_when_the_session_ended_red():

@@ -93,6 +93,18 @@ def test_what_may_not_start_a_job_is_refused_with_its_reason(issue, events, disp
     assert reasons and any(said in r for r in reasons), reasons
 
 
+def test_an_incident_issue_of_the_job_token_is_admitted_and_nothing_near_it_is():
+    inc = wk.INCIDENT_LABEL
+    issue = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN) == []
+    no_incident_label = _issue(user={"login": wk.RELAY_LOGIN}, author_association="NONE")
+    assert wk.admission(no_incident_label, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    by_person = _issue(user={"login": "stranger"}, author_association="NONE", labels=[{"name": LABEL}, {"name": inc}])
+    assert wk.admission(by_person, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled("triager")], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert wk.admission(issue, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, "writer")
+
+
 def test_the_queue_counts_only_the_runs_that_started_earlier():
     runs = [{"id": 5}, {"id": 9}, {"id": 12}, {"id": 20}]
     assert wk.runs_ahead(runs, 12) == 2 and wk.runs_ahead(runs, 5) == 0 and wk.runs_ahead([], 1) == 0
@@ -247,14 +259,35 @@ def test_the_protected_rules_are_the_workflows_the_actions_and_the_firewall_path
     firewall = {p for p, r in guarded.items() if r["class"] == "firewall_widening"}
     compiled = {"*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/"}
     assert firewall and set(rules) == {".github/workflows/", ".github/actions/", "**/.gitattributes"} | compiled | firewall
-    expected = {"Edit(./.github/workflows/**)", "Edit(./.github/actions/**)", "Edit(**/.gitattributes)",
-                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", "Edit(./__pycache__/**)", "Edit(**/__pycache__/**)"}
-    expected |= {f"Edit(./{p})" for p in firewall}
-    assert set(wk.edit_denials(rules)) == expected
+    expected = {f"Edit({CHECKOUT_RULE}/.github/workflows/**)", f"Edit({CHECKOUT_RULE}/.github/actions/**)", "Edit(**/.gitattributes)",
+                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", f"Edit({CHECKOUT_RULE}/__pycache__/**)",
+                "Edit(**/__pycache__/**)"}
+    expected |= {f"Edit({CHECKOUT_RULE}/{p})" for p in firewall}
+    assert set(wk.edit_denials(rules, CHECKOUT)) == expected
+
+
+CHECKOUT = "/work/repo"
+CHECKOUT_RULE = "//work/repo"                                   # Claude Code's absolute form: `//` + the path
+
+
+def test_the_denials_are_anchored_to_the_checkout_and_do_not_reach_the_proposed_folder():
+    denials = wk.edit_denials(wk.protected_rules(), CHECKOUT)
+    assert "Edit(//work/repo/.github/workflows/**)" in denials and "Edit(//work/repo/.github/actions/**)" in denials
+    assert not [d for d in denials if d.startswith("Edit(./")]  # a `./` pattern is resolved against every --add-dir folder too
+    # the folder rules (and the single files) carry the checkout's path, so none matches `<out>/proposed/.github/workflows/x.yml`
+    assert all(d.startswith(f"Edit({CHECKOUT_RULE}/") or d.startswith("Edit(**/") for d in denials)
+    anchored = [d for d in denials if d.startswith(f"Edit({CHECKOUT_RULE}/")]
+    assert anchored and not any("proposed" in d for d in anchored)
+
+
+def test_the_unanchored_rules_are_unchanged():
+    denials = set(wk.edit_denials(wk.protected_rules(), CHECKOUT))
+    assert {"Edit(**/.gitattributes)", "Edit(**/__pycache__/**)", "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)"} <= denials
+    assert wk.edit_denials(wk.protected_rules(), CHECKOUT + "/") == wk.edit_denials(wk.protected_rules(), CHECKOUT)
 
 
 def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from_the_checkout():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
 
     def value(flag):
         assert args.count(flag) == 1, flag
@@ -267,8 +300,10 @@ def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from
     allowed = value("--allowedTools").split(",")
     assert not [t for t in allowed if any(w in t for w in ("Web", "push", "curl", "gh ", "sudo", "docker", "ssh", "config", "remote"))]
     denied = value("--disallowedTools").split(",")
-    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", "Edit(./.github/workflows/**)", "Edit(./.github/actions/**)"} <= set(denied)
-    assert not [t for t in denied if t in ("Edit(./.github/**)", "Edit(./CLAUDE.md)", "Edit(./governance/policies/**)")]
+    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", f"Edit({CHECKOUT_RULE}/.github/workflows/**)",
+            f"Edit({CHECKOUT_RULE}/.github/actions/**)"} <= set(denied)
+    assert not [t for t in denied if t in (f"Edit({CHECKOUT_RULE}/.github/**)", f"Edit({CHECKOUT_RULE}/CLAUDE.md)",
+                                           f"Edit({CHECKOUT_RULE}/governance/policies/**)")]
 
 
 def _bash_rule_admits(command, rules):
@@ -295,7 +330,7 @@ def _bash_rule_admits(command, rules):
     ("git config user.email x@example.com", False), ("curl https://example.com", False), ("gh issue list", False),
 ])
 def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitted):
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     denied = args[args.index("--disallowedTools") + 1].split(",")
     assert (_bash_rule_admits(command, allowed) and not _bash_rule_admits(command, denied)) is admitted, command
@@ -303,7 +338,7 @@ def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitte
 
 
 def test_the_only_uv_rule_is_uv_pip_compile():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     assert [t for t in allowed if "uv" in t.replace("Bash(", "").split()[:1] or t.startswith("Bash(uv")] == ["Bash(uv pip compile *)"]
     assert not [t for t in allowed if "uvx" in t]
@@ -925,6 +960,16 @@ def test_a_failed_job_whose_log_is_gone_is_still_named(tmp_path):
     assert "(the log is no longer available)" in record["ci"] and "unit tests (no database)" in record["ci"]
 
 
+def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_starts_no_revision(tmp_path):
+    refused = ('2026-12-05T10:05:30.0000000Z connection to server at "pgdt-dev-db" (172.18.0.2), port 5432 failed: '
+               'FATAL:  too many connections for role "pgdt_ci_ro"')
+    with pytest.raises(wk.Refused, match="nothing to revise"):
+        _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=lambda _: refused)
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]))        # the same run with an ordinary failure still revises
+    assert record["round"] == 1
+    assert wk.is_capacity_log(refused) and not wk.is_capacity_log(LOG) and not wk.is_capacity_log(None)
+
+
 def test_the_guard_diff_run_of_a_pull_request_target_counts_through_the_pull_request_it_lists(tmp_path):
     guard = _run("guard_diff.yml", run_id=2, head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}])
     _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), guard=[guard]))
@@ -1260,7 +1305,30 @@ def test_a_revision_starts_the_model_on_the_pull_request_s_head_and_for_a_confli
 def test_the_artifact_of_a_revision_is_named_by_its_pull_request_in_every_job():
     doc = _doc(WORKFLOW)
     names = [s["with"]["name"] for job in doc["jobs"].values() for s in job["steps"] if "name" in (s.get("with") or {}) and "agent-job" in s["with"]["name"]]
-    assert len(names) == 3 and all("inputs.issue || format('pr{0}', inputs.revision)" in n for n in names)
+    assert len(names) == 4 and all("inputs.issue || format('pr{0}', inputs.revision)" in n for n in names)
+
+
+def test_the_work_upload_is_tried_twice():
+    """One failed connection (EHOSTUNREACH, 2026-12-06) lost a model run: the upload gets a second attempt after 30 s, and the measurement
+    upload of `publish` cannot fail the job."""
+    doc = _doc(WORKFLOW)
+    steps = doc["jobs"]["work"]["steps"]
+    uploads = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert len(uploads) == 2
+    first, second = uploads
+    for key in ("uses", "name"):
+        assert first[key] == second[key]
+    for key in ("path", "retention-days"):
+        assert first["with"][key] == second["with"][key]
+    assert first["with"]["name"] == second["with"]["name"]
+    assert first.get("id") and first.get("continue-on-error") is True
+    assert second["if"] == f"${{{{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.{first['id']}.outcome == 'failure' }}}}"
+    assert second["with"]["overwrite"] is True and "continue-on-error" not in second
+    publish = doc["jobs"]["publish"]["steps"]
+    summary = next(s for s in publish if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert summary["continue-on-error"] is True
+    download = next(s for s in publish if str(s.get("uses", "")).startswith("actions/download-artifact@"))
+    assert "continue-on-error" not in download
 
 
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
