@@ -1848,7 +1848,7 @@ At most `AGENT_JOB_MAX_RUNNING` runs at once across the repository (a repository
 waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
 next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
 holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
-`--max-database-runners` (6) must be at least the cap plus the merge queue's four builds. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+`--max-database-runners` (6) must be at least the cap plus the merge queue's three builds. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
 45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
 sessions are short of it.
 
