@@ -76,6 +76,8 @@ FORK_EVENTS = frozenset(SAME_REPOSITORY)
 # Events whose run reads the default branch's copy of the workflow with a token of this repository: their jobs check out the default branch only.
 BASE_COPY_EVENTS = frozenset({"pull_request_target", "workflow_run"})
 DEFAULT_BRANCH_REF = "${{ github.event.repository.default_branch }}"
+# In a merge group the workflow file comes from the queue's commit, so the base's code is checked out by the group's base_sha, main as the queue started it.
+MERGE_GROUP_BASE_REF = "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.repository.default_branch }}"
 # Events anyone may start on a public repository without a pull request: no job of such a workflow runs on a self-hosted runner.
 PUBLIC_EVENTS = frozenset({"issue_comment", "issues", "discussion", "discussion_comment", "fork", "watch", "gollum"})
 
@@ -382,7 +384,7 @@ def _head_checkouts(where, job, events):
         if not isinstance(step, dict) or not str(step.get("uses", "")).startswith("actions/checkout@"):
             continue
         ref = (step.get("with") or {}).get("ref")
-        if ref is not None and " ".join(str(ref).split()) != DEFAULT_BRANCH_REF:
+        if ref is not None and " ".join(str(ref).split()) not in (DEFAULT_BRANCH_REF, MERGE_GROUP_BASE_REF):
             out.append(f"{where}: checks out `{ref}` under {', '.join(events)}, which runs with a token of this repository; only the default branch may be checked out")
     return out
 
