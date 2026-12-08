@@ -127,6 +127,42 @@ def test_the_three_required_status_checks_are_present():
     assert sorted(found) == sorted(want)
 
 
+def _main_audit():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("main_audit_for_tf", ROOT / "governance" / "main_audit.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_the_ruleset_requires_the_contexts_main_audit_names():
+    audit = _main_audit()
+    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
+    found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
+    assert sorted(c for c, _ in found) == sorted([*audit.CHECKS, audit.GUARD])
+    assert {i for _, i in found} == {"15368"}
+
+
+def test_the_merge_queue_method_is_an_allowed_merge_method():
+    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
+    allowed = re.search(r"allowed_merge_methods\s*=\s*\[([^\]]*)\]", rs)
+    assert allowed
+    methods = [m.upper() for m in re.findall(r'"([^"]+)"', allowed.group(1))]
+    assert _attr(_block(rs, "merge_queue"), "merge_method") in methods
+
+
+def _max_timeout(workflow: str) -> int:
+    text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    return max(int(n) for n in re.findall(r"^\s*timeout-minutes:\s*(\d+)", text, re.M))
+
+
+def test_the_merge_queue_response_timeout_is_above_every_required_job_timeout():
+    mq = _block(_block(_main_tf(), 'resource "github_repository_ruleset"'), "merge_queue")
+    longest = max(_max_timeout("gates.yml"), _max_timeout("guard_diff.yml"))
+    assert int(_attr(mq, "check_response_timeout_minutes")) > longest
+
+
 def test_auto_merge_is_allowed():
     assert _attr(_block(_main_tf(), 'resource "github_repository"'), "allow_auto_merge") == "true"
 
