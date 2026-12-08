@@ -1120,6 +1120,15 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 The author merges its own pull request through `governance/as_app.py` once GitHub allows it (SO-11):
 `python governance/as_app.py -- gh pr merge <N> --merge --match-head-commit <head>`. After the merge, the 05:00 `verify.py` on the main checkout covers main; a failure there is read by a person, and a revert is a pull request like any other.
 
+## The ruleset of main (Terraform)
+
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the three required checks (read from `governance/main_audit.py`'s `CHECKS` and `GUARD` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most two entries because the database job runs on `esi-db` runners and the scaler starts at most two (`MAX_DATABASE_RUNNERS` in `orchestration/runners/scaler.py`); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+
+1. The workflows answer `merge_group` first: `gates.yml` and `guard_diff.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
+2. Then `terraform plan` and read it: it must show the ruleset changing only by the merge queue, never a required check dropped. Then `terraform apply`.
+
+The Operator runs both; no agent does.
+
 ## Runner labels (2026-11-26)
 
 No pull request may reach a runner with Docker or a deploy label ([Zetrach-Solution/power-grid-dt-history#1809](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1809)). `.github/runners.yaml` records the intended custom labels of each self-hosted runner, and `tests/unit/test_runner_labels.py` holds the workflows and that file to it on every pull request (`governance/runner_labels.py` says what each check reads). CI cannot read the live labels, so the file is what is checked; the Operator compares it with GitHub after any change to a runner. Read-only, from the main checkout:
