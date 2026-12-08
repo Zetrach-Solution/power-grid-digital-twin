@@ -177,7 +177,7 @@ def test_the_guard_diff_job_runs_this_step_against_the_pull_requests_base_from_m
     on = wf.get("on") or wf.get(True)
     assert "pull_request_target" in on and "pull_request" not in on                  # main's copy of the workflow, which a pull request cannot rewrite
     checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout"))
-    assert checkout["with"]["ref"] == "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.repository.default_branch }}"
+    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
     assert "head.ref" not in text and wf["permissions"] == {"contents": "read"}
     # a stale merge ref, a missing interpreter and a persisted token all fail closed or do not exist
     assert checkout["with"]["persist-credentials"] is False
