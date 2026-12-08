@@ -25,7 +25,11 @@ PREFIX = ["docker", "exec", "-i", "pgdt-db", "psql", "-U", "pgdt_platform", "-d"
 @pytest.fixture(autouse=True)
 def _an_ordinary_server(monkeypatch):
     """Every call identifies its server (dt/db's central frozen-baseline refusal); unless a test says otherwise it is an ordinary one."""
-    monkeypatch.delenv("DT_DB_FROZEN_READ", raising=False)
+    # The whole-suite job runs with DT_DB_ROLE=pgdt_ci_ro (and its DSN file) in its environment, which sends dt/db down the
+    # read-only route: the psql argv and the identity query differ there. These tests are about the ordinary routes, so
+    # start from a clean environment; a test that wants one of these sets it itself.
+    for v in ("DT_DB_FROZEN_READ", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DSN", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE"):
+        monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
     monkeypatch.setattr(client, "_identity_cache", {})
     monkeypatch.setattr(client, "_logged_frozen_read", set())
