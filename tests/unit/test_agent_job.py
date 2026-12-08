@@ -707,7 +707,9 @@ def _revise(tmp_path, monkeypatch, files, email=BOT_EMAIL, moved=False, force=Fa
     _git(model, "add", "-A")
     _git(model, "-c", "user.name=pgdt-agents[bot]", "-c", f"user.email={email}", "commit", "-q", "-m", "[platform] Rename it")
     _git(model, "bundle", "create", str(art / wk.BUNDLE), "refs/heads/agent/issue-7", f"^{first}")
-    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "model_exit": 0, "commits": 1, "base": first, "head_sha": first}), encoding="utf-8")
+    taken = {"merge_main": True, "main_sha": _git(tmp_path / "origin", "rev-parse", "HEAD")} if merge == "main" else {"merge_main": False}
+    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "model_exit": 0, "commits": 1, "base": first, "head_sha": first, **taken}),
+                                      encoding="utf-8")
     _git(checkout, "fetch", "-q", str(tmp_path / "origin"), "main:refs/remotes/origin/main")
     _git(checkout, "fetch", "-q", str(tmp_path / "model"), f"{first}:refs/agent/current")
     monkeypatch.chdir(checkout)
@@ -767,6 +769,55 @@ def test_a_revision_may_merge_main_but_no_other_branch_and_main_s_own_changes_ar
     code, calls, pushed, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, merge="main")
     assert code == 0 and len(pushed) == 1 and summary["outcome"] == "revised" and summary["commits_pushed"] == 2
     assert not [c for c in calls if c[1] == "/pulls"]
+    assert summary["main_taken_in"] is True and summary["main_sha"]            # the run's summary says main was taken in, and from which sha
+    assert any("Main was taken in, from " + summary["main_sha"][:12] in (c[2] or {}).get("body", "") for c in calls if c[0] == "POST")
+
+
+def test_a_revision_that_did_not_need_main_says_so(tmp_path, monkeypatch):
+    code, calls, _, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"})
+    assert code == 0 and summary["main_taken_in"] is False
+    assert any("Main was not taken in: it had not moved" in (c[2] or {}).get("body", "") for c in calls if c[0] == "POST")
+
+
+def _repo(path):
+    path.mkdir(parents=True)
+    who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    _git(path, "init", "-q", "-b", "main")
+    (path / "a.txt").write_text("1\n", encoding="utf-8")
+    _git(path, "add", "-A")
+    _git(path, *who, "commit", "-q", "-m", "one")
+    return who
+
+
+def test_main_has_moved_when_its_head_is_not_an_ancestor_of_the_head_the_revision_starts_from(tmp_path, monkeypatch):
+    who = _repo(tmp_path / "r")
+    monkeypatch.chdir(tmp_path / "r")
+    _git(tmp_path / "r", "switch", "-q", "-c", "agent/issue-7")
+    (tmp_path / "r" / "b.txt").write_text("2\n", encoding="utf-8")
+    _git(tmp_path / "r", "add", "-A")
+    _git(tmp_path / "r", *who, "commit", "-q", "-m", "work")
+    head = _git(tmp_path / "r", "rev-parse", "HEAD")
+    one = _git(tmp_path / "r", "rev-parse", "main")
+    _git(tmp_path / "r", "update-ref", "refs/remotes/origin/main", one)
+    assert wk.main_state(head) == (one, False)                                  # up to date: main is in the head's history
+    _git(tmp_path / "r", "switch", "-q", "main")
+    (tmp_path / "r" / "c.txt").write_text("3\n", encoding="utf-8")
+    _git(tmp_path / "r", "add", "-A")
+    _git(tmp_path / "r", *who, "commit", "-q", "-m", "main moves on")
+    two = _git(tmp_path / "r", "rev-parse", "main")
+    _git(tmp_path / "r", "update-ref", "refs/remotes/origin/main", two)
+    assert wk.main_state(head) == (two, True)                                   # behind main, with or without a conflict
+    assert wk.main_state(head, "nope") == (None, True)                         # unknown: the merge says for itself
+
+
+def test_the_brief_of_a_revision_that_takes_main_in_says_the_merge_is_recorded_and_the_conflict_brief_is_kept():
+    issue = {"number": 7, "title": "T", "body": "B"}
+    clean = wk.build_prompt("BRIEF", issue, {"pr": 9, "head_sha": HEAD, "feedback": "", "merge_main": True, "conflict": False, "why": ["x"]})
+    assert "Main has moved" in clean and "A conflict with main" not in clean and "do not rebase" in clean
+    conflict = wk.build_prompt("BRIEF", issue, {"pr": 9, "head_sha": HEAD, "feedback": "", "merge_main": True, "conflict": True, "why": ["x"]})
+    assert "A conflict with main" in conflict and "Main has moved" not in conflict
+    uptodate = wk.build_prompt("BRIEF", issue, {"pr": 9, "head_sha": HEAD, "feedback": "", "merge_main": False, "conflict": False, "why": ["x"]})
+    assert "Main has moved" not in uptodate and "A conflict with main" not in uptodate
 
 
 def test_a_revision_that_merges_another_branch_or_hides_a_protected_change_in_the_merge_is_refused(tmp_path, monkeypatch):
@@ -1253,7 +1304,7 @@ def test_a_revision_starts_the_model_on_the_pull_request_s_head_and_for_a_confli
     assert 'refs/remotes/origin/${branch}^{commit}' in run and '= "$head_sha"' in run              # the head is the commit the admission read
     assert "agent/issue-[0-9]*" in run and "jq -r '.branch'" in run
     assert run.count("git merge ") == 1 and 'git merge --no-commit --no-ff --quiet "origin/${DEFAULT_BRANCH}" ||' in run
-    assert "'.conflict // false'" in run and "git push" not in run and "--force" not in run
+    assert ("'.merge_main // .conflict // false'" in run or "'.conflict // false'" in run) and "git push" not in run and "--force" not in run
     assert doc["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
 
 

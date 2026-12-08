@@ -37,8 +37,9 @@ none of these holds now: a required check (gates.yml, guard_diff.yml) red on the
 .github/CODEOWNERS, or the reviewer App) that asks for changes after the head commit; a conflict with main; the label `agent:revise` added by
 a code owner or the agents App. The brief is the issue (its section "Revision notes" is the project lead's), the names of the failed jobs
 with the last 200 lines of each failed step's log, and the reviews and inline comments of trusted reviewers after the head commit; every
-other comment is ignored, and the log says how many. For a conflict the job begins `git merge --no-commit --no-ff origin/main` and the model
-resolves it: a rebase would not be a fast-forward. The model works on that head; `publish` pushes its new commits to the same branch only as a
+other comment is ignored, and the log says how many. Every revision starts by taking in main when main has moved since the head's merge base
+(`merge_main` in the record): the job runs `git merge --no-commit --no-ff origin/main`, commits it when it is clean, and for a conflict leaves
+it for the model to resolve: a rebase would not be a fast-forward. The summary says whether main was taken in and from which sha. The model works on that head; `publish` pushes its new commits to the same branch only as a
 fast-forward of the head the job started from (a merge commit passes when its other parents are on main), never forces, never opens a second
 pull request, comments on the pull request, and adds the label `revision/<n>`. At most MAX_ROUNDS rounds: when the label `revision/3` is on
 the pull request and a trigger holds, the model does not run; `publish` adds `state/waiting-human` and one comment that names what is
@@ -475,6 +476,17 @@ def ci_text(failures):
     return "\n\n".join(parts)[:MAX_CI_CHARS]
 
 
+def main_state(head_sha, base_branch="main", git=None):
+    """(main's sha, whether a revision must take main in): main has moved since the head's merge base, that is, main's head is not an
+    ancestor of the head the revision starts from. When git cannot say (no such ref), (None, True): the merge is tried and says for itself."""
+    git = git or _git
+    try:
+        main = git(["rev-parse", "--verify", f"refs/remotes/origin/{base_branch}^{{commit}}"]).strip()
+    except Refused:
+        return None, True
+    return main, not _git_ok(["merge-base", "--is-ancestor", main, str(head_sha)])
+
+
 def trigger_names(failures, wanted_by, conflict, labelled, runs=()):
     """What is still wrong, in words, for the brief's heading and for the comment that says why a fourth round was not started. A red run
     that lists no failed job (it failed before any job, or its jobs are gone) is named by its file."""
@@ -570,6 +582,11 @@ def build_prompt(brief, issue, revision=None, proposed=None):
                      "origin/main` for you: look at `git status`, resolve every conflict marker, keep what main now holds and what this "
                      "pull request adds, `git add` the files and finish with one `git commit` (it records the merge). Do not run any "
                      "other merge command.\n")
+        elif revision.get("merge_main"):
+            text += ("\n### Main has moved\n\nEvery revision starts from the current main. The job merged `origin/main` into the branch "
+                     "before you started, and the merge commit is already recorded (if `git status` shows a merge still in progress "
+                     "instead, resolve it as for a conflict and finish with one `git commit`). Your commits follow it. Do not run any "
+                     "other merge command and do not rebase.\n")
         if revision.get("ci"):
             text += ("\n### The failed required checks\n\nThe names of the failed jobs, and the last lines of each failed step's log, "
                      f"as GitHub holds them.\n\n----- failed checks -----\n{revision['ci']}\n----- end of failed checks -----\n")
@@ -789,8 +806,9 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         failures = ci_failures(api, runs)
         names = trigger_names(failures, wanted_by, conflict, labelled, failed_runs(runs))
         done = rounds_done(pr.get("labels"))
+        main_sha, moved = main_state(head_sha, env.get("DEFAULT_BRANCH") or "main")
         extra = {"revision": revision, "head_sha": head_sha, "feedback": feedback_text(kept), "ci": ci_text(failures), "conflict": conflict,
-                 "why": names, "round": done + 1}
+                 "why": names, "round": done + 1, "main_sha": main_sha, "merge_main": bool(moved or conflict)}
         if done >= MAX_ROUNDS:
             # No fourth round: `publish` marks the pull request for the project lead and says what is still wrong; the model does not run.
             extra.update({"limit": True, "waiting": WAITING_LABEL in {lb.get("name") for lb in pr.get("labels") or []}})
@@ -833,7 +851,8 @@ def step_prompt(env, brief=BRIEF):
     if not record:
         raise Refused("no admission record: the admit step did not run")
     revision = {"pr": record["revision"], "head_sha": record.get("head_sha"), "feedback": record.get("feedback"), "ci": record.get("ci"),
-                "conflict": record.get("conflict"), "why": record.get("why")} if record.get("revision") else None
+                "conflict": record.get("conflict"), "merge_main": record.get("merge_main"), "why": record.get("why")} \
+        if record.get("revision") else None
     sys.stdout.write(build_prompt(pathlib.Path(brief).read_text(encoding="utf-8"),
                                   {"number": record["issue"], "title": record.get("title"), "body": record.get("body")}, revision,
                                   proposed=str(_out(env) / PROPOSED_DIR)))
@@ -1135,6 +1154,9 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
             parents = [x for x in parents if not _git_ok(["merge-base", "--is-ancestor", x, mainref])]
         commits.append((a, c, len(parents)))
     span = f"{mainref}...{head}" if merged_main else f"{main}...{head}"        # after a merge of main: the pull request's whole change
+    if revision:
+        taken = bool(record.get("merge_main") and record.get("main_sha") and _git_ok(["merge-base", "--is-ancestor", record["main_sha"], head]))
+        summary.update({"main_taken_in": taken, "main_sha": record.get("main_sha")})
     changed = [p for p in _git(["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only",
                                 span]).splitlines() if p]
     diff = _git(["diff", "--no-ext-diff", "--no-textconv", span])
@@ -1153,8 +1175,12 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
         ready = record.get("model_exit") == 0 and not model.get("is_error")
         summary.update({"outcome": "revised", "pr": revision, "finished_at": utc_now(), "commits_pushed": len(commits)})
         note = "" if ready else " The model did not finish cleanly; read its message before approving."
+        main_note = (f"Main was taken in, from {str(summary['main_sha'])[:12]}. " if summary["main_taken_in"] else
+                     "Main was not taken in: it had not moved since the head's merge base. " if not record.get("merge_main") else
+                     "Main was not taken in (its merge was not completed). ")
         app.request("POST", f"/issues/{revision}/comments", {"body": (
             f"Agent job {run_url}: pushed {len(commits)} new commit(s) to {branch} (head {head[:12]}), answering the code owners' review. "
+            f"{main_note}"
             f"The earlier approval is stale; the gates run again.{note} The model's closing message:\n\n"
             f"{closing_message(model, MAX_COMMENT_CHARS, secrets)}")})
         summary["round"] = rounds_done(pr_now.get("labels")) + 1
