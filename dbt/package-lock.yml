@@ -1,0 +1,4 @@
+packages:
+- package: dbt-labs/dbt_utils
+  version: 1.3.0
+sha1_hash: 871b0d85931686f1d8e99423e29863c41a6f027a
