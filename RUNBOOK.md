@@ -1115,6 +1115,8 @@ as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
+**The merge queue (2026-12-06).** Both workflows answer `merge_group` (`checks_requested`), so the three required checks report on a merge group's commit once the queue is on for `main` (turning it on is the ruleset's change, not the workflows'). In the queue every job runs in full: `gates.yml` skips nothing by changed files (`changes` and the database job's scope step belong to a pull request) and the database job runs every contract, with no `--db-only`, beside the unit job's whole suite. `guard_diff.yml` takes `governance/guard_diff.py` from the merge group's `base_sha` (the queue's own copy of the workflow file is never what judges), lays out its `head_sha` as the tree the guard reads, judges `--base <base_sha> --head <head_sha>` and fails closed if the head does not descend from the base; `fork-gate` runs for `pull_request_target` only. The `push` runs on `main` stay, because the project lead's bypass merge does not go through the queue.
+
 The author merges its own pull request through `governance/as_app.py` once GitHub allows it (SO-11):
 `python governance/as_app.py -- gh pr merge <N> --merge --match-head-commit <head>`. After the merge, the 05:00 `verify.py` on the main checkout covers main; a failure there is read by a person, and a revert is a pull request like any other.
 

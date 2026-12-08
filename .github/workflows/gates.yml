@@ -19,6 +19,10 @@
 # side; the database job runs the rest (`--db-only`), and only when a path a database contract can read changed, or a file that defines the job (its own first step
 # asks the base's contract_scope.py, `db_job_needed`; until 2026-12-04 the `changes` job asked, and the database job waited for it).
 #
+# The merge queue (2026-12-06): `merge_group` runs every job in full on the merge group's commit, so each of the three required checks reports there: `changes` and
+# the database job's scope step run on a pull request only (the queue has no pull request to list files of), so the queue runs `web` and every contract
+# (no `--db-only`), the imports check and the golden reference. The `push` runs on main stay: a bypass merge does not go through the queue.
+#
 # Everything here already existed and was run by hand. That is the problem this
 # file solves: a check somebody has to remember is a check that lapses. Three
 # incidents in this repository were found by these gates, and each was found
@@ -50,6 +54,8 @@ name: gates
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]   # a draft runs nothing until it is marked ready (2026-11-22)
+  merge_group:
+    types: [checks_requested]   # GitHub's merge queue: the three required checks report on the merge group's commit
   push:
     branches: [main]
   workflow_dispatch:
@@ -422,7 +428,7 @@ jobs:
         env:
           # The unit job runs the whole suite and is a required check of its own, so this job does not wait for it (2026-11-22):
           # the two run side by side and feedback takes the longer leg, not the sum. A push to main has no unit job: full_suite.yml runs the suite there.
-          DT_C19_JUDGED_BY: ${{ github.event_name == 'pull_request' && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
+          DT_C19_JUDGED_BY: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
           PGDT_GOLDEN_CACHE: ${{ runner.temp }}/golden-pass/golden_pass.json
         run: |
           before="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"

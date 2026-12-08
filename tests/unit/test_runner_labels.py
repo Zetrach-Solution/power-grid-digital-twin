@@ -120,10 +120,10 @@ def test_every_self_hosted_job_runs_for_a_fork_s_event_only_when_its_head_is_thi
 def test_a_fork_s_pull_request_fails_a_check_of_its_own_and_reaches_no_runner_of_this_repository():
     """The guard and the gates are skipped for a fork, which counts as passed: the job fork-gate fails instead, on a GitHub-hosted runner, from main's copy."""
     wf = yaml.safe_load((ROOT / ".github" / "workflows" / "guard_diff.yml").read_text(encoding="utf-8"))
-    assert set(rl.triggers(wf)) == {"pull_request_target"}                                   # main's copy: a fork cannot edit the job away
+    assert set(rl.triggers(wf)) == {"pull_request_target", "merge_group"}                    # main's copy: a fork cannot edit the job away; a queue holds no fork's pull request
     gate = wf["jobs"]["fork-gate"]
     assert gate["runs-on"] == "ubuntu-latest" and gate["permissions"] == {} and gate["name"] == "pull request from this repository"
-    assert rl.condition(gate) == "github.event.pull_request.head.repo.full_name != github.repository"
+    assert rl.condition(gate) == "github.event_name == 'pull_request_target' && github.event.pull_request.head.repo.full_name != github.repository"
     run = gate["steps"][-1]["run"]
     assert "uses" not in str(gate["steps"]) and run.rstrip().endswith("exit 1") and "::error" in run
     assert "${{" not in run                                                                  # the head's name reaches the script as data, through env
