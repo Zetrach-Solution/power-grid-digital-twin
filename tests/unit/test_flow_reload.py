@@ -177,7 +177,7 @@ def test_run_reload_carries_the_database_flags_into_the_script_and_reports_failu
 def test_a_year_other_than_fy2024_is_refused_first_unless_the_validator_declared_it():
     script = fr.build_script("TOHOKU", 2025, "x\n", {2024: [("f.csv", H1)]})
     g = script.index("DO $declared$")
-    assert g < script.index("CREATE TABLE IF NOT EXISTS") < script.index("CREATE TEMP TABLE _others_before")   # before anything else
+    assert g < script.index("DO $require$") < script.index("CREATE TEMP TABLE _others_before")   # before anything else
     assert "TRUNCATE" not in script                                                          # only its own rows go (own_year_sql)
     guard = script[g:script.index("END $declared$;")]
     assert "to_regclass('validation.flow_truth_year') IS NULL" in guard and "RAISE EXCEPTION" in guard
@@ -299,8 +299,17 @@ def _row(util, fy, eid, i, src="new.csv", day="2024-04-01", sha=H1):
     return (util, fy, "line", eid, f"{day} 0{i}:00:00+00", "2.0", "n", "m", "", "", "", "s", src, "t", sha, 1)
 
 
+def _partitions(util, schema="fr_test"):
+    """What migrate_074 declares for one utility, as DDL local to this file: the throwaway schema has its own partitions."""
+    ul = util.lower()
+    ddl = [f"CREATE TABLE {schema}.flow_measured_{ul} PARTITION OF {schema}.flow_measured FOR VALUES IN ('{util}') PARTITION BY RANGE (fiscal_year);"]
+    ddl += [f"CREATE TABLE {fr.leaf(util, y, schema)} PARTITION OF {schema}.flow_measured_{ul} FOR VALUES FROM ({y}) TO ({y + 1});" for y in fr.LEAF_YEARS]
+    ddl.append(f"CREATE TABLE {schema}.flow_measured_{ul}_rest PARTITION OF {schema}.flow_measured_{ul} DEFAULT;")
+    return "\n".join(ddl)
+
+
 def _run(statements, expect_error=False):
-    ensure = "\n".join(fr.ensure_sql(u, "fr_test") for u in ("TEPCO", "KANSAI", "KYUSHU", "CHUGOKU"))
+    ensure = "\n".join(_partitions(u) for u in ("TEPCO", "KANSAI", "KYUSHU", "CHUGOKU"))
     script = ("BEGIN;\n" + SETUP + ensure + "\n" + "\n".join(statements) + "\nROLLBACK;\n").replace("fr_test", SCH)
     assert not re.search(r"fr_test(?!_[0-9a-f]{8})", script)      # never the bare, shared schema name
     p = db.psql(["-q", "-tA", "-v", "ON_ERROR_STOP=0"], input=script.encode("utf-8"), capture_output=True)
@@ -536,17 +545,16 @@ def test_the_year_guard_asks_only_whether_a_row_exists_never_its_kind():
     assert "kind" not in sql and "rule" not in probe
 
 
-def test_ensure_creates_a_partition_only_where_to_regclass_finds_none():
-    sql = fr.ensure_sql("TOHOKU", "fr_test")
-    assert sql.startswith("DO $ensure$ BEGIN") and sql.rstrip().endswith("END $ensure$;")
-    body = [line.strip() for line in sql.splitlines()[1:-1]]
-    names = ["fr_test.flow_measured_tohoku"] + [fr.leaf("TOHOKU", y, "fr_test") for y in fr.LEAF_YEARS] + ["fr_test.flow_measured_tohoku_rest"]
-    assert len(body) == len(names)
-    for line, name in zip(body, names, strict=False):
-        assert line.startswith(f"IF to_regclass('{name}') IS NULL THEN EXECUTE 'CREATE TABLE IF NOT EXISTS {name} PARTITION OF ")
-        assert line.endswith("'; END IF;")
-    assert "FOR VALUES IN (''TOHOKU'')" in sql                    # the literal is quoted inside the EXECUTE string
-    assert sql.count("CREATE") == sql.count("EXECUTE 'CREATE TABLE IF NOT EXISTS ") == len(names)   # no DDL outside the IFs
+def test_require_names_the_needed_partitions_and_issues_no_ddl():
+    sql = fr.require_sql("TOHOKU", [2024, 2023], "fr_test")
+    assert sql.startswith("DO $require$") and sql.rstrip().endswith("END $require$;")
+    for name in ("fr_test.flow_measured_tohoku", fr.leaf("TOHOKU", 2023, "fr_test"), fr.leaf("TOHOKU", 2024, "fr_test")):
+        assert f"'{name}'" in sql
+    assert fr.leaf("TOHOKU", 2025, "fr_test") not in sql          # only the leaves the load needs
+    assert "migrate_074" in sql and "RAISE EXCEPTION" in sql
+    assert not re.search(r"\b(CREATE|ALTER|DROP|EXECUTE|TRUNCATE|INSERT|DELETE|UPDATE)\b", sql)
+    with pytest.raises(ValueError):
+        fr.require_sql("TOHOKU", [2030])                          # a year outside LEAF_YEARS is refused
 
 
 def test_a_held_year_loads_and_so_does_every_other_declared_kind(live_db):
@@ -570,20 +578,20 @@ def test_a_held_year_loads_and_so_does_every_other_declared_kind(live_db):
 
 
 def test_a_reload_into_existing_partitions_needs_no_create_privilege(live_db):
-    # The loader role has no DDL (loader_role_privileges note). After the partitions exist, ensure_sql runs as a role
-    # with USAGE only and must succeed; with one partition missing it must fail for want of the privilege, which proves
-    # the role really lacks it.
+    # The loader role has no DDL (loader_role_privileges note). Once the partitions exist, require_sql runs as a role
+    # with USAGE only and succeeds; with one leaf missing it raises the migrate_074 message, not a privilege error.
     role = SCH + "_noddl"
     out, err = _run([
         f"CREATE ROLE {role} NOLOGIN;", f"GRANT USAGE ON SCHEMA fr_test TO {role};",
-        f"SET ROLE {role};", fr.ensure_sql("CHUGOKU", "fr_test"), "SELECT 'existing=ok';", "RESET ROLE;",
+        f"SET ROLE {role};", fr.require_sql("CHUGOKU", [2024, 2025], "fr_test"), "SELECT 'existing=ok';", "RESET ROLE;",
         "SAVEPOINT m1;", f"DROP TABLE {fr.leaf('CHUGOKU', 2025, 'fr_test')};",
-        f"SET ROLE {role};", fr.ensure_sql("CHUGOKU", "fr_test"), "SELECT 'missing=created';",
+        f"SET ROLE {role};", fr.require_sql("CHUGOKU", [2024, 2025], "fr_test"), "SELECT 'missing=passed';",
         "ROLLBACK TO SAVEPOINT m1;", "RESET ROLE;",
     ])
     f = _facts(out)
     assert f.get("existing") == "ok", (out, err)
-    assert "missing" not in f and "permission denied for schema" in err, (out, err)
+    assert "missing" not in f and "migrate_074" in err and "flow_measured_chugoku_fy2025" in err, (out, err)
+    assert "permission denied" not in err, (out, err)
 
 
 # ---- --rebuild-schema: what it may drop and what it must give back -----------------------------
@@ -618,7 +626,7 @@ def test_rebuild_restores_the_column_and_both_views(live_db):
         to_test(create) + ";",                         # migrate_002's table: no is_lt_truth
         to_test(ns["RESTORE_COLUMN_SQL"]) + ";",
         to_test(m4),                                   # migrate_004's two views
-        fr.ensure_sql("TEPCO", "fr_test"),
+        _partitions("TEPCO"),
         "INSERT INTO fr_test.flow_measured (utility, fiscal_year, equipment_type, equipment_id, ts, flow_mw, source_file, is_lt_truth) "
         "VALUES ('TEPCO', 2024, 'line', 'a#1', '2024-05-01', 1, 'f', true), ('TEPCO', 2024, 'line', 'b#1', '2024-05-01', 1, 'f', false);",
         "SELECT 'column=' || count(*) FROM information_schema.columns WHERE table_schema='fr_test' AND table_name='flow_measured' AND column_name='is_lt_truth';",
@@ -820,9 +828,9 @@ def test_every_collected_year_from_fy2018_to_fy2025_has_a_leaf_and_the_years_aro
     for outside in (2017, 2026):
         with pytest.raises(ValueError, match="no leaf partition"):
             fr._check("CHUBU", [outside], "public_data")
-    sql = fr.ensure_sql("CHUBU", "fr_test")
-    assert all(f"FOR VALUES FROM ({y}) TO ({y + 1})" in sql for y in range(2018, 2026))
-    assert "FROM (2017)" not in sql and "FROM (2026)" not in sql
+    sql = fr.require_sql("CHUBU", list(range(2018, 2026)), "fr_test")
+    assert all(fr.leaf("CHUBU", y, "fr_test") in sql for y in range(2018, 2026))
+    assert fr.leaf("CHUBU", 2017, "fr_test") not in sql and fr.leaf("CHUBU", 2026, "fr_test") not in sql
 
 
 def test_an_older_years_last_hour_is_kept_as_a_spill_into_the_next_leaf_and_only_fy2025s_is_dropped():

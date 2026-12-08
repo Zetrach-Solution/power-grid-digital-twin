@@ -23,7 +23,7 @@ name: agent job trigger
 
 on:
   issues:
-    types: [labeled]
+    types: [labeled, closed]
   workflow_run:
     workflows: [gates, guard diff]
     types: [completed]
@@ -52,6 +52,43 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           ISSUE: ${{ github.event.issue.number }}
         run: gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "issue=$ISSUE"
+
+  release:
+    name: start the queued issues that the closed issue was blocking
+    # GitHub records "blocked by" and "blocking" but starts nothing on them: this is the release half (the hold is agent_job.yml's job `wait`).
+    if: ${{ github.event_name == 'issues' && github.event.action == 'closed' && !github.event.issue.pull_request }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      issues: read
+    steps:
+      - name: dispatch each dependent that is queued and has no unmet prerequisite left
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CLOSED: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          case "$CLOSED" in ''|*[!0-9]*) echo "::error::not an issue number"; exit 1 ;; esac
+          # The closed issue as GitHub holds it, not as the event says: one closed as not planned was dropped, not done, and releases nothing.
+          state="$(gh api "repos/${REPOSITORY}/issues/${CLOSED}" --jq '[.state, (.state_reason // "")] | @tsv')"
+          if [ "$(cut -f1 <<< "$state")" != "closed" ] || [ "$(cut -f2 <<< "$state")" = "not_planned" ]; then
+            echo "#${CLOSED} is not closed as completed: it releases nothing"; exit 0
+          fi
+          gh api --paginate "repos/${REPOSITORY}/issues/${CLOSED}/dependencies/blocking?per_page=100" \
+              --jq '.[] | select(.state == "open" and any(.labels[]; .name == "agent:work")) | .number' |
+            while read -r n; do
+              left="$(gh api --paginate "repos/${REPOSITORY}/issues/${n}/dependencies/blocked_by?per_page=100" \
+                        --jq '.[] | select(.state != "closed" or .state_reason == "not_planned") | .number' | wc -l)"
+              if [ "$left" -eq 0 ]; then
+                echo "#${n} has no unmet prerequisite left: dispatching it"
+                gh workflow run agent_job.yml --repo "$REPOSITORY" --ref "$DEFAULT_BRANCH" -f "issue=$n"
+              else
+                echo "#${n} still waits on ${left} prerequisite(s)"
+              fi
+            done
 
   revise_red_check:
     name: revise the pull request whose required check is red
