@@ -1829,6 +1829,12 @@ holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (
 45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
 sessions are short of it.
 
+**A failed upload.** The step that keeps the model's commits for `publish` is tried once more after 30 seconds, because one failed
+connection (EHOSTUNREACH, 2026-12-06) lost a whole model run; a second failure fails the job. The measurement upload of `publish` cannot
+fail the run. A second EHOSTUNREACH points at the runner's egress allowlist (section "Runner pool on ESI"), not at GitHub: the allowlist
+rejects a refused destination with `icmp-admin-prohibited`, which Linux reports as EHOSTUNREACH. The operator compares the host named in
+the step's log with the addresses the allowlist holds; a host that resolved to an address outside it is the cause.
+
 **Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
 once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless
 `publish` had already finished. After the pull request opened: close it and delete its branch.

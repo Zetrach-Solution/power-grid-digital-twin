@@ -1260,7 +1260,30 @@ def test_a_revision_starts_the_model_on_the_pull_request_s_head_and_for_a_confli
 def test_the_artifact_of_a_revision_is_named_by_its_pull_request_in_every_job():
     doc = _doc(WORKFLOW)
     names = [s["with"]["name"] for job in doc["jobs"].values() for s in job["steps"] if "name" in (s.get("with") or {}) and "agent-job" in s["with"]["name"]]
-    assert len(names) == 3 and all("inputs.issue || format('pr{0}', inputs.revision)" in n for n in names)
+    assert len(names) == 4 and all("inputs.issue || format('pr{0}', inputs.revision)" in n for n in names)
+
+
+def test_the_work_upload_is_tried_twice():
+    """One failed connection (EHOSTUNREACH, 2026-12-06) lost a model run: the upload gets a second attempt after 30 s, and the measurement
+    upload of `publish` cannot fail the job."""
+    doc = _doc(WORKFLOW)
+    steps = doc["jobs"]["work"]["steps"]
+    uploads = [s for s in steps if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+    assert len(uploads) == 2
+    first, second = uploads
+    for key in ("uses", "name"):
+        assert first[key] == second[key]
+    for key in ("path", "retention-days"):
+        assert first["with"][key] == second["with"][key]
+    assert first["with"]["name"] == second["with"]["name"]
+    assert first.get("id") and first.get("continue-on-error") is True
+    assert second["if"] == f"${{{{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.{first['id']}.outcome == 'failure' }}}}"
+    assert second["with"]["overwrite"] is True and "continue-on-error" not in second
+    publish = doc["jobs"]["publish"]["steps"]
+    summary = next(s for s in publish if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
+    assert summary["continue-on-error"] is True
+    download = next(s for s in publish if str(s.get("uses", "")).startswith("actions/download-artifact@"))
+    assert "continue-on-error" not in download
 
 
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
