@@ -119,6 +119,44 @@ def test_the_database_job_condition_and_the_push_trigger():
     assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
 
 
+def _if_holds(expr, event):
+    """Evaluates a job's `if` for an event whose pull request is a same-repository, non-draft one when `event` is pull_request. In a merge group there is no pull request,
+    so reading any of its fields is an error: the `if` must be decided before it gets there. `changes` has no output in a merge group, and nothing is cancelled."""
+    import re
+
+    def pr():
+        if event != "pull_request":
+            raise AssertionError(f"`if` reads a pull request field in a {event}: {expr}")
+        return False
+
+    py = expr.strip()[3:-2].strip()
+    py = re.sub(r"github\.event\.pull_request\.head\.repo\.full_name", "repo()", py)
+    py = re.sub(r"github\.event\.pull_request\.draft", "pr()", py)
+    py = py.replace("github.repository", "'r'").replace("needs.changes.outputs.web", "''").replace("cancelled()", "False").replace("github.event_name", "EVENT")
+    py = py.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"!(?!=)", " not ", py)
+    return bool(eval(py, {"EVENT": event, "pr": pr, "repo": lambda: (pr(), "r")[1]}))       # noqa: S307 - the repository's own workflow text
+
+
+def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_contract():
+    """The merge queue (`merge_group`) waits for the three required checks on its own commit: nothing is skipped by a changed-files rule and no contract is cut."""
+    assert ON["merge_group"] == {"types": ["checks_requested"]} and "push" in ON           # the push runs on main stay: a bypass merge does not go through the queue
+    for name in ("web", "unit_checks", "unit_pytest", "unit", "gates"):
+        assert _if_holds(JOBS[name]["if"], "merge_group"), name                                # runs, and reads no pull request field (a merge group has none)
+        assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # the pull request's own run is as before
+    assert not _if_holds(JOBS["changes"]["if"], "merge_group")
+    assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && ")      # `changes` runs on a pull request only; `web`'s answer is then empty, not 'false'
+    assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"]
+    assert _step("gates", "does this need the database? (the base's contract_scope decides)")["if"] == "${{ github.event_name == 'pull_request' }}"    # skipped in a queue: no answer
+    run = _step("gates", "contracts and the golden reference")["run"]
+    assert "--db-only" in run and 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run      # --db-only only on a pull request
+    assert "merge_group" not in run and "--skip-state" in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # so a merge group's mode stays empty: every contract
+    assert _step("gates", "imports resolve")["if"] == "${{ github.event_name != 'pull_request' }}"                       # a merge group runs the imports check here too
+    env = _step("gates", "contracts and the golden reference")["env"]
+    assert "github.event_name == 'merge_group'" in env["DT_C19_JUDGED_BY"] and "the unit tests job" in env["DT_C19_JUDGED_BY"]   # the suite runs in `unit_pytest` in the queue as on a pull request
+    assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}"                           # github.ref is unique per merge group
+
+
 def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
     job = JOBS["unit_checks"]
     for name in ("unit_checks", "unit_pytest"):

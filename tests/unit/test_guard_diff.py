@@ -177,7 +177,7 @@ def test_the_guard_diff_job_runs_this_step_against_the_pull_requests_base_from_m
     on = wf.get("on") or wf.get(True)
     assert "pull_request_target" in on and "pull_request" not in on                  # main's copy of the workflow, which a pull request cannot rewrite
     checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout"))
-    assert checkout["with"]["ref"] == "${{ github.event.repository.default_branch }}"
+    assert checkout["with"]["ref"].endswith("|| github.event.repository.default_branch }}")          # main for a pull request; the merge group's base_sha in the queue (below)
     assert "head.ref" not in text and wf["permissions"] == {"contents": "read"}
     # a stale merge ref, a missing interpreter and a persisted token all fail closed or do not exist
     assert checkout["with"]["persist-credentials"] is False
@@ -188,6 +188,35 @@ def test_the_guard_diff_job_runs_this_step_against_the_pull_requests_base_from_m
     assert "|| rc=$?" in step["run"] and step["run"].rstrip().endswith('exit "$rc"')                         # a guard diff that did not run (127) fails the job
     assert wf["jobs"]["guard-diff"]["runs-on"] == ["self-hosted", "linux", "x64", "esi"] and wf["defaults"]["run"]["shell"] == "bash"
     assert "guard_diff" not in (ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8")        # not a step a pull request could drop from gates.yml
+
+
+def test_in_the_merge_queue_the_base_shas_copy_judges_the_head_sha_tree_and_fork_gate_never_runs():
+    """`merge_group`: the workflow file comes from the queue's commit, so the job checks out the merge group's base_sha for the code that judges, lays out its head_sha as
+    the tree guard_diff.py reads, and judges `--base <base_sha> --head <head_sha>`. `fork-gate` compares a pull request head that a merge group does not have."""
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "guard_diff.yml").read_text(encoding="utf-8"))
+    on = wf.get("on") or wf.get(True)
+    assert on["merge_group"] == {"types": ["checks_requested"]} and "pull_request" not in on
+    job = wf["jobs"]["guard-diff"]
+    steps = job["steps"]
+    checkout = next(s for s in steps if str(s.get("uses", "")).startswith("actions/checkout"))
+    assert checkout["with"]["ref"] == "${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.repository.default_branch }}"
+    assert checkout["with"]["persist-credentials"] is False and "head_sha" not in str(checkout)             # the queue's own tree is never what is checked out to judge
+    assert job["concurrency"]["group"] == "guard-diff-${{ github.event_name == 'merge_group' && github.ref || github.event.pull_request.number }}"
+    head_check = steps[0]
+    assert head_check["if"] == "${{ github.event_name == 'pull_request_target' }}" and "pull_request.head.repo" in str(head_check["env"])       # a merge group has no head repository
+    merged = next(s for s in steps if s.get("id") == "merged")
+    assert merged["env"]["MG_BASE_SHA"] == "${{ github.event.merge_group.base_sha }}" and merged["env"]["MG_HEAD_SHA"] == "${{ github.event.merge_group.head_sha }}"
+    run = merged["run"]
+    assert '"+${MG_HEAD_SHA}:refs/guard/pr-merge"' in run and 'git merge-base --is-ancestor "$MG_BASE_SHA" "$MG_HEAD_SHA"' in run     # the head, by its sha, descending from the base
+    assert 'echo "base=$MG_BASE_SHA"' in run and 'git worktree add -q -f --detach "$wt" refs/guard/pr-merge' in run
+    assert run.count("fail closed") >= 5 and 'git rev-parse "refs/guard/pr-merge^1"' in run               # a pull request still takes its base from the merge ref
+    step = next(s for s in steps if "guard_diff.py" in str(s.get("run", "")))
+    assert '--base "$BASE_SHA" --head "$MERGED_HEAD"' in step["run"] and step["env"]["BASE_SHA"] == "${{ steps.merged.outputs.base }}"
+    assert step["env"]["MERGED_HEAD"] == "${{ steps.merged.outputs.head }}" and step["env"]["GH_TOKEN"] == ""
+    # fork-gate: only a pull request has a head repository to compare, so only pull_request_target can run it
+    fork = wf["jobs"]["fork-gate"]["if"]
+    assert fork.startswith("${{ github.event_name == 'pull_request_target' && ") and "head.repo.full_name != github.repository" in fork
+    assert wf["jobs"]["fork-gate"]["runs-on"] == "ubuntu-latest" and "merge_group" not in fork
 
 
 
