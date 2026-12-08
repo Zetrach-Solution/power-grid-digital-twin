@@ -534,6 +534,8 @@ deployment:
     - compose: conf/gateway/compose.yaml
       envs: [conf/gateway/env/members.env, conf/gateway/env/drill.env]
       reason: the release stack of the identities members and drill; defined, started on no host yet
+    - compose: orchestration/devlake/docker-compose.yml
+      reason: DORA and flow metrics on loopback of the ESI platform account (Apache DevLake, its MySQL and Grafana); a tooling stack, not the product's
     - envs: [conf/gateway/env/prd.env]
       reason: production on ESI (RUNBOOK, Production on ESI), the user units of conf/deploy/host_tasks.yaml prd_host_services, not a compose stack;
         drawn once it serves the members
@@ -783,6 +785,9 @@ concerns:
         why: "the release stack of the identities members and drill, defined in Git and started on no host yet"
       - path: orchestration/lineage/docker-compose.yml
         why: "the lineage view (Marquez) on loopback"
+      - path: orchestration/devlake/docker-compose.yml
+        extends: orchestration/lineage/docker-compose.yml
+        why: "DORA and flow metrics (Apache DevLake, its MySQL and Grafana) on loopback, issue 581"
     elsewhere:
       - where: "lab_database's docker-compose.yml (a second definition of the warehouse container) and docker-compose.tools.yml (pgAdmin, Metabase and Grafana on :latest), another repository"
         second: untracked
