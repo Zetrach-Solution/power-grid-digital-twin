@@ -128,6 +128,19 @@ model only reports findings, with a `blocking` list. The approval is decided by
 owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
 with an owner still wait for the project lead.
 
+**Routing (to-do row E40): the agent first, a person by exception.**
+- **Pending checks.** The review waits, with a bounded poll, until every required check has
+  completed, and never decides on `queued` or `in_progress`. Nothing is posted and no label is set.
+- **Red checks alone** set no label. The agent revision loop starts from the red check.
+- **Blocking findings** go to the agent as a review with changes requested, within the loop's
+  three rounds (labels `revision/1` to `revision/3`). The label `state/waiting-human` is set only
+  at the cap, or when a finding concerns what only a person may approve: a CODEOWNERS path, a
+  workflow or action changed by an agent job, a `firewall_widening` path, or the firewall and
+  disclosure rules. The comment says which of the two it is.
+- **The label is derived state.** A label the policy set (read from the actor of the issue
+  events) is removed by the policy at a later review when its cause no longer holds, and the
+  review then decides on current facts. A label a person set stays.
+
 The lead assistant or a builder may start a reviewer subagent through
 `.claude/agents/reviewer.md` for a reading before the job runs. That subagent posts
 nothing, holds no key, and its reading is not a verdict.

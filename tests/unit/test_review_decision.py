@@ -138,6 +138,66 @@ def test_the_refusal_comment_lists_the_reasons_and_names_the_label():
     assert rd.WAITING_LABEL in body and "(d)" in body
 
 
+BOT = {"event": "labeled", "label": {"name": rd.WAITING_LABEL}, "actor": {"login": "github-actions[bot]"}}
+PERSON = {"event": "labeled", "label": {"name": rd.WAITING_LABEL}, "actor": {"login": "lead"}}
+FINDING = {"reviewed_head": HEAD, "blocking": ["tests/unit/test_x.py:1: names a test file that does not exist"]}
+
+
+def test_e40_red_check_alone_sets_no_label_and_pending_waits():
+    red = decide(check_runs=runs(**{rd.REQUIRED_CHECKS[0]: {"conclusion": "failure"}}))
+    assert not red["approve"] and red["action"] == "none" and rd.comment_body(red) == ""
+    queued = decide(check_runs=runs(**{rd.REQUIRED_CHECKS[1]: {"status": "queued", "conclusion": None}}))
+    assert queued["action"] == "wait" and rd.comment_body(queued) == ""
+    assert decide(check_runs=[])["action"] == "wait"        # a check that is missing has not completed
+
+
+def test_e40_a_label_the_policy_set_is_cleared_and_the_decision_uses_current_facts():
+    d = decide(labels=["state/waiting-human"], label_events=[BOT])
+    assert d["approve"] and d["clear_label"] and d["action"] == "approve"
+    # the cause still holds: cleared, and decided as refused on the current facts
+    d = decide(labels=["state/waiting-human"], label_events=[BOT], check_runs=runs(**{rd.REQUIRED_CHECKS[0]: {"conclusion": "failure"}}))
+    assert d["clear_label"] and d["action"] == "none"
+
+
+def test_e40_a_label_a_person_set_stays():
+    for events in ([PERSON], [BOT, PERSON], None, []):
+        d = decide(labels=["state/waiting-human"], label_events=events)
+        assert not d["approve"] and not d["clear_label"] and d["action"] == "human" and "(d)" in d["reasons"][0]
+
+
+def test_e40_findings_on_an_ordinary_path_go_to_the_agent():
+    d = decide(findings=FINDING, labels=["revision/1"])
+    assert d["action"] == "revise" and "agent revision loop" in rd.comment_body(d)
+
+
+def test_e40_findings_at_the_cap_go_to_a_person_and_say_so():
+    d = decide(findings=FINDING, labels=["revision/3"])
+    assert d["action"] == "human" and "cap of 3 rounds" in rd.comment_body(d)
+
+
+def test_e40_findings_on_a_workflow_or_a_firewall_path_go_to_a_person():
+    d = decide(findings=FINDING, changed_paths=[".github/workflows/reviewer.yml"])
+    assert d["action"] == "human" and "only a person may approve" in rd.comment_body(d)
+    d = decide(findings=FINDING, changed_paths=["docs/HOLDOUT_CONTRACT.md.x", "dbt/firewall_check.py"], firewall_paths=("dbt/firewall_check.py",))
+    assert d["action"] == "human"
+    d = decide(findings={"reviewed_head": HEAD, "blocking": ["breaks the disclosure rules"]})
+    assert d["action"] == "human"
+
+
+def test_e40_a_path_with_an_owner_still_goes_to_a_person():
+    assert decide(changed_paths=[".github/CODEOWNERS"])["action"] == "human"
+
+
+def test_e40_policy_set_label_reads_the_latest_event_and_the_actor():
+    assert rd.policy_set_label([PERSON, BOT]) and not rd.policy_set_label([BOT, PERSON]) and not rd.policy_set_label(None)
+    assert rd.revision_round(["agent:work", "revision/2", "revision/1"]) == 2 and rd.revision_round([]) == 0
+
+
+def test_e40_guarded_paths_file_gives_the_firewall_paths():
+    paths = rd._firewall_paths(str(ROOT / "governance" / "policies" / "guarded_paths.yaml"))
+    assert "dbt/firewall_check.py" in paths and "docs/key_numbers.json" not in paths and rd._firewall_paths(None) == ()
+
+
 def _write(tmp_path, name, data):
     p = tmp_path / name
     p.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
