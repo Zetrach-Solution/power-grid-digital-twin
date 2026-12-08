@@ -121,8 +121,11 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 ## 9. How it runs
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
-`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
-when the required checks complete; its prompt and schema are under `.github/onloop/`. The
+`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App.
+**The review runs alongside CI:** it starts when the pull request opens and on every push, and
+the decision waits for the required checks, so the two take the longer of the two times and
+not their sum. A new push cancels the superseded review. A required check that completes later
+than the review starts the decision again, never the model. Its prompt and schema are under `.github/onloop/`. The
 model only reports findings, with a `blocking` list. The approval is decided by
 `governance/review_decision.py`: required checks green at the reviewed head, no path with an
 owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
