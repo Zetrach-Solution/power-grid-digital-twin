@@ -3,6 +3,7 @@
 
     python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE] [--rehearse-pending]   # the publication database (DT_PUB_CONTAINER)
     python db/pub/restore_drill.py --keycloak STACK [--archive FILE] [--stage DIR] [--env-file FILE]       # Keycloak's PostgreSQL of a stack (prd)
+    python db/pub/restore_drill.py --pgbackrest STANZA --container NAME [--env-file FILE]                   # the warehouse of record's pgBackRest repository (pgdt-db)
 
 A backup nobody has restored is a hope. This does RUNBOOK.md's "Restore" end to end and says how long it took, so the recovery time is measured, not guessed, and how
 old the archive was, so the recovery point is too. It runs on any host that takes the backups (the WSL account, the production account pgdt-prd of ESI): the archive
@@ -34,7 +35,17 @@ Keycloak's database (--keycloak STACK, a stack whose store is PostgreSQL; the id
      realms, clients, users and credentials must hold rows, and the realm's users and clients must be the counts the archive's own export recorded. A difference
      from the running database is information only (accounts invited or removed since the archive). Nothing but table names and counts is read or printed.
      No Keycloak server is started against the copy.
-Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill), by its own name, and only when it carries the label
+The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; the unit pgdt-restore-drill of the ESI account pgdt-svc, monthly):
+  1. refuse unless the free space on Docker's data root is at least 1.2 times the newest backup's database size, read from `pgbackrest info` in the live container;
+  2. start pgdt_wh_drill from the live container's own image: labelled pgdt.throwaway=true, --network none, no published port, an anonymous data volume, the live
+     repository volume mounted read-only, the cipher key by environment name;
+  3. `pgbackrest --type=time --target=<the start minus 15 minutes> --target-action=promote --archive-mode=off restore`, then start the server with
+     shared_buffers=2GB and wait for the promotion; archive_mode stays off in the copy, so the drill can never write WAL into the live stanza;
+  4. verify: the last replayed transaction is not later than the target; no schema proprietary; the 14 row-security policies of substation_master and
+     estimation_run; the register's row count equal on both sides; the row count of every table on both sides, the running side in read-only sessions: a missing
+     table or more rows in the copy fails, fewer rows is information (writes after the target);
+  5. print the measured RTO (restore, recovery, checks, total) and the RPO (the running warehouse's time minus the copy's last replayed transaction).
+Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill, pgdt_wh_drill), by its own name, and only when it carries the label
 pgdt.throwaway=true that db/rehearsal/lib.sh gives every throwaway: an unlabelled container of that name is left alone and the drill stops. `docker rm -v` removes
 its anonymous data volume with it. The staging folder is deleted at the end; an archive is never moved or deleted. The running databases are only read, in read-only
 sessions (default_transaction_read_only, given to the container as apply_pub's read-only mode gives it). Every failure is a line `FAIL: ...` and exit 1; a clean
@@ -63,6 +74,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]      # db/pub, then db/ (archive_ke
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
 import archive_keycloak as akc  # noqa: E402
 import archive_pub as ap  # noqa: E402
+import dev_database as dd  # noqa: E402  (the warehouse's server settings and database name, for the pgBackRest drill)
 import yaml  # noqa: E402
 from archive_warehouse import Failure  # noqa: E402
 
@@ -70,7 +82,8 @@ from dt import paths  # noqa: E402
 
 DRILL = "pgdt_pub_drill"
 KC_DRILL = "pgdt_kc_drill"
-DRILL_CONTAINERS = (DRILL, KC_DRILL)            # the only containers this script starts or removes
+WH_DRILL = "pgdt_wh_drill"                      # the warehouse of record's point-in-time drill (--pgbackrest)
+DRILL_CONTAINERS = (DRILL, KC_DRILL, WH_DRILL)  # the only containers this script starts or removes
 THROWAWAY = ("pgdt.throwaway", "true")          # db/rehearsal/lib.sh's label: a container without it is never removed
 DATABASE = "pgdt_pub"
 SCHEMAS = ("pub", "pub_internal", "metadata", "tenancy")
@@ -106,13 +119,14 @@ SELECT 'contents ' || schemaname || '.' || tablename || ' '
 """
 
 
-def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE):
+def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE, timeout=1800):
     """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the publication database's drill copy is read-only: the server
-    refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database."""
+    refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database, the warehouse drill the
+    server's role and its database, and a longer `timeout` for its counts."""
     guard = [] if container == DRILL else ["-e", apply_pub.READ_ONLY_OPTIONS]
     cmd = ["docker", "exec", "-i"] + guard + [container, "psql", "-U", user or apply_pub.ADMIN, "-d", database, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
     cmd += (["-q"] if quiet else []) + (["-1"] if single_transaction else []) + ["-f", "-"]
-    r = subprocess.run(cmd, input=data, capture_output=True, timeout=1800)
+    r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
 
@@ -554,6 +568,199 @@ def keycloak_drill(a, step):
     return 1 if leftover else result
 
 
+# ---- the warehouse of record's point-in-time drill (--pgbackrest STANZA --container NAME; decision 0062) ------------------------------------------
+
+WH_DATA = "/var/lib/postgresql/data"
+WH_REPO = "/var/lib/pgbackrest"                 # where the live container mounts its repository volume, and the drill, read-only
+WH_KEY_ENV = "PGBACKREST_REPO1_CIPHER_PASS"      # the repository's cipher key reaches the drill container by this name, never on a command line
+WH_LAG = datetime.timedelta(minutes=15)          # the target: the drill's start minus this, so the copy is a recovery to a point in the past
+WH_SPACE = 1.2                                   # free space on Docker's data root, as a multiple of the newest backup's database size
+WH_SHARED_BUFFERS = "shared_buffers=2GB"
+WH_CONNECTIONS = next(s for s in dd.SERVER if s.startswith("max_connections="))   # a recovered server must allow at least what the live one did
+WH_TIMEOUT = {"restore": 8 * 3600, "recovery": 8 * 3600, "sql": 8 * 3600, "docker": 300}
+WH_POLICIES = 14                                 # the warehouse's row-security policies on substation_master (8) and estimation_run (6): record_check.sql's list
+WH_FACTS_SQL = """
+SELECT 'proprietary|' || count(*) FROM pg_namespace WHERE nspname = 'proprietary';
+SELECT 'policies|' || count(*) FROM pg_policies WHERE tablename IN ('substation_master', 'estimation_run');
+SELECT 'replay|' || coalesce(extract(epoch FROM pg_last_xact_replay_timestamp())::text, '');
+SELECT 'now|' || extract(epoch FROM now())::text;
+SELECT 'registers|' || count(*) FROM pg_class WHERE relname = 'substation_master' AND relkind IN ('r', 'p');
+SELECT 'register_rows|' || coalesce(sum((xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %s', c.oid::regclass::text), false, true, '')))[1]::text::bigint), -1)
+  FROM pg_class c WHERE c.relname = 'substation_master' AND c.relkind IN ('r', 'p');
+"""
+# Every table, as check.sql counts them: ordinary and partitioned tables outside the server's schemas and not an extension's own, each with its row count.
+WH_TABLES_SQL = """
+SELECT n.nspname || '.' || c.relname || '|' || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1]::text
+  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'
+   AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e')
+ ORDER BY 1;
+"""
+
+
+def wh_run(argv, timeout, what, env=None):
+    """stdout of a Docker command of this drill; a failure stops the drill, naming the step. Nothing of the output is echoed on failure but its tail."""
+    r = subprocess.run(argv, capture_output=True, timeout=timeout, env=env)
+    if r.returncode != 0:
+        sys.exit(f"{what} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+    return r.stdout.decode("utf-8", "replace")
+
+
+def wh_sql(container, sql):
+    """The rows of a script sent to psql in `container` by psql_run, as the server's own role (named by dt.db.client): the drill counts every table, which a
+    session under row security would not see whole. Every session of this drill, in the copy as in the running warehouse, is read-only."""
+    code, out, err = psql_run(container, sql.encode("utf-8"), user=dd.SUPERUSER, database=dd.DEFAULT_DB, timeout=WH_TIMEOUT["sql"])
+    if code != 0:
+        sys.exit(f"psql failed in {container}: " + err[-400:])
+    return out
+
+
+def wh_pairs(text):
+    return dict(line.split("|", 1) for line in text.splitlines() if "|" in line)
+
+
+def newest_backup(info, stanza):
+    """(the newest backup of the stanza by its stop time, from `pgbackrest --output=json info`); the drill stops when there is none."""
+    entry = next((s for s in info if isinstance(s, dict) and s.get("name") == stanza), None)
+    backups = sorted((entry or {}).get("backup") or [], key=lambda b: b["timestamp"]["stop"])
+    if not backups:
+        sys.exit(f"the stanza {stanza} has no backup in `pgbackrest info`: nothing to restore")
+    return backups[-1]
+
+
+def space_problem(free, size):
+    """None when `free` bytes on Docker's data root are at least WH_SPACE times the newest backup's database size `size`, else why the drill must not start."""
+    if free is None:
+        return "the free space on Docker's data root cannot be measured by this account: refusing to start a restore that may fill the disk"
+    if free < WH_SPACE * size:
+        return (f"the free space on Docker's data root, {free / 2**30:,.1f} GiB, is under {WH_SPACE} times the newest backup's database size "
+                f"({size / 2**30:,.1f} GiB): refusing to start a restore that may fill the disk")
+    return None
+
+
+def target_time(start):
+    """The recovery target: the drill's start minus WH_LAG, as pgBackRest reads it (UTC, with its offset)."""
+    return (start - WH_LAG).strftime("%Y-%m-%d %H:%M:%S+00")
+
+
+def restore_argv(container, stanza, target):
+    """The restore, run as postgres in the drill container: to the time `target`, promoted when reached, and archive_mode off in the copy, so that the copy can
+    never write WAL into the live stanza."""
+    return ["docker", "exec", "-u", "postgres", container, "pgbackrest", f"--stanza={stanza}", "--type=time", f"--target={target}",
+            "--target-action=promote", "--archive-mode=off", "restore"]
+
+
+def drill_run_argv(image, repo_volume):
+    """`docker run` of the drill container: labelled throwaway, no network, no published port, an anonymous data volume (the image's own), the live repository volume
+    mounted read-only, and only the names of the key and of the data path in the environment. The server is started by the drill after the restore."""
+    return ["docker", "run", "-d", "--name", WH_DRILL, "--label", "=".join(THROWAWAY), "--network", "none", "--shm-size=1g",
+            "-e", WH_KEY_ENV, "-e", f"PGBACKREST_PG1_PATH={WH_DATA}", "--volume", f"{repo_volume}:{WH_REPO}:ro", "--entrypoint", "sleep", image, "infinity"]
+
+
+def server_options():
+    return f"-c {WH_SHARED_BUFFERS} -c {WH_CONNECTIONS} -c archive_mode=off"
+
+
+def judge_warehouse(copy, live, target, restored, live_tables):
+    """(failures, notes) of the restored copy against the running warehouse. `copy` and `live` are WH_FACTS_SQL's pairs, `target` is the recovery target
+    as epoch seconds, `restored` and `live_tables` are {table: rows}. A missing table or more rows in the copy fails; fewer rows is information (writes
+    after the target)."""
+    failures, notes = [], []
+    if copy.get("proprietary") != "0":
+        failures.append("the schema proprietary exists in the copy")
+    if copy.get("policies") != str(WH_POLICIES):
+        failures.append(f"{copy.get('policies')} row-security policies on substation_master and estimation_run in the copy, not {WH_POLICIES}")
+    if not copy.get("replay"):
+        notes.append("no transaction was replayed after the backup: the copy is the backup's own state")
+    elif float(copy["replay"]) > target:
+        failures.append("the copy's last replayed transaction is later than the recovery target")
+    if copy.get("registers") != "1" or live.get("registers") != "1":
+        failures.append(f"the register substation_master is {copy.get('registers')} table(s) in the copy and {live.get('registers')} in the running warehouse, not one each")
+    elif copy.get("register_rows") != live.get("register_rows"):
+        failures.append(f"the register has {copy.get('register_rows')} rows in the copy and {live.get('register_rows')} in the running warehouse")
+    more, info = compare(restored, live_tables)
+    return failures + more, notes + info
+
+
+def warehouse_drill(a, step):
+    stanza, live_name = a.pgbackrest, a.container
+    if live_name == WH_DRILL:
+        sys.exit(f"--container names the drill container {WH_DRILL}: the drill compares its copy with the running warehouse")
+    docker_answers()
+    exec_live = ["docker", "exec", "-u", "postgres", live_name]
+    info = json.loads(wh_run([*exec_live, "pgbackrest", f"--stanza={stanza}", "--output=json", "info"], WH_TIMEOUT["docker"], f"pgbackrest info in {live_name}"))
+    newest = newest_backup(info, stanza)
+    size = newest["info"]["size"]
+    root = wh_run(["docker", "info", "--format", "{{.DockerRootDir}}"], WH_TIMEOUT["docker"], "docker info").strip()
+    try:
+        free = shutil.disk_usage(root).free
+    except OSError:
+        free = None
+    problem = space_problem(free, size)
+    if problem:
+        sys.exit(problem)
+    image = wh_run(["docker", "inspect", "--format", "{{.Config.Image}}", live_name], WH_TIMEOUT["docker"], f"docker inspect of {live_name}").strip()
+    repo = wh_run(["docker", "inspect", "--format", '{{range .Mounts}}{{if eq .Destination "' + WH_REPO + '"}}{{.Name}}{{end}}{{end}}', live_name],
+                  WH_TIMEOUT["docker"], f"docker inspect of {live_name}").strip()
+    if not repo:
+        sys.exit(f"{live_name} has no volume mounted at {WH_REPO}: its pgBackRest repository is not a named volume the drill can mount")
+    try:
+        key = ap.read_password(a.env_file or paths.setting(ap.KEY_FILE_SETTING))
+    except paths.Unset as e:
+        sys.exit(str(e))
+    leftover = remove_drill(WH_DRILL)
+    if leftover:
+        sys.exit(leftover)
+    t0 = time.monotonic()
+    start = datetime.datetime.now(datetime.UTC)
+    target = target_time(start)
+    target_epoch = (start - WH_LAG).timestamp()
+    print(f"stanza {stanza} in {live_name}: newest backup {newest['label']} ({newest['type']}, database {size:,} bytes); free space {free / 2**30:,.1f} GiB; "
+          f"recovery target {target} (the start minus {int(WH_LAG.total_seconds() // 60)} min); image {image}; repository volume {repo}, read-only", flush=True)
+    try:
+        t = time.monotonic()
+        wh_run(drill_run_argv(image, repo), WH_TIMEOUT["docker"], f"docker run of {WH_DRILL}", env=dict(os.environ, **{WH_KEY_ENV: key}))
+        t = step(f"container {WH_DRILL} up from {image}, no network, repository read-only", t)
+        wh_run(restore_argv(WH_DRILL, stanza, target), WH_TIMEOUT["restore"], "pgbackrest restore")
+        restore_s = time.monotonic() - t
+        t = step(f"pgbackrest restore to {target}, promote, archive_mode off", t)
+        wh_run(["docker", "exec", "-u", "postgres", WH_DRILL, "pg_ctl", "-D", WH_DATA, "-w", "-t", "3600", "-l", "/tmp/drill_server.log", "-o", server_options(), "start"],
+               WH_TIMEOUT["docker"] + 3600, "pg_ctl start of the copy")
+        deadline = time.monotonic() + WH_TIMEOUT["recovery"]
+        while wh_sql_pair(WH_DRILL, "SELECT 'recovery|' || pg_is_in_recovery()::text;", "recovery") != "false":
+            if time.monotonic() > deadline:
+                sys.exit(f"the copy was still in recovery after {WH_TIMEOUT['recovery']} s")
+            time.sleep(10)
+        recovery_s = time.monotonic() - t
+        t = step("server started, recovered to the target and promoted", t)
+        copy, live = wh_pairs(wh_sql(WH_DRILL, WH_FACTS_SQL)), wh_pairs(wh_sql(live_name, WH_FACTS_SQL))
+        restored, live_tables = wh_pairs(wh_sql(WH_DRILL, WH_TABLES_SQL)), wh_pairs(wh_sql(live_name, WH_TABLES_SQL))
+        restored, live_tables = ({k: int(v) for k, v in d.items()} for d in (restored, live_tables))
+        failures, notes = judge_warehouse(copy, live, target_epoch, restored, live_tables)
+        checks_s = time.monotonic() - t
+        step(f"counted {len(restored)} restored tables against {len(live_tables)} in {live_name}, read-only on the running side", t)
+        for n in notes:
+            print("   note: " + n)
+        for f in failures:
+            print("   FAIL: " + f)
+        total = time.monotonic() - t0
+        replay = float(copy["replay"]) if copy.get("replay") else None
+        rpo = f"{(float(live['now']) - replay) / 60:.1f} min" if replay is not None else "not measured (no transaction replayed)"
+        print(f"RTO: restore {restore_s:.0f} s, recovery {recovery_s:.0f} s, checks {checks_s:.0f} s, total {total:.0f} s ({total / 60:.1f} min); "
+              f"RPO: {rpo} (the running warehouse's time minus the copy's last replayed transaction)")
+        print(f"warehouse restore drill of {stanza} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables")
+        result = 1 if failures else 0
+    finally:
+        leftover = remove_drill(WH_DRILL)                 # only our own container, by name and label, with its anonymous volume
+        if leftover:
+            print("FAIL: " + leftover, flush=True)
+    return 1 if leftover else result
+
+
+def wh_sql_pair(container, sql, key):
+    return wh_pairs(wh_sql(container, sql)).get(key)
+
+
 # ---- the publication database drill ---------------------------------------------------------------------------------------------------------
 
 def docker(cmd, timeout, what):
@@ -635,6 +842,9 @@ def pub_drill(a, step):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split(chr(10))[0])
     p.add_argument("--keycloak", metavar="STACK", choices=akc.stacks(), help="drill the newest Keycloak archive of this stack (prd on ESI) instead of the publication database")
+    p.add_argument("--pgbackrest", metavar="STANZA", help="drill the warehouse of record's pgBackRest repository: restore to a time 15 minutes before the start into a throwaway "
+                                                          "(pgdt_wh_drill) and check it against the running container named by --container")
+    p.add_argument("--container", default=None, help="--pgbackrest: the running warehouse's container (pgdt-db on ESI)")
     p.add_argument("--archive", default=None)
     p.add_argument("--stage", default=None)
     p.add_argument("--env-file", default=None)
@@ -642,6 +852,12 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.keycloak and a.rehearse_pending:
         p.error("--rehearse-pending rehearses the publication database's migrations; it does not go with --keycloak")
+    if a.pgbackrest and not a.container:
+        p.error("--pgbackrest needs --container, the running warehouse the copy is checked against")
+    if a.container and not a.pgbackrest:
+        p.error("--container is for --pgbackrest")
+    if a.pgbackrest and (a.keycloak or a.rehearse_pending or a.archive or a.stage):
+        p.error("--pgbackrest restores from the repository: it does not go with --keycloak, --rehearse-pending, --archive or --stage")
     marks = []
 
     def step(label, since):
@@ -650,7 +866,7 @@ def main(argv=None):
         return time.monotonic()
 
     try:
-        return (keycloak_drill if a.keycloak else pub_drill)(a, step)
+        return (warehouse_drill if a.pgbackrest else keycloak_drill if a.keycloak else pub_drill)(a, step)
     except Failure as e:                                  # archive_keycloak's and archive_warehouse's steps
         print(f"FAIL: {e}", flush=True)
         return 1

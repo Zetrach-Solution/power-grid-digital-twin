@@ -37,10 +37,19 @@ header_encrypted(path) proves from a 7z file's own header, without the key, that
 names included: -mhe=on). This check judges archives by their names; db/archive_offsite.py, which sends archives off the host, refuses any
 that fails the proof.
 
+The warehouse of record on ESI (decision 0062) is judged on Linux by its pgBackRest repository: `--pgbackrest <container>`, or the host
+setting PGDT_PITR_CONTAINER, reads `pgbackrest --stanza=pgdt-warehouse --output=json info` through `docker exec` in that container and
+pg_stat_archiver through dt.db (both reads) and fails when: the stanza is missing or its status code is not 0; there is no backup; the newest backup of any type is
+older than MAX_AGE; the newest full is older than FULL_MAX_AGE (8 days); the repository cipher is none; last_failed_time is later than
+last_archived_time; or archive_mode is not on. It prints the newest full, differential and incremental, the WAL range and the archive's lag.
+On Windows nothing of this changes.
+
 Exit codes: 0 passed, 1 failed, 2 not applicable (the sealed copy and the WSL account's folders are read through the
-Windows host's settings; a non-Windows host gets this, not a FAIL — see verify.py's own summary, which counts the two apart).
+Windows host's settings; a non-Windows host with neither --pgbackrest nor PGDT_PITR_CONTAINER gets this, not a FAIL — see verify.py's own
+summary, which counts the two apart).
 
     python governance/check_backup_fresh.py
+    python governance/check_backup_fresh.py --pgbackrest pgdt-db       # Linux: the pgBackRest repository of the warehouse of record
 """
 import datetime as dt
 import hashlib
@@ -65,6 +74,9 @@ MAX_AGE = dt.timedelta(hours=26)
 SEALED_MAX_AGE = dt.timedelta(hours=52)     # the sealed copy: two nightly runs and slack. Control Plane's 0029 probe imports this, so the two cannot drift
 SEALED_MANIFEST = "MANIFEST.sha256"
 MIN_RATIO = 0.8
+PITR_SETTING = "PGDT_PITR_CONTAINER"                # the host setting that names the container whose pgBackRest repository is judged (Linux)
+PGBACKREST_STANZA = "pgdt-warehouse"               # the warehouse's stanza (decision 0062; db/dev_database.py PITR_STANZA)
+FULL_MAX_AGE = dt.timedelta(days=8)                # the newest full: weekly on Saturday, plus a day of slack
 NAME = re.compile(r"^lab_database_\d{8}_\d{6}\.(7z|dump)$")
 PUB_SETTING = "DT_PUB_BACKUP_DIR"                    # the host setting of the publication database's backup (db/pub/archive_pub.py), encrypted archives only
 PUB_NAME = re.compile(r"^pgdt_pub_\d{8}_\d{6}\.7z$")
@@ -364,12 +376,144 @@ def assess_seal_source(source, value, windows=True):
     return []
 
 
-def main(is_windows=None):
-    """is_windows is injected by the tests, so no test has to patch os.name (that changes pathlib for the whole process)."""
+def _age(seconds):
+    return f"{seconds / 3600:.1f} h" if seconds < 48 * 3600 else f"{seconds / 86400:.1f} d"
+
+
+def assess_pgbackrest(info, archiver, now):
+    """(problems, lines to print) for the warehouse's pgBackRest repository (decision 0062), from `pgbackrest --output=json info` (`info`,
+    loaded) and the row of pg_stat_archiver with archive_mode (`archiver`, a dict: archive_mode, last_archived_time, last_failed_time,
+    last_archived_wal, now; times as epoch seconds or None). `now` is epoch seconds. One bound, MAX_AGE, for the newest backup of any
+    kind; the newest full has FULL_MAX_AGE. Problems are sentences; nothing here reads or writes anything."""
+    problems, lines = [], []
+    stanza = next((s for s in info if isinstance(s, dict) and s.get("name") == PGBACKREST_STANZA), None)
+    if stanza is None:
+        problems.append(f"the stanza {PGBACKREST_STANZA} is missing from `pgbackrest info` (stanza-create has not run, or the repository is another)")
+    else:
+        status = stanza.get("status", {})
+        if status.get("code") != 0:
+            problems.append(f"the stanza {PGBACKREST_STANZA} has status code {status.get('code')}: {status.get('message', 'no message')}")
+        if stanza.get("cipher", "none") == "none":
+            problems.append("the repository is not encrypted (cipher none)")
+        backups = sorted(stanza.get("backup", []), key=lambda b: b["timestamp"]["stop"])
+        if not backups:
+            problems.append(f"the stanza {PGBACKREST_STANZA} has no backup")
+        for kind in ("full", "diff", "incr"):
+            same = [b for b in backups if b.get("type") == kind]
+            if same:
+                b = same[-1]
+                lines.append(f"        newest {kind}: {b['label']}, {_age(now - b['timestamp']['stop'])} old, database "
+                             f"{b['info']['size']:,} bytes, repository {b['info']['repository']['size']:,} bytes")
+            else:
+                lines.append(f"        newest {kind}: none")
+        if backups:
+            newest = backups[-1]
+            age = now - newest["timestamp"]["stop"]
+            if age > MAX_AGE.total_seconds():
+                problems.append(f"the newest backup, {newest['label']} ({newest['type']}), is {_age(age)} old (limit {MAX_AGE.total_seconds() / 3600:.0f} h)")
+            fulls = [b for b in backups if b.get("type") == "full"]
+            if fulls and now - fulls[-1]["timestamp"]["stop"] > FULL_MAX_AGE.total_seconds():
+                problems.append(f"the newest full, {fulls[-1]['label']}, is {_age(now - fulls[-1]['timestamp']['stop'])} old "
+                                f"(limit {FULL_MAX_AGE.days} d)")
+            elif not fulls:
+                problems.append("there is no full backup")
+        wal = stanza.get("archive") or []
+        if wal:
+            lines.append(f"        WAL range: {wal[-1].get('min', '?')} to {wal[-1].get('max', '?')}")
+    if archiver.get("archive_mode") != "on":
+        problems.append(f"archive_mode is {archiver.get('archive_mode')!r}, not 'on': WAL is not archived")
+    archived, failed = archiver.get("last_archived_time"), archiver.get("last_failed_time")
+    if archived is None:
+        problems.append("no WAL has been archived yet (pg_stat_archiver.last_archived_time is empty)")
+    else:
+        lines.append(f"        archive lag: {_age(archiver['now'] - archived)} since the last archived WAL {archiver.get('last_archived_wal') or '?'}")
+    if failed is not None and (archived is None or failed > archived):
+        problems.append("the last archive attempt failed after the last success (pg_stat_archiver.last_failed_time is later than last_archived_time)")
+    return problems, lines
+
+
+ARCHIVER_QUERY = ("select current_setting('archive_mode'), extract(epoch from last_archived_time), extract(epoch from last_failed_time), "
+                  "coalesce(last_archived_wal, ''), extract(epoch from now()) from pg_stat_archiver")
+
+
+def _archiver_row(container, sql):
+    """The archiver's row through dt.db (its docker route, the role dt.db gives a session: pg_stat_archiver is readable by every role), pointed at
+    `container` for this one read. A session with DT_DSN set is refused: dt.db would then read the server that names, not `container`."""
+    from dt import db
+    if db.dsn():
+        raise ValueError("DT_DSN is set: dt.db would read the server it names, not the container; unset it")
+    saved = os.environ.get("DT_DB_CONTAINER")
+    os.environ["DT_DB_CONTAINER"] = container
+    try:
+        return db.text(sql)
+    except SystemExit as e:                                  # dt.db ends the process on a failed query; here it is a failure to report
+        raise ValueError(f"the read of pg_stat_archiver failed: {e}") from e
+    finally:
+        if saved is None:
+            os.environ.pop("DT_DB_CONTAINER", None)
+        else:
+            os.environ["DT_DB_CONTAINER"] = saved
+
+
+def read_pgbackrest(container, run=None, query=None):
+    """(info, archiver) read in `container`: pgBackRest's info through `docker exec` as postgres, and pg_stat_archiver through dt.db. A read,
+    no write. `run(argv)` returns the output text and raises OSError, subprocess.SubprocessError or ValueError on failure; `query(container, sql)`
+    returns the archiver's row as text (both are the tests' to give)."""
+    import json
+    import subprocess
+
+    def default(argv):
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False, stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            raise ValueError(f"{' '.join(argv[:5])} ... exited {r.returncode}: {' '.join(r.stderr.split())[-200:]}")
+        return r.stdout
+
+    run = run or default
+    info = json.loads(run(["docker", "exec", "-u", "postgres", container, "pgbackrest", f"--stanza={PGBACKREST_STANZA}", "--output=json", "info"]))
+    row = (query or _archiver_row)(container, ARCHIVER_QUERY).strip().split("|")
+    if len(row) != 5:
+        raise ValueError("pg_stat_archiver returned no row")
+    num = lambda v: float(v) if v else None  # noqa: E731
+    return info, {"archive_mode": row[0], "last_archived_time": num(row[1]), "last_failed_time": num(row[2]),
+                  "last_archived_wal": row[3], "now": float(row[4])}
+
+
+def main_pgbackrest(container, now=None, run=None, query=None):
+    """The pgBackRest judge: prints what it saw and returns 0 or 1."""
+    import time
+    problems, lines = [], []
+    try:
+        info, archiver = read_pgbackrest(container, run, query)
+    except (OSError, ValueError, KeyError, TypeError) as e:     # JSONDecodeError is a ValueError; a timeout is a SubprocessError, below
+        problems.append(f"pgBackRest in {container} could not be read: {e}")
+    except Exception as e:                                       # a hung docker is a failure too, never a crash or a pass
+        problems.append(f"pgBackRest in {container} could not be read: {type(e).__name__}")
+    else:
+        problems, lines = assess_pgbackrest(info, archiver, time.time() if now is None else now)
+    print(f"=== pgBackRest stanza {PGBACKREST_STANZA} in {container}")
+    for line in lines:
+        print(line)
+    if not problems:
+        print(f"  PASS  the newest backup is under {MAX_AGE.total_seconds() / 3600:.0f} h old, the newest full under {FULL_MAX_AGE.days} d, "
+              "the repository is encrypted and WAL archiving works")
+    for p in problems:
+        print(f"  FAIL  {p}")
+    print(f"\n{'all passed' if not problems else f'{len(problems)} FAILED'}")
+    return 1 if problems else 0
+
+
+def main(is_windows=None, argv=()):
+    """is_windows is injected by the tests, so no test has to patch os.name (that changes pathlib for the whole process). `argv` is the
+    command line (the entry point passes sys.argv[1:])."""
     sys.stdout.reconfigure(encoding="utf-8")
     if is_windows is None:
         is_windows = os.name == "nt"
     if not is_windows:
+        container = next((a.split("=", 1)[1] if "=" in a else argv[i + 1] for i, a in enumerate(argv)
+                          if a == "--pgbackrest" or a.startswith("--pgbackrest=")), None) \
+            or paths.setting(PITR_SETTING, required=False)
+        if container:
+            return main_pgbackrest(container)
         print("  N/A   the sealed copy and the WSL account's backup folders are read through the Windows host's settings; "
               "not applicable on this host")
         return 2
@@ -413,4 +557,4 @@ def main(is_windows=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(argv=sys.argv[1:]))

@@ -698,8 +698,9 @@ user_host_services:
 # The three backups are enabled: since to-do E13's cut-over (T0 2026-12-04T01:24:11Z) they are the backups of record of the warehouse and
 # Airflow's metadata database, and the off-site writer of the kinds warehouse and airflow (each kind has one writer on the remote: two
 # would each prune the other's copies; the WSL off-site copy names pub and keycloak). The WSL Airflow database backup is disabled in the
-# same change; the WSL warehouse backup stays, for the frozen Windows copy. The restore drill is written disabled and waits for its
-# script. No Healthchecks check pings them: the account has no state folder for the ping URLs, so the WSL check airflow-db-backup-wsl
+# same change; the WSL warehouse backup stays, for the frozen Windows copy. The four pgdt-warehouse-pitr timers (pgBackRest, decision
+# 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
+# one run by hand. No Healthchecks check pings them: the account has no state folder for the ping URLs, so the WSL check airflow-db-backup-wsl
 # stays declared on its timer and is paused (RUNBOOK, "The data platform on ESI") until the pings move here.
 svc_host_timers:
   warehouse backup:
@@ -801,30 +802,165 @@ svc_host_timers:
 
         [Install]
         WantedBy=timers.target
-  restore drill:
-    schedule: weekly, Sunday 06:00 Tokyo time, Persistent=true
-    command: none yet; the warehouse's restore drill is a procedure by hand (RUNBOOK, "The lab_database restore drill"), and the unit refuses with exit 1 until a script takes its place
+  warehouse PITR full:
+    schedule: Saturday 20:00 Tokyo time, Persistent=true
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup; the full backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
-    # The weekly drill the to-do E13 carries (gap S4): the newest warehouse archive restored into a throwaway and counted. Its slot is
-    # declared so the week's order is fixed (after the off-site copy, the Docker hygiene of 04:30 and the disk budget of 05:30); its
-    # service fails, naming the gap, so enabling it by mistake shows a failed unit rather than a drill that did not happen.
+    # Written disabled: the Lead enables the four pgdt-warehouse-pitr timers after the first full backup, by hand (RUNBOOK, "Point-in-time
+    # recovery of the warehouse (pgBackRest)"). No Healthchecks check: this account has no state folder for the ping URLs (E28 moves the
+    # reporting); the unit ends failed on any problem, and governance/check_backup_fresh.py --pgbackrest judges the repository every
+    # hour. The tool's own retention (`expire`) runs with each backup: two fulls with their differentials, incrementals and WAL. The limit,
+    # 6 h, is a hung run's, not a normal one's; the nice and idle I/O class keep it from the warehouse's own work.
     units:
-      pgdt-restore-drill.service: |
+      pgdt-warehouse-pitr-full.service: |
         [Unit]
-        Description=PGDT weekly restore drill of the newest warehouse archive (no script yet: the run fails, naming the gap)
+        Description=PGDT warehouse of record: a full pgBackRest backup (writes only the repository volume pgdt-db-pgbackrest)
+        After=docker.service pgdt-db.service
 
         [Service]
         Type=oneshot
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStart=/bin/sh -c 'echo "pgdt-restore-drill: no restore drill script yet (RUNBOOK, The lab_database restore drill; to-do E13, gap S4)" >&2; exit 1'
+        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup
+        Nice=10
+        IOSchedulingClass=idle
         TimeoutStartSec=6h
-      pgdt-restore-drill.timer: |
+      pgdt-warehouse-pitr-full.timer: |
         [Unit]
-        Description=PGDT weekly restore drill, Sunday 06:00 Tokyo time
+        Description=PGDT warehouse pgBackRest full backup, Saturday 20:00 Tokyo time
 
         [Timer]
-        OnCalendar=Sun *-*-* 06:00:00 Asia/Tokyo
+        OnCalendar=Sat *-*-* 20:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  warehouse PITR differential:
+    schedule: Sunday to Friday 00:30 Tokyo time, Persistent=true
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup; the differential backup of the warehouse of record's pgBackRest repository (decision 0062)
+    healthchecks: []
+    enabled: false
+    # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). The 90-minute limit ends
+    # it before the 7-Zip dump of 02:00 (pgdt-warehouse-backup).
+    units:
+      pgdt-warehouse-pitr-diff.service: |
+        [Unit]
+        Description=PGDT warehouse of record: a differential pgBackRest backup (writes only the repository volume pgdt-db-pgbackrest)
+        After=docker.service pgdt-db.service
+
+        [Service]
+        Type=oneshot
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=90min
+      pgdt-warehouse-pitr-diff.timer: |
+        [Unit]
+        Description=PGDT warehouse pgBackRest differential backup, Sunday to Friday 00:30 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun..Fri *-*-* 00:30:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  warehouse PITR incremental:
+    schedule: 08:30, 14:30 and 20:30 Tokyo time, but not Saturday 20:30 (the full backup's start), Persistent=true
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup; the incremental backup of the warehouse of record's pgBackRest repository (decision 0062)
+    healthchecks: []
+    enabled: false
+    # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). Saturday's 20:30 is left
+    # out because the full backup starts at 20:00 that evening and holds its own lock.
+    units:
+      pgdt-warehouse-pitr-incr.service: |
+        [Unit]
+        Description=PGDT warehouse of record: an incremental pgBackRest backup (writes only the repository volume pgdt-db-pgbackrest)
+        After=docker.service pgdt-db.service
+
+        [Service]
+        Type=oneshot
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=60min
+      pgdt-warehouse-pitr-incr.timer: |
+        [Unit]
+        Description=PGDT warehouse pgBackRest incremental backup, 08:30, 14:30 and 20:30 Tokyo time except Saturday 20:30
+
+        [Timer]
+        OnCalendar=*-*-* 08:30:00 Asia/Tokyo
+        OnCalendar=*-*-* 14:30:00 Asia/Tokyo
+        OnCalendar=Sun..Fri *-*-* 20:30:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  warehouse PITR check:
+    schedule: hourly at :20 Tokyo time, Persistent=true
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check, then governance/check_backup_fresh.py --pgbackrest pgdt-db; the clone ~/pgdt/repo's copy
+    healthchecks: []
+    enabled: false
+    # `pgbackrest check` forces a WAL switch and proves the archive path end to end; the freshness judge then reads the repository and
+    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, so it shows in `systemctl --user --failed` until E28
+    # reports it; no Healthchecks check, as the backups' timers. Written disabled with them.
+    units:
+      pgdt-warehouse-pitr-check.service: |
+        [Unit]
+        Description=PGDT warehouse of record: pgBackRest check (the archive path end to end), then the freshness of its repository
+        After=docker.service pgdt-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check
+        ExecStart=%h/pgdt/repo/.venv/bin/python governance/check_backup_fresh.py --pgbackrest pgdt-db
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=30min
+      pgdt-warehouse-pitr-check.timer: |
+        [Unit]
+        Description=PGDT warehouse pgBackRest check and freshness, hourly at :20
+
+        [Timer]
+        OnCalendar=*-*-* *:20:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  restore drill:
+    schedule: monthly, the first Sunday 06:00 Tokyo time, Persistent=true
+    command: db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db, the clone ~/pgdt/repo's copy; a point-in-time restore of the warehouse of record into its throwaway pgdt_wh_drill, checked against the running container read-only; written, disabled until the Lead has run it once by hand (RUNBOOK, "Point-in-time recovery of the warehouse (pgBackRest)")
+    healthchecks: []
+    enabled: false
+    # The drill the to-do E13 carries (gap S4), now the pgBackRest repository's: a restore to 15 minutes before its start, which measures the
+    # recovery time (RTO) and the recovery point (RPO) and prints them in the journal. A failed ExecStart= ends the unit failed. No Nice= or
+    # idle I/O class: the time measured is the time a recovery would take. The first Sunday at 06:00 is after the night's backups, the
+    # off-site copy (04:00), the Docker hygiene (04:30) and the disk budget (05:30). The key file comes from the account's host env file.
+    units:
+      pgdt-restore-drill.service: |
+        [Unit]
+        Description=PGDT monthly restore drill of the warehouse of record: a point-in-time restore of its pgBackRest repository (writes only its throwaway pgdt_wh_drill)
+        After=docker.service pgdt-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db
+        TimeoutStartSec=8h
+      pgdt-restore-drill.timer: |
+        [Unit]
+        Description=PGDT monthly restore drill of the warehouse of record, the first Sunday 06:00 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo
         Persistent=true
         AccuracySec=1min
 

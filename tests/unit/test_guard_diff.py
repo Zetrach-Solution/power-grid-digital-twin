@@ -170,7 +170,9 @@ def test_the_guard_diff_job_runs_this_step_against_the_pull_requests_base_from_m
     wf = yaml.safe_load(text)
     steps = wf["jobs"]["guard-diff"]["steps"]
     step = next(s for s in steps if "guard_diff.py" in str(s.get("run", "")))
-    assert "github.event.pull_request.base.sha" in str(step.get("env", {})) and step["env"]["GH_TOKEN"] == ""
+    # the base is the merge ref's first parent, the main the result was built on; the event's base.sha can be an older main
+    assert step["env"]["BASE_SHA"] == "${{ steps.merged.outputs.base }}" and step["env"]["GH_TOKEN"] == ""
+    assert 'git rev-parse "refs/guard/pr-merge^1"' in text and "pull_request.base.sha" not in text
     assert step["env"]["PGDT_GUARD_DIFF_REPO"] == "${{ steps.merged.outputs.tree }}" and "refs/pull/${PR}/merge" in text
     on = wf.get("on") or wf.get(True)
     assert "pull_request_target" in on and "pull_request" not in on                  # main's copy of the workflow, which a pull request cannot rewrite
