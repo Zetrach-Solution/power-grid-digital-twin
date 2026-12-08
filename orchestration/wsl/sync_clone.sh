@@ -7,7 +7,7 @@
 # deletes that file from disk, so after each one it puts the private data root back from git history or the private
 # store (governance/data_manifest.py --restore-private, which never overwrites a present file):
 #   0  already at origin/main, or fast-forwarded to it
-#   3  refused: the clone is not on `main`, or has tracked changes
+#   3  refused: the clone is not on `main` (nor pinned, below), or has tracked changes
 #   4  refused: `git fetch` failed
 #   5  refused: the clone has commits origin/main does not (not a fast-forward)
 #   6  an environment is not the one its lock describes, and rebuilding it failed
@@ -21,12 +21,34 @@
 # sudo), and says so. It runs under the clone's lock
 # (orchestration/pgdt_pins.py, SYNC_LOCK), so two DAGs never rebuild at once. A failed rebuild leaves no record,
 # so the task fails with exit 6, nothing runs against a half-built environment, and the next run tries again.
+# A clone of an ESI account is pinned to a release tag, not on main: governance/host_tasks.py checkout --target clone detaches it and
+# records the move in ~/pgdt/logs/clone_checkout.jsonl (PGDT_CLONE_RECORD, for the tests). Detached at the commit of the newest
+# successful line, it is pinned: nothing is fetched or moved, the environments are checked and rebuilt as above, and it says
+# "[sync] pinned at <tag> (<commit>)" and exits 0. Detached anywhere else it is refused (3), as a clone on another branch is.
 # The checkout is found from this file's location, or PGDT_REPO.
 set -u
 REPO="${PGDT_REPO:-$(cd "$(dirname "$0")/../.." && pwd)}"
 cd "$REPO" || { echo "[sync] cannot enter $REPO"; exit 3; }
 branch=$(git rev-parse --abbrev-ref HEAD)
-if [ "$branch" != "main" ]; then echo "[sync] $REPO is on '$branch', not main: refusing"; exit 3; fi
+pinned=""
+if [ "$branch" = "HEAD" ]; then       # detached: pinned only when it is at the commit of the newest successful record line
+  record="${PGDT_CLONE_RECORD:-$HOME/pgdt/logs/clone_checkout.jsonl}"
+  last=$(python3 -c '
+import json, sys
+last = None
+for line in open(sys.argv[1], encoding="utf-8"):
+    try:
+        r = json.loads(line)
+    except ValueError:
+        continue
+    if r.get("outcome") == "moved":
+        last = r
+if last:
+    print(last["to"], last.get("tag") or "no tag")
+' "$record" 2>/dev/null) || last=""
+  if [ -n "$last" ] && [ "${last%% *}" = "$(git rev-parse HEAD)" ]; then pinned="${last#* }"; fi
+fi
+if [ "$branch" != "main" ] && [ -z "$pinned" ]; then echo "[sync] $REPO is on '$branch', not main: refusing"; exit 3; fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "[sync] $REPO has tracked changes: refusing"; git status --short --untracked-files=no | head -10; exit 3
 fi
@@ -58,6 +80,7 @@ check_env() {
   echo "[sync] rebuilt .venv and dbt/.venv from their locks"
 }
 before=$(git rev-parse HEAD)
+if [ -n "$pinned" ]; then echo "[sync] pinned at $pinned (${before:0:7})"; check_env; exit 0; fi
 if ! git fetch -q origin main; then echo "[sync] git fetch origin main failed: refusing"; exit 4; fi
 target=$(git rev-parse origin/main)
 if [ "$before" = "$target" ]; then echo "[sync] already at origin/main ${before:0:7}"; check_env; exit 0; fi

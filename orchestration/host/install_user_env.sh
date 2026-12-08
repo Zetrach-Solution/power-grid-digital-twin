@@ -37,7 +37,8 @@
 #      `ssh host command` has it too. The block is added once and replaced in place when its text changes.
 #   4. the home layout ~/pgdt/{repo,setup,logs} and its retention: setup and logs by age (SETUP_AGE, LOGS_AGE) in
 #      ~/.config/user-tmpfiles.d/pgdt.conf, which systemd's own user timer systemd-tmpfiles-clean.timer applies daily. repo is the git
-#      clone of this repository (never made here) and has no age; Docker's data root has the hygiene timer. The role svc, whose
+#      clone of this repository (never made here) and has no age; its origin and pinned release tag are printed, and an origin that is
+#      not GitHub's is a `not done` line with the git remote set-url command (governance/host_tasks.py checkout --target clone); Docker's data root has the hygiene timer. The role svc, whose
 #      pgdt-airflow.service starts start_airflow.sh, adds ~/airflow-pgdt/logs (AIRFLOW_LOGS_AGE): files by age, the folder kept.
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
@@ -92,16 +93,17 @@ AIRFLOW_LOGS_AGE=30d              # ~/airflow-pgdt/logs, the role svc's: Airflow
 # Each role's units in host_tasks.yaml's order (host_tasks.py user_host_units), and the timers of them it enables (enabled_host_timers);
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
-  [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
-  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
-  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
+  [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
+  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
+  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
   [user]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer"
   [svc]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-warehouse-backup.timer pgdt-airflow-db-backup.timer pgdt-offsite-backup.timer"
   [prd]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.timer"
 )
-MODULES="ip_set xt_set"           # .devcontainer/egress-allowlist.sh makes an ipset and matches it in iptables (the role user)
+CLONE_ORIGIN=Zetrach-Solution/power-grid-digital-twin     # the one origin a clone of an ESI account has (host_tasks.py CLONE_ORIGIN_NAME; a test holds them equal)
+MODULES="ip_set xt_set"          # .devcontainer/egress-allowlist.sh makes an ipset and matches it in iptables (the role user)
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$here/../.." && pwd)"
@@ -411,6 +413,11 @@ fix_layout() {
   done
   if [ -d "$PGDT/repo/.git" ]; then
     echo "ok: $PGDT/repo is a git clone at $(git -C "$PGDT/repo" log -1 --format=%h 2> /dev/null || echo '?')"
+    origin="$(git -C "$PGDT/repo" remote get-url origin 2> /dev/null || true)"
+    echo "clone origin: ${origin:-none}; pinned tag: $(git -C "$PGDT/repo" describe --tags --exact-match HEAD 2> /dev/null || echo none)"
+    if ! [[ "$origin" =~ github\.com[:/]$CLONE_ORIGIN(\.git)?/?$ ]]; then
+      failed+=("$PGDT/repo's origin is not GitHub's, so no release tag can be fetched into it (RUNBOOK, \"The clone of an ESI account\"): git -C $PGDT/repo remote set-url origin git@github.com:$CLONE_ORIGIN.git")
+    fi
   else
     origin="$(git -C "$REPO" remote get-url origin 2> /dev/null || echo '<origin>')"
     failed+=("$PGDT/repo is not a git clone; the timers run its copy of this script: git clone $origin $PGDT/repo")
