@@ -7,7 +7,7 @@ The output is a derived file, not source: it stays out of git and out of the ser
     python -m dt.validate.tier_notes --self-test
     DT_DB_CONTAINER=pgdt-db python -m dt.validate.tier_notes OUT.json        (read-only SELECTs; needs an operator slot)
 
-Tables read: lab_data.estimated_demand_fy2024 (engine ids of the published runs; layer and PV per station), lab_data.estimation_run, validation.station_key_map (kind='master'),
+Tables read: lab_data.estimated_demand, fiscal_year 2024 (engine ids of the published runs; layer and PV per station), lab_data.estimation_run, validation.station_key_map (kind='master'),
 lab_data.substation_master (haihen), canonical.haihen_roster (Kansai), canonical.demand (tier label only), canonical.station_features (id bridge for stations the decision layer
 names by another id), canonical.mesh_substation_allocation (existence of a row only).
 """
@@ -235,7 +235,7 @@ def rows(db, sql, n):
 
 
 NO_COVARIATES_SQL = """WITH runs AS (SELECT run_id FROM lab_data.estimation_run WHERE run_id LIKE 'stage2_pvaware_fy2024_%' AND is_published),
-    est AS (SELECT e.utility, e.station_id, max(e.src) AS src, max(e.pv_mw) AS pvmax FROM lab_data.estimated_demand_fy2024 e JOIN runs r ON r.run_id = e.run_id GROUP BY e.utility, e.station_id)
+    est AS (SELECT e.utility, e.station_id, max(e.src) AS src, max(e.pv_mw) AS pvmax FROM lab_data.estimated_demand e JOIN runs r ON r.run_id = e.run_id WHERE e.fiscal_year = 2024 GROUP BY e.utility, e.station_id)
     SELECT DISTINCT sm.utility, sm.station_id
       FROM est e JOIN validation.station_key_map k ON k.kind='master' AND k.utility=e.utility AND k.key=e.station_id
       JOIN lab_data.substation_master sm ON sm.utility=e.utility AND sm.station_id=k.src_name AND sm.node_type='haihen'
@@ -288,7 +288,7 @@ def load():
 
     pairs = rows(
         db,
-        """WITH est AS (SELECT DISTINCT utility, station_id FROM lab_data.estimated_demand_fy2024 WHERE run_id LIKE 'stage2_pvaware_fy2024_%')
+        """WITH est AS (SELECT DISTINCT utility, station_id FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND run_id LIKE 'stage2_pvaware_fy2024_%')
         SELECT e.utility, e.station_id, sm.station_id, coalesce(sm.station_name, sm.station_id), coalesce(sm.opcap_mva, 0)::text
         FROM est e JOIN validation.station_key_map k ON k.kind='master' AND k.utility=e.utility AND k.key=e.station_id
         JOIN lab_data.substation_master sm ON sm.utility=e.utility AND sm.station_id=k.src_name AND sm.node_type='haihen'

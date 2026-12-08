@@ -112,7 +112,7 @@ def test_load_hands_the_flagged_set_to_the_records(monkeypatch):
     def fake_rows(db, sql, n):
         if sql is T.NO_COVARIATES_SQL:
             return [("TEPCO", "r1")]
-        if "estimated_demand_fy2024" in sql:
+        if "estimated_demand WHERE fiscal_year = 2024" in sql:
             return [("TEPCO", "e1", "r1", "A", "59"), ("TEPCO", "e2", "r2", "B", "59")]
         if "canonical.demand" in sql:
             return [("TEPCO:r1", "T3_proxy"), ("TEPCO:r2", "T3_proxy")]
