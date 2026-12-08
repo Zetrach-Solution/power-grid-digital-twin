@@ -1451,6 +1451,16 @@ sixteen running containers for the two labels together (raised from eight on 202
 pull request queued for a wave). The cap (`--max-runners`) is the host's to weigh: a container may use 6 CPUs and 16 GB at most, so a full
 pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
 
+**A pull request runs only the tests its change reaches** (test impact analysis, E18 slice 2). `unit_pytest` on `pull_request` adds
+`--changed-from "$BASE_SHA"` (the pull request's base): `tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks
+`contract_scope.tests_needed` (the import graph of `import_closure`, plus the tests that name a changed file in their text), and skips the
+other test files before importing them; the shard filter then applies to what is left, and a shard with nothing selected ends green (exit
+code 5 counts as success only with that option). The first line of the pytest output says how many test files were selected, or why the
+whole suite runs: a change to a non-Python file, to `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or
+a module that cannot be read. The merge queue (`merge_group`), `workflow_dispatch` and `full_suite.yml` give no `--changed-from` and run
+everything, so the queue is the place where the whole suite must pass before a merge. `governance/review_tests.py` counts what the shards ran, so a
+pull request's totals are the selection's, not the suite's.
+
 The image carries what those jobs call and cannot download through the egress allowlist: Python 3.12 and uv, Node.js of the major
 `web/.nvmrc` names, curl and jq, Debian's psql client (dt/db's DSN route runs it for the database job), and Playwright's headless shell with its system libraries and fonts at the version
 `web/package-lock.json` locks (`PLAYWRIGHT_VERSION` and `PLAYWRIGHT_CORE_INTEGRITY` in the `runner` stage, the installer tarball
