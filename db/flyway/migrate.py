@@ -95,16 +95,24 @@ def connection(target: str) -> tuple[str, str]:
     if target == "pub" and dbname != PUB_DATABASE:
         sys.exit(f"[FATAL] the DSN {setting} names is for the database {dbname!r}, not {PUB_DATABASE}. Refusing.")
     # dt/db's own refusal of the frozen baseline, on this DSN and as a write (a migration is one), and its reader of the server's identity.
+    saved = {k: os.environ.get(k) for k in ("DT_DB_ROLE", "DT_DSN")}
     os.environ.pop("DT_DB_ROLE", None)
     os.environ["DT_DSN"] = dsn
-    client.refuse_frozen_target(force=True)
-    if target == "warehouse":
-        ident = client._server_identity()
-        if ident != WAREHOUSE_SYSTEM_IDENTIFIER:
-            sys.exit(
-                f"[FATAL] the server {setting} names is not the warehouse of record (its system_identifier is {ident}, "
-                f"expected {WAREHOUSE_SYSTEM_IDENTIFIER}). Refusing."
-            )
+    try:
+        client.refuse_frozen_target(force=True)
+        if target == "warehouse":
+            ident = client._server_identity()
+            if ident != WAREHOUSE_SYSTEM_IDENTIFIER:
+                sys.exit(
+                    f"[FATAL] the server {setting} names is not the warehouse of record (its system_identifier is {ident}, "
+                    f"expected {WAREHOUSE_SYSTEM_IDENTIFIER}). Refusing."
+                )
+    finally:  # the process's own environment is not left holding the migrator's DSN
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
     host = parts.get("host") or "localhost"
     port = parts.get("port") or "5432"
     if not dbname:
