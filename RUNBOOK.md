@@ -1475,8 +1475,8 @@ with `gates.yml` in place of `e2e.yml`. Both `changes` jobs check out the base's
 (`contract_scope.FRONT_END_SPARSE`; a test holds the two equal): until 2026-12-04 they checked out the rule's file alone, it could not
 read the loader, answered "in doubt", and every pull request ran the `web` job and all eight shards. A pull request of
 `governance/`, `conf/deploy/`, `orchestration/`, `tests/` or documents alone now runs neither. The full set on demand is a manual
-run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
-success, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
+run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer's decision waits for the required
+checks, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
 1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They no longer run on a push to main, as the `web` job never
@@ -1826,6 +1826,18 @@ issue as `pgdt-agents[bot]`, a header line with the run's id and then the model'
 cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as a field of the request's JSON, never through a shell),
 and the run fails; a comment GitHub refuses is a warning in the log and the run fails with its own reason. The database checks are the
 pull request's own gates (`esi-db` serves the gates' database job alone).
+
+**The review runs alongside CI (E40).** `reviewer.yml` starts the model's review when an agent pull request of this repository opens or is
+pushed to (`pull_request_target`: `opened`, `synchronize`, `reopened`, `ready_for_review`; a draft waits for `ready_for_review`), without waiting for
+`gates`. Main's copy of the workflow runs, the head is never checked out or run, and the head's tree, diff and log are plain files for a model
+that has Read, Grep and Glob only. The job `review` has a concurrency group per pull request with `cancel-in-progress: true`, so a push cancels
+the superseded review. The job `decide` (no model) runs after the review and polls, at most 20 minutes, until every required check has completed
+at the reviewed head; it stops without a verdict when the head has moved on, and then runs `governance/review_decision.py` as before. When a
+required check completes later than that, a `workflow_run` of `gates` or `guard diff` runs `decide` alone, on the findings the review left as the
+artifact `reviewer-findings-<head sha>`; if the review has not finished, that run stops and the review's own `decide` follows. Two runs of
+`decide` for one head are queued, not cancelled, and a repeat posts nothing the pull request already holds. The approval policy, the App and the
+findings format are unchanged; only the timing moved. Look at the times in `ci_metrics`: from open to decision should be the gates' time plus
+about two minutes.
 
 **Revise a pull request.** The same job revises the same agent pull request, and starts on its own (E31 gaps d and e). The relay (`agent_job_trigger.yml`) dispatches `agent_job.yml` with `-f revision=<pull request number>` on four events, each for an open pull request whose head branch is `agent/issue-<n>` in this repository: (1) a required check goes red (`workflow_run` of `gates` or `guard diff` completes with a failure); (2) a review asks for changes (`pull_request_review` submitted with the state `changes_requested`, by the reviewer App `pgdt-reviewer[bot]` or an owner, member or collaborator); (3) the pull request conflicts with main (a push to main; the relay waits while GitHub still says `UNKNOWN`, then dispatches each `CONFLICTING` agent pull request); (4) by hand: a code owner (`.github/CODEOWNERS`), or the agents App, adds the label `agent:revise` (a dispatch by hand: `python governance/as_app.py -- gh workflow run agent_job.yml -f revision=<n>`). The relay passes only the number and keeps out what can never be admitted; the worker reads what GitHub holds now and starts only when one of these holds: a required run of `gates.yml` or `guard_diff.yml` (the latest of each file, on the current head) is red; a code owner's or the reviewer App's latest review asks for changes after the head commit; GitHub reports a conflict; `agent:revise` is on the pull request, last added by a code owner or the agents App. Otherwise it stops with "nothing to revise", so a replayed or stale event does nothing. It admits the pull request only when it is open, its head branch is an agent branch of this repository, every commit on it was authored by `pgdt-agents[bot]`, and the linked issue is open with an author as above. The issue's label `agent:work` is not asked for: `publish` removes it when it opens the pull request.
 
