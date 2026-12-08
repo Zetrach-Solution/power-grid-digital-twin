@@ -1320,7 +1320,7 @@ def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_ste
     step = next(s for s in doc["jobs"]["publish"]["steps"] if "orchestration.agent_job publish" in str(s.get("run", "")))
     lines = [ln.strip() for ln in step["run"].strip().splitlines()]
     assert lines[-1] == ".venv/bin/python -m orchestration.agent_job publish"                      # its exit is the step's
-    assert step["env"]["APP_TOKEN"] == "${{ steps.%s.outputs.token }}" % _app_token_step()["id"]
+    assert step["env"]["APP_TOKEN"] == f"${{{{ steps.{_app_token_step()['id']}.outputs.token }}}}"
     assert "AGENTS_KEY_PEM" not in step["env"]
     assert "claude.json" not in step["run"] and "eval" not in step["run"]                         # the model's text never meets the shell
 
