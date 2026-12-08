@@ -997,6 +997,19 @@ Recreating Keycloak's container to publish the port, creating the client and cre
 - **The named admin's OTP device is lost:** the bootstrap admin may already be gone. Stop Keycloak's container only with the Lead's GO, and recover from the backup of that stack; do not start a second admin by guessing. Keep the bootstrap admin until OTP has worked once on that stack.
 - **To rotate the secret:** delete the client in the console, remove the secret file, run `admin_setup.py` again for a new secret (and a new named admin name or delete the old one first).
 
+### The UI inner loop's sign-in client (staging only)
+
+The front end's dev server runs on `http://127.0.0.1:18950` against staging's API. The realm's `pgdt-web` allows the stack's own callback only, so staging has a second public client, `pgdt-web-dev` (code + PKCE S256, no implicit or password flow, the same `pgdt-api` audience mapper), defined in `conf/gateway/realm-pgdt.staging.json`. That file is a partial import that no compose file mounts: the `lan` identity imports `realm-pgdt.json` alone and holds no localhost address (`tests/unit/test_gateway_staging_client.py` fails otherwise).
+
+Because the realm import runs only on an empty store, the Lead applies the client to the running staging Keycloak once after the merge, as the staging account on its host:
+
+```bash
+sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'python conf/gateway/staging_client.py staging --check'   # reports only
+sops exec-env --same-process ~/.config/pgdt/staging.sops.env 'python conf/gateway/staging_client.py staging'
+```
+
+It reads the admin pair from the decrypted environment, passes it to the container by name, prints no secret, refuses any identity but `staging`, and skips a client that exists, so a second run changes nothing. Then sign in from the dev server and check that the staging API accepts the token.
+
 ## Service levels (2026-11-24)
 
 Three objectives for the members' site and the APIs behind it. Each says what is measured, by what, and how much failure the month may hold (the error budget). They are
