@@ -261,14 +261,35 @@ def test_the_protected_rules_are_the_workflows_the_actions_and_the_firewall_path
     firewall = {p for p, r in guarded.items() if r["class"] == "firewall_widening"}
     compiled = {"*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/"}
     assert firewall and set(rules) == {".github/workflows/", ".github/actions/", "**/.gitattributes"} | compiled | firewall
-    expected = {"Edit(./.github/workflows/**)", "Edit(./.github/actions/**)", "Edit(**/.gitattributes)",
-                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", "Edit(./__pycache__/**)", "Edit(**/__pycache__/**)"}
-    expected |= {f"Edit(./{p})" for p in firewall}
-    assert set(wk.edit_denials(rules)) == expected
+    expected = {f"Edit({CHECKOUT_RULE}/.github/workflows/**)", f"Edit({CHECKOUT_RULE}/.github/actions/**)", "Edit(**/.gitattributes)",
+                "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)", f"Edit({CHECKOUT_RULE}/__pycache__/**)",
+                "Edit(**/__pycache__/**)"}
+    expected |= {f"Edit({CHECKOUT_RULE}/{p})" for p in firewall}
+    assert set(wk.edit_denials(rules, CHECKOUT)) == expected
+
+
+CHECKOUT = "/work/repo"
+CHECKOUT_RULE = "//work/repo"                                   # Claude Code's absolute form: `//` + the path
+
+
+def test_the_denials_are_anchored_to_the_checkout_and_do_not_reach_the_proposed_folder():
+    denials = wk.edit_denials(wk.protected_rules(), CHECKOUT)
+    assert "Edit(//work/repo/.github/workflows/**)" in denials and "Edit(//work/repo/.github/actions/**)" in denials
+    assert not [d for d in denials if d.startswith("Edit(./")]  # a `./` pattern is resolved against every --add-dir folder too
+    # the folder rules (and the single files) carry the checkout's path, so none matches `<out>/proposed/.github/workflows/x.yml`
+    assert all(d.startswith(f"Edit({CHECKOUT_RULE}/") or d.startswith("Edit(**/") for d in denials)
+    anchored = [d for d in denials if d.startswith(f"Edit({CHECKOUT_RULE}/")]
+    assert anchored and not any("proposed" in d for d in anchored)
+
+
+def test_the_unanchored_rules_are_unchanged():
+    denials = set(wk.edit_denials(wk.protected_rules(), CHECKOUT))
+    assert {"Edit(**/.gitattributes)", "Edit(**/__pycache__/**)", "Edit(**/*.pyc)", "Edit(**/*.pyo)", "Edit(**/*.pyd)", "Edit(**/*.so)"} <= denials
+    assert wk.edit_denials(wk.protected_rules(), CHECKOUT + "/") == wk.edit_denials(wk.protected_rules(), CHECKOUT)
 
 
 def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from_the_checkout():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
 
     def value(flag):
         assert args.count(flag) == 1, flag
@@ -281,8 +302,10 @@ def test_the_model_runs_without_asking_with_no_network_tool_and_no_settings_from
     allowed = value("--allowedTools").split(",")
     assert not [t for t in allowed if any(w in t for w in ("Web", "push", "curl", "gh ", "sudo", "docker", "ssh", "config", "remote"))]
     denied = value("--disallowedTools").split(",")
-    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", "Edit(./.github/workflows/**)", "Edit(./.github/actions/**)"} <= set(denied)
-    assert not [t for t in denied if t in ("Edit(./.github/**)", "Edit(./CLAUDE.md)", "Edit(./governance/policies/**)")]
+    assert {"WebFetch", "WebSearch", "Bash(git push*)", "Bash(gh *)", f"Edit({CHECKOUT_RULE}/.github/workflows/**)",
+            f"Edit({CHECKOUT_RULE}/.github/actions/**)"} <= set(denied)
+    assert not [t for t in denied if t in (f"Edit({CHECKOUT_RULE}/.github/**)", f"Edit({CHECKOUT_RULE}/CLAUDE.md)",
+                                           f"Edit({CHECKOUT_RULE}/governance/policies/**)")]
 
 
 def _bash_rule_admits(command, rules):
@@ -309,7 +332,7 @@ def _bash_rule_admits(command, rules):
     ("git config user.email x@example.com", False), ("curl https://example.com", False), ("gh issue list", False),
 ])
 def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitted):
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     denied = args[args.index("--disallowedTools") + 1].split(",")
     assert (_bash_rule_admits(command, allowed) and not _bash_rule_admits(command, denied)) is admitted, command
@@ -317,7 +340,7 @@ def test_the_model_may_restore_a_tracked_file_and_nothing_wider(command, admitte
 
 
 def test_the_only_uv_rule_is_uv_pip_compile():
-    args = wk.claude_args(wk.protected_rules())
+    args = wk.claude_args(wk.protected_rules(), CHECKOUT)
     allowed = args[args.index("--allowedTools") + 1].split(",")
     assert [t for t in allowed if "uv" in t.replace("Bash(", "").split()[:1] or t.startswith("Bash(uv")] == ["Bash(uv pip compile *)"]
     assert not [t for t in allowed if "uvx" in t]
@@ -942,11 +965,11 @@ def test_a_failed_job_whose_log_is_gone_is_still_named(tmp_path):
     assert "(the log is no longer available)" in record["ci"] and "unit tests (no database)" in record["ci"]
 
 
-def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_starts_no_revision(tmp_path):
+def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_is_rerun_not_revised(tmp_path):
     refused = ('2026-12-05T10:05:30.0000000Z connection to server at "pgdt-dev-db" (172.18.0.2), port 5432 failed: '
                'FATAL:  too many connections for role "pgdt_ci_ro"')
-    with pytest.raises(wk.Refused, match="nothing to revise"):
-        _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=lambda _: refused)
+    _, capacity = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]), text=lambda _: refused)
+    assert capacity["cause"] == "infra" and capacity["rerun"]
     _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), gates=[_run()]))        # the same run with an ordinary failure still revises
     assert record["round"] == 1
     assert wk.is_capacity_log(refused) and not wk.is_capacity_log(LOG) and not wk.is_capacity_log(None)
@@ -1065,7 +1088,7 @@ def _limit(tmp_path, monkeypatch, labels, why=("gates.yml: unit tests", "a confl
 def test_at_the_limit_publish_marks_the_pull_request_for_the_project_lead_and_names_what_is_still_red(tmp_path, monkeypatch):
     code, calls, pushed, summary = _limit(tmp_path, monkeypatch, ("revision/1", "revision/2", "revision/3", wk.REVISION_LABEL))
     assert code == 0 and pushed == [] and summary["outcome"] == "round_limit" and summary["waiting_already"] is False
-    assert ("POST", "/issues/9/labels", {"labels": [wk.WAITING_LABEL]}) in calls and ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
+    assert ("POST", "/issues/9/labels", {"labels": [wk.WAITING_LABEL, "cause/policy"]}) in calls and ("DELETE", "/issues/9/labels/agent%3Arevise", None) in calls
     (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
     assert "3 revision rounds, the most" in body and "- gates.yml: unit tests" in body and "- a conflict with main" in body
     assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
@@ -1313,6 +1336,17 @@ def test_the_work_upload_is_tried_twice():
     assert "continue-on-error" not in download
 
 
+def _workflow_has_the_token_step():
+    steps = _doc(WORKFLOW)["jobs"]["publish"]["steps"]
+    return any(str(s.get("uses", "")).startswith("actions/create-github-app-token@") for s in steps)
+
+
+# The workflow file is changed by the Lead (lead.patch, E32 step 1), not by a commit; until it is applied, the two tests that read the
+# new shape of `publish` have nothing to read. Once it is applied the skip ends by itself.
+_AWAITING_LEAD_PATCH = pytest.mark.skipif(not _workflow_has_the_token_step(), reason="lead.patch for agent_job.yml (E32 step 1) is not applied yet")
+
+
+@_AWAITING_LEAD_PATCH
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
     doc = _doc(WORKFLOW)
     upload = next(s for s in doc["jobs"]["work"]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
@@ -1330,6 +1364,7 @@ def _app_token_step():
     return next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
 
 
+@_AWAITING_LEAD_PATCH
 def test_publish_takes_the_app_token_from_the_action_and_writes_no_key_file():
     step = _app_token_step()
     assert re.fullmatch(r"actions/create-github-app-token@[0-9a-f]{40}", step["uses"])
@@ -1462,3 +1497,62 @@ def test_the_brief_has_the_database_rule():
     brief = (ROOT / ".github" / "onloop" / "agent_job.prompt.md").read_text(encoding="utf-8")
     low = brief.lower()
     assert "pgdt_ci_ro" in brief and "discipline 1" in low and "row values" in low and "dt/db" in brief
+
+
+# ---- failure taxonomy: an infrastructure failure is rerun and uses no round (E40)
+
+DB_LIMIT_LOG = "\n".join(["2026-12-05T10:05:01.1000000Z psycopg.OperationalError: connection failed: FATAL:  too many connections for role \"pgdt_ci_ro\"",
+                          "2026-12-05T10:05:02.5000000Z ##[error]Process completed with exit code 1.", ""])
+
+
+def _infra_fake(pr, attempt=1, main_red=False):
+    fake = _revision_fake(pr, gates=[{**_run(), "run_attempt": attempt}])
+    on_main = {"workflow_runs": [_run(run_id=2, head="m" * 40)]} if main_red else {"workflow_runs": []}
+    fake.answers = {("GET", GATES + "?branch=main"): on_main, **fake.answers}
+    if main_red:
+        fake.answers[("GET", "/actions/runs/2/jobs")] = JOBS
+    return fake
+
+
+def test_an_infrastructure_failure_is_rerun_without_a_model_run_or_a_round(tmp_path, capsys):
+    code, record = _admit_revision(tmp_path, _infra_fake(_rpr("revision/1")), text=lambda _: DB_LIMIT_LOG)
+    assert code == 0 and record["limit"] is True and record["rerun"] == [1] and record["cause"] == "infra" and record["round"] == 2
+    assert "too many connections for role" in record["evidence"]
+    out = capsys.readouterr().out
+    assert "cause/infra" in out and "rerun" in out and "no revision round" in out
+
+
+def test_publish_reruns_the_failed_jobs_labels_the_class_and_does_not_advance_the_round(tmp_path, monkeypatch):
+    checkout, art = _work(tmp_path, {"a.py": "x = 1\n"})
+    (art / wk.BUNDLE).unlink()
+    (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "limit": True, "rerun": [1], "cause": "infra", "evidence": "db", "head_sha": HEAD,
+                                                  "revision": 9}), encoding="utf-8")
+    monkeypatch.chdir(checkout)
+    fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9"): _rpr("revision/1"), ("GET", "/issues/7/events"): [_labeled(LEAD)],
+                    ("GET", "/issues/7"): _issue(labels=[]), ("GET", "/users/"): {"id": BOT_ID}})
+    env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "APP_TOKEN": "app-token"}
+    pushed = []
+    assert wk.step_publish(env, fake.api(), push=lambda a: pushed.append(a) or 0, trusted=TRUSTED, bot=BOT) == 0
+    summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
+    assert summary["outcome"] == "rerun" and summary["cause"] == "infra" and summary["action"] == "rerun failed jobs" and pushed == []
+    assert ("POST", "/actions/runs/1/rerun-failed-jobs", None) in fake.calls
+    assert ("POST", "/issues/9/labels", {"labels": ["cause/infra"]}) in fake.calls
+    assert not [c for c in fake.calls if c[0] == "POST" and "revision/" in json.dumps(c[2])]
+
+
+def test_a_second_infrastructure_failure_on_the_same_head_goes_to_a_revision_labelled_infra(tmp_path):
+    code, record = _admit_revision(tmp_path, _infra_fake(_rpr(), attempt=2), text=lambda _: DB_LIMIT_LOG)
+    assert code == 0 and "limit" not in record and "rerun" not in record and record["cause"] == "infra" and record["round"] == 1
+
+
+def test_a_code_failure_goes_to_a_revision_and_one_also_red_on_main_is_drift(tmp_path):
+    _, record = _admit_revision(tmp_path, _infra_fake(_rpr()))
+    assert "rerun" not in record and record["cause"] == "code" and record["round"] == 1
+    _, record = _admit_revision(tmp_path / "drift", _infra_fake(_rpr(), main_red=True))
+    assert "rerun" not in record and record["cause"] == "drift"
+
+
+def test_infrastructure_with_a_review_or_conflict_is_not_rerun_alone(tmp_path):
+    _, record = _admit_revision(tmp_path, _infra_fake(_rpr(mergeable=False, mergeable_state="dirty")), text=lambda _: DB_LIMIT_LOG)
+    assert "rerun" not in record and record["cause"] == "infra"

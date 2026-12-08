@@ -72,6 +72,8 @@ import urllib.request
 
 import yaml
 
+from orchestration.agent_job import failure_class
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 _AS_APP_SPEC = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
 as_app = importlib.util.module_from_spec(_AS_APP_SPEC)
@@ -493,9 +495,26 @@ def step_excerpt(log, started, completed, tail=LOG_TAIL_LINES):
     return "\n".join(ln[:MAX_LOG_LINE_CHARS] for ln in picked[-tail:])
 
 
-def ci_failures(api, runs):
-    """[{workflow, job, step, excerpt}] for every failed job of the red required runs: each failed step of it with the end of its log, or the
-    job's own tail when it failed with no failed step. At most MAX_LOG_JOBS jobs; a log GitHub no longer holds says so."""
+def red_on_main(api, runs, branch="main"):
+    """{(workflow file, job name)} red in the latest completed run of each failed workflow file on main: the drift test. Unreadable is empty."""
+    out = set()
+    for run in failed_runs(runs):
+        name = pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name
+        try:
+            got = (api.get(f"/actions/workflows/{name}/runs?branch={urllib.parse.quote(branch, safe='')}&status=completed&per_page=1") or {})
+            latest = (got.get("workflow_runs") or [None])[0]
+            if latest:
+                jobs = (api.get(f"/actions/runs/{int(latest['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
+                out |= {(name, j.get("name")) for j in jobs if j.get("conclusion") in FAILED}
+        except (as_app.AppError, OSError, ValueError):
+            continue
+    return out
+
+
+def ci_failures(api, runs, on_main=frozenset()):
+    """[{workflow, job, step, excerpt, run_id, cause, evidence}] for every failed job of the red required runs: each failed step of it with
+    the end of its log, or the job's own tail when it failed with no failed step. At most MAX_LOG_JOBS jobs; a log GitHub no longer holds
+    says so. `cause` is the class of failure_class.py, read from the job's conclusion and the log."""
     out, jobs_seen = [], 0
     for run in failed_runs(runs):
         jobs = (api.get(f"/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
@@ -510,8 +529,11 @@ def ci_failures(api, runs):
             steps = [s for s in job.get("steps") or [] if s.get("conclusion") in FAILED] or [{}]
             for step in steps:
                 text = "(the log is no longer available)" if log is None else step_excerpt(log, step.get("started_at"), step.get("completed_at"))
-                out.append({"workflow": pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name, "job": job.get("name"),
-                            "step": step.get("name"), "excerpt": text})
+                workflow = pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name
+                cause, evidence = failure_class.classify({"workflow": workflow, "job": job.get("name")}, job.get("conclusion"),
+                                                         "" if log is None else text, on_main)
+                out.append({"workflow": workflow, "job": job.get("name"), "step": step.get("name"), "excerpt": text,
+                            "run_id": int(run["id"]), "attempt": int(run.get("run_attempt") or 1), "cause": cause, "evidence": evidence})
     return out
 
 
@@ -567,22 +589,25 @@ def is_protected(path, rules):
     return False
 
 
-def edit_denials(rules):
-    """The Edit rules that deny the protected paths to the model's file tools (Edit rules bind every tool that edits a file)."""
+def edit_denials(rules, checkout):
+    """The Edit rules that deny the protected paths to the model's file tools (Edit rules bind every tool that edits a file).
+    `checkout` is the checkout's absolute path. Claude Code resolves a `./` pattern against every working directory, `--add-dir` folders
+    included, so a `./` rule would also deny the same path under the proposed folder; the `//` form is absolute and names the checkout only."""
+    root = "/" + pathlib.PurePath(checkout).as_posix().rstrip("/")   # `//` + the path without its leading slash
     out = []
     for rule in rules:
         if rule.endswith("/"):
-            out.append(f"Edit(./{rule}**)")
+            out.append(f"Edit({root}/{rule}**)")
             if "/" not in rule[:-1]:
                 out.append(f"Edit(**/{rule}**)")                     # as is_protected: one folder's name matches anywhere
         elif "*" in rule:
             out.append(f"Edit({rule})" if rule.startswith("**/") else f"Edit(**/{rule})")
         else:
-            out.append(f"Edit(./{rule})")
+            out.append(f"Edit({root}/{rule})")
     return out
 
 
-def claude_args(rules, max_turns=MAX_TURNS, add_dir=None):
+def claude_args(rules, checkout, max_turns=MAX_TURNS, add_dir=None):
     """The flags of `claude -p`, in the form onloop's governed command gives the reviewer (.github/onloop/reviewer.*.yaml): the built-in tools
     limited to TOOLS, anything not allowed denied without asking, no settings from the checkout, no MCP server, no saved session, JSON out.
     `add_dir` is the one folder outside the checkout the file tools may write: where the model proposes protected files (PROPOSED_DIR)."""
@@ -591,7 +616,7 @@ def claude_args(rules, max_turns=MAX_TURNS, add_dir=None):
             "--max-turns", str(max_turns), "--output-format", "json",
             "--tools", ",".join(TOOLS),
             "--allowedTools", ",".join(ALLOWED_TOOLS),
-            "--disallowedTools", ",".join([*DENIED_TOOLS, *edit_denials(rules)])]
+            "--disallowedTools", ",".join([*DENIED_TOOLS, *edit_denials(rules, checkout)])]
 
 
 def build_prompt(brief, issue, revision=None, proposed=None):
@@ -827,16 +852,31 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         conflict = in_conflict(pr)
         labelled = REVISION_LABEL in {lb.get("name") for lb in pr.get("labels") or []} and \
             revise_label_actor_trusted(api.pages(f"/issues/{int(revision)}/events"), owners, bot)
-        runs = real_failed_runs(api, runs)           # a run red on a connection refusal alone is capacity, not code
+        # A run red on a connection refusal alone is capacity, not code: failure_class.py calls it cause/infra, so it is rerun once below
+        # without a round (the work of real_failed_runs, which this replaces); a second failure on the same head is revised, labelled infra.
+        runs = failed_runs(runs)
         if not (runs or wanted_by or conflict or labelled):
             raise Refused(f"pull request #{revision} has nothing to revise: no required check is red on its head, no trusted review asks for "
                           f"changes after it, it does not conflict with main, and it has no {REVISION_LABEL} label added by a code owner or "
                           "the agents App")
-        failures = ci_failures(api, runs)
-        names = trigger_names(failures, wanted_by, conflict, labelled, runs)
+        failures = ci_failures(api, runs, red_on_main(api, runs) if failed_runs(runs) else frozenset())
+        names = trigger_names(failures, wanted_by, conflict, labelled, failed_runs(runs))
         done = rounds_done(pr.get("labels"))
+        cause = failure_class.overall([f["cause"] for f in failures])
+        evidence = next((f["evidence"] for f in failures if f["cause"] == cause), None)
         extra = {"revision": revision, "head_sha": head_sha, "feedback": feedback_text(kept), "ci": ci_text(failures), "conflict": conflict,
-                 "why": names, "round": done + 1}
+                 "why": names, "round": done + 1, "cause": cause, "evidence": evidence}
+        only_red = bool(failed_runs(runs)) and not (wanted_by or conflict or labelled)
+        if only_red and cause == "infra" and all(f["attempt"] < 2 for f in failures):
+            # An infrastructure failure on a first attempt: the failed jobs are rerun once (`publish` does it: this job holds no write token)
+            # and the model does not run. No round is used: revision/N does not advance. A second failure on the same head comes back here
+            # with attempt 2 and goes to the revision path below, labelled cause/infra.
+            ids = sorted({f["run_id"] for f in failures})
+            _write_json(_out(env) / WORK_RECORD, {"issue": number, "branch": branch_for(number), "run_id": run_id, "admitted_at": utc_now(),
+                                                  **extra, "limit": True, "rerun": ids})
+            print(f"pull request #{revision}: class cause/infra ({evidence}); action: rerun the failed jobs of run(s) "
+                  f"{', '.join(map(str, ids))}; no revision round is used")
+            return 0
         if done >= MAX_ROUNDS:
             # No fourth round: `publish` marks the pull request for the project lead and says what is still wrong; the model does not run.
             extra.update({"limit": True, "waiting": WAITING_LABEL in {lb.get("name") for lb in pr.get("labels") or []}})
@@ -869,7 +909,9 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
     _write_json(_out(env) / WORK_RECORD, {
         "issue": number, "title": issue.get("title"), "body": issue.get("body"), "branch": branch_for(number), "run_id": run_id,
         "labeled_by": labeled[0], "labeled_at": labeled[1], "admitted_at": utc_now(), **extra})
-    what = f"pull request #{revision} (round {extra['round']} of {MAX_ROUNDS}: {', '.join(extra['why'])})" if revision else f"issue #{number}"
+    what = f"pull request #{revision} (round {extra['round']} of {MAX_ROUNDS}: {', '.join(extra['why'])}" if revision else f"issue #{number}"
+    if revision:
+        what += (f"; class cause/{extra['cause']}, {extra['evidence']}" if extra.get("cause") else "") + "; action: revision)"
     print(f"admitted: {what}, labelled by {labeled[0]} at {labeled[1]}; {ahead} other agent jobs running, the cap is {cap}")
     return 0
 
@@ -891,7 +933,8 @@ def step_claude_args():
     folder = pathlib.Path(out) / PROPOSED_DIR if out else None
     if folder:
         folder.mkdir(parents=True, exist_ok=True)             # an empty folder gives no patch
-    print("\n".join(claude_args(protected_rules(), add_dir=str(folder) if folder else None)))
+    checkout = pathlib.Path(os.environ.get("GITHUB_WORKSPACE") or os.getcwd()).resolve()   # the step runs in the checkout
+    print("\n".join(claude_args(protected_rules(), checkout, add_dir=str(folder) if folder else None)))
     return 0
 
 
@@ -1068,7 +1111,7 @@ def _round_limit(app, pr_now, record, revision, run_url, summary, out):
     waiting = WAITING_LABEL in {lb.get("name") for lb in pr_now.get("labels") or []}
     summary.update({"outcome": "round_limit", "pr": revision, "finished_at": utc_now(), "waiting_already": waiting})
     if not waiting:
-        app.request("POST", f"/issues/{revision}/labels", {"labels": [WAITING_LABEL]})
+        app.request("POST", f"/issues/{revision}/labels", {"labels": [WAITING_LABEL, failure_class.label_for("policy")]})   # routed to a person
         still = "\n".join(f"- {' '.join(str(n).split())[:200]}".replace("@", "@​") for n in record.get("why") or []) or "- (nothing named)"
         app.request("POST", f"/issues/{revision}/comments", {"body": (
             f"Agent job {run_url}: this pull request has had {MAX_ROUNDS} revision rounds, the most; no fourth is started. "
@@ -1079,6 +1122,34 @@ def _round_limit(app, pr_now, record, revision, run_url, summary, out):
         pass
     _summary(out, summary)
     print(f"pull request #{revision}: the revision rounds are used up; " + ("already waiting for the project lead" if waiting else "marked waiting"))
+    return 0
+
+
+def _add_cause_label(app, number, cause):
+    """The class of the red check that led to this job, as a label (cause/infra, cause/drift, cause/code); a failure to label is a warning."""
+    if cause not in failure_class.CLASSES:
+        return
+    try:
+        app.request("POST", f"/issues/{number}/labels", {"labels": [failure_class.label_for(cause)]})
+    except (as_app.AppError, OSError, ValueError):
+        print(f"::warning::the label {failure_class.label_for(cause)} was not added to pull request #{number}")
+
+
+def _rerun_infra(app, record, revision, run_url, summary, out):
+    """A red check that failed for an infrastructure reason: rerun its failed jobs once, label the pull request cause/infra, use no round."""
+    done, failed = [], []
+    for run_id in record.get("rerun") or []:
+        try:
+            app.request("POST", f"/actions/runs/{int(run_id)}/rerun-failed-jobs")
+            done.append(int(run_id))
+        except (as_app.AppError, OSError, ValueError):
+            failed.append(int(run_id))
+    summary.update({"outcome": "rerun" if done else "rerun_failed", "pr": revision, "finished_at": utc_now(), "cause": "infra",
+                    "evidence": record.get("evidence"), "action": "rerun failed jobs", "rerun": done, "rerun_refused": failed})
+    _add_cause_label(app, revision, "infra")
+    _summary(out, summary)
+    print(f"pull request #{revision}: class cause/infra, {record.get('evidence')}; action: rerun of run(s) {done}"
+          + (f", refused for {failed}" if failed else "") + "; no revision round used")
     return 0
 
 
@@ -1147,6 +1218,8 @@ def step_publish(env, api, push=None, trusted=None, bot=None):
             reasons.append("the job's record does not start from the head it admitted")
     if reasons:
         stop("refused", "nothing was pushed, because " + "; ".join(reasons) + ".")
+    if revision and record.get("rerun"):
+        return _rerun_infra(app, record, revision, run_url, summary, out)
     if revision and record.get("limit"):
         return _round_limit(app, pr_now, record, revision, run_url, summary, out)
     bundle = art / BUNDLE
@@ -1223,6 +1296,8 @@ def step_publish(env, api, push=None, trusted=None, bot=None):
             f"The earlier approval is stale; the gates run again.{note} The model's closing message:\n\n"
             f"{closing_message(model, MAX_COMMENT_CHARS, secrets)}")})
         summary["round"] = rounds_done(pr_now.get("labels")) + 1
+        summary.update({"cause": record.get("cause"), "evidence": record.get("evidence"), "action": "revision"})
+        _add_cause_label(app, revision, record.get("cause"))
         try:
             app.request("POST", f"/issues/{revision}/labels", {"labels": [f"revision/{summary['round']}"]})   # the round counter: the limit reads it
         except (as_app.AppError, OSError, ValueError):
