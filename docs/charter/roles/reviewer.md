@@ -122,8 +122,10 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
 `.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
-when the required checks complete; its prompt and schema are under `.github/onloop/`. The
-model only reports findings, with a `blocking` list. The approval is decided by
+alongside the checks: the model's review starts when the pull request opens and on every push
+(a push cancels the superseded review), and the decision waits for the required checks at the
+reviewed head and is made again when a late check completes. Its prompt and schema are under
+`.github/onloop/`. The model only reports findings, with a `blocking` list. The approval is decided by
 `governance/review_decision.py`: required checks green at the reviewed head, no path with an
 owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
 with an owner still wait for the project lead.

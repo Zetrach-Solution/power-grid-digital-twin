@@ -1464,8 +1464,8 @@ with `gates.yml` in place of `e2e.yml`. Both `changes` jobs check out the base's
 (`contract_scope.FRONT_END_SPARSE`; a test holds the two equal): until 2026-12-04 they checked out the rule's file alone, it could not
 read the loader, answered "in doubt", and every pull request ran the `web` job and all eight shards. A pull request of
 `governance/`, `conf/deploy/`, `orchestration/`, `tests/` or documents alone now runs neither. The full set on demand is a manual
-run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
-success, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
+run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer's decision waits for `gates.yml`'s
+required checks, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
 1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They no longer run on a push to main, as the `web` job never
@@ -1849,6 +1849,15 @@ commit by anyone but the bot before they merged, or were closed unmerged.
    first if the pool's image was rebuilt.
 4. The runner pool serves `esi` already; nothing changes on the host.
 5. Try it on a small issue the Lead opened: label it and follow the run (`gh run list --workflow agent_job.yml`).
+
+**The review runs alongside the checks (to-do row E40, 2026-12-08).** `reviewer.yml` starts the model's review when an agent pull request
+opens, is pushed to, is reopened or leaves draft (`pull_request_target`), not when `gates` ends. One review runs per pull request: a push
+cancels the review of the head it superseded. The findings are kept as the artifact `reviewer-findings-<head sha>`. The `decide` job
+polls, bounded, until every required check has completed at the reviewed head, and decides as before. When `gates` or `guard diff` ends
+later than the poll, its `workflow_run` event starts `decide` alone (never the model), which reads the findings by that artifact name; with
+no artifact yet, the review's own `decide` job decides when it ends. Two decisions on one head are serialized, and one never posts what the
+other already posted. The approval policy, the reviewer App, the findings format and the routing do not change. Measure it with
+`ci_metrics` or DevLake: the time from pull request open to decision should be the gates time plus about two minutes.
 
 **Retire condition.** The trial retires when its measures do not beat the interactive route after the first ten agent pull requests (a
 longer label-to-green lead time, or a rework rate above a half), or when a mainstream hosted coding agent replaces it. Then one pull
