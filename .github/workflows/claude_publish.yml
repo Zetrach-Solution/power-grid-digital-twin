@@ -1,8 +1,8 @@
 # The publish half of an agent job (decision 0066; RUNBOOK.md, "Agent jobs"), called by claude.yml and claude_db.yml after the model's job.
 # The "safe outputs" pattern of GitHub Agentic Workflows: the model's job holds no write credential and hands over its commits as a git bundle;
 # this job, on a fresh GitHub-hosted runner, reads them as data (a bundle is fetched, never checked out or run), refuses them on any rule below,
-# and only then mints the agents App's token, pushes, opens the pull request and turns auto-merge on. Secrets in the diff are left to GitHub's
-# push protection, which is on for this repository and refuses such a push.
+# and only then mints the agents App's token, pushes, opens the pull request and turns auto-merge on. A private key block and the value of
+# CLAUDE_CODE_OAUTH_TOKEN are refused here; any other secret is left to GitHub's push protection, which is on for this repository.
 
 name: claude publish
 
@@ -17,6 +17,10 @@ on:
         required: false
         type: boolean
         default: false
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: the model's subscription token, given to the check step only, to refuse a diff that holds its value
+        required: true
 
 permissions: {}
 
@@ -45,9 +49,11 @@ jobs:
           REVISION: ${{ inputs.revision }}
           BASE: ${{ github.event.repository.default_branch }}
           A: ${{ runner.temp }}/agent
+          TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           fail() { echo "::error::refused, nothing pushed: $*"; exit 1; }
+          [ -n "$TOKEN" ] || fail "the secret CLAUDE_CODE_OAUTH_TOKEN did not reach the check"
           if [ "$REVISION" = "true" ]; then
             branch="$(gh pr view "$N" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository,state --jq 'select((.isCrossRepository | not) and .state == "OPEN") | .headRefName')"
             git fetch -q origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"; base="origin/${branch}"
@@ -79,6 +85,9 @@ jobs:
           diff="$(git diff "${base}...${head}")"
           [ "${#diff}" -le 5000000 ] || fail "the diff is larger than 5 MB"
           if grep -qF -- "PRIVATE KEY-----" <<< "$diff"; then fail "the diff holds a private key block"; fi
+          # The subscription token's value, as a pattern file (never on a command line, never printed); push protection is the second line.
+          if grep -qF -f <(printf '%s\n' "$TOKEN") <<< "$diff"; then fail "the diff holds the value of CLAUDE_CODE_OAUTH_TOKEN"; fi
+          unset TOKEN
           { echo "branch=${branch}"; echo "head=${head}"; } >> "$GITHUB_OUTPUT"
       - name: a token for the agents App, only now (the key is an input, never written to disk)
         id: app

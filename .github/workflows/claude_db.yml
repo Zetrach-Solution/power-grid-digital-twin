@@ -26,7 +26,18 @@ defaults:
     shell: bash
 
 jobs:
+  # Admitted on GitHub's own record, not on who dispatched: the last account that added agent:work, and the issue's author (claude_admit.yml).
+  admit:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/claude_admit.yml
+    with:
+      number: ${{ inputs.issue }}
+
   work:
+    needs: admit
     name: "agent job: the model's work on issue #${{ inputs.issue }}"
     if: ${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi-db]
@@ -72,6 +83,7 @@ jobs:
           github_token: ${{ github.token }}   # read only: a push or a comment by the action fails harmlessly
           bot_name: pgdt-agents[bot]
           bot_id: "328700928"
+          allowed_bots: github-actions[bot],pgdt-agents[bot]   # who dispatches this run; `admit` decided who asked
           path_to_claude_code_executable: ${{ steps.prep.outputs.claude }}   # the image's own: the egress allowlist holds no installer host
           path_to_bun_executable: /usr/local/bin/bun                         # the image's Bun and its warm cache (.devcontainer/Dockerfile)
           prompt: >-
@@ -103,7 +115,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: work
+    needs: [admit, work]
     if: ${{ needs.work.result == 'success' }}
     permissions:
       contents: read
@@ -111,3 +123,5 @@ jobs:
     uses: ./.github/workflows/claude_publish.yml
     with:
       number: ${{ inputs.issue }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds its value

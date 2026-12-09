@@ -1,6 +1,7 @@
 # The accounts and labels the merge checks trust (decision 0015 §2, §4; decision 0019 §4 for
-# reviewer_login; decision 0046), read by orchestration/agent_job/worker.py here and by
-# governance/go_check.py in the private repository pgdt-ops. The name is the retired merge
+# reviewer_login; decision 0046), read by .github/workflows/claude_admit.yml here (who may start an
+# agent job: project_lead_login and bot_login) and by governance/go_check.py in the private
+# repository pgdt-ops. The name is the retired merge
 # gate's. None of these is a secret.
 #
 #   bot_login           the account every agent acts as (governance/as_app.py, the `agents`
@@ -8,10 +9,8 @@
 #                       pgdt-verdict comments do not count — see reviewer_login.
 #   reviewer_login      the reviewer App's bare GraphQL login (governance/as_app.py, the
 #                       `reviewer` identity — it never runs git, so unlike bot_login there is
-#                       no separate git-identity spelling to derive from). The agent job acts
-#                       on a review only from a genuine Bot-typed actor with this login, or a
-#                       code owner (orchestration/agent_job/worker.py, `trusted_reviewer`;
-#                       decision 0019 §4, plan B).
+#                       no separate git-identity spelling to derive from; decision 0019 §4,
+#                       plan B).
 #   project_lead_login  the project lead's account: the only one whose merge of a reserved
 #                       pull request, or approving review, counts as the project lead's
 #   live_since          this repository's root commit (the cut-over of 2026-12-04); the history

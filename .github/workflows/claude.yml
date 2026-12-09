@@ -1,14 +1,15 @@
 # Agent jobs on Anthropic's own GitHub action, anthropics/claude-code-action (decision 0066; RUNBOOK.md, "Agent jobs").
 #
-# Two ways in: the label `agent:work` on an issue, and `@claude` in a comment on an issue or on an agent pull request (branch claude/...) by an
-# owner or member who may write to the repository. The "safe outputs" pattern of GitHub Agentic Workflows: the job `agent` runs the model with
-# the job's read-only token and no secret but the model's own, leaves its commits on a local branch and uploads them as a git bundle with the
-# pull request's text; the job `publish` (claude_publish.yml, a fresh runner) checks them as data and only then pushes as pgdt-agents[bot],
-# opens the pull request and turns auto-merge on.
+# Two ways in: the label `agent:work` on an issue, and a comment that begins `@claude` on an issue carrying `agent:work` or on an agent pull
+# request (branch claude/...). The job `admit` (claude_admit.yml) lets in only the accounts governance/policies/merge_gate.yaml trusts, the
+# project lead and the agents App, on an issue or a pull request whose author is trusted; every later job needs it. The "safe outputs"
+# pattern of GitHub Agentic Workflows: the job `agent` runs the model with the job's read-only token and no secret but the model's own,
+# leaves its commits on a local branch and uploads them as a git bundle with the pull request's text; the job `publish` (claude_publish.yml,
+# a fresh runner) checks them as data and only then pushes as pgdt-agents[bot], opens the pull request and turns auto-merge on.
 #
 # An issue that also carries `agent:db` needs the read-only development database, which only the runners labelled esi-db reach. An `issues`
 # or `issue_comment` workflow may run no self-hosted job (governance/runner_labels.py, fork_findings: anyone can open an issue), so the job
-# `database` only dispatches claude_db.yml.
+# `database` only dispatches claude_db.yml, which admits the issue again on GitHub's own record.
 
 name: claude
 
@@ -21,11 +22,23 @@ on:
 permissions: {}
 
 jobs:
-  agent:
+  admit:
     if: >-
-      (github.event_name == 'issues' && github.event.label.name == 'agent:work' && !contains(github.event.issue.labels.*.name, 'agent:db')) ||
-      (github.event_name == 'issue_comment' && contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association) &&
-      contains(github.event.comment.body, '@claude'))
+      (github.event_name == 'issues' && github.event.label.name == 'agent:work') ||
+      (github.event_name == 'issue_comment' && startsWith(github.event.comment.body, '@claude') &&
+      (github.event.issue.pull_request != null || contains(github.event.issue.labels.*.name, 'agent:work')))
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/claude_admit.yml
+    with:
+      number: ${{ github.event.issue.number }}
+      sender: ${{ github.event.sender.login }}
+
+  agent:
+    needs: admit
+    if: ${{ github.event_name != 'issues' || !contains(github.event.issue.labels.*.name, 'agent:db') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
@@ -40,28 +53,9 @@ jobs:
       N: ${{ github.event.issue.number }}
       ON_PR: ${{ github.event.issue.pull_request != null }}
     steps:
-      - name: who asked, and where the model works (main, or the agent pull request's branch)
-        id: where
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          BASE: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          if [ "$ACTOR" != "pgdt-agents[bot]" ]; then
-            case "$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${ACTOR}/permission" --jq .permission)" in
-              admin|maintain|write) ;; *) echo "::error::${ACTOR} may not write to the repository"; exit 1 ;;
-            esac
-          fi
-          ref="$BASE"
-          if [ "$ON_PR" = "true" ]; then
-            ref="$(gh pr view "$N" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository --jq 'select(.isCrossRepository | not) | .headRefName')"
-            case "$ref" in claude/*) ;; *) echo "::error::#${N} is not an agent pull request of this repository"; exit 1 ;; esac
-          fi
-          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
-          ref: ${{ steps.where.outputs.ref }}
+          ref: ${{ needs.admit.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4   # v10.1.0
@@ -120,7 +114,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: agent
+    needs: [admit, agent]
     if: ${{ needs.agent.result == 'success' }}
     permissions:
       contents: read
@@ -129,25 +123,20 @@ jobs:
     with:
       number: ${{ github.event.issue.number }}
       revision: ${{ github.event.issue.pull_request != null }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds its value
 
   database:
-    if: ${{ github.event_name == 'issues' && github.event.label.name == 'agent:work' && contains(github.event.issue.labels.*.name, 'agent:db') }}
+    needs: admit
+    if: ${{ github.event_name == 'issues' && contains(github.event.issue.labels.*.name, 'agent:db') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write   # workflow_dispatch of claude_db.yml, and nothing else
     steps:
-      - name: dispatch claude_db.yml on main, when the labeller may write to the repository
+      - name: dispatch claude_db.yml on main
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
           ISSUE: ${{ github.event.issue.number }}
           BASE: ${{ github.event.repository.default_branch }}
-        run: |
-          set -euo pipefail
-          if [ "$ACTOR" != "pgdt-agents[bot]" ]; then
-            case "$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${ACTOR}/permission" --jq .permission)" in
-              admin|maintain|write) ;; *) echo "::error::${ACTOR} may not write to the repository"; exit 1 ;;
-            esac
-          fi
-          gh workflow run claude_db.yml --repo "$GITHUB_REPOSITORY" --ref "$BASE" -f "issue=${ISSUE}"
+        run: gh workflow run claude_db.yml --repo "$GITHUB_REPOSITORY" --ref "$BASE" -f "issue=${ISSUE}"
