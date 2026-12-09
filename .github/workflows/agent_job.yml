@@ -42,7 +42,7 @@
 name: agent job
 
 # The run's title names its issue: governance/pipeline_health.py matches "issue #<n>" in it.
-run-name: agent job for ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}
+run-name: "agent job for ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"   # quoted: an unquoted ' #' starts a YAML comment
 
 on:
   workflow_dispatch:
