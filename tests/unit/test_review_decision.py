@@ -163,6 +163,7 @@ def test_e40_a_label_a_person_set_stays():
     for events in ([PERSON], [BOT, PERSON], None, []):
         d = decide(labels=["state/waiting-human"], label_events=events)
         assert not d["approve"] and not d["clear_label"] and d["action"] == "human" and "(d)" in d["reasons"][0]
+        assert not d["set_label"]       # it is already on; the policy adds nothing
 
 
 def test_e40_findings_on_an_ordinary_path_go_to_the_agent():
@@ -184,8 +185,52 @@ def test_e40_findings_on_a_workflow_or_a_firewall_path_go_to_a_person():
     assert d["action"] == "human"
 
 
-def test_e40_a_path_with_an_owner_still_goes_to_a_person():
-    assert decide(changed_paths=[".github/CODEOWNERS"])["action"] == "human"
+OWNED = ["governance/policy.py"]
+
+
+def test_item11_codeowners_with_findings_goes_to_the_agent():
+    d = decide(findings=FINDING, changed_paths=OWNED, labels=["revision/1"])
+    assert d["action"] == "revise" and not d["set_label"] and "agent revision loop" in rd.comment_body(d)
+
+
+def test_item11_a_waiting_label_does_not_stop_the_agent():
+    for events in (None, [PERSON], [BOT]):
+        d = decide(findings=FINDING, labels=["state/waiting-human"], label_events=events)
+        assert d["action"] == "revise" and not d["set_label"]
+    d = decide(findings=FINDING, changed_paths=OWNED, labels=["state/waiting-human"], label_events=[BOT])
+    assert d["action"] == "revise" and d["clear_label"]
+
+
+def test_item11_codeowners_and_clean_is_final_approval_with_no_label():
+    d = decide(changed_paths=OWNED)
+    assert d["action"] == "human" and not d["approve"] and not d["set_label"] and not d["clear_label"]
+    body = rd.comment_body(d)
+    assert "ready for the code owner" in body and rd.WAITING_LABEL not in body
+
+
+def test_item11_codeowners_and_red_checks_is_not_yet_for_a_person():
+    d = decide(changed_paths=OWNED, check_runs=runs(**{rd.REQUIRED_CHECKS[0]: {"conclusion": "failure"}}))
+    assert d["action"] == "none" and not d["set_label"]
+
+
+def test_item11_the_label_is_set_for_the_cap_a_firewall_word_and_unreadable_findings():
+    assert (lambda d: (d["action"], d["set_label"]))(decide(findings=FINDING, changed_paths=OWNED, labels=["revision/3"])) == ("human", True)
+    d = decide(findings={"reviewed_head": HEAD, "blocking": ["leaks proprietary data"]}, changed_paths=OWNED)
+    assert (d["action"], d["set_label"]) == ("human", True)
+    d = decide(findings={"reviewed_head": HEAD, "blocking": ["x"]}, changed_paths=["dbt/firewall_check.py"], firewall_paths=("dbt/firewall_check.py",))
+    assert (d["action"], d["set_label"]) == ("human", True)
+    for bad in (None, {"reviewed_head": HEAD, "blocking": "none"}):
+        d = decide(findings=bad, changed_paths=OWNED)
+        assert (d["action"], d["set_label"]) == ("human", True)
+
+
+def test_item11_a_policy_label_whose_cause_still_holds_is_not_cleared():
+    d = decide(findings=FINDING, labels=["state/waiting-human", "revision/3"], label_events=[BOT])
+    assert d["action"] == "human" and d["set_label"] and not d["clear_label"]
+
+
+def test_item11_clean_on_an_ordinary_path_is_approved():
+    assert decide()["action"] == "approve" and not decide()["set_label"]
 
 
 def test_e40_policy_set_label_reads_the_latest_event_and_the_actor():

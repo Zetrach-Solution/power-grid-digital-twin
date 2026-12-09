@@ -21,11 +21,14 @@ A pull request is approved only if all four conditions hold, and only at the hea
 Anything that cannot be read (a missing check, a findings file that is not the expected shape, a head that moved since the review) fails
 its condition: the decision is closed by default.
 
-Routing (to-do row E40, 2026-12-08): the decision also names an action. A required check that has not completed means `wait`: nothing is decided,
-no label. Red checks alone leave no label (the agent revision loop starts from the red check). Blocking findings (c) go to the agent first, as a
-review with changes requested, within the three rounds of the loop; a person is asked (label `state/waiting-human`) only at the cap or when a finding
-concerns what only a person may approve (CODEOWNERS paths, workflows and actions, firewall_widening paths, the firewall and disclosure rules). A label
-the policy set (the actor of the issue events) is cleared by the policy when its cause is gone; a person's label stays.
+Routing (to-do row E40, 2026-12-08; item 11 of the cycle-time plan, 2026-12-09): the decision also names an action. A required check that has not
+completed means `wait`: nothing is decided, no label. Red checks alone leave no label (the agent revision loop starts from the red check). Blocking
+findings (c) go to the agent first, as a review with changes requested, within the three rounds of the loop, whatever paths changed: a CODEOWNERS
+path (b) or the label (d) does not send them to a person. A person is asked once, at the end: when no blocking finding remains, the checks are green
+and a changed path has an owner, the action is `human` with no label (CODEOWNERS has requested the owner's review). The label `state/waiting-human`
+(`set_label`) is set only at the cap, when a finding names the firewall, the disclosure rules or proprietary data or a changed path is a workflow,
+an action or a firewall_widening path, and when the findings cannot be read. A label the policy set (the actor of the issue events) is cleared by
+the policy when its cause is gone; a person's label stays.
 
 Mainstream equivalent: policy-as-code approval bots (for example Kodiak or Mergify rules) decide from a rule file. Why not that: the rules
 here read the model's findings and CODEOWNERS together, and the approval must name a reviewed sha; a few pure functions are shorter than the
@@ -47,7 +50,7 @@ CONDITIONS = ("checks", "owners", "blocking", "label")
 POLICY_ACTORS = ("github-actions[bot]",)  # the actor of a label the workflow sets with its own token
 MAX_ROUNDS = 3                            # agent revision rounds per pull request (orchestration/agent_job/worker.py MAX_ROUNDS; labels revision/1..3)
 ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
-HUMAN_ONLY_WORDS = ("firewall", "disclosure", "proprietary", "codeowners")   # a finding that names these concerns what only a person approves
+HUMAN_ONLY_WORDS = ("firewall", "disclosure", "proprietary")   # a finding that names these concerns what only a person approves
 
 
 def parse_codeowners(text):
@@ -201,32 +204,45 @@ def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findin
         reasons.append(f"(d) the pull request carries the label `{WAITING_LABEL}`")
     stale = any(r.startswith("the review was made") for r in reasons)
     approve = all(conditions.values()) and not stale
-    # The route. A person is asked only for what only a person may decide, or for what the bounded loop did not settle.
-    person = [r for r in reasons if r.startswith(("(b)", "the review was made", "(d)"))]
+    # The route (E40, item 11 of the cycle-time plan): findings go to the agent first, whatever paths changed and whether or not the label is on.
+    # A person is asked once, at the end, for the approval only they can give (no label: CODEOWNERS has requested the owner's review), and with the
+    # label only when the agent cannot go on: the cap, a finding that concerns the firewall or the disclosure rules, a firewall_widening or
+    # workflow path, findings that cannot be read.
     human_paths = human_only_paths(changed_paths, firewall_paths)
     round_now = revision_round(labels)
+    set_label = False
     if approve:
         action = "approve"
     elif pending(check_runs, head, required) and not stale:
         action = "wait"      # the reasons stay for the log; nothing is posted and no label is set
-    elif person:
-        action = "human"
-    elif blocking is None or blocking:
-        text = " ".join(blocking or []).lower()
+    elif stale:
+        action = "human"     # a head that was not reviewed: a later run decides for the new head
+    elif blocking is None:
+        action, set_label = "human", True      # findings that cannot be read are not something the agent can fix
+    elif blocking:
+        text = " ".join(blocking).lower()
         if human_paths or any(k in text for k in HUMAN_ONLY_WORDS):
-            action = "human"
+            action, set_label = "human", True
             reasons.append("a person decides, not the agent: a finding concerns what only a person may approve ("
                            + (", ".join(f"`{p}`" for p in human_paths) or "the firewall or the disclosure rules") + ")")
-        elif blocking is not None and round_now >= MAX_ROUNDS:
-            action = "human"
+        elif round_now >= MAX_ROUNDS:
+            action, set_label = "human", True
             reasons.append(f"a person decides, not the agent: the agent revision loop reached its cap of {MAX_ROUNDS} rounds and findings remain")
-        elif blocking is None:
-            action = "human"      # findings that cannot be read are not something the agent can fix
         else:
             action = "revise"
+    elif human_paths:
+        action, set_label = "human", True
+        reasons.append("a person decides, not the agent: the change touches what only a person may approve (" + ", ".join(f"`{p}`" for p in human_paths) + ")")
+    elif owned and conditions["checks"]:
+        action = "human"     # final approval: no label, GitHub's own review request to the code owner is the signal
+        reasons.append("ready for the code owner: no blocking finding remains and the required checks are green; the review GitHub requested is the last step")
+    elif not conditions["label"]:
+        action = "human"     # a person's label, no findings left: it stays until a person removes it
     else:
         action = "none"
-    return {"approve": approve, "action": action, "clear_label": bool(clear_label), "head": head, "reviewed": reviewed, "conditions": conditions, "reasons": reasons}
+    # The policy clears its own label when its cause is gone; if the cause still holds the label stays (it is set again, harmlessly).
+    return {"approve": approve, "action": action, "set_label": set_label, "clear_label": bool(clear_label) and not set_label, "head": head,
+            "reviewed": reviewed, "conditions": conditions, "reasons": reasons}
 
 
 def summary_line(pr, decision):
@@ -243,6 +259,8 @@ def comment_body(decision):
         return ""
     if action == "revise":
         lines = [f"Automatic review: changes requested at `{decision['head']}`. The findings go to the agent revision loop first (at most {MAX_ROUNDS} rounds); no person is asked yet.", ""]
+    elif any(r.startswith("ready for the code owner") for r in decision["reasons"]):
+        lines = [f"Automatic review: no blocking finding at `{decision['head']}`. The change is ready for the code owner's review, which GitHub has requested; no label is set.", ""]
     else:
         lines = [f"Automatic review: not approved at `{decision['head']}`. The project lead or a person decides; label `{WAITING_LABEL}` is set.", ""]
     lines += [f"- {r}" for r in decision["reasons"]]
