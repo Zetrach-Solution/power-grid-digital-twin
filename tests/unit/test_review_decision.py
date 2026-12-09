@@ -293,30 +293,52 @@ MODEL_OWNERS = "docs/charter/ @lead\n"
 FIREWALL = ("dt/firewall/",)
 
 
-def _model(paths, lines=10):
-    return rd.review_model(paths, lines, MODEL_OWNERS, FIREWALL)[0]
+def _tier(paths, lines=10):
+    return rd.risk_tier(paths, lines, MODEL_OWNERS, FIREWALL)[0]
 
 
-@pytest.mark.parametrize("paths,lines", [
-    (["docs/charter/x.md"], 5),                      # a CODEOWNERS owner
-    ([".github/workflows/ci.yml"], 5),               # a workflow
-    ([".github/actions/setup/action.yml"], 5),       # an action
-    (["dt/firewall/rules.py"], 5),                   # a firewall_widening path
-    (["db/schema.sql"], 5), (["dt/foo.py"], 5), (["governance/x.py"], 5),   # core directories
-    (["docs/x.md"], 201),                            # over 200 changed lines
+@pytest.mark.parametrize("paths", [
+    ["docs/charter/x.md"], [".github/workflows/ci.yml"], [".github/actions/setup/action.yml"], ["dt/firewall/rules.py"],   # owner, workflow, action, firewall
+    ["db/schema.sql"], ["dt/foo.py"], ["governance/x.py"],                                                                 # the data layer and the core
 ])
-def test_the_strong_classes_get_the_strongest_model(paths, lines):
-    assert _model(paths, lines) == rd.STRONG_MODEL
+def test_high_risk_paths_are_high_whatever_the_size(paths):
+    assert _tier(paths, 1) == "high"
 
 
-@pytest.mark.parametrize("paths,lines", [(["docs/x.md"], 5), (["tests/unit/test_x.py"], 5), (["web/src/copy.ts"], 5), (["docs/x.md"], 200)])
-def test_a_small_low_risk_diff_gets_the_fast_model(paths, lines):
-    model, rule = rd.review_model(paths, lines, MODEL_OWNERS, FIREWALL)
-    assert model == rd.FAST_MODEL and "small and low-risk" in rule
+@pytest.mark.parametrize("paths,lines", [(["docs/x.md"], 500), (["tests/unit/test_x.py"], 500), (["README.md"], 500), (["web/src/copy.ts"], rd.LOW_LINES)])
+def test_documents_tests_and_small_changes_are_low(paths, lines):
+    assert _tier(paths, lines) == "low"
 
 
-def test_the_model_command_reads_numstat(tmp_path, capsys):
-    (tmp_path / "n").write_text("3\t2\tdocs/x.md\n-\t-\timg.png\n", encoding="utf-8")
+@pytest.mark.parametrize("paths,lines", [(["web/src/copy.ts"], rd.LOW_LINES + 1), (["docs/key_numbers.json"], 500), (["orchestration/x.py", "docs/x.md"], 500)])
+def test_other_code_is_standard(paths, lines):
+    assert _tier(paths, lines) == "standard"
+
+
+def test_the_decision_names_the_tier_in_the_comment_and_the_approval():
+    low = decide(changed_paths=["docs/x.md"], changed_lines=3)
+    assert low["tier"].startswith("low") and "Risk tier: low" in rd.approval_body("7", low)
+    high = decide(findings={"reviewed_head": HEAD, "blocking": ["x"]}, changed_paths=["dt/foo.py"])
+    assert high["tier"].startswith("high") and "Risk tier: high" in rd.comment_body(high)
+
+
+def test_a_low_risk_change_approves_on_green_checks_and_empty_findings():
+    assert decide(changed_paths=["docs/x.md"], changed_lines=3)["approve"]
+
+
+def test_fast_state_is_red_wait_or_green():
+    fast = rd.FAST_CHECKS
+    assert rd.fast_state(runs(), HEAD) == "green"
+    assert rd.fast_state(runs(**{fast[0]: {"conclusion": "failure"}}), HEAD) == "red"
+    assert rd.fast_state(runs(**{fast[1]: {"conclusion": None, "status": "in_progress"}}), HEAD) == "wait"
+    assert rd.fast_state(runs(**{rd.REQUIRED_CHECKS[1]: {"conclusion": "failure"}}), HEAD) == "green"   # the database check is not a fast check
+    assert rd.fast_state(runs()[:1], HEAD) == "wait"
+
+
+def test_the_tier_command_reads_the_files_and_the_checks(tmp_path, capsys):
+    (tmp_path / "f").write_text(json.dumps([{"filename": "docs/x.md", "additions": 3, "deletions": 2}]), encoding="utf-8")
+    (tmp_path / "c").write_text(json.dumps(runs()), encoding="utf-8")
     (tmp_path / "o").write_text(MODEL_OWNERS, encoding="utf-8")
-    assert rd.main(["model", "--numstat", str(tmp_path / "n"), "--codeowners", str(tmp_path / "o")]) == 0
-    assert f"model={rd.FAST_MODEL}" in capsys.readouterr().out
+    assert rd.main(["tier", "--head", HEAD, "--checks", str(tmp_path / "c"), "--files", str(tmp_path / "f"), "--codeowners", str(tmp_path / "o")]) == 0
+    out = capsys.readouterr().out
+    assert "fast=green" in out and "tier=low" in out

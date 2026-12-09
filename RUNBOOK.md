@@ -1862,9 +1862,11 @@ cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as
 and the run fails; a comment GitHub refuses is a warning in the log and the run fails with its own reason. The database checks are the
 pull request's own gates (`esi-db` serves the gates' database job alone).
 
-**The review runs alongside CI (E40).** `reviewer.yml` starts the model's review when an agent pull request of this repository opens or is
-pushed to (`pull_request_target`: `opened`, `synchronize`, `reopened`, `ready_for_review`; a draft waits for `ready_for_review`), without waiting for
-`gates`. Main's copy of the workflow runs, the head is never checked out or run, and the head's tree, diff and log are plain files for a model
+**The review follows the fast checks, by risk tier (E40; the project lead, 2026-12-09).** `reviewer.yml` starts when an agent pull request of this repository opens or is
+pushed to (`pull_request_target`: `opened`, `synchronize`, `reopened`, `ready_for_review`; a draft waits for `ready_for_review`) and polls, at most 30 minutes, for the unit
+tests (no database) and the C17 guard: red means no review (the agent's revision starts from the red check), green starts it. `review_decision.py` `risk_tier` reads the diff:
+`high` (a CODEOWNERS, workflow, action or firewall path, or `db/`, `dt/`, `governance/`) and `standard` (other code) get the full review, `high` still ends at the code owner;
+`low` (documents or tests only, or at most `LOW_LINES` changed lines outside the high paths) gets no model review and approves on green checks alone. The decision comment and the approval name the tier. Main's copy of the workflow runs, the head is never checked out or run, and the head's tree, diff and log are plain files for a model
 that has Read, Grep and Glob only. The job `review` has a concurrency group per pull request with `cancel-in-progress: true`, so a push cancels
 the superseded review. The job `decide` (no model) runs after the review and polls, at most 20 minutes, until every required check has completed
 at the reviewed head; it stops without a verdict when the head has moved on, and then runs `governance/review_decision.py` as before. When a
