@@ -60,7 +60,7 @@ def test_the_latest_run_of_a_check_stands():
     assert not decide(check_runs=runs() + [new])["approve"]
 
 
-@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/gates.yml", "governance/policy.py", "dt/engine/registry.py",
+@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/guard_diff.yml", "governance/policy.py", "dt/engine/registry.py",
                                   "conf/model/engines/estimate.yaml", "x/y/z.pyc", "a/__pycache__/m.txt", "sub/.gitattributes"])
 def test_a_path_with_an_owner_refuses(path):
     d = decide(changed_paths=["dt/foo.py", path])
@@ -176,9 +176,10 @@ def test_e40_findings_at_the_cap_go_to_a_person_and_say_so():
     assert d["action"] == "human" and "cap of 3 rounds" in rd.comment_body(d)
 
 
-def test_e40_findings_on_a_workflow_or_a_firewall_path_go_to_a_person():
+def test_e40_findings_on_a_firewall_path_go_to_a_person_and_on_a_workflow_to_the_agent():
     d = decide(findings=FINDING, changed_paths=[".github/workflows/reviewer.yml"])
-    assert d["action"] == "human" and "only a person may approve" in rd.comment_body(d)
+    assert d["action"] == "revise"                     # workflows left the human-only paths on 2026-12-09 (the project lead)
+    assert rd.review_model([".github/workflows/reviewer.yml"], 1, "")[0] == rd.STRONG_MODEL
     d = decide(findings=FINDING, changed_paths=["docs/HOLDOUT_CONTRACT.md.x", "dbt/firewall_check.py"], firewall_paths=("dbt/firewall_check.py",))
     assert d["action"] == "human"
     d = decide(findings={"reviewed_head": HEAD, "blocking": ["breaks the disclosure rules"]})
