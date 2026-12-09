@@ -1465,6 +1465,8 @@ def test_a_refusal_of_the_db_env_step_reaches_stderr_and_not_stdout(tmp_path, mo
     f = tmp_path / "dsn"
     f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
     monkeypatch.setenv(wk.READ_ONLY_DSN_FILE, str(f))
+    monkeypatch.setenv("DT_DB_ROLE", "x")                      # the step writes it into os.environ: set then delete, so that the teardown removes it
+    monkeypatch.delenv("DT_DB_ROLE")
     monkeypatch.setattr(wk, "_db_run", FakeSession(connects=False))
     assert wk.main(["db-env"], env={wk.READ_ONLY_DSN_FILE: str(f)}) == 1
     out, err = capsys.readouterr()
@@ -1487,8 +1489,9 @@ def test_a_session_that_cannot_read_or_is_refused_for_another_reason_stops_the_j
 def test_the_db_env_step_prints_the_variables_after_the_proof_and_nothing_without_the_file(tmp_path, monkeypatch, capsys):
     f = tmp_path / "dsn"
     f.write_text("postgresql://pgdt_ci_ro@db/warehouse\n", encoding="utf-8")
-    monkeypatch.delenv("DT_DB_ROLE", raising=False)
-    monkeypatch.delenv(wk.READ_ONLY_DSN_FILE, raising=False)
+    for name in ("DT_DB_ROLE", wk.READ_ONLY_DSN_FILE):         # the step writes both into os.environ: set then delete, so that the teardown removes them
+        monkeypatch.setenv(name, "x")
+        monkeypatch.delenv(name)
     assert wk.step_db_env({}, run=FakeSession()) == 0
     assert capsys.readouterr().out == ""
     session = FakeSession()
