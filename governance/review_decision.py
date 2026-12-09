@@ -23,7 +23,6 @@ import argparse
 import json
 import pathlib
 import re
-import sys
 
 MARKER = "pgdt-auto-approval"           # in the approval's body: the audit finds the week's approvals by it
 CONDITIONS = ("blocking", "firewall")
