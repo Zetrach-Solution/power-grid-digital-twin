@@ -8,9 +8,7 @@
 *.so @Zhihua-Zhong
 /.github/CODEOWNERS @Zhihua-Zhong
 /.github/actions/setup-pgdt/action.yml @Zhihua-Zhong
-/.github/workflows/authority_alert.yml @Zhihua-Zhong
-/.github/workflows/gates.yml @Zhihua-Zhong
-/.github/workflows/guard_diff.yml @Zhihua-Zhong
+/.github/workflows/ @Zhihua-Zhong
 __pycache__/ @Zhihua-Zhong
 /conf/model/engines/ @Zhihua-Zhong
 /dt/__init__.py @Zhihua-Zhong

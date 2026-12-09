@@ -47,8 +47,7 @@ project_lead_account: "@Zhihua-Zhong"
 # derives it and fails when it drifts); requirements_lock.txt is left out on purpose (the dependency audit covers it), and so is this file: the guard classifies by
 # guarded_paths.yaml alone and reads this one only at a base from before the split.
 code_owner_review:
-  - .github/workflows/gates.yml
-  - .github/workflows/guard_diff.yml
+  - .github/workflows/
   - .github/CODEOWNERS
   - governance/guard_diff.py
   - governance/firewall_scope.py
@@ -56,7 +55,6 @@ code_owner_review:
   - governance/policy.py
   - .github/actions/setup-pgdt/action.yml
   - orchestration/setup_pgdt_env.ps1
-  - .github/workflows/authority_alert.yml
   - dt/__init__.py
   - dt/engine/__init__.py
   - dt/engine/registry.py
