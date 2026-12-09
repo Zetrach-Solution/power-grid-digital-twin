@@ -64,6 +64,7 @@ CONFIG_FILES = (
     "conf/gateway/compose.yaml",
     "conf/gateway/compose.lan.yaml",
     "orchestration/lineage/docker-compose.yml",
+    "orchestration/devlake/docker-compose.yml",
     "conf/lake/compose.yaml",
     ".devcontainer/Dockerfile",
     "conf/deploy/api.Dockerfile",
