@@ -1,8 +1,8 @@
 # The reviewer: an AI review in CI, and an approval decided by policy as code (to-do rows E39 and E40; the project lead's ruling of 2026-12-06: development
 # pull requests no longer wait for their approval; the paths of .github/CODEOWNERS still need the project lead, which the ruleset of main enforces by itself).
 #
-# The review runs alongside CI (E40, issue #608; the project lead approved it on 2026-12-08). It starts when the pull request opens and on every push, and
-# the decision waits for the required checks. Two jobs, so that the model never holds a credential that writes (as agent_job.yml):
+# The review follows the fast checks (E40, issue #608; the project lead, 2026-12-09, issue #648): on every push the `review` job waits for the unit tests and the
+# C17 guard, reviews only on green, and reads no model for a low-risk diff (review_decision.py `risk_tier`). The decision waits for the required checks. Two jobs, so that the model never holds a credential that writes (as agent_job.yml):
 #   review   the model's container. It reads the pull request's diff as files and has Read, Grep and Glob only; the job token reads only. It writes
 #            its findings, a JSON file with a `blocking` list (.github/onloop/reviewer.schema.json), and nothing else. Event: pull_request_target.
 #            One review per pull request; a push cancels the superseded one.
@@ -102,10 +102,38 @@ jobs:
         with:
           install-repository: "false"
 
+      # Fail fast, then the risk tier (the project lead, 2026-12-09; review_decision.py `tier`). `go` is true when the unit tests (no database) and the C17 guard are
+      # green at the head: a red one goes to the agent's revision, so a review would only add noise; the push that fixes it starts a new review. `model` is true when
+      # the tier is also not low: a low-risk pull request (documents or tests only, or a few lines outside the high-risk paths) is read by no model, and its findings
+      # are written empty below, so it approves on green checks alone.
+      - name: the fast checks, then the risk tier
+        id: tier
+        if: ${{ steps.pr.outputs.pr != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.pr }}
+        run: |
+          set -euo pipefail
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
+          t="$RUNNER_TEMP/tier"; mkdir -p "$t"
+          rd() { .venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' tier --head "$HEAD_SHA" --checks "$t/checks.json" --files "$t/files.json" --codeowners .github/CODEOWNERS; }
+          for i in $(seq 1 60); do
+            rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$t/checks.json"
+            rest_list "pulls/${PR}/files?per_page=100" . > "$t/files.json"
+            rd > "$t/out.txt"
+            fast="$(sed -n 's/^fast=//p' "$t/out.txt")"
+            [ "$fast" = "wait" ] || break
+            echo "waiting for the fast checks"; sleep 30
+          done
+          cat "$t/out.txt"
+          tier="$(sed -n 's/^tier=//p' "$t/out.txt")"
+          [ "$fast" = "green" ] && echo "go=true" >> "$GITHUB_OUTPUT" || echo "::notice::fast checks are ${fast}: no review at this head"
+          [ "$fast" = "green" ] && [ "$tier" != "low" ] && echo "model=true" >> "$GITHUB_OUTPUT" || true
+
       # The model reads these through Read, Grep and Glob. The tree is extracted by Python's tarfile with the 'data' filter, which refuses absolute paths,
       # links that leave the folder and device files.
       - name: fetch the head as objects, drop the credential, write the head's tree, diff and log as files
-        if: ${{ steps.pr.outputs.pr != '' }}
+        if: ${{ steps.tier.outputs.model == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.pr.outputs.pr }}
@@ -132,7 +160,7 @@ jobs:
 
       - name: the prompt and the schema, with the pull request and head filled in
         id: prompt
-        if: ${{ steps.pr.outputs.pr != '' }}
+        if: ${{ steps.tier.outputs.model == 'true' }}
         env:
           PR: ${{ steps.pr.outputs.pr }}
         run: |
@@ -145,7 +173,7 @@ jobs:
       # egress allowlist does not hold.
       - name: the image's Claude Code
         id: claude
-        if: ${{ steps.pr.outputs.pr != '' }}
+        if: ${{ steps.tier.outputs.model == 'true' }}
         run: |
           set -euo pipefail
           path="$(command -v claude)" || { echo "::error::the runner image has no claude on PATH"; exit 1; }
@@ -156,7 +184,7 @@ jobs:
       # action pins (bun-version 1.4.4 at the commit above), from GitHub's release host, checked against its published sha256 and unpacked by Python.
       - name: Bun for the action, at the version it pins
         id: bun
-        if: ${{ steps.pr.outputs.pr != '' }}
+        if: ${{ steps.tier.outputs.model == 'true' }}
         env:
           BUN_VERSION: "1.4.4"
           BUN_SHA256: bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
@@ -174,7 +202,7 @@ jobs:
 
       - name: review (Claude Code Action, read-only tools, no write token)
         id: model
-        if: ${{ steps.pr.outputs.pr != '' }}
+        if: ${{ steps.tier.outputs.model == 'true' }}
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -190,19 +218,22 @@ jobs:
             --json-schema '${{ steps.prompt.outputs.schema }}'
 
       - name: the findings as a file
-        if: ${{ !cancelled() && steps.pr.outputs.pr != '' }}
+        if: ${{ !cancelled() && steps.tier.outputs.go == 'true' }}
         env:
           STRUCTURED: ${{ steps.model.outputs.structured_output }}
+          LOW: ${{ steps.tier.outputs.model != 'true' }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/findings"
+          # A low-risk pull request had no model review (the fast checks are green): its findings are empty, so the policy approves on the checks alone.
+          [ "$LOW" = "true" ] && STRUCTURED="{\"reviewed_head\": \"$HEAD_SHA\", \"blocking\": []}"
           # A missing or invalid result is left as no file: the decision reads that as a blocking failure.
           if [ -n "$STRUCTURED" ] && printf '%s' "$STRUCTURED" | jq -e . > "$RUNNER_TEMP/findings/findings.json"; then echo "findings written"; else rm -f "$RUNNER_TEMP/findings/findings.json"; echo "::warning::no findings"; fi
           printf '%s\n' "$HEAD_SHA" > "$RUNNER_TEMP/findings/reviewed_sha.txt"
 
       # Named by the head, so that a decide started by a required check's end finds it. A second review of the same head (a reopened pull request) replaces it.
       - name: keep the findings for the decision
-        if: ${{ !cancelled() && steps.pr.outputs.pr != '' }}
+        if: ${{ !cancelled() && steps.tier.outputs.go == 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: reviewer-findings-${{ env.HEAD_SHA }}
@@ -316,11 +347,13 @@ jobs:
           if [ "$now" != "$HEAD_SHA" ]; then echo "the head is now ${now}, not ${HEAD_SHA}: a later run decides for it; nothing posted"; echo "stale=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           reviewed="$(tr -d '[:space:]' < "$RUNNER_TEMP/findings/reviewed_sha.txt")"
           rest_list "commits/${HEAD_SHA}/check-runs?per_page=100" .check_runs | jq '[.[] | {name, status, conclusion, started_at, head_sha}]' > "$t/checks.json"
-          rest_list "pulls/${PR}/files?per_page=100" . | jq '[.[] | .filename, (.previous_filename // empty)]' > "$t/files.json"
+          rest_list "pulls/${PR}/files?per_page=100" . > "$t/files_raw.json"
+          jq '[.[] | .filename, (.previous_filename // empty)]' "$t/files_raw.json" > "$t/files.json"
+          lines="$(jq '[.[] | .additions + .deletions] | add // 0' "$t/files_raw.json")"
           rest_get "issues/${PR}/labels" | jq '[.[].name]' > "$t/labels.json"
           .venv/bin/python -I -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' --pr "$PR" --head "$HEAD_SHA" --reviewed "$reviewed" --checks "$t/checks.json" --files "$t/files.json" \
             --codeowners .github/CODEOWNERS --findings "$RUNNER_TEMP/findings/findings.json" --labels "$t/labels.json" --out "$t/decision.json" \
-            --comment "$t/comment.md" --summary "$GITHUB_STEP_SUMMARY" --approval "$t/approval.md"
+            --lines "$lines" --comment "$t/comment.md" --summary "$GITHUB_STEP_SUMMARY" --approval "$t/approval.md"
           echo "approve=$(jq -r .approve "$t/decision.json")" >> "$GITHUB_OUTPUT"
           echo "facts=${t}" >> "$GITHUB_OUTPUT"
 
