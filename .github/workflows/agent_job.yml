@@ -308,6 +308,7 @@ jobs:
           permission-pull-requests: write
           permission-issues: write
           permission-workflows: write   # the agent may commit workflow changes since #658 (lead.patch retired)
+          permission-organization-projects: write   # the board (Project 1): worker.py moves the issue's Status; without it the update warns and the board goes stale
 
       - name: check the commits, then push and open the pull request as pgdt-agents[bot]
         env:
