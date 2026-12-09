@@ -1409,6 +1409,10 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
             f"{main_note}"
             f"The earlier approval is stale; the gates run again.{note} The model's closing message:\n\n"
             f"{closing_message(model, MAX_COMMENT_CHARS, secrets)}")})
+        try:                                                  # one writer: pr_body writes the description on a revision as on the first run
+            app.request("PATCH", f"/pulls/{revision}", {"body": pr_body(issue, record, model, run_url, labeled, secrets)})
+        except (as_app.AppError, OSError, ValueError):
+            print(f"::warning::the description of pull request #{revision} was not rewritten; it may describe an earlier head")
         summary["round"] = rounds_done(pr_now.get("labels")) + 1
         summary.update({"cause": record.get("cause"), "evidence": record.get("evidence"), "action": "revision"})
         _add_cause_label(app, revision, record.get("cause"))

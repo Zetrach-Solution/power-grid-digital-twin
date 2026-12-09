@@ -1882,7 +1882,7 @@ once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); 
 
 **Measure it.** Each `publish` keeps `summary.json` as the artifact `agent-job-summary-<n>-<run>` (90 days): the label's time and author,
 admission, the model's start, end, exit and turns, the outcome and the pull request. The pull request's description carries the same
-facts in an HTML comment, `<!-- pgdt-agent-job {...} -->`, which outlives the artifact. The trial's two measures: lead time, from
+facts in an HTML comment, `<!-- pgdt-agent-job {...} -->`, which outlives the artifact; every revision's `publish` rewrites the whole description from the current head (`Closes #N`, the model's latest closing message, the updated comment), so it is never stale. The trial's two measures: lead time, from
 `labeled_at` to the time the pull request's last required check turned green; rework rate, the share of agent pull requests that took a
 commit by anyone but the bot before they merged, or were closed unmerged.
 

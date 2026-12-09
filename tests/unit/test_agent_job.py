@@ -711,10 +711,13 @@ def test_only_code_owners_comments_after_the_head_commit_are_kept_and_the_log_sa
     assert "revision of pull request #9" in prompt and "Rename it." in prompt and "Delete everything" not in prompt
 
 
-def _revise(tmp_path, monkeypatch, files, email=BOT_EMAIL, moved=False, force=False, issue=None, merge=None, labels=()):
+def _revise(tmp_path, monkeypatch, files, email=BOT_EMAIL, moved=False, force=False, issue=None, merge=None, labels=(), result=None):
     """step_publish for a revision: the branch already holds one bot commit (the head the job started from); the model added a second.
-    merge="main": main gained a commit (one that changes a workflow) and the model merged it first; merge="other": it merged another branch."""
+    merge="main": main gained a commit (one that changes a workflow) and the model merged it first; merge="other": it merged another branch.
+    `result` replaces the model's closing message."""
     checkout, art = _work(tmp_path, {"first.py": "x = 1\n"})
+    if result is not None:
+        (art / wk.MODEL_RESULT).write_text(json.dumps({"result": result, "num_turns": 3, "is_error": False}), encoding="utf-8")
     model = tmp_path / "model"
     first = _git(model, "rev-parse", "HEAD")
     if merge:
@@ -773,6 +776,13 @@ def test_a_revision_pushes_its_new_commits_to_the_same_branch_without_force_and_
     assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
     (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
     assert "pushed 1 new commit(s) to agent/issue-7" in body
+
+
+def test_a_revision_replaces_the_pull_request_body_and_keeps_the_metadata_comment(tmp_path, monkeypatch):
+    code, calls, _, _ = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"}, result="Revised closing message")
+    (body,) = [b["body"] for m, p, b in calls if (m, p) == ("PATCH", "/pulls/9")]
+    assert code == 0 and body.startswith("Closes #7.") and "Revised closing message" in body
+    assert '<!-- pgdt-agent-job {"issue":7,' in body and '"run_id":100' in body and body.rstrip().endswith("-->")
 
 
 def test_a_revision_whose_head_moved_pushes_nothing(tmp_path, monkeypatch):
