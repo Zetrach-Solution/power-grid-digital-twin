@@ -2,10 +2,10 @@
 # merge, in the merge queue, and still block main.
 #   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (the imports check, the contracts that read no
 #       database, the suite in shards). The suite takes about a minute in parallel shards, so it stays here until the unit tests a change reaches are chosen by path (#547).
-#   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit, and the database job `gates`: every contract (the validation firewall C17 among them),
-#       the golden reference, the imports check. e2e.yml runs the browser specs on the merge group too.
-#   T3, a push to main (and a manual run): the database job again, in full, because a bypass merge does not go through the queue; full_suite.yml, main_audit.yml,
-#       build_images.yml and the scans are their own workflows.
+#   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
+#   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
+#   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
+#       The guard of the result (guard_diff.yml, C17's diff against the base) still runs on every pull request.
 # The ruleset requires `unit tests (no database)` and the guard of the result on a pull request and in the queue, and `contracts, golden, imports (needs the database)`
 # and `end-to-end (web/e2e)` as well. Those two do their work in the queue only: on a pull request the job is skipped (or passes at once), and a skipped required check counts
 # as passed. The names are the ones the ruleset has always held, so the ruleset's required checks change by the end-to-end one only.
@@ -313,10 +313,11 @@ jobs:
     # 120, not 45 (2026-12-03): a run that touches the inputs of the five state contracts runs them in full; they took 1,269 s on the Windows
     # runner and outran 45 minutes on ESI's rotational disk (C2 alone over 33 minutes). The state cache and a faster C2 are the follow-up.
     timeout-minutes: 120
-    # Tier T2 (2026-12-08): the merge queue, a push to main and a manual run, never a pull request. On a pull request the job is skipped, which a required check counts as
+    # On request only (the project lead, 2026-12-09): ESI's disk is rotational and the job held every database runner, so no pull request, merge group or push
+    # starts it; the project lead runs it by hand (workflow_dispatch) on a schedule of their own. Until then (2026-12-08) it was tier T2: the merge queue, a push to main and a manual run, never a pull request. On a pull request the job is skipped, which a required check counts as
     # passed, so the name stays what the ruleset requires and a pull request's checks do not wait for a database runner. Beside the unit job, not after it (2026-11-22): a
     # failing test must not hide a database regression, nor the reverse (the reason for two jobs). Nothing comes first: a merge group and a push run every contract in full.
-    if: ${{ (github.event_name != 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    if: ${{ (github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     defaults:
       run:
         shell: bash
