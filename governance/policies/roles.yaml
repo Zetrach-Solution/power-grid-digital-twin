@@ -163,7 +163,7 @@ paths:
   Makefile:          {owner: platform}
   .gitignore:        {owner: platform}
   .gitattributes:    {owner: platform}
-  .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips (governance/lint_changed.py FORMATTED)
+  .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips ([tool.ruff.format] in pyproject.toml)
   .pre-commit-config.yaml: {owner: platform}
   .devcontainer/:    {owner: platform, tier: full}        # the agent sandbox: image, egress allowlist, start steps
   .env.example:      {owner: platform}
