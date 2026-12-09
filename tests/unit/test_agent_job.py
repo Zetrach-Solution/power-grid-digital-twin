@@ -1570,3 +1570,20 @@ def test_a_code_failure_goes_to_a_revision_and_one_also_red_on_main_is_drift(tmp
 def test_infrastructure_with_a_review_or_conflict_is_not_rerun_alone(tmp_path):
     _, record = _admit_revision(tmp_path, _infra_fake(_rpr(mergeable=False, mergeable_state="dirty")), text=lambda _: DB_LIMIT_LOG)
     assert "rerun" not in record and record["cause"] == "infra"
+
+
+def test_every_workflow_s_expressions_close_after_yaml_reads_them():
+    """2026-12-09: an unquoted `run-name: ... format('pull request #{0}' ...` lost its tail to a YAML comment, GitHub refused agent_job.yml,
+    and no agent job could start. Every `${{` in a string YAML reads from a workflow must have its `}}`."""
+    def strings(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                yield from strings(k); yield from strings(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from strings(v)
+        elif isinstance(x, str):
+            yield x
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for text in strings(yaml.safe_load(path.read_text(encoding="utf-8"))):
+            assert text.count("${{") == text.count("}}"), f"{path.name}: an expression is not closed in {text[:120]!r}"
