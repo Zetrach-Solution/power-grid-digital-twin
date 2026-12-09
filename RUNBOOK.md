@@ -1501,9 +1501,9 @@ checkout's lock has that sha256 and then installs only the repository (editable,
 the lock took about 40. Any other lock builds `.venv` from the lock as before and prints a warning that names both hashes, so the lock
 stays the only dependency truth and a stale image costs time, never correctness. The front end's jobs (`gates.yml` `web`, `e2e.yml`)
 need Python only for the product copy's reader, which puts the repository on its own path, so they link the environment and install
-nothing (`install-repository: "false"`). After a pull request that changes the lock merges,
-rebuild the image (below); Docker's build cache keys the environment's layer on the lock's content, so only that layer and the ones
-after it are built again.
+nothing (`install-repository: "false"`). The scaler rebuilds the image when a lock change merges (`--rebuild-image`: it compares main's
+lock with the baked sha256 every 5 minutes); Docker's build cache keys the environment's layer on the lock's content, so only that layer
+and the ones after it are built again.
 
 | part | where | what |
 |---|---|---|

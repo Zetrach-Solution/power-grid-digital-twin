@@ -78,6 +78,11 @@ The HTTP and JWT path is governance/as_app.py's (one mechanism per concern: the 
 the scaler needs only the standard library and runs on the host's own Python 3.10 or later. Each action is one line on standard output,
 which the unit's journal keeps.
 
+Image rebuild (--rebuild-image, the host's unit sets it). At most every IMAGE_CHECK_S, before a poll, the scaler fetches origin/main in its own
+checkout and compares the sha256 of main's requirements_lock.txt with the one baked in the image (/opt/venv/.pgdt-lock-sha256). When they differ
+it tags the image :prev and builds the runner stage from `git archive origin/main`; Docker's cache keys the environment's layer on the lock, so
+only that layer and the ones after it run again. The next runner started uses the new image. A failed check or build is one `image-failed` line.
+
 Watchdog (--stale-minutes, 10). A job queued longer than that while no runner of its label is online and idle is logged `stale` with its
 job id, once, and gets one more runner (within the caps). The runs are read from the queued and in-progress lists and from the newest page
 of every run not completed, since on 2026-12-06 a database job stayed queued for 30 minutes and no poll listed it.
@@ -92,6 +97,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import hashlib
 import importlib.util
 import json
 import os
@@ -100,6 +106,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -128,6 +135,12 @@ WARM_RUNNERS = 0                                                      # idle esi
 MAX_AGE_S = 6 * 3600
 STALE_MINUTES = 10                                                    # a job queued this long with no idle runner of its label: the watchdog
 IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
+DOCKERFILE = ".devcontainer/Dockerfile"
+LOCK_FILE = "requirements_lock.txt"
+BAKED_LOCK = "/opt/venv/.pgdt-lock-sha256"                            # the Dockerfile writes the lock's sha256 here
+MAIN_REF = "origin/main"
+IMAGE_CHECK_S = 300                                                   # --rebuild-image looks at main's lock this often
+IMAGE_BUILD_TIMEOUT_S = 3600
 CPUS = "6"
 MEMORY = "16g"
 PIDS_LIMIT = "4096"
@@ -415,10 +428,60 @@ class Docker:
         if p.returncode:
             raise ScalerError(f"docker run {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
 
+    def baked_lock(self, image):
+        """The lock sha256 baked into `image` (BAKED_LOCK), or None when there is no such image or file."""
+        p = self._run(["run", "--rm", "--entrypoint", "cat", image, BAKED_LOCK])
+        return (p.stdout or "").strip() or None if p.returncode == 0 else None
+
+    def build(self, image, context, keep_previous):
+        """Builds the runner stage of DOCKERFILE from the tar `context` (stdin), as RUNBOOK's "Build the image" does; the build cache keys the
+        environment's layer on the lock, so only that layer and the ones after it run again. The old image is kept as <image>:prev first."""
+        if keep_previous:
+            p = self._run(["tag", f"{image}:latest", f"{image}:prev"])
+            if p.returncode:
+                raise ScalerError(f"docker tag {image}:prev failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+        with open(context, "rb") as fh:
+            p = self._run_fn([self.exe, "buildx", "build", "--load", "--target", "runner", "-t", image, "-f", DOCKERFILE, "-"],
+                             stdin=fh, capture_output=True, text=True, env=self._environ, timeout=IMAGE_BUILD_TIMEOUT_S)
+        if p.returncode:
+            raise ScalerError(f"docker build {image} failed (exit {p.returncode}): {(p.stderr or '').strip()[-200:]}")
+
     def stop(self, name):
         p = self._run(["stop", "--time", "30", name])
         if p.returncode:
             raise ScalerError(f"docker stop {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+
+
+def ensure_image(cfg, docker, run, now, state):
+    """Rebuilds the runner image when main's requirements_lock.txt differs from the sha256 baked in it (--rebuild-image). Checked at most
+    every IMAGE_CHECK_S (`state` keeps the time); the checkout's `git fetch` and `git show` read main's lock, `git archive` makes the build
+    context from main's tree. A failure is one `image-failed` line, never raised: the pool goes on with the image it has."""
+    if not cfg.rebuild_image or now - state.get("checked", -IMAGE_CHECK_S) < IMAGE_CHECK_S:
+        return
+    state["checked"] = now
+    git = shutil.which("git") or "git"
+    try:
+        def g(*args, **kw):
+            p = run([git, "-C", str(ROOT), *args], capture_output=True, timeout=300, **kw)
+            if p.returncode:
+                raise ScalerError(f"git {args[0]} failed (exit {p.returncode}): {(p.stderr or b'').decode(errors='replace').strip()[:200]}")
+            return p
+        g("fetch", "--quiet", "origin", "main")
+        wanted = hashlib.sha256(g("show", f"{MAIN_REF}:{LOCK_FILE}").stdout).hexdigest()
+        baked = docker.baked_lock(cfg.image)
+        if baked == wanted:
+            return
+        if cfg.dry_run:
+            log("would-build", image=cfg.image, baked=baked or "none", main=wanted)
+            return
+        log("image-build", image=cfg.image, baked=baked or "none", main=wanted)
+        with tempfile.TemporaryDirectory() as tmp:
+            context = os.path.join(tmp, "context.tar")
+            g("archive", "--format=tar", "-o", context, MAIN_REF)
+            docker.build(cfg.image, context, keep_previous=baked is not None)
+        log("image-built", image=cfg.image, lock=wanted)
+    except (ScalerError, OSError, subprocess.SubprocessError) as e:
+        log("image-failed", why=str(e)[:300])
 
 
 def refusal(run, repository):
@@ -672,6 +735,8 @@ def parse(argv, environ):
     ap.add_argument("--label", action="append", choices=LABELS, dest="labels",
                     help=f"a label whose queued jobs get a runner, once for each (default: {' and '.join(LABELS)})")
     ap.add_argument("--image", default=IMAGE)
+    ap.add_argument("--rebuild-image", action="store_true",
+                    help="rebuild --image from origin/main of the scaler's checkout when its requirements_lock.txt differs from the sha256 baked in the image")
     ap.add_argument("--interval", type=float, default=INTERVAL_S, help="seconds between polls")
     ap.add_argument("--max-runners", type=int, default=MAX_RUNNERS, help="the most running containers, of the labels together")
     ap.add_argument("--max-database-runners", type=int, default=MAX_DATABASE_RUNNERS, help=f"the most of them labelled {DATABASE_LABEL}")
@@ -720,9 +785,10 @@ def main(argv=None, environ=None, run=subprocess.run, sleep=time.sleep, clock=ti
     log("begin", labels=",".join(cfg.labels), repositories=",".join(cfg.repositories), max=cfg.max_runners,
         max_database=cfg.max_database_runners, interval_s=cfg.interval, max_age_s=cfg.max_age, image=cfg.image, dry_run=cfg.dry_run,
         once=cfg.once)
-    last, backoff = None, 0.0
+    last, backoff, image_state = None, 0.0, {}
     while True:
         pause = cfg.interval
+        ensure_image(cfg, docker, run, int(clock()), image_state)
         try:
             counts = poll(cfg, gh, docker, refused, clock, held, said, meta)
             if counts != last:

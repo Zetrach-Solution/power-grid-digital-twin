@@ -609,7 +609,7 @@ user_host_services:
         Environment=DOCKER_HOST=unix://%t/docker.sock
         Environment=PGDT_RUNNER_APP_KEY=%h/.config/pgdt/runner-app.pem
         Environment=PGDT_RUNNER_DB_CREDENTIALS=%h/.config/pgdt/dev-db/runner
-        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --warm-runners 8 --max-database-runners 6
+        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --warm-runners 8 --max-database-runners 6 --rebuild-image
         Restart=on-failure
         RestartSec=30
         TimeoutStopSec=30
