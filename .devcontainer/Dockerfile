@@ -109,6 +109,29 @@ RUN curl -fsSL --retry 3 -o /tmp/actions-runner.tar.gz \
  && rm /tmp/actions-runner.tar.gz \
  && chown -R dev:dev /opt/actions-runner
 RUN mkdir -p /etc/pgdt && echo runner > /etc/pgdt/egress-profile && chmod 0644 /etc/pgdt/egress-profile
+# Claude Code's GitHub Action (anthropics/claude-code-action) installs its JavaScript packages with Bun at the start of every run. On this pool
+# each job is a new container behind the egress allowlist, and that install alone took 181 s (PR #688, run 48251624036). The image carries Bun
+# and a warm Bun package cache for the pinned action, so the install reads the cache instead of the registry. The action is fetched by its
+# commit and git checks that the checkout is that commit; Bun's release archive is checked against its published sha256 before it is unpacked
+# (by Python: the image has no unzip). CLAUDE_CODE_ACTION_SHA moves with the workflows' pin of the action (decision 0066), and the image is rebuilt.
+ARG BUN_VERSION=1.4.4
+ARG BUN_SHA256=bf8ccbfb2b0b80159e0f9a6d15c55317add8077534dbc6130a3edb52fccb395c
+ARG CLAUDE_CODE_ACTION_SHA=d305b0f28abc435c6c13fb5a49abec683fbfc74f
+ENV BUN_INSTALL_CACHE_DIR=/home/dev/.bun/install/cache
+RUN curl -fsSL --retry 3 -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-x64.zip" \
+ && echo "${BUN_SHA256}  /tmp/bun.zip" | sha256sum -c - \
+ && python3 -I -S -c "import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])" /tmp/bun.zip /tmp/bun \
+ && install -m 0755 /tmp/bun/bun-linux-x64/bun /usr/local/bin/bun \
+ && rm -rf /tmp/bun /tmp/bun.zip
+USER dev
+RUN git init -q /tmp/cca \
+ && git -C /tmp/cca fetch -q --depth 1 https://github.com/anthropics/claude-code-action "${CLAUDE_CODE_ACTION_SHA}" \
+ && git -C /tmp/cca checkout -q FETCH_HEAD \
+ && test "$(git -C /tmp/cca rev-parse HEAD)" = "${CLAUDE_CODE_ACTION_SHA}" \
+ && for d in /tmp/cca /tmp/cca/base-action; do if [ -f "$d/package.json" ]; then (cd "$d" && bun install --frozen-lockfile); fi; done \
+ && rm -rf /tmp/cca \
+ && test -d "${BUN_INSTALL_CACHE_DIR}"
+USER root
 # Playwright's headless shell for the e2e jobs (.github/workflows/e2e.yml), at the version web/package-lock.json locks (tests/unit/test_devcontainer.py
 # holds the two equal), with the system libraries and fonts it needs (`--with-deps`: Playwright's own list for this Debian release, Japanese fonts
 # among them). It is installed here, when the image is built, because the runner's egress allowlist does not reach Playwright's download hosts and

@@ -109,6 +109,18 @@ def test_the_runner_is_pinned_and_its_hash_is_checked_before_it_is_unpacked():
     assert f"v{version.group(1)}" in DOCKERFILE.split("FROM sandbox AS runner")[0]                       # the comment names the release read
 
 
+def test_the_runner_carries_bun_and_a_warm_cache_for_the_pinned_claude_code_action():
+    """2026-12-09: the action's own Bun install took 181 s on the pool (PR #688). The image carries Bun, checked by sha256, and the cache for the
+    action's commit, which git verifies; a job's install reads the cache."""
+    runner = "\n".join(_stage("runner"))
+    assert re.search(r"^ARG BUN_VERSION=\d+\.\d+\.\d+$", runner, re.M) and re.search(r"^ARG BUN_SHA256=[0-9a-f]{64}$", runner, re.M)
+    assert re.search(r"^ARG CLAUDE_CODE_ACTION_SHA=[0-9a-f]{40}$", runner, re.M)
+    assert runner.index('echo "${BUN_SHA256}  /tmp/bun.zip" | sha256sum -c -') < runner.index("zipfile.ZipFile")       # checked before it is unpacked
+    assert 'test "$(git -C /tmp/cca rev-parse HEAD)" = "${CLAUDE_CODE_ACTION_SHA}"' in runner
+    assert runner.index("rev-parse HEAD") < runner.index("bun install --frozen-lockfile")                             # installed only from the pinned commit
+    assert "ENV BUN_INSTALL_CACHE_DIR=/home/dev/.bun/install/cache" in runner
+
+
 def test_the_runner_runs_as_dev_with_the_allowlist_first_and_no_docker_socket():
     runner = _stage("runner")
     users = [ln for ln in runner if ln.startswith("USER ")]
