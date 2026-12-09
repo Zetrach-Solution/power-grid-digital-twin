@@ -76,6 +76,41 @@ def test_the_project_leads_merge_is_accepted_and_a_bypass_is_listed_not_alarmed(
     assert ok and "a bypass" in why
 
 
+QUEUE = {"login": "github-merge-queue", "type": "Bot"}
+
+
+def _queued(checks=None, head=HEAD, head_checks=()):
+    pr = _pr(merged_by=QUEUE, checks=list(head_checks), head=head)
+    pr["merge_checks"] = _checks() if checks is None else checks
+    return pr
+
+
+def test_a_queued_merge_with_every_required_check_at_the_main_commit_is_accepted():
+    assert audit.classify(_merge(), _queued(), CFG) == (True, "a queued merge of #9")
+
+
+def test_a_queued_merge_is_judged_at_the_merge_groups_head_not_at_the_pull_requests_head():
+    assert audit.classify(_merge(), _queued(checks=[], head_checks=_checks()), CFG)[0] is False
+    assert audit.classify(_merge(), _queued(checks=_checks(), head_checks=_checks(conclusion="FAILURE")), CFG)[0] is True
+
+
+def test_a_queued_merge_with_a_failing_check_at_the_main_commit_alarms():
+    ok, why = audit.classify(_merge(), _queued(checks=_checks(conclusion="FAILURE")), CFG)
+    assert not ok and "merge queue merged #9 without its required checks" in why and "FAILURE" in why
+
+
+def test_the_queues_actor_on_a_commit_whose_second_parent_is_not_the_pull_requests_head_alarms():
+    ok, why = audit.classify(_merge(), _queued(head="d" * 40), CFG)
+    assert not ok and "not the head of #9" in why
+
+
+def test_only_the_queues_own_actor_makes_a_queued_merge():
+    assert not audit.is_queue({"login": "github-merge-queue", "type": "User"}) and not audit.is_queue(None)
+    other = _queued()
+    other["merged_by"] = {"login": "someone", "type": "Bot"}
+    assert audit.classify(_merge(), other, CFG)[0] is False
+
+
 @pytest.mark.parametrize("merge,pr,want", [
     (_merge(parents=(BASE,)), None, "pushed straight to main"),
     (_merge(), None, "no pull request"),

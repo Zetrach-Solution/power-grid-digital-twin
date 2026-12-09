@@ -13,6 +13,9 @@ have refused and every merge that went around the required checks. It walks main
     GUARD_REQUIRED_SINCE on, the guard of the result (guard_diff.yml);
   - the project lead's merge: the same shape, merged by the project lead's account. A required check that had not
     passed makes it a bypass. A bypass is the project lead's to make, so it is listed, never an alarm;
+  - a queued merge: the first-parent commit is the merge group's commit, whose second parent is the pull request's head,
+    merged by the merge queue's actor, where every required check passed at that commit (the merge group's head), not at
+    the pull request's head. The project lead's bypass does not go through the queue;
   - a gate revert from before reverts went through pull requests: a commit authored by the agents App's git identity
     with a `Gate-Revert: #N <merge>` trailer, whose only parent is the merge it names and whose tree equals that
     merge's first parent's tree. A revert opened by .github/workflows/post_merge_verify.yml is an ordinary agents
@@ -44,6 +47,7 @@ EXCEPTIONS = "governance/policies/audit_exceptions.yaml"
 CHECKS = ("unit tests (no database)", "contracts, golden, imports (needs the database)")
 GUARD = "guard of the result (C17 diff against the base)"
 GUARD_REQUIRED_SINCE = "2026-11-24T01:59:00Z"      # the project lead made the guard the ruleset's third required check at 10:59 JST on 2026-11-24
+QUEUE_LOGIN = "github-merge-queue"                 # the merge queue's actor as GraphQL gives it (`github-merge-queue[bot]` in git); to be confirmed on the first queued merge
 PASSING = {"success", "neutral", "skipped"}        # a job skipped by its `if` counts as passed for a required check
 REVERT = re.compile(r"^Gate-Revert:\s*#(\d+)\s+([0-9a-f]{7,40})\s*$", re.M)
 PR_QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){"
@@ -58,6 +62,12 @@ def bot_bare_login(cfg):
 
 def is_bot(actor, cfg):
     return bool(actor) and actor.get("type") == "Bot" and bool(bot_bare_login(cfg)) and actor.get("login") == bot_bare_login(cfg)
+
+
+def is_queue(actor):
+    """The merge queue's own actor. GitHub's documentation was not readable when this was written, so the login and type are the
+    expected ones, not a confirmed fact: the Operator confirms them on the first queued merge (RUNBOOK.md, "The main audit")."""
+    return bool(actor) and actor.get("type") == "Bot" and actor.get("login") == QUEUE_LOGIN
 
 
 def is_lead(actor, cfg):
@@ -122,6 +132,12 @@ def classify(commit, pr, cfg, commit_of=None, tree_of=None):
         return False, "a merge commit with no pull request"
     if pr["head"] != parents[1]:
         return False, f"it merged {parents[1][:7]}, not the head of #{pr['number']} ({pr['head'][:7]})"
+    if is_queue(pr.get("merged_by")):
+        # GitHub merges the merge group's commit, which is main's commit; the queue tested that commit, not the pull request's head.
+        missing = missing_checks(pr.get("merge_checks"), required_checks(pr.get("merged_at")), pr.get("merged_at"))
+        if missing:
+            return False, f"the merge queue merged #{pr['number']} without its required checks at the merge group's head: {'; '.join(missing)}"
+        return True, f"a queued merge of #{pr['number']}"
     missing = missing_checks(pr.get("checks"), required_checks(pr.get("merged_at")), pr.get("merged_at"))
     if is_bot(pr.get("merged_by"), cfg):
         if missing:
@@ -213,7 +229,11 @@ def pull_request_of(sha):
     by = pr.get("mergedBy") or {}
     runs = _gh_json(["api", f"repos/{REPO}/commits/{pr['headRefOid']}/check-runs?per_page=100"]).get("check_runs") or []
     checks = [{"name": r.get("name"), "conclusion": r.get("conclusion"), "completed_at": r.get("completed_at")} for r in runs]
-    return {"number": n, "head": pr["headRefOid"], "merged_at": pr.get("mergedAt"), "checks": checks,
+    merge_checks = []
+    if by.get("login") == QUEUE_LOGIN:                 # a queued merge: the checks that count are the merge group's, at the commit that became main's
+        mruns = _gh_json(["api", f"repos/{REPO}/commits/{sha}/check-runs?per_page=100"]).get("check_runs") or []
+        merge_checks = [{"name": r.get("name"), "conclusion": r.get("conclusion"), "completed_at": r.get("completed_at")} for r in mruns]
+    return {"number": n, "head": pr["headRefOid"], "merged_at": pr.get("mergedAt"), "checks": checks, "merge_checks": merge_checks,
             "merged_by": {"login": by.get("login"), "type": by.get("__typename")}}
 
 

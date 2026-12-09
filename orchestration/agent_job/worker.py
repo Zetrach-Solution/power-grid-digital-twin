@@ -113,7 +113,8 @@ MAX_DIFF_BYTES = 5_000_000
 MAX_REPORT_CHARS = 3000                                      # the model's closing message in the pull request's description
 AUTO_MERGE_MUTATION = ("mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge("
                        "input: {pullRequestId: $id, mergeMethod: $method}) { pullRequest { number } } }")
-MAX_COMMENT_CHARS = 6000                                    # the same message on the issue, when the model made no commit
+QUEUE_QUERY = "query($id: ID!) { node(id: $id) { ... on PullRequest { mergeQueue { id } } } }"   # a non-null mergeQueue: the base branch requires the merge queue
+MAX_COMMENT_CHARS = 6000                                 # the same message on the issue, when the model made no commit
 BUNDLE, WORK_RECORD, MODEL_RESULT, SUMMARY = "work.bundle", "work.json", "claude.json", "summary.json"
 PROPOSED_DIR, LEAD_PATCH = "proposed", "lead.patch"          # the model's proposed content of protected files, and the patch `pack` makes of it
 MAX_PATCH_COMMENT_CHARS = 60000                              # GitHub's comment limit is 65,536; the rest is the comment's own text
@@ -1463,8 +1464,14 @@ def step_publish(env, api, push=None, trusted=None, bot=None):
     if ready:
         try:
             app.graphql(AUTO_MERGE_MUTATION, {"id": pr.get("node_id"), "method": "MERGE"})
-            summary["auto_merge"] = "on"
-            note = "ready for review; its gates run now, and it merges by itself once approved and green"
+            queued = False
+            try:                                              # the base's merge queue, if it has one; a failed read only means "on"
+                queued = bool(((app.graphql(QUEUE_QUERY, {"id": pr.get("node_id")}) or {}).get("node") or {}).get("mergeQueue"))
+            except (as_app.AppError, OSError, ValueError):
+                pass
+            summary["auto_merge"] = "queued" if queued else "on"
+            note = ("ready for review; its gates run now, and GitHub adds it to the merge queue once approved and green" if queued
+                    else "ready for review; its gates run now, and it merges by itself once approved and green")
         except (as_app.AppError, OSError, ValueError) as e:
             why = str(e.code if isinstance(e, as_app.AppError) and isinstance(e.code, str) else e) or type(e).__name__
             why = " ".join(why.split())[:200]

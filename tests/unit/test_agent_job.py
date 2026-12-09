@@ -586,10 +586,23 @@ def test_publish_without_a_patch_posts_no_patch_comment(tmp_path, monkeypatch):
 
 def test_a_ready_pull_request_gets_auto_merge_by_its_node_id_with_the_merge_method(tmp_path, monkeypatch):
     code, calls, _, summary = _publish(tmp_path, monkeypatch, {"dt/core/a.py": "x = 1\n"})
-    (call,) = [body for m, p, body in calls if (m, p) == ("POST", "/graphql")]
-    assert code == 0 and "enablePullRequestAutoMerge" in call["query"]
-    assert call["variables"] == {"id": "PR_node42", "method": "MERGE"}
+    enable, _read = [body for m, p, body in calls if (m, p) == ("POST", "/graphql")]
+    assert code == 0 and "enablePullRequestAutoMerge" in enable["query"]
+    assert enable["variables"] == {"id": "PR_node42", "method": "MERGE"}
     assert summary["auto_merge"] == "on" and "merges by itself once approved and green" in _issue_comment(calls)
+
+
+def test_a_base_with_a_merge_queue_records_the_pull_request_as_queued(tmp_path, monkeypatch):
+    answers = iter([{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"number": 42}}}},
+                    {"data": {"node": {"mergeQueue": {"id": "MQ_1"}}}}])
+    code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, graphql=lambda _: next(answers))
+    assert code == 0 and summary["auto_merge"] == "queued" and "merge queue" in _issue_comment(calls)
+
+
+def test_an_unreadable_merge_queue_leaves_auto_merge_on(tmp_path, monkeypatch):
+    answers = iter([{"data": {}}, {"errors": [{"message": "Field 'mergeQueue' doesn't exist"}]}])
+    code, _, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, graphql=lambda _: next(answers))
+    assert code == 0 and summary["auto_merge"] == "on"
 
 
 def test_a_draft_gets_no_auto_merge(tmp_path, monkeypatch):
