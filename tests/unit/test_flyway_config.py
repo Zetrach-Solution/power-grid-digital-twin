@@ -103,16 +103,38 @@ def test_flyway_runs_without_a_shell_and_with_no_secret():
 
 def test_a_pub_dsn_for_another_database_is_refused(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
-    f.write_text("host=h dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_PUB_MIGRATOR_DSN_FILE", str(f))
     with pytest.raises(SystemExit) as e:
         migrate.connection("pub")
     assert "pgdt_pub" in str(e.value)
 
 
+@pytest.mark.parametrize(
+    "dsn, word",
+    [
+        ("dbname=x user=pgdt_migrator", "explicit host and port"),
+        ("host=h dbname=x user=pgdt_migrator", "explicit host and port"),
+        ("port=5432 dbname=x user=pgdt_migrator", "explicit host and port"),
+        ("host=/var/run/postgresql port=5432 dbname=x user=pgdt_migrator", "one TCP host"),
+        ("host=a,b port=5432 dbname=x user=pgdt_migrator", "one TCP host"),
+        ("host=h port=5432 user=pgdt_migrator", "no dbname"),
+    ],
+)
+def test_a_dsn_that_leaves_the_server_to_a_fallback_is_refused_before_any_connection(monkeypatch, tmp_path, dsn, word):
+    f = tmp_path / "dsn"
+    f.write_text(dsn + "\n", encoding="utf-8")
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
+    monkeypatch.setattr(client, "_server_identity", lambda *a, **k: pytest.fail("a server was contacted"))
+    monkeypatch.setattr(client, "refuse_frozen_target", lambda **k: pytest.fail("a server was contacted"))
+    with pytest.raises(SystemExit) as e:
+        migrate.connection("warehouse")
+    assert word in str(e.value)
+
+
 def test_the_wrong_server_and_the_frozen_baseline_are_refused(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
-    f.write_text("host=h dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
     monkeypatch.setattr(client, "_identity_cache", {})
     monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
@@ -132,7 +154,7 @@ def test_the_wrong_server_and_the_frozen_baseline_are_refused(monkeypatch, tmp_p
 
 def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
-    f.write_text("host=h dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
     monkeypatch.setenv("DT_DB_CONTAINER", "some-other-container")
     monkeypatch.setenv("DT_DB_ROLE", "pgdt_platform")
@@ -149,7 +171,7 @@ def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkey
     monkeypatch.setattr(client, "_driver_run", driver)
     monkeypatch.setattr(client.subprocess, "run", no_docker)
     migrate.connection("warehouse")
-    assert seen and all(d == "host=h dbname=some_database user=pgdt_migrator" and c is None for d, c in seen)
+    assert seen and all(d == "host=h port=5432 dbname=some_database user=pgdt_migrator" and c is None for d, c in seen)
     # the process's own environment is restored afterwards
     assert os.environ["DT_DB_CONTAINER"] == "some-other-container" and os.environ["DT_DB_ROLE"] == "pgdt_platform"
     assert "DT_DSN" not in os.environ or os.environ["DT_DSN"] != seen[0][0]

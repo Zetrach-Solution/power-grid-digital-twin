@@ -92,6 +92,18 @@ def connection(target: str) -> tuple[str, str]:
     dsn = client.read_only_dsn(setting, MIGRATOR_ROLE)
     parts = conninfo_to_dict(dsn)
     dbname = parts.get("dbname") or ""
+    if not dbname:
+        sys.exit(f"[FATAL] the DSN {setting} names has no dbname. Refusing.")
+    # libpq falls back to PGHOST, PGPORT or the Unix socket for what the DSN leaves out, and Flyway's JDBC URL to localhost:5432: the server that
+    # is checked below would then not be the one Flyway migrates. So the DSN must name one TCP host and port, and the URL is built from exactly those.
+    host = parts.get("host") or ""
+    port = parts.get("port") or ""
+    if not host or not port:
+        sys.exit(f"[FATAL] the DSN {setting} names must give an explicit host and port (no default, no environment fallback). Refusing.")
+    if host.startswith("/") or "," in host or "," in port or parts.get("hostaddr") or not port.isdigit():
+        sys.exit(f"[FATAL] the DSN {setting} names must give one TCP host and one numeric port (no socket path, no host list, no hostaddr). Refusing.")
+    if not parts.get("user"):
+        sys.exit(f"[FATAL] the DSN {setting} names has no user. Refusing.")
     if target == "pub" and dbname != PUB_DATABASE:
         sys.exit(f"[FATAL] the DSN {setting} names is for the database {dbname!r}, not {PUB_DATABASE}. Refusing.")
     # dt/db's own refusal of the frozen baseline, on this DSN and as a write (a migration is one), and its reader of the server's identity.
@@ -115,11 +127,8 @@ def connection(target: str) -> tuple[str, str]:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    host = parts.get("host") or "localhost"
-    port = parts.get("port") or "5432"
-    if not dbname:
-        sys.exit(f"[FATAL] the DSN {setting} names has no dbname. Refusing.")
-    return f"jdbc:postgresql://{host}:{port}/{dbname}", parts["user"]
+    jdbc_host = f"[{host}]" if ":" in host else host
+    return f"jdbc:postgresql://{jdbc_host}:{port}/{dbname}", parts["user"]
 
 
 def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, user: str) -> list[str]:
