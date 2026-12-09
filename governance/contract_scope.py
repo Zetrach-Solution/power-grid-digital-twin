@@ -11,10 +11,12 @@ The file-only contracts always run. The skipped sections are cut out of the runn
 from is kept too (found by reading the source, not listed by hand), so a skip can never leave a name undefined.
 """
 import ast
+import fnmatch
 import json
 import pathlib
 import re
 import subprocess
+import tomllib
 
 DB_CONTRACTS = frozenset({"C1", "C2", "C4", "C8", "C10", "C12", "C13", "C14", "C15", "C21", "C28",
                           "C30", "C31", "C32", "C33", "C34", "C37", "C42", "C43"})
@@ -162,10 +164,12 @@ def _imported(tree):
     return names
 
 
-def import_closure(names, root, bases=None):
+def import_closure(names, root, bases=None, cache=None):
     """Every repository file the modules `names` stand for, and every repository module those import, to the end (relative paths with /). A file that cannot be read
-    or parsed adds "*unreadable*", which a caller reads as "cannot tell"."""
+    or parsed adds "*unreadable*", which a caller reads as "cannot tell". `cache`, a dict the caller keeps, remembers what each file imports (None: unreadable), so a
+    caller that asks many times parses each file once."""
     work, files, seen = list(names), set(), set()
+    cache = {} if cache is None else cache
     while work:
         name = work.pop()
         if name in seen:
@@ -175,11 +179,109 @@ def import_closure(names, root, bases=None):
             rel = f.relative_to(root).as_posix()
             if rel not in files:
                 files.add(rel)
-                try:
-                    work += _imported(ast.parse(f.read_text(encoding="utf-8")))
-                except (OSError, SyntaxError, UnicodeDecodeError):
+                if rel not in cache:
+                    try:
+                        cache[rel] = _imported(ast.parse(f.read_text(encoding="utf-8")))
+                    except (OSError, SyntaxError, UnicodeDecodeError):
+                        cache[rel] = None
+                if cache[rel] is None:
                     files.add("*unreadable*")
+                else:
+                    work += cache[rel]
     return files
+
+
+# Test impact analysis (E18, slice 2): the test files a pull request's change can affect, by the import graph. The merge queue and full_suite.yml run everything.
+_TEST_PATTERNS = ("test_*.py", "*_test.py")       # pytest's default python_files, as tests/ci_shard.py has them
+
+
+def _norm(p):
+    return str(p).replace(chr(92), "/").removeprefix("./")
+
+
+def _is_test_name(name):
+    return any(fnmatch.fnmatchcase(name, p) for p in _TEST_PATTERNS)
+
+
+def import_roots(root):
+    """The folders the suite's sys.path resolves a module name in, besides each test file's own folder (pytest puts it first: the tests have no __init__.py): the package
+    roots pyproject.toml declares (`tool.setuptools.packages.find.where`, the repository root by default: the editable install), tests/ when tests/conftest.py is there (its
+    folder is on the path, `import ci_shard`), governance/ (the tests and the runner put it on the path), and every other top-level folder that holds a module of its own
+    (db/pub, the orchestration scripts): a folder too many only adds edges, so the selection can only grow."""
+    root = pathlib.Path(root)
+    roots = [root]
+    try:
+        find = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8")).get("tool", {}).get("setuptools", {}).get("packages", {}).get("find", {})
+        roots += [root / w for w in find.get("where", [])]
+    except (OSError, ValueError):
+        pass
+    if (root / "tests" / "conftest.py").is_file():
+        roots.append(root / "tests")
+    roots.append(root / "governance")
+    try:
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and not d.name.startswith((".", "_")) and d.name not in ("node_modules", "web", "archive", "output") and any(d.glob("*.py")):
+                roots.append(d)
+        roots.append(root / "db" / "pub")
+    except OSError:
+        pass
+    seen, out = set(), []
+    for r in roots:
+        if r not in seen:
+            seen.add(r)
+            out.append(r)
+    return out
+
+
+def tests_scope(paths, root=None):
+    """(test files, why): the test files to run for a change of `paths`, sorted, repository-relative; or None for "the whole suite", with the reason.
+
+    The whole suite when a path is not a .py file, is under tests/ without being a test file (conftest.py, ci_shard.py, a fixture), or is in DEPENDENCY_FILES; when there
+    are no paths or they could not be read (None); or when an import closure reports `*unreadable*`. Otherwise a test file is selected when it changed itself, when the
+    import closure of its imports (resolved as the suite's sys.path does: import_roots, and its own folder) holds a changed file, or when its text names a changed file by
+    path or by dotted module name, or by its file name in quotes (`ROOT / "governance" / "x.py"`): a test that reads a module as text. No stored state."""
+    root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
+    if not paths:
+        return None, "the change could not be listed or is empty"
+    changed = sorted({_norm(p) for p in paths})
+    for p in changed:
+        if p in DEPENDENCY_FILES:
+            return None, f"{p} pins the libraries"
+        if not p.endswith(".py"):
+            return None, f"{p} is not a Python file (a test may read it as text)"
+        if p.startswith("tests/") and not _is_test_name(p.rsplit("/", 1)[-1]):
+            return None, f"{p} is shared test code"
+    try:
+        tests = sorted(p.relative_to(root).as_posix() for pat in _TEST_PATTERNS for p in (root / "tests").rglob(pat) if p.is_file() and "__pycache__" not in p.parts)
+    except OSError:
+        return None, "the tests could not be listed"
+    roots, cache = import_roots(root), {}
+    needles = []
+    for p in changed:
+        mod = p[:-3].removesuffix("/__init__").replace("/", ".")
+        name = p.rsplit("/", 1)[-1]
+        needles += [p, mod, f'"{name}"', f"'{name}'"]
+    picked = []
+    for t in tests:
+        if t in changed:
+            picked.append(t)
+            continue
+        try:
+            text = (root / t).read_text(encoding="utf-8")
+            tree = ast.parse(text)
+        except (OSError, SyntaxError, UnicodeDecodeError):
+            return None, f"{t} could not be read"
+        closure = import_closure(_imported(tree), root, [(root / t).parent] + roots, cache)
+        if "*unreadable*" in closure:
+            return None, "a module a test imports could not be read"
+        if closure & set(changed) or any(n in text for n in needles):
+            picked.append(t)
+    return picked, ""
+
+
+def tests_needed(paths, root=None):
+    """The test files to run for a change of `paths` (tests_scope), or None for the whole suite."""
+    return tests_scope(paths, root)[0]
 
 
 def state_inputs(src, root=None):

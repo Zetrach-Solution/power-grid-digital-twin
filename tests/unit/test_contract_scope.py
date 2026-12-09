@@ -308,3 +308,62 @@ def test_a_runner_without_one_end_marker_after_its_last_heading_is_refused():
 def test_a_section_the_closing_code_reads_from_is_kept():
     src = chr(10).join(["x = 1", "# C8 a", "v = q('a')", "# C16 b", "check('C16', x)", "# end of contracts", "print(v)", ""])
     assert cs.dependencies(src, cs.sections(src))[cs.END] == {"C8"} and cs.plan(src, ["web/a.ts"])[0] == []
+
+
+# ---- test impact analysis: tests_needed
+
+def _tree(tmp_path):
+    """A small repository: a module chain (a <- b <- c), tests that import it, two that read a module as text, one unrelated."""
+    for f, text in {
+        "pyproject.toml": '[tool.setuptools.packages.find]\ninclude = ["pkg", "pkg.*"]\n',
+        "pkg/__init__.py": "",
+        "pkg/a.py": "X = 1\n",
+        "pkg/b.py": "from pkg import a\n",
+        "pkg/c.py": "import pkg.b\n",
+        "pkg/lonely.py": "Y = 1\n",
+        "tests/conftest.py": "",
+        "tests/unit/test_direct.py": "from pkg import a\n",
+        "tests/unit/test_two_hops.py": "import pkg.c\n",
+        "tests/unit/test_text.py": 'T = open("pkg/lonely.py").read()\n',
+        "tests/unit/test_dotted.py": 'N = "pkg.lonely"\n',
+        "tests/unit/test_unrelated.py": "import json\n",
+    }.items():
+        p = tmp_path / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+    return tmp_path
+
+
+def test_a_module_change_selects_the_tests_that_reach_it_even_two_hops_away(tmp_path):
+    root = _tree(tmp_path)
+    assert cs.tests_needed(["pkg/a.py"], root) == ["tests/unit/test_direct.py", "tests/unit/test_two_hops.py"]
+    assert cs.tests_needed(["pkg/c.py"], root) == ["tests/unit/test_two_hops.py"]
+
+
+def test_a_change_named_only_in_a_tests_text_selects_it(tmp_path):
+    assert cs.tests_needed(["pkg/lonely.py"], _tree(tmp_path)) == ["tests/unit/test_dotted.py", "tests/unit/test_text.py"]
+
+
+def test_a_test_file_that_changed_is_selected_and_a_package_init_reaches_its_importers(tmp_path):
+    root = _tree(tmp_path)
+    assert cs.tests_needed(["tests/unit/test_unrelated.py"], root) == ["tests/unit/test_unrelated.py"]
+    picked = cs.tests_needed(["pkg/__init__.py"], root)       # the package name "pkg" is also in the text of the two tests that name a module of it
+    assert {"tests/unit/test_direct.py", "tests/unit/test_two_hops.py"} <= set(picked) and "tests/unit/test_unrelated.py" not in picked
+
+
+@pytest.mark.parametrize("paths", [
+    ["config/x.yml"], ["pkg/a.py", "docs/a.md"], ["tests/conftest.py"], ["tests/ci_shard.py"], ["tests/unit/fixture.json"], ["tests/unit/conftest.py"],
+    ["requirements_lock.txt"], ["pyproject.toml"], [], None])
+def test_the_whole_suite_runs_when_the_rule_cannot_tell(tmp_path, paths):
+    files, why = cs.tests_scope(paths, _tree(tmp_path))
+    assert files is None and why and cs.tests_needed(paths, _tree(tmp_path)) is None
+
+
+def test_an_unreadable_module_means_the_whole_suite(tmp_path):
+    root = _tree(tmp_path)
+    (root / "pkg" / "b.py").write_text("def (:\n", encoding="utf-8")
+    assert cs.tests_needed(["pkg/a.py"], root) is None
+
+
+def test_every_dependency_file_is_the_whole_suite():
+    assert cs.DEPENDENCY_FILES and all(cs.tests_needed([f]) is None for f in cs.DEPENDENCY_FILES)
