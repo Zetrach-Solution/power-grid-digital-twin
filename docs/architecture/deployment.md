@@ -44,6 +44,6 @@ The services run under accounts of their own. The runners that ran in the host's
 | `pgdt-deploy` (Windows service) | deploy | NETWORK SERVICE | takes the staging deploy next |
 | the second session runner (logged-on session, task `GitHubActionsRunner_PGDT_unit2`), being retired | deploy-staging, and live also unit, which no job selects, until the Operator removes it (RUNBOOK, "Runner labels") | the logged-on account | the image build once per merge and the staging deploy after it (`build_images.yml`: the records in `PGDT_IMAGE_RECORDS`, the folder of secrets files in `PGDT_ENV_DIR`) and the production records of `promote.yml` (they read those records) |
 
-GitHub-hosted `ubuntu-latest` runs the main audit and the supply-chain checks.
+GitHub-hosted `ubuntu-latest` runs the supply-chain checks.
 
 The intended labels of each runner are recorded in `.github/runners.yaml`. `tests/unit/test_runner_labels.py` (`governance/runner_labels.py`) holds it on every pull request: no runner with a deploy label (`deploy`, `deploy-staging`) can take a job a pull request reaches, no such job selects a deploy label or runs Docker on a self-hosted runner, and every label set a workflow selects is declared. CI cannot read the live labels, so the Operator compares them with the file (RUNBOOK, "Runner labels").

@@ -19,7 +19,7 @@ def test_every_database_contract_is_a_section_of_the_runner():
 
 
 def test_only_a_change_confined_to_the_safe_places_skips_the_database_contracts():
-    assert not cs.db_contracts_needed(["web/src/App.tsx", "docs/product/x.md", "tests/unit/test_x.py", "orchestration/a.py", "governance/main_audit.py", ".github/workflows/gates.yml"])
+    assert not cs.db_contracts_needed(["web/src/App.tsx", "docs/product/x.md", "tests/unit/test_x.py", "orchestration/a.py",".github/workflows/gates.yml"])
     for path in ("dt/api/app.py", "db/migrate_042.sql", "data/MANIFEST.yaml", "docs/key_numbers.json", "governance/check_contracts.py", "governance/policies/roles.yaml",
                  "pipelines/sync_canonical.py", "README.md", "CLAUDE.md", "dbt/models/x.sql"):
         assert cs.db_contracts_needed(["web/src/App.tsx", path]), path

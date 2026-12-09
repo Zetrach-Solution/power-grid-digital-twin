@@ -127,25 +127,6 @@ def test_the_required_status_checks_are_present():
     assert sorted(found) == sorted(want)
 
 
-def _main_audit():
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("main_audit_for_tf", ROOT / "governance" / "main_audit.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def test_the_ruleset_requires_the_contexts_main_audit_names():
-    audit = _main_audit()
-    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
-    found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
-    assert sorted(c for c, _ in found) == sorted(audit.CHECKS)      # the end-to-end specs are no required check (2026-12-08)
-    assert {i for _, i in found} == {"15368"}
-
-
-
-
 def _max_timeout(workflow: str) -> int:
     text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
     return max(int(n) for n in re.findall(r"^\s*timeout-minutes:\s*(\d+)", text, re.M))

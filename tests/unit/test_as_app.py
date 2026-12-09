@@ -353,8 +353,8 @@ def test_the_program_prints_no_token(monkeypatch, capsys):
 
 def test_the_agents_identity_may_not_do_what_only_the_reviewer_now_may_in_the_checks_eyes(monkeypatch):
     """The `agents` identity is not narrowed (it may run any gh command short of the token ones), which is exactly why
-    the checks count reviews only by their actor: an agents-App approval or dismissal is a fact main_audit.py
-    discounts (it matches the project lead or the reviewer App only)."""
+    the checks count reviews only by their actor: an agents-App approval or dismissal is a fact the ruleset
+    discounts (it counts the project lead or the reviewer App only)."""
     # check_command resolves gh on PATH; the Linux clone Airflow verifies in has none, so the test supplies one.
     monkeypatch.setattr(aa.shutil, "which", lambda name: "/usr/bin/" + name if name == "gh" else None)
     aa.check_command(["gh", "pr", "edit", "123", "--remove-label", "reserved"])          # allowed to run; not believed

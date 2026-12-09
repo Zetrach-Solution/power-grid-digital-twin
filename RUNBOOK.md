@@ -1111,7 +1111,7 @@ of the publication run). Whoever stops it for a window checks that 8001 stays fr
 
 `main` and the release tags are protected by rulesets: no direct push, no force push, one required check (`unit tests (no
 database)`, which runs C17 with the other contracts that read no database; issue #678), tags immutable. The ruleset's code-owner review (the project lead for the files listed
-as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **off until the project lead switches it on** (Settings, Rules, Rulesets, `main`, "Require review from Code Owners"); until then CODEOWNERS names the files and nothing asks for the review. The project lead is the one bypass actor; `governance/main_audit.py` lists every bypass. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
+as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **off until the project lead switches it on** (Settings, Rules, Rulesets, `main`, "Require review from Code Owners"); until then CODEOWNERS names the files and nothing asks for the review. The project lead is the one bypass actor; the ruleset's Rule insights and the organisation audit log record every bypass. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
@@ -1124,7 +1124,7 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 | Tier | Runs on | Content |
 |---|---|---|
 | T1, the pull request gate | every push to a pull request | `changes` (the path filter); the front end's types, lint, formatting and unit tests when `web/` changed; `unit tests (no database)`: the imports check, the contracts that read no database (`check_contracts.py --no-db`, C17 among them) and the suite in shards |
-| T3, after the merge | a push to `main`, the schedule | `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
+| T3, after the merge | a push to `main`, the schedule | `full_suite.yml`, `build_images.yml` and the staging deploy, the scans |
 
 The ruleset requires `unit tests (no database)` only. A pull request that breaks a database contract is green on its checks; the database job finds it when it is run on request. The same contract runner and the same contracts run everywhere (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request, every contract in the database job. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards.
 
@@ -1136,7 +1136,7 @@ The author merges its own pull request through `governance/as_app.py` once GitHu
 
 ## The ruleset of main (Terraform)
 
-The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the required check (read from `governance/main_audit.py`'s `CHECKS` by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most three entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other three serve agent jobs (`AGENT_JOB_MAX_RUNNING`, 3 when unset); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the required check (compared with the live snapshot, `infra/terraform/github/live_snapshot.json`, by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most three entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other three serve agent jobs (`AGENT_JOB_MAX_RUNNING`, 3 when unset); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
 
 1. The workflows answer `merge_group` first: `gates.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
 2. For the tiered gates (decision 0067): `gates.yml`, `e2e.yml` and `agent_job_trigger.yml` of that change are on `main` before the plan is applied, and `e2e.yml` is enabled again on GitHub (it was disabled; it now answers `workflow_dispatch` only).

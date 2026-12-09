@@ -81,7 +81,7 @@ machine-readable form of the verdict; the prose above it is for people.
   widening, the firewall class's own code) is recorded as `reserved` true with its class,
   never as a must-fix, and stays the project lead's.
 - **The reviewer posts the block itself,** through the reviewer identity. A review counts
-  only from that identity or from the project lead (main_audit.py, decision 0019 §4).
+  only from that identity or from the project lead (decision 0019 §4).
 - **One verdict per head, never edited or deleted.** A changed mind on the same head is a
   new comment that says it supersedes the earlier one; the latest verdict governs. A reversal
   is also sent at once to the lead assistant and to the author, who does not merge while it
@@ -100,7 +100,7 @@ GitHub pull-request review on the exact head, through the reviewer identity:
 - **It never dismisses a review**, its own or anyone else's. A changed mind is a new review on
   the same head.
 - **The reviewer posts both** the review and the block, and they must agree. The review is
-  what GitHub and main_audit.py read; the block is the record for people.
+  what GitHub reads; the block is the record for people.
 
 ## 7. Escalation
 

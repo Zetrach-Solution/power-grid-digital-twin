@@ -102,7 +102,7 @@ paths:
   governance/firewall_scope.py:        {owner: platform, tier: full}
   governance/firewall_scope_selftest.py: {owner: platform, tier: full}
   governance/policies/roles.yaml:      {owner: lead, tier: full, reserved: lead_assistant_pr}   # charter §5 as data; a change that moves who approves is authority, which the reviewer approves
-  # The merge checks and their audit (decisions 0015 and 0046). Tier full. A review counts only
+  # The merge checks' configuration (decisions 0015 and 0046). Tier full. A review counts only
   # from the reviewer identity or the project lead (decision 0019 §4); the configuration
   # (governance/policies/) is reserved.
   governance/policies/:  {owner: platform, tier: full, reserved: project_lead_approval}
@@ -111,7 +111,6 @@ paths:
   # Decision 0024: the code that decides who may merge is authority. Conditional: the reviewer judges whether a change
   # moves who approves (class authority, the reviewer's since 2026-11-22) or only how it is done.
   governance/policy.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
-  governance/main_audit.py: {owner: control_plane, tier: full, reserved: authority, conditional: true}
   governance/as_app.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
   .github/:          {owner: platform}
   .github/actions/:  {owner: control_plane, tier: full}   # composite actions the workflows use (setup-pgdt)

@@ -1,6 +1,6 @@
 # The accounts and labels the merge checks trust (decision 0015 §2, §4; decision 0019 §4 for
-# reviewer_login; decision 0046), read by governance/main_audit.py and
-# governance/go_check.py. The name is the retired merge gate's. None of these is a secret.
+# reviewer_login; decision 0046), read by orchestration/agent_job/worker.py. The name is
+# the retired merge gate's. None of these is a secret.
 #
 #   bot_login           the account every agent acts as (governance/as_app.py, the `agents`
 #                       identity): commits, pushes, opens and merges pull requests. Its own
@@ -9,12 +9,11 @@
 #                       `reviewer` identity — it never runs git, so unlike bot_login there is
 #                       no separate git-identity spelling to derive from). Only a genuine
 #                       Bot-typed actor with this login, or the project lead, gives a review
-#                       main_audit.py counts (decision 0019 §4, plan B).
+#                       that counts (decision 0019 §4, plan B).
 #   project_lead_login  the project lead's account: the only one whose merge of a reserved
 #                       pull request, or approving review, counts as the project lead's
-#   live_since          the commit on main from which main_audit.py holds every commit to the
-#                       ruleset: this repository's root commit (the cut-over of 2026-12-04). The gate went live
-#                       earlier, at Zetrach-Solution/power-grid-dt-history#97's merge, in the archived history.
+#   live_since          this repository's root commit (the cut-over of 2026-12-04); the history
+#                       before it is archived in Zetrach-Solution/power-grid-dt-history.
 
 bot_login: "pgdt-agents[bot]"
 reviewer_login: "pgdt-reviewer"

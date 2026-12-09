@@ -213,7 +213,7 @@ modelled, which is lowest in TEPCO and Chubu.
 | Owner | Code | Documents |
 |---|---|---|
 | Platform engineer | `dt/db` `dt/core` `dt/registry` `dt/publish` `dt/disclosure` `db/` `governance/` (except the merge path's code) `.github/` `pipelines/sync_canonical.py`, and the `lab_database` repository | `ROADMAP` `BACKLOG` `RUNBOOK` `PORTABILITY` `docs/ARCHITECTURE.md` `docs/DATA_CONTRACT.md` `docs/runbook/` |
-| Control-plane engineer | `governance/main_audit.py` `governance/as_app.py` `governance/policy.py` `orchestration/` | `docs/runbook/airflow_wsl.md` |
+| Control-plane engineer | `governance/as_app.py` `governance/policy.py` `orchestration/` | `docs/runbook/airflow_wsl.md` |
 | Estimation scientist | `dt/engine` `dt/calib` `dt/foundation` `pipelines/persist_stage2_fy2024.py` | `docs/ACCURACY.md` `docs/REJECTED.md` `docs/MODEL_CARD.md` `artifacts/out/MANIFEST.md` |
 | Validator | `dt/validate` `artifacts/golden/` | the scoring protocol `docs/key_numbers.json` `docs/HOLDOUT_CONTRACT.md` (decision 0047) |
 | Product engineer | `web/` from 2026-10-22. `pipelines/build_explorer.py` `output/`, and later the API, are held by the platform engineer until Stage 3 | — |
@@ -462,8 +462,8 @@ at any time without losing anything, and that is how long work stays manageable.
   request's merged head (`gh api repos/{owner}/{repo}/commits/<head>/check-runs`). This
   catches deletions as well as rewording. If any commit fails the check, it holds and asks
   the lead assistant. The ruleset refuses a direct push to `main`, and
-  `governance/main_audit.py` alarms on any merge made without those checks; the role's
-  check is the second line.
+  every bypass shows in the ruleset's Rule insights and the organisation audit log; the
+  role's check is the second line.
 - **Ending one.** When the context has grown long or the work unit is done, the
   session writes its checkpoint and stops. If the work unit is done, it first
   removes its own leftovers (§8, *Housekeeping*); a session handing over
@@ -572,3 +572,4 @@ Each one adds a line here.
 | 2026-11-24 | The `owners` check and the owner-OK rule are removed (decision 0048); the guard of the result becomes the ruleset's third required check; `.github/CODEOWNERS` names the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (the gate files, the guard's whole input closure and the engine registration), and a merge that changes `CLAUDE.md`, the charter, the merge-gate policy or the onloop folder opens an alert issue (`.github/workflows/authority_alert.yml`). The Validator's review on claims-class pull requests is a practice, not a rule |
 | 2026-12-01 | A deletion that a retention rule in this repository selects is not the "delete data" of hard stop 2; it runs automatically with no per-run approval, every store of copies has a retention rule, and data of record is copied before it is deleted. The project lead's word in the Lead session (§8, decision 0055) |
 | 2026-12-09 | The ruleset requires `unit tests (no database)` only: the guard of the result (`guard_diff.yml`, `governance/guard_diff.py`) is deleted and the database job leaves the required checks ([#678](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/678)); C17 stays a contract the unit job runs |
+| 2026-12-09 | The homegrown main audit (`main_audit.yml`, `governance/main_audit.py`) is deleted: the ruleset refuses any push to `main` without a pull request, and the ruleset's Rule insights and the organisation audit log record every bypass ([#578](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/578); §5, §9) |

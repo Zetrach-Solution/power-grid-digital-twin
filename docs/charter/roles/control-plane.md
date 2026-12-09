@@ -18,8 +18,7 @@ window. Decisions 0021 and 0022 list most of its first work.
 Exactly the paths `governance/policies/roles.yaml` assigns to `control_plane`:
 
 - the merge checks' code:
-  `governance/main_audit.py`, `governance/review_decision.py`, `governance/as_app.py`,
-  `governance/policy.py`;
+  `governance/review_decision.py`, `governance/as_app.py`, `governance/policy.py`;
 - the workflow files, `.github/workflows/` (SO-10);
 - the orchestration layer: `orchestration/`, which holds the Airflow DAGs, the WSL
   scripts, the scoring service and the weekly comparison;
