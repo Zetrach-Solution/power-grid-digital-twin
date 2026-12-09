@@ -9,6 +9,7 @@ DB_LIMIT = """2026-12-07T03:11:02.1Z tests/contracts/test_c05.py::test_x ERROR
 RUNNER_LOST = "2026-12-07T03:11:02Z ##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped.\n"
 NETWORK = "ERROR: Could not install packages\nWARNING: Retrying: Temporary failure in name resolution\nconnection reset by peer\n"
 REGISTRY = "npm ERR! network request to https://registry.npmjs.org/vite failed, reason: connect ETIMEDOUT 104.16.0.1:443\n"
+UPLOAD_UNREACHABLE = "##[error]Failed to CreateArtifact: Unable to make request: EHOSTUNREACH\n"
 GITHUB_API = "fatal: unable to access 'https://github.com/Zetrach-Solution/power-grid-digital-twin.git/': The requested URL returned error: 503\n"
 TIMEOUT_QUIET = "Collecting packages\nBuilding wheels\nThe job running on runner esi-3 has exceeded the maximum execution time of 30 minutes.\n"
 TEST_FAILURE = "FAILED tests/unit/test_x.py::test_a - AssertionError: assert 1 == 2\n=========== 1 failed, 40 passed in 3.2s ===========\n"
@@ -16,6 +17,7 @@ HANG_AFTER_TESTS = "FAILED tests/unit/test_x.py::test_a - AssertionError\n1 fail
 
 
 @pytest.mark.parametrize("conclusion, log", [("failure", DB_LIMIT), ("failure", RUNNER_LOST), ("failure", NETWORK), ("failure", REGISTRY),
+                                             ("failure", UPLOAD_UNREACHABLE),
                                              ("failure", GITHUB_API), ("timed_out", ""), ("failure", TIMEOUT_QUIET), ("cancelled", "")])
 def test_infrastructure_failures(conclusion, log):
     cls, evidence = fc.classify_log(conclusion, log)
