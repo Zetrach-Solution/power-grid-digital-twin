@@ -52,9 +52,12 @@ def render(repo, approvals, since, until):
     return title, "\n".join(lines) + "\n"
 
 
-def _worker():
-    """The agent job's REST client (orchestration/agent_job/worker.py), loaded by path: there is one client, not two."""
-    spec = importlib.util.spec_from_file_location("pgdt_agent_job_worker", ROOT / "orchestration" / "agent_job" / "worker.py")
+MAX_PAGES = 20
+
+
+def _as_app():
+    """governance/as_app.py's REST call (retries a 5xx; a 4xx is the answer), loaded by path: there is one client, not two."""
+    spec = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -66,7 +69,14 @@ def fetch_pages(repo, path):
     token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         raise SystemExit("review_audit: GH_TOKEN (or GITHUB_TOKEN) is not set")
-    return _worker().Api(token, repo).pages(path)
+    app = _as_app()
+    out, sep = [], "&" if "?" in path else "?"
+    for page in range(1, MAX_PAGES + 1):
+        got = app._call("GET", f"{app.API}/repos/{repo}{path}{sep}per_page=100&page={page}", f"Bearer {token}") or []
+        out += got
+        if len(got) < 100:
+            break
+    return out
 
 
 def collect(repo, since, fetch=None):

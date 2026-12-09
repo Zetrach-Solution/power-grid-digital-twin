@@ -833,7 +833,7 @@ concerns:
     target:
       tool: "anthropics/claude-code-action, actions/create-github-app-token, GitHub's runner scale-set client"
       ring: assess
-      replaces: [orchestration/agent_job/worker.py, governance/as_app.py, orchestration/runners/scaler.py]      # worker.py: its model runner; as_app.py: in CI
+      replaces: [governance/as_app.py, orchestration/runners/scaler.py]      # as_app.py: in CI (the agent jobs' runner, worker.py, retired by decision 0066)
       row: "none yet"
     canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
     owns: "GitHub writes as the App, and whether a pull request is approved by policy"

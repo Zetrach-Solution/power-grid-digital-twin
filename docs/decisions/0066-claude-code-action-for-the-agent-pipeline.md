@@ -1,8 +1,8 @@
 # 0066. Evaluate anthropics/claude-code-action as the replacement for the agent dispatch, revision loop and review runner (buy first)
 
 - Date: 2026-12-09
-- Decided by: proposed; the direction is the project lead's, issue #632 (2026-12-09). The project lead approves the trial from this record; recorded by an agent job.
-- Status: proposed
+- Decided by: the project lead, in the Lead session (issue #632, 2026-12-09); recorded by an agent job.
+- Status: accepted (the project lead, 2026-12-09). Implemented in one change rather than the steps below: `claude.yml` and `claude_db.yml` replace the homegrown job, trigger and worker (RUNBOOK, "Agent jobs").
 - Supersedes: none accepted. It replaces the first draft (pull request #634, closed); that draft's ranking and its facts are not used here.
 
 ## Context

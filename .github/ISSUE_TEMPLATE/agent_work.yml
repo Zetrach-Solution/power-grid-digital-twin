@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        This form never adds the label `agent:work`; dispatch is a separate act (RUNBOOK.md, "Agent jobs on ESI").
-        Admission refuses an `agent:work` issue whose body lacks a section below.
+        This form never adds the label `agent:work`; dispatch is a separate act (RUNBOOK.md, "Agent jobs").
+        When the task reads the development database, add `agent:db` before `agent:work`.
   - type: input
     id: intent
     attributes:

@@ -152,12 +152,11 @@ def test_the_state_connection_string_is_not_in_the_repository():
         assert "conn_str" not in text and "postgres://" not in text, f"{path.name}: connection string in a file (use PG_CONN_STR)"
 
 
-def test_there_is_no_merge_queue_and_the_agent_cap_fits_the_database_runner_limit():
-    """No merge queue (2026-12-09): a pull request merges on its own checks. The agent jobs' `work` alone takes database runners."""
+def test_there_is_no_merge_queue_and_the_database_runners_fit_the_read_only_role():
+    """No merge queue (2026-12-09): a pull request merges on its own checks. The database runners, which also cap the database agent jobs
+    (claude_db.yml, decision 0066), stay within the read-only role's connections."""
     assert "merge_queue" not in _block(_main_tf(), 'resource "github_repository_ruleset"')
     hosts = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
     flags = re.findall(r"--max-database-runners[ =](\d+)", hosts)
     assert len(flags) == 1, "the scaler unit states --max-database-runners once"
-    agent = (ROOT / ".github" / "workflows" / "agent_job.yml").read_text(encoding="utf-8")
-    cap = int(re.search(r"AGENT_JOB_MAX_RUNNING:\s*\"\$\{\{ vars\.AGENT_JOB_MAX_RUNNING \|\| '(\d+)' \}\}\"", agent).group(1))
-    assert cap <= int(flags[0]) <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"
+    assert 1 <= int(flags[0]) <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"

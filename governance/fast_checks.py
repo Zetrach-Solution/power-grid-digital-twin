@@ -1,9 +1,9 @@
-"""The fast checks of a change (T1), as one command: what the agent job's Stop hook runs before a session may end, and what anyone can run before a push.
+"""The fast checks of a change (T1), as one command: what an agent job runs before it finishes (.github/onloop/agent_job.prompt.md), and what anyone can run before a push.
 
-    python -m orchestration.agent_job fast-checks                  # the change since the merge-base with origin/main, committed or not
-    python -m orchestration.agent_job fast-checks --base REF       # ... since another base
-    python -m orchestration.agent_job fast-checks --list           # the plan only: which checks the change calls for
-    python -m orchestration.agent_job fast-checks --only ruff,mypy # a subset, by name
+    .venv/bin/python -I -c "import sys; sys.path.insert(0, 'governance'); import fast_checks; sys.exit(fast_checks.main())" [--base REF] [--list] [--only ruff,mypy]
+
+--base is the merge-base's other side (origin/main by default; the change counts committed or not), --list prints the plan only (which
+checks the change calls for), --only runs a subset by name. No `__main__` guard: the entry-point ratchet takes no new runnable script.
 
 The checks, each only when the change reaches it:
   ruff       `python -m ruff check .` and `python -m ruff format --check .` (pyproject.toml's configuration) when a Python file changed

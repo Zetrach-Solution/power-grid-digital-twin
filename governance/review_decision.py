@@ -17,7 +17,7 @@ The required checks and the code owners are not read here: the ruleset of main h
 Anything that cannot be read (findings not in the expected shape, a head the findings do not name, no changed path) is no approval: the
 decision is closed by default. Findings that cannot be read ask for no revision either, since the agent cannot fix them (action `none`).
 
-Actions: `approve`; `revise` (a review with changes requested, which the relay of agent_job_trigger.yml turns into the agent's revision); `none`.
+Actions: `approve`; `revise` (a review with changes requested; `@claude` in a comment then asks the agent for the revision, decision 0066); `none`.
 """
 import argparse
 import json

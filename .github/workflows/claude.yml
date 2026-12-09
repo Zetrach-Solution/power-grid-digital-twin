@@ -1,0 +1,118 @@
+# Agent jobs on Anthropic's own GitHub action, anthropics/claude-code-action (decision 0066; RUNBOOK.md, "Agent jobs").
+#
+# Two ways in: the label `agent:work` on an issue, and `@claude` in a comment on an issue or a pull request by an owner or member. The
+# action's own trigger handling (label_trigger, trigger_phrase) and its rule that only accounts with write access, or the bots in
+# allowed_bots, may start it, decide the rest. The run creates a branch claude/..., commits and pushes as pgdt-agents[bot] (the agents App's
+# token, so the push starts the required checks); the last step opens the pull request if the model did not, and turns auto-merge on.
+#
+# An issue that also carries `agent:db` needs the read-only development database, which only the runners labelled esi-db reach. An `issues`
+# or `issue_comment` workflow may run no self-hosted job (governance/runner_labels.py, fork_findings: anyone can open an issue), so the
+# job `database` only dispatches claude_db.yml, which runs the same action on esi-db.
+#
+# The App's key is the environment secret PGDT_AGENTS_KEY_PEM of `agent-job`, whose deployment branches are main only. Issue and comment
+# events run on main, so they reach it; a pull request review runs on the pull request's merge ref and would not, which is why `@claude`
+# is read from conversation comments and not from reviews.
+
+name: claude
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  claude:
+    if: >-
+      (github.event_name == 'issues' && github.event.label.name == 'agent:work' && !contains(github.event.issue.labels.*.name, 'agent:db')) ||
+      (github.event_name == 'issue_comment' && contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association) &&
+      contains(github.event.comment.body, '@claude'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: agent-job
+    concurrency:
+      group: claude-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read   # with additional_permissions below: the model reads a red check's log
+    steps:
+      - name: a token for the agents App (the key is an input, never written to disk)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
+        with:
+          app-id: "4929812"
+          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write   # the agent may change a workflow; the code owner approves it at the merge
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4   # v10.1.0
+      - uses: ./.github/actions/setup-pgdt
+      - name: Claude Code
+        id: claude
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}   # for `gh pr create`
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          bot_name: pgdt-agents[bot]
+          bot_id: "328700928"
+          label_trigger: agent:work
+          allowed_bots: pgdt-agents[bot]   # the Lead labels issues through the agents App (governance/as_app.py)
+          additional_permissions: |
+            actions: read
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 300
+            --append-system-prompt "Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Work on your branch, run the
+            unit tests of what you touched, and open one pull request into main that closes the issue."
+            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh issue view:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git remote:*),Bash(git config:*),Bash(gh api:*),Bash(gh auth:*),Bash(gh secret:*),Bash(gh pr merge:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
+      - name: the pull request, then auto-merge
+        if: ${{ !cancelled() && steps.claude.outputs.branch_name != '' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BRANCH: ${{ steps.claude.outputs.branch_name }}
+          BASE: ${{ github.event.repository.default_branch }}
+          ISSUE: ${{ github.event.issue.number }}
+          TITLE: ${{ github.event.issue.title }}
+          ON_PR: ${{ github.event.issue.pull_request != null }}
+        run: |
+          set -euo pipefail
+          case "$BRANCH" in claude/*) ;; *) echo "${BRANCH} is not a branch of the action: its pull request is left as it is"; exit 0 ;; esac
+          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE}...${BRANCH}" --jq .ahead_by 2>/dev/null || echo 0)"
+          if [ -z "$pr" ] && [ "$ON_PR" != "true" ] && [ "$ahead" -gt 0 ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "Closes #${ISSUE}"
+            pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')"
+          fi
+          if [ -n "$pr" ]; then gh pr merge --repo "$GITHUB_REPOSITORY" --auto --merge "$pr"; else echo "no pull request: ${BRANCH} has ${ahead} new commits"; fi
+
+  database:
+    if: ${{ github.event_name == 'issues' && github.event.label.name == 'agent:work' && contains(github.event.issue.labels.*.name, 'agent:db') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write   # workflow_dispatch of claude_db.yml, and nothing else
+    steps:
+      - name: dispatch claude_db.yml on main, when the labeller may write to the repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          ISSUE: ${{ github.event.issue.number }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTOR" != "pgdt-agents[bot]" ]; then
+            case "$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${ACTOR}/permission" --jq .permission)" in
+              admin|maintain|write) ;; *) echo "::error::${ACTOR} may not write to the repository"; exit 1 ;;
+            esac
+          fi
+          gh workflow run claude_db.yml --repo "$GITHUB_REPOSITORY" --ref "$BASE" -f "issue=${ISSUE}"

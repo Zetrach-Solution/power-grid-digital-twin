@@ -1,0 +1,115 @@
+# An agent job that reads the development database (decision 0066; RUNBOOK.md, "Agent jobs"): anthropics/claude-code-action on a runner
+# labelled esi-db, for an issue labelled both `agent:work` and `agent:db`. claude.yml dispatches it on main: an issue event may start no
+# self-hosted job (governance/runner_labels.py, fork_findings). By hand: `python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`.
+#
+# The database is the role pgdt_ci_ro, PostgreSQL's own guard: it selects, writes nothing (default_transaction_read_only) and has no grant on
+# `proprietary` (db/migrate_072_ci_ro_role.sql). The scaler starts an esi-db runner for this job only by its name (orchestration/runners/scaler.py,
+# AGENT_WORKFLOW and AGENT_WORK_JOB_PREFIX) and mounts the role's DSN file. The first step stops the job unless the session is that role.
+# The model commits on its own branch and is denied `git push` and `gh`; the last step pushes the branch as pgdt-agents[bot], opens the pull
+# request and turns auto-merge on. The App's key is the environment secret of `agent-job` (main only), as in claude.yml.
+
+name: claude (database)
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: the issue's number
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  work:
+    name: "agent job: the model's work on issue #${{ inputs.issue }}"
+    if: ${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi-db]
+    timeout-minutes: 60
+    environment: agent-job
+    concurrency:
+      group: claude-${{ inputs.issue }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      actions: read
+    env:
+      DT_DB_ROLE: pgdt_ci_ro
+      BRANCH: claude/issue-${{ inputs.issue }}-${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pgdt
+      - name: the session is pgdt_ci_ro, read only and blind to proprietary; the branch, the issue and the image's Claude Code
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          PROOF: >-
+            SELECT current_user = 'pgdt_ci_ro' AND current_setting('default_transaction_read_only') = 'on' AND NOT EXISTS
+            (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary' AND has_schema_privilege(oid, 'USAGE'))
+        run: |
+          set -euo pipefail
+          ok="$(.venv/bin/python -c 'import os; from dt.db import client; print(client.text(os.environ["PROOF"]))')"
+          [ "$ok" = "t" ] || { echo "::error::the database session is not pgdt_ci_ro, read only and without proprietary: the job stops"; exit 1; }
+          git switch --quiet -c "$BRANCH"
+          git config user.name "pgdt-agents[bot]"
+          git config user.email "328700928+pgdt-agents[bot]@users.noreply.github.com"
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"   # the image has curl and jq, not gh
+          rest_get "issues/${ISSUE}" | jq -r '"# " + .title + "\n\n" + (.body // "")' > "$RUNNER_TEMP/issue.md"
+          echo "claude=$(command -v claude)" >> "$GITHUB_OUTPUT"
+      - name: a token for the agents App (the key is an input, never written to disk)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
+        with:
+          app-id: "4929812"
+          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write
+      - name: Claude Code
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          path_to_claude_code_executable: ${{ steps.prep.outputs.claude }}   # the image's own: the egress allowlist holds no installer host
+          path_to_bun_executable: /usr/local/bin/bun                         # the image's Bun and its warm cache (.devcontainer/Dockerfile)
+          prompt: >-
+            Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Do the task of issue #${{ inputs.issue }}; its title
+            and body are in ${{ runner.temp }}/issue.md. You are on the branch ${{ env.BRANCH }}: commit there and run the unit tests of what you
+            touched. Do not push: the job pushes your commits and opens the pull request that closes the issue.
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 300
+            --add-dir ${{ runner.temp }}
+            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
+      - name: push the branch, open the pull request, turn auto-merge on
+        if: ${{ !cancelled() }}
+        env:
+          APP_TOKEN: ${{ steps.app.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$(git rev-list --count "origin/${BASE}..HEAD")" -eq 0 ]; then echo "::error::the model made no commit"; exit 1; fi
+          # The token goes to git in the environment, never on a command line; no hook of the checkout runs.
+          basic="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}" \
+            git -c core.hooksPath=/dev/null push origin "HEAD:refs/heads/${BRANCH}"
+          . .github/scripts/github_rest.sh; rest_init "$APP_TOKEN"
+          jq -n --arg t "$(head -n 1 "$RUNNER_TEMP/issue.md" | sed 's/^# //')" --arg h "$BRANCH" --arg b "$BASE" --arg body "Closes #${ISSUE}" \
+            '{title: $t, head: $h, base: $b, body: $body}' > "$RUNNER_TEMP/pr.json"
+          node="$(curl -fsS -X POST -H @"$REST_HDR" --data-binary @"$RUNNER_TEMP/pr.json" "$REST_API/pulls" | jq -r .node_id)"
+          # GitHub's auto-merge (what `gh pr merge --auto --merge` calls), method MERGE, the only one the ruleset allows.
+          jq -n --arg id "$node" '{query: "mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: MERGE}) { clientMutationId } }", variables: {id: $id}}' > "$RUNNER_TEMP/am.json"
+          curl -fsS -X POST -H @"$REST_HDR" --data-binary @"$RUNNER_TEMP/am.json" "$GITHUB_GRAPHQL_URL" | jq -e '.errors == null' > /dev/null

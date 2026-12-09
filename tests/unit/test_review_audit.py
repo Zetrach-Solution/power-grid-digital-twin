@@ -63,9 +63,8 @@ def test_pages_of_100_are_followed_with_the_token(monkeypatch):
         calls.append((method, url, auth))
         return [{"n": i} for i in range(100)] if url.endswith("page=1") else [{"n": 100}]
 
-    worker = ra._worker()
-    real = worker.Api
-    monkeypatch.setattr(ra, "_worker", lambda: type("W", (), {"Api": staticmethod(lambda token, repo: real(token, repo, call=call))}))
+    api = ra._as_app().API
+    monkeypatch.setattr(ra, "_as_app", lambda: type("A", (), {"API": api, "_call": staticmethod(call)}))
     monkeypatch.setenv("GH_TOKEN", "tok")
     got = ra.fetch_pages("o/r", "/pulls?state=all")
     assert len(got) == 101
