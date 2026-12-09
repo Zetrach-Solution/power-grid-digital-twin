@@ -267,7 +267,7 @@ jobs:
     if: ${{ (!cancelled() && needs.wait.outputs.ready == 'true' && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 15
-    # Holds the agents App's key (PGDT_AGENTS_KEY_PEM). Its deployment branches are main only, so a copy of this file on another branch,
+    # Holds the agents App's key (PGDT_AGENTS_KEY_PEM), read only by the token step. Its deployment branches are main only, so a copy of this file on another branch,
     # dispatched by hand, cannot read it (RUNBOOK, "Agent jobs on ESI").
     environment: agent-job
     permissions:
@@ -292,36 +292,29 @@ jobs:
           name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: ${{ runner.temp }}/agent_job_work
 
-      # The key is written to a file under RUNNER_TEMP for as_app.py, which takes a path, and removed in the same step, as reviewer.yml does.
+      # The agents App's installation token (E32 step 1, #627): the key is an input of the action, never written to disk, and the token is
+      # narrowed to this repository and to contents, pull requests and issues. It is revoked when the job ends.
+      - name: a token for the agents App (the key is an input, never written to disk)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
+        with:
+          app-id: "4929812"
+          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          repositories: power-grid-digital-twin
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
       - name: check the commits, then push and open the pull request as pgdt-agents[bot]
         env:
           GH_TOKEN: ${{ github.token }}
-          AGENTS_KEY_PEM: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds it
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -uo pipefail
           export OUT="$RUNNER_TEMP/agent_job" ARTIFACT="$RUNNER_TEMP/agent_job_work"
-          if [ -z "${AGENTS_KEY_PEM:-}" ]; then echo "::error::the secret PGDT_AGENTS_KEY_PEM of the environment agent-job is empty or not set"; exit 1; fi
-          key="$RUNNER_TEMP/agents-app.pem"
-          trap 'rm -f "$key"' EXIT
-          ( umask 077; printf '%s\n' "$AGENTS_KEY_PEM" > "$key" )
-          unset AGENTS_KEY_PEM
-          # The key's shape, never its content: a PEM header and footer are public text, so they are printed; anything else is described only by its
-          # length. A fingerprint (SHA256:...) pasted instead of the file, or a key whose line breaks were lost, fails here with a plain reason.
-          first="$(head -n 1 "$key" | tr -d '\r')"; last="$(grep -v '^[[:space:]]*$' "$key" | tail -n 1 | tr -d '\r')"; n="$(wc -l < "$key")"
-          case "$first" in
-            "-----BEGIN "*"PRIVATE KEY-----") ;;   # the glob keeps a literal key header out of the file (gitleaks reads one as a key)
-            SHA256:*) echo "::error::PGDT_AGENTS_KEY_PEM holds a key fingerprint (SHA256:...), not the key: paste the whole downloaded .pem file"; exit 1 ;;
-            *) echo "::error::PGDT_AGENTS_KEY_PEM does not start with a PEM private-key header (first line: ${#first} characters; ${n} lines): paste the whole downloaded .pem file"; exit 1 ;;
-          esac
-          case "$last" in
-            "-----END "*"PRIVATE KEY-----") ;;
-            *) echo "::error::PGDT_AGENTS_KEY_PEM has its header but not the matching footer as its last line (${n} lines): the paste was cut or its line breaks were lost"; exit 1 ;;
-          esac
-          if [ "$n" -lt 20 ]; then echo "::error::PGDT_AGENTS_KEY_PEM has ${n} lines; a 2048-bit PEM key has about 27: its line breaks were lost"; exit 1; fi
-          echo "the App key: ${first}, ${n} lines"
-          PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish
+          .venv/bin/python -m orchestration.agent_job publish
 
       - name: keep the run's measurement (label to pull request)
         if: ${{ !cancelled() }}
