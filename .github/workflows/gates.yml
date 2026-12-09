@@ -1,7 +1,7 @@
 # The gates, in three tiers (the project lead's decision of 2026-12-08; RUNBOOK.md, "Tiered gates"). A pull request's checks stay fast; the heavy ones run once per
 # merge, in the merge queue, and still block main.
-#   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (the imports check, the contracts that read no
-#       database, the suite in shards). The suite takes about a minute in parallel shards, so it stays here until the unit tests a change reaches are chosen by path (#547).
+#   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: the imports check, the contracts that
+#       read no database, the unit tests the change reaches).
 #   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
 #   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
@@ -15,7 +15,7 @@
 # The golden reference is not read again, on a push or in the queue, while its recorded pass holds: the same database fingerprint and the same inputs, within a day
 # (2026-12-03; governance/state_cache.py, the step's comment).
 #
-# Two tiers of contracts (2026-11-24). `unit_checks` (no database) runs the 16 contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
+# Two tiers of contracts (2026-11-24). `unit` (no database) runs the 16 contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
 # side, on every pull request and in the queue; the database job runs every contract on the merge group's commit and on main. The count of contracts does not change
 # (C27 counts them against the runner).
 #
@@ -35,8 +35,7 @@
 # cannot reach it, and running only the checks that need no database would leave
 # out the three that matter most.
 #
-# Why two required checks. The unit tests (`unit`, gathering `unit_checks` and the
-# shards of `unit_pytest`) need no database; `gates` does. Splitting them means a
+# Why two required checks. The unit tests (`unit`, one job) need no database; `gates` does. Splitting them means a
 # database outage — and there was a twenty-six day one — cannot hide a genuine
 # code regression behind an infrastructure failure.
 #
@@ -46,8 +45,8 @@
 # only runners that join the development database's network and hold the read-only
 # role's files. The jobs that do not wait for one another start together, so a pull
 # request's checks take as long as the longest job, not the sum (2026-12-03). Only `web`
-# waits for `changes`; the three jobs behind the required checks wait for nothing that
-# another runner must start first, but `unit`, which gathers its parts (2026-12-04).
+# waits for `changes`; the jobs behind the required checks wait for nothing that
+# another runner must start first.
 
 name: gates
 
@@ -187,15 +186,17 @@ jobs:
       - name: unit tests
         run: npm test
 
-  # The unit tests, in parallel containers of the ESI runner pool (RUNBOOK, "Runner pool on ESI"): `unit_checks` (the imports check and the contracts that read no
-  # database) beside `unit_pytest` (the whole suite, split by file into shards), and `unit`, the required check, which passes only when all of them passed. One
-  # container ran all three in turn until 2026-12-03 (291-308 s); each part is now under about a minute and the check takes the longest part, not the sum.
-  # Every container is new from the runner image and nothing persists between jobs. None needs a database (DT_DB_CONTAINER and DT_DSN point nowhere, so a test
-  # that reaches for one fails rather than finding the development database), and the repository holds no NDA data. A pull request runs the test files its change
-  # reaches; the merge queue runs the whole suite (see the `unit_pytest` step). PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and
-  # pytest-xdist size their workers to it, and a step fails if it is unset rather than guessing a number.
-  unit_checks:
-    name: "unit tests: imports resolve, contracts that read no database"
+  # The unit tests, in one container of the ESI runner pool (RUNBOOK, "Runner pool on ESI"), the required check. Six jobs each built the environment (40-120 s) to run
+  # a few tests (2026-12-09); now the environment is set up once (setup-pgdt: the runner image's locked environment when the lock is the one it was built from), and the
+  # imports check, the contracts that read no database and the test files the change reaches run in it. The container is new from the runner image and nothing persists
+  # between jobs. It needs no database (DT_DB_CONTAINER and DT_DSN point nowhere, so a test that reaches for one fails rather than finding the development database),
+  # and the repository holds no NDA data. A pull request runs the test files its change reaches (`--changed-from`, tests/conftest.py; governance/contract_scope.py
+  # `tests_needed`: the import graph, and the tests that read a changed file as text), or all of them when the rule cannot tell; the merge queue and a manual run, where
+  # BASE_SHA is empty, run the whole suite. PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and pytest-xdist size their workers to it,
+  # and a step fails if it is unset rather than guessing a number. The two steps are independent, so a failure of the first does not hide the second.
+  # The job is not skipped by any path condition: a skipped required check counts as passed.
+  unit:
+    name: unit tests (no database)
     if: ${{ (github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}      # a draft runs nothing; a push runs the database job only
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 20
@@ -210,18 +211,17 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
-          # Full history, not the default shallow clone: contract C21 asks whether each published run's provenance commit exists in
-          # this repository, and it answers with git cat-file, which finds nothing in a clone one commit deep.
+          # Full history, not the default shallow clone: contract C21 asks whether each published run's provenance commit exists in this repository, and it answers
+          # with git cat-file, which finds nothing in a clone one commit deep; a test may read the history too.
           fetch-depth: 0
 
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
 
-      # The two checks are independent, so they run at the same time (about 30 s and 60 s; one after the other they were 90). Each writes its own log, printed whole
-      # afterwards, the contracts first; the step fails when either failed, so one failure never hides the other.
+      # The two checks run at the same time (about 30 s and 60 s). Each writes its own log, printed whole afterwards, the contracts first; the step fails when either failed.
       - name: contracts that read no database, and imports resolve, side by side
         env:
-          # The suite runs in `unit_pytest`, and `unit`, a required check of its own, passes only when it passed: contract C19 is judged there.
+          # The suite runs in the next step of this job, and this check passes only when it passed: contract C19 is judged there.
           DT_C19_JUDGED_BY: the unit tests job
         # Fails closed: a contract in this set that tries to read the database raises (governance/check_contracts.py --no-db), it is not skipped.
         run: |
@@ -238,70 +238,14 @@ jobs:
           if [ "$imports" != 0 ]; then echo "::error::imports resolve: exit $imports"; fi
           [ "$contracts" = 0 ] && [ "$imports" = 0 ]
 
-  unit_pytest:
-    # Shards of the whole suite, a partition by file (`--ci-shard I/N`, tests/conftest.py and tests/ci_shard.py: a stable hash of each test file's path; the other
-    # shards' files are not even imported), each with pytest-xdist over the container's CPUs. Four shards keep each one under about 45 s of pytest (the suite took
-    # 144-156 s in one container); a fifth container per pull request would buy little while the pool runs at most eight. To change the count, change the list:
-    # the step reads the total from `strategy.job-total`.
-    name: "unit tests: pytest, shard ${{ matrix.shard }} of ${{ strategy.job-total }}"
-    if: ${{ (github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false        # every shard reports, so one failure does not hide another
-      matrix:
-        shard: [1, 2, 3, 4]
-    defaults:
-      run:
-        shell: bash
-    env:
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
-      DT_DB_CONTAINER: none-no-db
-      DT_DSN: ""
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-        with:
-          fetch-depth: 0          # as the suite has always run: a test may read the repository's history
-
-      - name: the Python environment from the lock file, the repository installed
-        uses: ./.github/actions/setup-pgdt
-
-      # On a pull request only, BASE_SHA is the pull request's base and the shard runs just the test files the change reaches (`--changed-from`, tests/conftest.py;
-      # governance/contract_scope.py `tests_needed`: the import graph, and the tests that read a changed file as text), or all of them when the rule cannot tell. In a
-      # merge group, on a manual run and in full_suite.yml BASE_SHA is empty: the whole suite runs, the merge queue being the place where everything does.
-      - name: pytest, this shard of the suite (the files the change reaches, on a pull request)
+      - name: pytest (the files the change reaches, on a pull request)
+        if: ${{ !cancelled() }}
         env:
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ strategy.job-total }}
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         run: |
           changed=()
           if [ -n "$BASE_SHA" ]; then changed=(--changed-from "$BASE_SHA"); fi
-          .venv/bin/python -m pytest tests -q -n "${PGDT_CPUS:?the ESI pool scaler sets it}" -p no:cacheprovider --ci-shard "$SHARD/$SHARDS" "${changed[@]}"
-
-  unit:
-    name: unit tests (no database)
-    # The required check (the ruleset, governance/main_audit.py CHECKS): it passes only when the imports check, the contracts that read no database and every shard
-    # of the suite passed. It runs whatever they concluded (`!cancelled()`), so a failed part fails this check instead of skipping it: a skipped required check
-    # counts as passed. It checks out nothing and runs no code of the pull request. CI's own test result for the reviewer is read from the shards' logs
-    # (governance/review_tests.py).
-    needs: [unit_checks, unit_pytest]
-    if: ${{ (!cancelled() && github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 5
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - name: the imports check, the contracts that read no database and every shard of the suite passed
-        env:
-          CHECKS: ${{ needs.unit_checks.result }}
-          PYTEST: ${{ needs.unit_pytest.result }}
-        run: |
-          echo "imports resolve, contracts that read no database: $CHECKS"
-          echo "pytest, every shard of the whole suite: $PYTEST"
-          [ "$CHECKS" = success ] && [ "$PYTEST" = success ]
+          .venv/bin/python -m pytest tests -q -n "${PGDT_CPUS:?the ESI pool scaler sets it}" -p no:cacheprovider "${changed[@]}"
 
   gates:
     name: contracts, golden, imports (needs the database)

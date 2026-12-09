@@ -18,7 +18,7 @@ def review(pr=5, sha=SHA, state="APPROVED", at="2026-12-02T10:00:00Z", body=None
 
 
 def test_the_approval_the_decision_writes_is_found():
-    body = rd.approval_body(5, {"head": SHA})
+    body = rd.approval_body(5, {"head": SHA, "tier": "low: documents or tests only"})
     assert ra.auto_approvals([review(body=body)], SINCE) == [(5, SHA, "2026-12-02T10:00:00Z")]
 
 

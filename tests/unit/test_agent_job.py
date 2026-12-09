@@ -99,28 +99,15 @@ def test_what_may_not_start_a_job_is_refused_with_its_reason(issue, events, disp
     assert reasons and any(said in r for r in reasons), reasons
 
 
-@pytest.mark.parametrize("body, said", [
-    pytest.param(SPEC.replace("## Why\nw\n\n", ""), "## Why", id="no why"),
-    pytest.param(SPEC.replace("## What\n", "## Whatever\n"), "## What'", id="a heading that only starts like one"),
-    pytest.param(SPEC.replace("## Budget and non-goals", "## Budget"), "Budget and non-goals", id="no budget"),
-    pytest.param(SPEC.replace("## Done when", "Done when"), "Done when", id="not a heading"),
-    pytest.param(SPEC.replace("No dependencies.", "none"), "dependencies line", id="no dependencies line"),
-    pytest.param("Do it.", "dependencies line", id="a bare body"),
-    pytest.param(None, "## Why", id="no body"),
-])
-def test_an_agent_work_issue_missing_a_spec_section_is_refused_and_names_it(body, said):
-    reasons = wk.admission(_issue(body=body), [_labeled(LEAD)], TRUSTED, LABEL, wk.RELAY_LOGIN)
-    assert len(reasons) == 1 and said in reasons[0], reasons
-
-
-def test_a_complete_spec_passes_in_the_forms_own_shape_and_with_a_blocker_and_a_revision_or_incident_needs_none():
-    form = SPEC.replace("## ", "### ").replace("No dependencies.", "Blocked by #638\nBlocked by #12")
-    assert wk.admission(_issue(body=form), [_labeled(LEAD)], TRUSTED, LABEL, LEAD) == []
-    assert wk.missing_spec_sections(SPEC.replace("## What\n", "## what\n")) == []
+def test_the_issue_body_s_form_is_never_an_admission_rule():
+    """The project lead, 2026-12-09: the issue form is a recommended template, not a gate. Any body is admitted; a revision and an
+    incident issue are too."""
+    for body in (SPEC, "Do it.", None, SPEC.replace("## ", "### ")):
+        assert wk.admission(_issue(body=body), [_labeled(LEAD)], TRUSTED, LABEL, wk.RELAY_LOGIN) == [], body
+    assert not hasattr(wk, "missing_spec_sections")
     assert wk.admission(_issue(body="Do it.", labels=[]), [], TRUSTED, LABEL, wk.RELAY_LOGIN, need_label=False) == []
     inc = _issue(body="red", user={"login": wk.RELAY_LOGIN}, author_association="NONE", labels=[{"name": LABEL}, {"name": wk.INCIDENT_LABEL}])
     assert wk.admission(inc, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN) == []
-
 
 def test_an_incident_issue_of_the_job_token_is_admitted_and_nothing_near_it_is():
     inc = wk.INCIDENT_LABEL

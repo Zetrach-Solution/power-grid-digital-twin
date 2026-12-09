@@ -122,8 +122,13 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
 `.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App.
-The model's review starts when the pull request opens and on every push, alongside CI, and a
-new push cancels the superseded review. The decision waits for the required checks and is
+The model's review starts when the unit tests (no database) and the C17 guard are green at
+the head, on every push (a red one goes to the agent's revision, not to a review), and a new
+push cancels the superseded review. By risk tier (`risk_tier`, decided from the diff): `high`
+(CODEOWNERS, workflow, action or firewall paths, `db/`, `dt/`, `governance/`) and `standard`
+(other code) get the full review; `low` (documents or tests only, or a few changed lines
+outside the high paths) gets no model review and approves on green checks alone. The decision
+comment names the tier. The decision waits for the required checks and is
 made when both are in; a required check that completes later re-runs the decision alone.
 Its prompt and schema are under `.github/onloop/`. The
 model only reports findings, with a `blocking` list. The approval is decided by

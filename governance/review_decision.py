@@ -50,9 +50,8 @@ CONDITIONS = ("checks", "owners", "blocking", "label")
 POLICY_ACTORS = ("github-actions[bot]",)  # the actor of a label the workflow sets with its own token
 MAX_ROUNDS = 3                            # agent revision rounds per pull request (orchestration/agent_job/worker.py MAX_ROUNDS; labels revision/1..3)
 ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
-STRONG_MODEL = "claude-opus-5-5"          # the review's model for owned, protected and core paths and for large diffs
-FAST_MODEL = "claude-sonnet-5-5"          # for every other pull request (E40, PR latency)
-STRONG_LINES = 200
+FAST_CHECKS = (main_audit.CHECKS[0], main_audit.GUARD)   # the unit tests (no database) and the C17 guard: the review starts only when both are green
+LOW_LINES = 30                            # a change of at most this many lines outside the high-risk paths is low risk
 HUMAN_ONLY_WORDS = ("firewall", "disclosure", "proprietary")   # a finding that names these concerns what only a person approves
 
 
@@ -165,37 +164,52 @@ def human_only_paths(paths, firewall_paths=()):
     return sorted(out)
 
 
-def review_model(paths, changed_lines, codeowners_text, firewall_paths=()):
-    """(model, rule) for the review of a pull request: the strongest model when a changed path has a CODEOWNERS owner, is a workflow, an action or a
-    firewall_widening path, or lies under db/, dt/ or governance/, or when more than STRONG_LINES lines changed; the fast model otherwise."""
+def risk_tier(paths, changed_lines, codeowners_text, firewall_paths=()):
+    """(tier, why) of a pull request, from its diff (the project lead, 2026-12-09). `high`: a changed path has a CODEOWNERS owner, is a workflow, an action
+    or a firewall_widening path, or lies under db/, dt/ or governance/ (the data layer, the firewall, disclosure, the engine interface): the full review.
+    `low`: documents only, tests only, or at most LOW_LINES changed lines: no model review. `standard`: any other code: the full review."""
     owned = owned_paths(paths, parse_codeowners(codeowners_text))
     human = sorted(set(human_only_paths(paths, firewall_paths)) | {p.lstrip("/") for p in paths if p.lstrip("/").startswith((".github/workflows/", ".github/actions/"))})
     core = sorted(p for p in paths if p.lstrip("/").startswith(("db/", "dt/", "governance/")))
     for why, hits in (("a path has a CODEOWNERS owner", owned), ("a path is a workflow, an action or a firewall_widening path", human),
                       ("a path is under db/, dt/ or governance/", core)):
         if hits:
-            return STRONG_MODEL, f"{why} (`{hits[0]}`)"
-    if changed_lines > STRONG_LINES:
-        return STRONG_MODEL, f"the diff changes {changed_lines} lines, over {STRONG_LINES}"
-    return FAST_MODEL, f"small and low-risk: {changed_lines} changed lines, no owned, protected or core path"
+            return "high", f"{why} (`{hits[0]}`)"
+    quiet = [p.lstrip("/").startswith(("docs/", "tests/")) and p.lstrip("/") != "docs/key_numbers.json" or p.endswith(".md") for p in paths]
+    if paths and all(quiet):
+        return "low", "documents or tests only"
+    if changed_lines <= LOW_LINES:
+        return "low", f"{changed_lines} changed lines, at most {LOW_LINES}, on no high-risk path"
+    return "standard", f"{changed_lines} changed lines of code on no high-risk path"
 
 
-def main_model(argv):
-    """`model --numstat F --codeowners F [--guarded F]`: print `model=...` and `rule=...` (lines for $GITHUB_OUTPUT). F is `git diff --numstat --no-renames`."""
-    ap = argparse.ArgumentParser(prog="review_decision.py model")
-    ap.add_argument("--numstat", required=True)
-    ap.add_argument("--codeowners", required=True)
-    ap.add_argument("--guarded")
+def fast_state(check_runs, head):
+    """`red` when a fast check has completed without success at `head` (the agent's revision starts from it; no review), `wait` while one has not completed,
+    `green` when both are success."""
+    standing = latest_checks(check_runs, head)
+    if any((standing.get(n) or {}).get("status") == "completed" and standing[n].get("conclusion") != "success" for n in FAST_CHECKS):
+        return "red"
+    return "wait" if pending(check_runs, head, FAST_CHECKS) else "green"
+
+
+def main_tier(argv):
+    """`tier --head SHA --checks F --files F --codeowners F`: print `fast=` (red, wait or green), `tier=` and `why=` for $GITHUB_OUTPUT. --files is
+    GitHub's `pulls/N/files` list (filename, previous_filename, additions, deletions)."""
+    ap = argparse.ArgumentParser(prog="review_decision.py tier")
+    for flag in ("--head", "--checks", "--files", "--codeowners"):
+        ap.add_argument(flag, required=True)
     a = ap.parse_args(argv)
-    rows = [line.split("\t", 2) for line in pathlib.Path(a.numstat).read_text(encoding="utf-8").splitlines() if line.count("\t") == 2]
-    lines = sum(int(x) + int(y) for x, y, _ in rows if x.isdigit() and y.isdigit())
-    model, rule = review_model([p for _, _, p in rows], lines, pathlib.Path(a.codeowners).read_text(encoding="utf-8"), _firewall_paths(a.guarded))
-    print(f"model={model}\nrule={rule}")
+    runs, files = _load(a.checks), [f for f in _load(a.files) if isinstance(f, dict)]
+    paths = [p for f in files for p in (f.get("filename"), f.get("previous_filename")) if isinstance(p, str)]
+    lines = sum(int(f.get("additions") or 0) + int(f.get("deletions") or 0) for f in files)
+    tier, why = risk_tier(paths, lines, pathlib.Path(a.codeowners).read_text(encoding="utf-8"))
+    print(f"fast={fast_state(runs if isinstance(runs, list) else [], a.head)}\ntier={tier}\nwhy={why}")
     return 0
 
 
-def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS, label_events=None, firewall_paths=()):
-    """The decision. Pure. Returns {approve, action, clear_label, head, reviewed, conditions: {name: bool}, reasons: [str]}.
+def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS, label_events=None, firewall_paths=(), changed_lines=0):
+    """The decision. Pure. Returns {approve, action, clear_label, head, reviewed, tier, conditions: {name: bool}, reasons: [str]}.
+    tier: `low`, `standard` or `high` (risk_tier); a low-risk pull request is read from findings the workflow wrote with no model, so it approves on green checks alone.
 
     action: `approve`; `wait` (a required check has not completed: nothing is decided, no label); `revise` (findings go to the agent revision loop as a
     review with changes requested); `human` (a person decides: label set, with the reason); `none` (required checks are red and nothing else needs
@@ -274,8 +288,9 @@ def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findin
     else:
         action = "none"
     # The policy clears its own label when its cause is gone; if the cause still holds the label stays (it is set again, harmlessly).
+    tier, tier_why = risk_tier(changed_paths, changed_lines, codeowners_text, firewall_paths)
     return {"approve": approve, "action": action, "set_label": set_label, "clear_label": bool(clear_label) and not set_label, "head": head,
-            "reviewed": reviewed, "conditions": conditions, "reasons": reasons}
+            "reviewed": reviewed, "tier": f"{tier}: {tier_why}", "conditions": conditions, "reasons": reasons}
 
 
 def summary_line(pr, decision):
@@ -296,13 +311,13 @@ def comment_body(decision):
         lines = [f"Automatic review: no blocking finding at `{decision['head']}`. The change is ready for the code owner's review, which GitHub has requested; no label is set.", ""]
     else:
         lines = [f"Automatic review: not approved at `{decision['head']}`. The project lead or a person decides; label `{WAITING_LABEL}` is set.", ""]
-    lines += [f"- {r}" for r in decision["reasons"]]
+    lines += [f"Risk tier: {decision['tier']}.", ""] + [f"- {r}" for r in decision["reasons"]]
     return "\n".join(lines) + "\n"
 
 
 def approval_body(pr, decision):
     return (f"Approved at `{decision['head']}` by policy (governance/review_decision.py): required checks success, no CODEOWNERS path, "
-            f"no blocking finding, no `{WAITING_LABEL}`.\n\n<!-- {MARKER} pr={pr} sha={decision['head']} -->")
+            f"no blocking finding, no `{WAITING_LABEL}`. Risk tier: {decision['tier']}.\n\n<!-- {MARKER} pr={pr} sha={decision['head']} -->")
 
 
 def _load(path):
@@ -345,8 +360,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["pending"]:
         return main_pending(argv[1:])
-    if argv[:1] == ["model"]:
-        return main_model(argv[1:])
+    if argv[:1] == ["tier"]:
+        return main_tier(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pr", required=True)
     ap.add_argument("--head", required=True, help="the pull request's head sha now")
@@ -358,6 +373,7 @@ def main(argv=None):
     ap.add_argument("--labels", required=True, help="JSON: the pull request's label names")
     ap.add_argument("--label-events", help="JSON: the issue's `labeled`/`unlabeled` events ({event, label: {name}, actor: {login}}); tells a label the policy set from a person's")
     ap.add_argument("--guarded", help="governance/policies/guarded_paths.yaml: its firewall_widening paths are for a person only")
+    ap.add_argument("--lines", type=int, default=0, help="the number of changed lines (additions and deletions), for the risk tier")
     ap.add_argument("--out", required=True)
     ap.add_argument("--comment", help="write the refusal comment here when not approving")
     ap.add_argument("--summary", help="append the audit line here (the job summary) when approving")
@@ -369,7 +385,7 @@ def main(argv=None):
                changed_paths=[p for p in _load(a.files) if isinstance(p, str)],
                codeowners_text=pathlib.Path(a.codeowners).read_text(encoding="utf-8"),
                findings=_load_or_none(a.findings), labels=_load(a.labels),
-               label_events=events if isinstance(events, list) else None, firewall_paths=_firewall_paths(a.guarded))
+               label_events=events if isinstance(events, list) else None, firewall_paths=_firewall_paths(a.guarded), changed_lines=a.lines)
     pathlib.Path(a.out).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
     if d["approve"]:
         line = summary_line(a.pr, d)
