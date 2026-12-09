@@ -1,9 +1,15 @@
-# Dependency review on every pull request (2026-12-09: the supply chain runs on GitHub-native products).
+# Dependency review on every pull request.
+#
+# The decision: on 2026-12-09 the project lead decided that the supply-chain checks run on GitHub-native products instead of homegrown
+# ones, recorded on issue #701 (https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/701#issuecomment-7546647670); the
+# approval of the pull request that makes this change is the project lead's too. The evidence it rests on: the repository is public, and on
+# 2026-12-09 GitHub's API reported visibility=public, secret_scanning=enabled and secret_scanning_push_protection=enabled for it, so
+# dependency review is available to it and secret scanning with push protection is on.
 #
 # GitHub's dependency review compares the dependency graph of the pull request's head with its base and fails when an added or changed
-# package carries a licence outside the allow list below, or a known vulnerability of high severity or above. The graph is GitHub's and
-# covers the three locks, requirements_lock.txt, dbt/uv.lock and web/package-lock.json, development packages and every platform's pins
-# included; the repository's Insights > Dependency graph lists the manifests it reads, and each of the three must be there.
+# package carries a licence outside the allow list below, or a known vulnerability of high severity or above. The graph is GitHub's; it
+# should hold the three locks, requirements_lock.txt, dbt/uv.lock and web/package-lock.json, development packages and every platform's
+# pins included. That it reads all three is not yet confirmed: the repository's Insights > Dependency graph lists the manifests it reads.
 # The rest of the supply chain is the repository's settings, not a workflow: secret scanning with push protection (a secret is refused at
 # push time), Dependabot alerts (an advisory published after a package was merged) and Dependabot updates (.github/dependabot.yml).
 #
