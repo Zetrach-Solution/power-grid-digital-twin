@@ -119,11 +119,27 @@ def plan(changed: list[str], root: Path = REPO, cpus: str | None = None) -> list
     return out
 
 
+KEEP_ENV = {"PGDT_CPUS"}  # PGDT_* is not a database variable: the worker count of the runner
+
+
+def check_env(check: Check, environ: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment a check runs in. The unit suite runs as the gate `unit tests (no database)` runs it: without DT_DB*, DT_DSN and PG*
+    variables (the agent container sets them for the model's read-only role; tests such as test_dsn_route assume none). Only the pytest
+    process loses them; the model's own shell keeps them."""
+    env = dict(os.environ if environ is None else environ)
+    if check.group == "pytest":
+        for k in list(env):
+            if k not in KEEP_ENV and k.startswith(("DT_DB", "DT_DSN", "PG")):
+                del env[k]
+    return env
+
+
 def run_check(check: Check, root: Path = REPO, timeout: int = TIMEOUT_S) -> tuple[int, str]:
     """(exit code, combined output); a check that does not end in time, or cannot start, counts as failed."""
     try:
         done = subprocess.run(
-            check.argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL
+            check.argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
+            env=check_env(check),
         )
     except subprocess.TimeoutExpired:
         return 124, f"timed out after {timeout} s"

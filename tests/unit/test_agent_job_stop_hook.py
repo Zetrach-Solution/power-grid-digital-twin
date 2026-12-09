@@ -109,6 +109,27 @@ def test_the_tests_a_change_reaches_are_its_own_and_those_naming_the_module(tmp_
     assert got == ["tests/unit/test_b.py", "tests/unit/test_a.py"]
 
 
+def test_the_unit_suite_runs_without_the_database_variables_and_other_checks_keep_them():
+    environ = {"DT_DSN": "x", "DT_DB_CONTAINER": "c", "DT_DB_ROLE": "r", "PGHOST": "h", "PGDT_CI_RO_DSN_FILE": "f", "PGDT_CPUS": "4", "PATH": "/bin"}
+    got = fc.check_env(fc.Check("pytest", ("a",), "pytest"), environ)
+    assert got == {"PGDT_CPUS": "4", "PATH": "/bin"}
+    assert fc.check_env(fc.Check("ruff", ("a",), "ruff"), environ) == environ
+
+
+def test_run_check_hands_the_scrubbed_environment_to_the_pytest_process(monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kw):
+        seen.update(kw["env"])
+        return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+    monkeypatch.setenv("DT_DSN", "x")
+    monkeypatch.setenv("DT_DB_CONTAINER", "c")
+    monkeypatch.setattr(fc.subprocess, "run", fake_run)
+    assert fc.run_check(fc.Check("pytest", ("a",), "pytest"))[0] == 0
+    assert "DT_DSN" not in seen and "DT_DB_CONTAINER" not in seen and "PATH" in seen
+
+
 def test_the_report_names_each_check_and_cuts_a_failed_one_to_its_tail():
     checks = [fc.Check("one", ("a",), "ruff"), fc.Check("two", ("b",), "pytest")]
     out = {"a": (0, "fine"), "b": (1, "\n".join(f"line {i}" for i in range(500)))}
