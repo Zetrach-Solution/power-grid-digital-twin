@@ -80,13 +80,14 @@ machine-readable form of the verdict; the prose above it is for people.
   asks for one. The project lead owns no path. A change the contracts job refuses (a C17
   widening, the firewall class's own code) is recorded as `reserved` true with its class,
   never as a must-fix, and stays the project lead's.
-- **The reviewer posts the block itself,** through the reviewer identity. The ruleset on
-  `main` requires one approving review (`required_approving_review_count = 1`), never the
-  author's own, and a code owner's review where `.github/CODEOWNERS` names a changed path
-  (`require_code_owner_review = true`); a push dismisses earlier approvals
-  (`infra/terraform/github/main.tf`, `pull_request`; decision 0068). The agents App authors the
-  pull requests, so the approval comes from the reviewer identity, or from another account with
-  write access such as the project lead's (decision 0019 §4).
+- **The reviewer posts the block itself,** through the reviewer identity. A review counts
+  only from that identity or from the project lead (decision 0019 §4); the agent job acts on no
+  other (`trusted_reviewer` in `orchestration/agent_job/worker.py`). The ruleset on `main`
+  requires one approving review, never the author's own (`required_approving_review_count = 1`),
+  and a code owner's approval when a changed path is listed in `.github/CODEOWNERS`
+  (`require_code_owner_review = true`); that file names one code owner, the project lead. A
+  push dismisses earlier approvals (`dismiss_stale_reviews_on_push = true`;
+  `infra/terraform/github/main.tf`, `pull_request`; decision 0068).
 - **One verdict per head, never edited or deleted.** A changed mind on the same head is a
   new comment that says it supersedes the earlier one; the latest verdict governs. A reversal
   is also sent at once to the lead assistant and to the author, who does not merge while it

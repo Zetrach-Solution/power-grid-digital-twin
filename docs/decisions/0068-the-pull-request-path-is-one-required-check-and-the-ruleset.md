@@ -1,7 +1,7 @@
 # 0068. The pull request path is one required check and the ruleset
 
 - Date: 2026-12-09
-- Decided by: the project lead (2026-12-09)
+- Decided by: the project lead (approval of 2026-12-09 on pull request #700; decisions recorded on issue #701); recorded by the Lead
 - Status: accepted
 - Supersedes: 0067; in part 0015 §4 and 0046 (the audit of `main`)
 
@@ -36,4 +36,6 @@ re-checks what the platform enforces.
 
 ## Evidence
 
-Issues #578 and #678; `infra/terraform/github/main.tf`.
+The project lead's approval of pull request #700 (2026-12-09T09:30:36Z) and their decisions recorded on
+[issue #701](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/701#issuecomment-7546647670); issues #578 and #678;
+`infra/terraform/github/main.tf`.

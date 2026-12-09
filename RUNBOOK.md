@@ -1110,8 +1110,8 @@ of the publication run). Whoever stops it for a window checks that 8001 stays fr
 ## The GitHub rulesets (2026-10-09)
 
 `main` and the release tags are protected by rulesets: no direct push, no force push, one required check (`unit tests (no
-database)`, which runs C17 with the other contracts that read no database; issue #678), tags immutable. The ruleset's code-owner review (the project lead for the files listed
-as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **off until the project lead switches it on** (Settings, Rules, Rulesets, `main`, "Require review from Code Owners"); until then CODEOWNERS names the files and nothing asks for the review. The project lead is the one bypass actor; the ruleset's Rule insights and the organisation audit log record every bypass. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
+database)`, which runs C17 with the other contracts that read no database; issue #678), tags immutable. The ruleset of `main` requires one approving review, never the
+author's own, and a code owner's approval when a changed path is in `.github/CODEOWNERS` (`require_code_owner_review = true`: the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048); a push dismisses earlier approvals. The only bypass actor is the repository admin role, in pull-request mode only: an admin merges through a pull request, never pushes. The ruleset's Rule insights and the organisation audit log record every bypass (decision 0068). The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
