@@ -10,7 +10,7 @@ resource "github_repository" "this" {
   allow_merge_commit     = true
   allow_squash_merge     = true
   allow_rebase_merge     = false
-  allow_auto_merge       = true # claude.yml and claude_db.yml enable auto-merge on every agent pull request (decision 0066)
+  allow_auto_merge       = true # claude_publish.yml enables auto-merge on every agent pull request (decision 0066)
 
   delete_branch_on_merge = true
 

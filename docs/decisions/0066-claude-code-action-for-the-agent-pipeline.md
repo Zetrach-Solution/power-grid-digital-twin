@@ -2,7 +2,7 @@
 
 - Date: 2026-12-09
 - Decided by: the project lead, in the Lead session (issue #632, 2026-12-09); recorded by an agent job.
-- Status: accepted (the project lead, 2026-12-09). Implemented in one change rather than the steps below: `claude.yml` and `claude_db.yml` replace the homegrown job, trigger and worker (RUNBOOK, "Agent jobs").
+- Status: accepted by the project lead on 2026-12-09 (Lead session; recorded on issue #701: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/701#issuecomment-7546647670); the merge of this PR carries the project lead's approval. `claude.yml`, `claude_db.yml` and `claude_publish.yml` replace the homegrown job, trigger and worker (RUNBOOK, "Agent jobs"). Trial T0, one small issue, runs after the merge; the old pipeline can be restored by reverting this PR.
 - Supersedes: none accepted. It replaces the first draft (pull request #634, closed); that draft's ranking and its facts are not used here.
 
 ## Context

@@ -1807,9 +1807,10 @@ gates. The Lead session does small issues itself; agent jobs are for long, Linux
 
 | part | what |
 |---|---|
-| `.github/workflows/claude.yml`, job `claude` | the label `agent:work` on an issue without `agent:db`, or `@claude` in a comment on an issue or a pull request by an owner or member of the repository. GitHub-hosted. The action's own rules decide who may start it (write access, or the agents App in `allowed_bots`); it creates a branch `claude/...`, commits and pushes as `pgdt-agents[bot]` (the agents App's token, so the push starts the required checks). The last step opens the pull request that closes the issue when the model did not, and turns on GitHub's auto-merge (method `MERGE`) for a branch `claude/...` |
+| `.github/workflows/claude.yml`, job `agent` | the label `agent:work` on an issue without `agent:db`, or `@claude` in a comment on an issue or on an agent pull request (branch `claude/...`) by an owner or member who may write to the repository. GitHub-hosted. The model runs with the job's read-only token and no secret but its own (`CLAUDE_CODE_OAUTH_TOKEN`); it commits on `claude/issue-<n>-<run id>`, or on the pull request's branch for a revision, and never pushes. The job uploads its commits as a git bundle and the pull request's text, as the artifact `agent-<run id>` |
+| `.github/workflows/claude_publish.yml` | the job `publish` of both workflows (a reusable workflow, GitHub-hosted, a fresh runner): reads the bundle as data and refuses it, pushing nothing, when a commit changes `.github/actions/`, `.github/workflows/`, a `.gitattributes`, a compiled file (`*.pyc`, `*.so`, `*.dll`, `*.exe` and the like) or a `firewall_widening` path of `governance/policies/guarded_paths.yaml`, is authored or committed by anyone but `pgdt-agents[bot]`, is a merge, does not start from main (or from the pull request's head), or when the diff exceeds 5 MB or holds a private key block. Secrets are left to GitHub's push protection. Only then it mints the agents App's token (environment `agent-job`), pushes (a fast-forward), opens the pull request (`Closes #<n>`) and turns on GitHub's auto-merge (method `MERGE`) |
 | `.github/workflows/claude.yml`, job `database` | the label `agent:work` on an issue that already carries `agent:db`: checks that the labeller may write to the repository and dispatches `claude_db.yml` on main. An issue event may start no self-hosted job (`governance/runner_labels.py`, `fork_findings`: anyone can open an issue) |
-| `.github/workflows/claude_db.yml`, job `work` | the same action on a runner labelled `esi-db`, the only runners that reach the development database (the scaler starts one for this job by its name, `AGENT_WORKFLOW` and `AGENT_WORK_JOB_PREFIX` in `orchestration/runners/scaler.py`). The model commits on `claude/issue-<n>-<run id>` and is denied `git push` and `gh`; the last step pushes the branch as `pgdt-agents[bot]`, opens the pull request and turns auto-merge on |
+| `.github/workflows/claude_db.yml` | the same two jobs for the database: `work` on a runner labelled `esi-db`, the only runners that reach the development database (the scaler starts one for it by its name, `AGENT_WORKFLOW` and `AGENT_WORK_JOB_PREFIX` in `orchestration/runners/scaler.py`), where nothing runs after the model but the bundle and its upload; then `publish`, hosted |
 | `.github/onloop/agent_job.prompt.md` | the domain brief the model reads first, after `CLAUDE.md` (a reserved path) |
 
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). When the
@@ -1817,18 +1818,17 @@ task reads the development database, add `agent:db` first: only the `agent:work`
 `python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`. The form `.github/ISSUE_TEMPLATE/agent_work.yml` is the
 recommended shape of the body, never a rule.
 
-**Revise one.** Write `@claude` and what to change in a comment on the pull request (an owner or member of the repository). The action
-commits to the pull request's branch. A review or an inline review comment does not start it: the agents App's key is a secret of the
-environment `agent-job`, whose deployment branches are main only, and a review event runs on the pull request's merge ref. Nothing
-revises a pull request on its own: a red check, a review that asks for changes or a conflict with main waits for a comment.
+**Revise one.** Write `@claude` and what to change in a comment on the agent pull request (an owner or member of the repository). The
+model commits on the pull request's branch and `publish` adds the commits as a fast-forward. A review or an inline review comment does
+not start it, and nothing revises a pull request on its own: a red check, a review that asks for changes or a conflict with main waits
+for a comment.
 
 **What the model may do.** `claude_args` in each workflow: the model `claude-opus-5-5`, at most 300 turns, a 60-minute job. Allowed
-without review: the file tools, `git` status, diff, log, show, add, commit, rm, mv and restore, `.venv/bin/python`, `npm --prefix web`,
-`uv pip compile`, and on `claude.yml` also `gh pr create`, `gh pr view` and `gh issue view`. Denied: the web tools, `git remote`,
-`git config`, `gh api`, `gh auth`, `gh secret`, `gh pr merge`, `curl`, `wget`, `sudo`, `docker` and `ssh`; on `claude_db.yml` also
-`git push` and every `gh` command. Any other command is left to the action's permission mode. The guard of what reaches `main` is the
-merge: the required check, code-owner review (`.github/CODEOWNERS`) and the contracts, C17 among them. An approval goes stale on any new
-push, so a revised pull request needs a fresh approval.
+without review: the file tools, `git` status, diff, log, show, add, commit, rm, mv and restore, `.venv/bin/python`, `npm --prefix web` and
+`uv pip compile`. Denied: the web tools, git's push, remote and config commands, every `gh` command, `curl`, `wget`, `sudo`, `docker` and
+`ssh`. Any other command is left to the action's permission mode; the model holds no credential that writes to GitHub in any case. What
+reaches `main` is then guarded by `publish` and by the merge: the required check, code-owner review (`.github/CODEOWNERS`) and the
+contracts, C17 among them. An approval goes stale on any new push, so a revised pull request needs a fresh approval.
 
 **The database, read only.** `claude_db.yml` reads the development database as `pgdt_ci_ro`, the role CI's database job uses
 (`db/migrate_072_ci_ro_role.sql`): it selects, writes nothing (`default_transaction_read_only`) and has no grant on `proprietary`. Its
@@ -1842,8 +1842,7 @@ spends the one subscription the desktop sessions share (`CLAUDE_CODE_OAUTH_TOKEN
 
 **Set it up, once (the project lead, on GitHub).** The labels `agent:work` and `agent:db` (`infra/terraform/github/main.tf`, applied by
 the Operator). The environment `agent-job` with the secret `PGDT_AGENTS_KEY_PEM`, the agents App's key, deployment branches main only.
-The secret `CLAUDE_CODE_OAUTH_TOKEN`. The agents App's permissions on this repository: contents, pull requests, issues and workflows
-write, and actions read so that the model can read a red check's log.
+The secret `CLAUDE_CODE_OAUTH_TOKEN`. The agents App's permissions on this repository: contents and pull requests write.
 
 **Stop one.** Cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); after the pull request opened, close it and
 delete its branch.

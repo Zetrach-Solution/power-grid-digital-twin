@@ -1,17 +1,14 @@
 # Agent jobs on Anthropic's own GitHub action, anthropics/claude-code-action (decision 0066; RUNBOOK.md, "Agent jobs").
 #
-# Two ways in: the label `agent:work` on an issue, and `@claude` in a comment on an issue or a pull request by an owner or member. The
-# action's own trigger handling (label_trigger, trigger_phrase) and its rule that only accounts with write access, or the bots in
-# allowed_bots, may start it, decide the rest. The run creates a branch claude/..., commits and pushes as pgdt-agents[bot] (the agents App's
-# token, so the push starts the required checks); the last step opens the pull request if the model did not, and turns auto-merge on.
+# Two ways in: the label `agent:work` on an issue, and `@claude` in a comment on an issue or on an agent pull request (branch claude/...) by an
+# owner or member who may write to the repository. The "safe outputs" pattern of GitHub Agentic Workflows: the job `agent` runs the model with
+# the job's read-only token and no secret but the model's own, leaves its commits on a local branch and uploads them as a git bundle with the
+# pull request's text; the job `publish` (claude_publish.yml, a fresh runner) checks them as data and only then pushes as pgdt-agents[bot],
+# opens the pull request and turns auto-merge on.
 #
 # An issue that also carries `agent:db` needs the read-only development database, which only the runners labelled esi-db reach. An `issues`
-# or `issue_comment` workflow may run no self-hosted job (governance/runner_labels.py, fork_findings: anyone can open an issue), so the
-# job `database` only dispatches claude_db.yml, which runs the same action on esi-db.
-#
-# The App's key is the environment secret PGDT_AGENTS_KEY_PEM of `agent-job`, whose deployment branches are main only. Issue and comment
-# events run on main, so they reach it; a pull request review runs on the pull request's merge ref and would not, which is why `@claude`
-# is read from conversation comments and not from reviews.
+# or `issue_comment` workflow may run no self-hosted job (governance/runner_labels.py, fork_findings: anyone can open an issue), so the job
+# `database` only dispatches claude_db.yml.
 
 name: claude
 
@@ -24,76 +21,114 @@ on:
 permissions: {}
 
 jobs:
-  claude:
+  agent:
     if: >-
       (github.event_name == 'issues' && github.event.label.name == 'agent:work' && !contains(github.event.issue.labels.*.name, 'agent:db')) ||
       (github.event_name == 'issue_comment' && contains(fromJSON('["OWNER","MEMBER"]'), github.event.comment.author_association) &&
       contains(github.event.comment.body, '@claude'))
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    environment: agent-job
     concurrency:
       group: claude-${{ github.event.issue.number }}
       cancel-in-progress: false
     permissions:
       contents: read
-      actions: read   # with additional_permissions below: the model reads a red check's log
+      issues: read
+      pull-requests: read
+      actions: read
+    env:
+      N: ${{ github.event.issue.number }}
+      ON_PR: ${{ github.event.issue.pull_request != null }}
     steps:
-      - name: a token for the agents App (the key is an input, never written to disk)
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
-        with:
-          app-id: "4929812"
-          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
-          permission-contents: write
-          permission-pull-requests: write
-          permission-issues: write
-          permission-workflows: write   # the agent may change a workflow; the code owner approves it at the merge
+      - name: who asked, and where the model works (main, or the agent pull request's branch)
+        id: where
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTOR" != "pgdt-agents[bot]" ]; then
+            case "$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${ACTOR}/permission" --jq .permission)" in
+              admin|maintain|write) ;; *) echo "::error::${ACTOR} may not write to the repository"; exit 1 ;;
+            esac
+          fi
+          ref="$BASE"
+          if [ "$ON_PR" = "true" ]; then
+            ref="$(gh pr view "$N" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository --jq 'select(.isCrossRepository | not) | .headRefName')"
+            case "$ref" in claude/*) ;; *) echo "::error::#${N} is not an agent pull request of this repository"; exit 1 ;; esac
+          fi
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
+          ref: ${{ steps.where.outputs.ref }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4   # v10.1.0
       - uses: ./.github/actions/setup-pgdt
-      - name: Claude Code
-        id: claude
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
+      - name: the task, the branch and the bot's identity
+        id: task
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}   # for `gh pr create`
+          TITLE: ${{ github.event.issue.title }}
+          BODY: ${{ github.event.issue.body }}
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/agent" "$RUNNER_TEMP/out"
+          { printf '# %s\n\n%s\n' "$TITLE" "$BODY"; [ -z "$COMMENT" ] || printf '\n## The request of the comment\n\n%s\n' "$COMMENT"; } > "$RUNNER_TEMP/agent/task.md"
+          git config user.name "pgdt-agents[bot]"
+          git config user.email "328700928+pgdt-agents[bot]@users.noreply.github.com"
+          [ "$ON_PR" = "true" ] || git switch -q -c "claude/issue-${N}-${GITHUB_RUN_ID}"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Claude Code, with the job's read-only token
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          github_token: ${{ steps.app.outputs.token }}
+          github_token: ${{ github.token }}   # read only: a push or a comment by the action fails harmlessly
           bot_name: pgdt-agents[bot]
           bot_id: "328700928"
           label_trigger: agent:work
           allowed_bots: pgdt-agents[bot]   # the Lead labels issues through the agents App (governance/as_app.py)
           additional_permissions: |
             actions: read
+          prompt: >-
+            Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Your task is in ${{ runner.temp }}/agent/task.md
+            (for #${{ github.event.issue.number }}). Commit on the branch that is checked out and run the unit tests of what you touched; never
+            push. When you are done, write the pull request text to ${{ runner.temp }}/agent/pr.md.
           claude_args: >-
             --model claude-opus-5-5
             --max-turns 300
-            --append-system-prompt "Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Work on your branch, run the
-            unit tests of what you touched, and open one pull request into main that closes the issue."
-            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh issue view:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git remote:*),Bash(git config:*),Bash(gh api:*),Bash(gh auth:*),Bash(gh secret:*),Bash(gh pr merge:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
-      - name: the pull request, then auto-merge
-        if: ${{ !cancelled() && steps.claude.outputs.branch_name != '' }}
+            --add-dir ${{ runner.temp }}/agent
+            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
+      - name: the commits as a git bundle, and the pull request's text (no secret in this step)
+        if: ${{ !cancelled() }}
         env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          BRANCH: ${{ steps.claude.outputs.branch_name }}
-          BASE: ${{ github.event.repository.default_branch }}
-          ISSUE: ${{ github.event.issue.number }}
-          TITLE: ${{ github.event.issue.title }}
-          ON_PR: ${{ github.event.issue.pull_request != null }}
+          BASE_SHA: ${{ steps.task.outputs.base }}
         run: |
           set -euo pipefail
-          case "$BRANCH" in claude/*) ;; *) echo "${BRANCH} is not a branch of the action: its pull request is left as it is"; exit 0 ;; esac
-          pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
-          ahead="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${BASE}...${BRANCH}" --jq .ahead_by 2>/dev/null || echo 0)"
-          if [ -z "$pr" ] && [ "$ON_PR" != "true" ] && [ "$ahead" -gt 0 ]; then
-            gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$TITLE" --body "Closes #${ISSUE}"
-            pr="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open --json number --jq '.[0].number')"
-          fi
-          if [ -n "$pr" ]; then gh pr merge --repo "$GITHUB_REPOSITORY" --auto --merge "$pr"; else echo "no pull request: ${BRANCH} has ${ahead} new commits"; fi
+          out="$RUNNER_TEMP/out"; f="$RUNNER_TEMP/agent/pr.md"
+          if [ "$(git rev-list --count "${BASE_SHA}..HEAD")" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
+          title="$(head -n 1 "$f" 2>/dev/null || true)"; body="$(tail -n +3 "$f" 2>/dev/null || true)"
+          jq -n --argjson n "$N" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}' > "$out/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: agent-${{ github.run_id }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 7
+
+  publish:
+    needs: agent
+    if: ${{ needs.agent.result == 'success' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/claude_publish.yml
+    with:
+      number: ${{ github.event.issue.number }}
+      revision: ${{ github.event.issue.pull_request != null }}
 
   database:
     if: ${{ github.event_name == 'issues' && github.event.label.name == 'agent:work' && contains(github.event.issue.labels.*.name, 'agent:db') }}

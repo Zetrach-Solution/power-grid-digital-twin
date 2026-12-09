@@ -1,0 +1,110 @@
+# The publish half of an agent job (decision 0066; RUNBOOK.md, "Agent jobs"), called by claude.yml and claude_db.yml after the model's job.
+# The "safe outputs" pattern of GitHub Agentic Workflows: the model's job holds no write credential and hands over its commits as a git bundle;
+# this job, on a fresh GitHub-hosted runner, reads them as data (a bundle is fetched, never checked out or run), refuses them on any rule below,
+# and only then mints the agents App's token, pushes, opens the pull request and turns auto-merge on. Secrets in the diff are left to GitHub's
+# push protection, which is on for this repository and refuses such a push.
+
+name: claude publish
+
+on:
+  workflow_call:
+    inputs:
+      number:
+        description: the issue a new branch closes, or the agent pull request a revision updates
+        required: true
+        type: number
+      revision:
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: agent-job   # PGDT_AGENTS_KEY_PEM; deployment branches main only
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093   # v4.3.0
+        with:
+          name: agent-${{ github.run_id }}
+          path: ${{ runner.temp }}/agent
+      - name: the commits as data, and the refusals (the old worker's publish_refusals)
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ inputs.number }}
+          REVISION: ${{ inputs.revision }}
+          BASE: ${{ github.event.repository.default_branch }}
+          A: ${{ runner.temp }}/agent
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::refused, nothing pushed: $*"; exit 1; }
+          if [ "$REVISION" = "true" ]; then
+            branch="$(gh pr view "$N" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository,state --jq 'select((.isCrossRepository | not) and .state == "OPEN") | .headRefName')"
+            git fetch -q origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"; base="origin/${branch}"
+          else branch="claude/issue-${N}-${GITHUB_RUN_ID}"; base="origin/${BASE}"; fi
+          [[ "$branch" =~ ^claude/[A-Za-z0-9._/-]+$ ]] || fail "'${branch}' is not an agent branch"
+          [ -s "$A/work.bundle" ] || fail "the model made no commit"
+          git fetch -q "$A/work.bundle" HEAD
+          head="$(git rev-parse FETCH_HEAD)"
+          range="${base}..${head}"
+          [ "$(git rev-list --count "$range")" -gt 0 ] || fail "the bundle adds no commit to ${base}"
+          git merge-base --is-ancestor "$base" "$head" || fail "the commits do not start from ${base}"
+          [ "$(git rev-list --min-parents=2 --count "$range")" -eq 0 ] || fail "a merge commit; the branch stays linear"
+          bot="328700928+pgdt-agents[bot]@users.noreply.github.com"
+          others="$(git log --format='%ae%n%ce' "$range" | sort -u | grep -vxF "$bot" || true)"
+          [ -z "$others" ] || fail "a commit is authored or committed by $(paste -sd, <<< "$others"), not ${bot}"
+          fw="$(yq '.paths | to_entries | .[] | select(.value.class == "firewall_widening") | .key' governance/policies/guarded_paths.yaml)"
+          [ -n "$fw" ] || fail "no firewall_widening path read from guarded_paths.yaml"
+          bad=()
+          while IFS= read -r p; do
+            case "$p" in
+              "") continue ;;
+              .github/actions/*|.github/workflows/*|.gitattributes|*/.gitattributes|*.pyc|*.pyo|*.pyd|*.so|*.dll|*.exe|__pycache__/*|*/__pycache__/*) bad+=("$p"); continue ;;
+            esac
+            while IFS= read -r r; do
+              if [[ "$r" == */ && "$p" == "$r"* ]] || [ "$p" = "$r" ]; then bad+=("$p"); fi
+            done <<< "$fw"
+          done < <(git log --format= --name-only --no-renames "$range" | sort -u)
+          [ "${#bad[@]}" -eq 0 ] || fail "protected paths: ${bad[*]}"
+          diff="$(git diff "${base}...${head}")"
+          [ "${#diff}" -le 5000000 ] || fail "the diff is larger than 5 MB"
+          if grep -qF -- "PRIVATE KEY-----" <<< "$diff"; then fail "the diff holds a private key block"; fi
+          { echo "branch=${branch}"; echo "head=${head}"; } >> "$GITHUB_OUTPUT"
+      - name: a token for the agents App, only now (the key is an input, never written to disk)
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
+        with:
+          app-id: "4929812"
+          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: push (fast-forward only), open the pull request, turn auto-merge on
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          N: ${{ inputs.number }}
+          REVISION: ${{ inputs.revision }}
+          BASE: ${{ github.event.repository.default_branch }}
+          BRANCH: ${{ steps.check.outputs.branch }}
+          HEAD_SHA: ${{ steps.check.outputs.head }}
+          A: ${{ runner.temp }}/agent
+        run: |
+          set -euo pipefail
+          basic="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${basic}" \
+            git push origin "${HEAD_SHA}:refs/heads/${BRANCH}"
+          if [ "$REVISION" = "true" ]; then pr="$N"; else
+            title="$(jq -r '.title // empty' "$A/result.json" 2>/dev/null | head -c 200)"; [ -n "$title" ] || title="$(git log -1 --format=%s "$HEAD_SHA")"
+            { jq -r '.body // empty' "$A/result.json" 2>/dev/null | head -c 20000; printf '\n\nCloses #%s\n' "$N"; } > "$RUNNER_TEMP/body.md"
+            pr="$(gh pr create --repo "$GITHUB_REPOSITORY" --base "$BASE" --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md")"
+          fi
+          gh pr merge --repo "$GITHUB_REPOSITORY" --auto --merge "$pr"

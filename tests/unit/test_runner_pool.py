@@ -912,7 +912,8 @@ def test_a_database_runner_is_also_started_for_the_database_agent_job_s_work_job
 def test_the_database_agent_job_s_work_job_is_named_as_the_scaler_expects():
     wf = yaml.safe_load((ROOT / sc.AGENT_WORKFLOW).read_text(encoding="utf-8"))
     assert wf["jobs"]["work"]["name"].startswith(sc.AGENT_WORK_JOB_PREFIX)
-    assert wf["jobs"]["work"]["runs-on"][-1] == sc.DATABASE_LABEL and list(wf["jobs"]) == ["work"]
+    assert wf["jobs"]["work"]["runs-on"][-1] == sc.DATABASE_LABEL
+    assert wf["jobs"]["publish"]["uses"] == "./.github/workflows/claude_publish.yml"                       # publish is hosted: no database, the App's key
 
 
 def test_a_scaler_for_esi_alone_never_deletes_a_database_runner(key):
