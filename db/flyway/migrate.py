@@ -95,8 +95,10 @@ def connection(target: str) -> tuple[str, str]:
     if target == "pub" and dbname != PUB_DATABASE:
         sys.exit(f"[FATAL] the DSN {setting} names is for the database {dbname!r}, not {PUB_DATABASE}. Refusing.")
     # dt/db's own refusal of the frozen baseline, on this DSN and as a write (a migration is one), and its reader of the server's identity.
-    saved = {k: os.environ.get(k) for k in ("DT_DB_ROLE", "DT_DSN")}
+    # DT_DB_CONTAINER (every session sets it) is cleared too, so that no check can read a container's server instead of the DSN's.
+    saved = {k: os.environ.get(k) for k in ("DT_DB_ROLE", "DT_DSN", "DT_DB_CONTAINER")}
     os.environ.pop("DT_DB_ROLE", None)
+    os.environ.pop("DT_DB_CONTAINER", None)
     os.environ["DT_DSN"] = dsn
     try:
         client.refuse_frozen_target(force=True)

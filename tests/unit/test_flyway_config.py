@@ -2,6 +2,7 @@
 migration above the baseline must keep so that Flyway can run it. Flyway is never run here and no database is touched."""
 
 import importlib.util
+import os
 import pathlib
 import re
 import sys
@@ -127,6 +128,31 @@ def test_the_wrong_server_and_the_frozen_baseline_are_refused(monkeypatch, tmp_p
     monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: migrate.WAREHOUSE_SYSTEM_IDENTIFIER)
     url, user = migrate.connection("warehouse")
     assert url == "jdbc:postgresql://h:5432/some_database" and user == "pgdt_migrator"
+
+
+def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkeypatch, tmp_path):
+    f = tmp_path / "dsn"
+    f.write_text("host=h dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
+    monkeypatch.setenv("DT_DB_CONTAINER", "some-other-container")
+    monkeypatch.setenv("DT_DB_ROLE", "pgdt_platform")
+    monkeypatch.setattr(client, "_identity_cache", {})
+    seen = []
+
+    def driver(sql, **kw):
+        seen.append((client.dsn(), os.environ.get("DT_DB_CONTAINER")))
+        return 0, migrate.WAREHOUSE_SYSTEM_IDENTIFIER.encode(), b""
+
+    def no_docker(*a, **kw):
+        raise AssertionError("the identity was read through docker exec, from a container, not from the DSN")
+
+    monkeypatch.setattr(client, "_driver_run", driver)
+    monkeypatch.setattr(client.subprocess, "run", no_docker)
+    migrate.connection("warehouse")
+    assert seen and all(d == "host=h dbname=some_database user=pgdt_migrator" and c is None for d, c in seen)
+    # the process's own environment is restored afterwards
+    assert os.environ["DT_DB_CONTAINER"] == "some-other-container" and os.environ["DT_DB_ROLE"] == "pgdt_platform"
+    assert "DT_DSN" not in os.environ or os.environ["DT_DSN"] != seen[0][0]
 
 
 # ---- the rule for every migration above the baseline ---------------------------------------------------------------------------------
