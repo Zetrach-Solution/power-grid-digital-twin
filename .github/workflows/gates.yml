@@ -5,7 +5,7 @@
 #   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
 #   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
-#       The guard of the result (guard_diff.yml, C17's diff against the base) still runs on every pull request.
+#       The guard of the result (C17's diff against the base, a workflow of its own) still runs on every pull request.
 # The ruleset requires `unit tests (no database)` and the guard of the result on a pull request and in the queue, and `contracts, golden, imports (needs the database)`
 # and `end-to-end (web/e2e)` as well. Those two do their work in the queue only: on a pull request the job is skipped (or passes at once), and a skipped required check counts
 # as passed. The names are the ones the ruleset has always held, so the ruleset's required checks change by the end-to-end one only.
