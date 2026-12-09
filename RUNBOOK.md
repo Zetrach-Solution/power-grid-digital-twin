@@ -1117,12 +1117,14 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
 **No merge queue (the project lead, 2026-12-09).** The queue of 2026-12-06 is off: a pull request merges once its required checks pass. Every agent revision merges the current `main` first (#620), the database job runs on request only (#656), and `main` is checked after the merge by `full_suite.yml`, so the queue only ran the unit jobs a second time. The workflows' `merge_group` triggers no longer fire; they are removed with the unit-job consolidation (#647).
 
+**The database job runs on request only (the project lead, 2026-12-09).** `contracts, golden, imports (needs the database)` no longer runs on a pull request, a merge group or a push: ESI's disk is rotational and the job held every database runner. Its required check reports skipped, which counts as passed. Run it by hand with `workflow_dispatch` on `gates.yml`. The guard of the result (C17) still runs on every pull request. Where the paragraph below says the database job runs in the queue or on a push, this paragraph wins.
+
 **Tiered gates (2026-12-08, decision 0067; the queue tier removed 2026-12-09).** A pull request's checks stay fast; the heavier checks run after the merge.
 
 | Tier | Runs on | Content |
 |---|---|---|
 | T1, the pull request gate | every push to a pull request | `changes` (the path filter); the front end's types, lint, formatting and unit tests when `web/` changed; `unit tests (no database)`: the imports check, the contracts that read no database (`check_contracts.py --no-db`) and the suite in shards; the guard of the result |
-| T3, after the merge | a push to `main`, the schedule | the database job again (a bypass merge does not go through the queue), `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
+| T3, after the merge | a push to `main`, the schedule | `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
 
 The ruleset's required checks are the same on a pull request and in the queue; what differs is which of them have work. On a pull request the database job is skipped by its `if`, and a skipped required check counts as passed, so the names stay as they were. The database contracts therefore run first in the queue: a pull request that breaks one is green until it is queued, and the queue then stops it. The same contract runner and the same contracts run in every tier (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request and in the queue, every contract in the queue and on `main`. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards.
 
