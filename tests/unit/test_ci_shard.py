@@ -156,40 +156,18 @@ def test_changed_from_applies_the_shard_to_the_selected_files_and_an_empty_shard
     assert _pytest(root, "--ci-shard", f"{other}/3").returncode == (0 if ci_shard.files_of(other, 3, [f"tests/unit/test_f{k}.py" for k in range(6)]) else 5)      # ... and not without it
 
 
-def test_the_workflow_runs_every_shard_and_the_required_check_needs_them_all():
-    shards, checks, unit = GATES["jobs"]["unit_pytest"], GATES["jobs"]["unit_checks"], GATES["jobs"]["unit"]
-    matrix = shards["strategy"]["matrix"]["shard"]
-    assert matrix == list(range(1, len(matrix) + 1)) and shards["strategy"]["fail-fast"] is False
-    step = next(s for s in shards["steps"] if "-m pytest" in str(s.get("run", "")))
-    env = dict(step["env"])
-    base = env.pop("BASE_SHA", None)         # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only, so the queue and full_suite.yml run everything
-    assert env == {"SHARD": "${{ matrix.shard }}", "SHARDS": "${{ strategy.job-total }}"}      # the total is the matrix's own length
-    run = step["run"].strip()
-    assert '-m pytest tests -q -n "${PGDT_CPUS:?' in run and '--ci-shard "$SHARD/$SHARDS"' in run
-    if base is not None:
-        assert "pull_request" in base and "base.sha" in base and "''" in base
-        assert 'changed=(--changed-from "$BASE_SHA")' in run and run.endswith('"${changed[@]}"') and 'if [ -n "$BASE_SHA" ]' in run
-    else:
-        assert "--changed-from" not in step["run"]
-    assert unit["name"] == "unit tests (no database)" and unit["needs"] == ["unit_checks", "unit_pytest"]
-    assert unit["if"].startswith("${{ (!cancelled() && ")                                              # a failed part fails the check; a skipped check would pass
-    assert '[ "$CHECKS" = success ] && [ "$PYTEST" = success ]' in unit["steps"][0]["run"]
-    assert unit["steps"][0]["env"] == {"CHECKS": "${{ needs.unit_checks.result }}", "PYTEST": "${{ needs.unit_pytest.result }}"}
-    assert not [s for s in unit["steps"] if "uses" in s]                                              # it checks out and runs nothing of the pull request
-    for job in (shards, checks):
-        assert "needs" not in job and "outputs." not in job["if"]                                        # no path condition can skip a part of the required check
-
-
-@pytest.mark.parametrize("checks, shards", [("success", "success"), ("failure", "success"), ("success", "failure"), ("success", "cancelled"), ("skipped", "success")])
-def test_the_required_check_passes_only_when_every_part_passed(checks, shards):
-    from bash_support import usable_bash
-    bash = usable_bash()
-    if bash is None:
-        pytest.skip("no usable bash")
-    run = GATES["jobs"]["unit"]["steps"][0]["run"]
-    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], env={**os.environ, "CHECKS": checks, "PYTEST": shards},
-                       capture_output=True, text=True, timeout=30)
-    assert (r.returncode == 0) == (checks == shards == "success"), r.stdout
+def test_the_one_unit_job_runs_the_reached_tests_after_one_environment_and_no_failure_hides_another():
+    unit = GATES["jobs"]["unit"]
+    assert unit["name"] == "unit tests (no database)" and "strategy" not in unit and "needs" not in unit and "outputs." not in unit["if"]
+    assert [GATES["jobs"].get(k) for k in ("unit_checks", "unit_pytest")] == [None, None]
+    assert len([s for s in unit["steps"] if s.get("uses") == "./.github/actions/setup-pgdt"]) == 1            # the environment is set up once
+    step = next(s for s in unit["steps"] if "-m pytest" in str(s.get("run", "")))
+    assert step["if"] == "${{ !cancelled() }}"                                                         # the contracts' failure does not hide the tests'
+    assert set(step["env"]) == {"BASE_SHA"}          # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only, so the queue runs everything
+    base, run = step["env"]["BASE_SHA"], step["run"].strip()
+    assert "pull_request" in base and "base.sha" in base and "''" in base
+    assert '-m pytest tests -q -n "${PGDT_CPUS:?' in run and "--ci-shard" not in run
+    assert 'changed=(--changed-from "$BASE_SHA")' in run and run.endswith('"${changed[@]}"') and 'if [ -n "$BASE_SHA" ]' in run
 
 
 # ---- the end-to-end shards (web/e2e/shard.ts)

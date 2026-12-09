@@ -114,7 +114,7 @@ def test_the_database_job_condition_and_the_push_trigger():
     assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
     assert JOBS["gates"]["if"].startswith("${{ (github.event_name == 'workflow_dispatch') && ")              # on request only (2026-12-09): no pull request, merge group or push
     assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
-    for name in ("unit", "unit_checks", "unit_pytest", "web"):
+    for name in ("unit", "web"):
         assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
     assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
 
@@ -141,12 +141,12 @@ def _if_holds(expr, event):
 def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_contract():
     """The merge queue (`merge_group`) waits for the three required checks on its own commit: nothing is skipped by a changed-files rule and no contract is cut."""
     assert ON["merge_group"] == {"types": ["checks_requested"]} and "push" in ON           # the push runs on main stay: a bypass merge does not go through the queue
-    for name in ("web", "unit_checks", "unit_pytest", "unit"):
+    for name in ("web", "unit"):
         assert _if_holds(JOBS[name]["if"], "merge_group"), name                                # runs, and reads no pull request field (a merge group has none)
     for event in ("merge_group", "push", "pull_request"):
         assert not _if_holds(JOBS["gates"]["if"], event), event                                # the database job: on request only (2026-12-09)
     assert _if_holds(JOBS["gates"]["if"], "workflow_dispatch")
-    for name in ("web", "unit_checks", "unit_pytest", "unit"):
+    for name in ("web", "unit"):
         assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # T1: the pull request's own run is as before
     assert not _if_holds(JOBS["gates"]["if"], "pull_request")                                  # T2 only: skipped on a pull request, the required check counts as passed
     assert not _if_holds(JOBS["changes"]["if"], "merge_group")
@@ -158,14 +158,13 @@ def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_co
     assert "merge_group" not in run and "--skip-state" in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # so a merge group's mode stays empty: every contract
     assert _step("gates", "imports resolve")["if"] == "${{ github.event_name != 'pull_request' }}"                       # a merge group runs the imports check here too
     env = _step("gates", "contracts and the golden reference")["env"]
-    assert "github.event_name == 'merge_group'" in env["DT_C19_JUDGED_BY"] and "the unit tests job" in env["DT_C19_JUDGED_BY"]   # the suite runs in `unit_pytest` in the queue as on a pull request
+    assert "github.event_name == 'merge_group'" in env["DT_C19_JUDGED_BY"] and "the unit tests job" in env["DT_C19_JUDGED_BY"]   # the suite runs in `unit` in the queue as on a pull request
     assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}"                           # github.ref is unique per merge group
 
 
 def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
-    job = JOBS["unit_checks"]
-    for name in ("unit_checks", "unit_pytest"):
-        assert JOBS[name]["env"]["DT_DB_CONTAINER"] == "none-no-db" and JOBS[name]["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
+    job = JOBS["unit"]
+    assert job["env"]["DT_DB_CONTAINER"] == "none-no-db" and job["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
     step = next(s for s in job["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")
     run = step["run"]
     assert step["env"]["DT_C19_JUDGED_BY"] == "the unit tests job"
@@ -184,7 +183,7 @@ def test_the_side_by_side_step_fails_when_either_check_fails_and_prints_both_log
     bash = usable_bash()
     if bash is None:
         pytest.skip("no usable bash")
-    run = next(s for s in JOBS["unit_checks"]["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")["run"]
+    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")["run"]
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
     fake.write_text("#!/usr/bin/env bash\n"
@@ -241,7 +240,7 @@ def test_the_changes_job_asks_the_bases_contract_scope_for_the_front_end_alone_a
 def test_no_required_check_waits_for_changes_and_the_database_job_asks_the_bases_rule_itself():
     """`changes` cost a runner wave (27 s queued, 12 s run at the median, 2026-12-04) before the database job could even queue. The job now asks the base's rule in its
     first step after the checkout, and every later step runs unless the answer is 'false', so a skip is a success of the required check, never a missing one."""
-    for name in ("gates", "unit", "unit_checks", "unit_pytest"):
+    for name in ("gates", "unit"):
         assert "changes" not in (JOBS[name].get("needs") or []), name
     steps = JOBS["gates"]["steps"]
     scope = next(s for s in steps if s.get("id") == "scope")

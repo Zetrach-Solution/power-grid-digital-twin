@@ -1,5 +1,4 @@
 """The CI Reviewer's test file (governance/review_tests.py): CI's own unit-test result at the head, read and summarized."""
-import json
 import pathlib
 import sys
 
@@ -80,49 +79,3 @@ def test_a_running_job_is_not_asked_for_its_log(monkeypatch, tmp_path):
     out = tmp_path / "tests.txt"
     assert rt.main(["--repo", "o/r", "--head", "a" * 40, "--out", str(out)]) == 0
     assert seen == [False] and "has not completed" in out.read_text(encoding="utf-8")
-
-
-def _shard(i, n=4, **kw):
-    return {**RUN, "name": f"unit tests: pytest, shard {i} of {n}", "id": 100 + i, **kw}
-
-
-def _fake_api(runs, unreadable=()):
-    fetched = []
-
-    def fake(path, raw=False):
-        if not raw:
-            return json.dumps({"check_runs": runs})
-        fetched.append(path)
-        job = int(path.split("/jobs/")[1].split("/")[0])
-        if job in unreadable:
-            raise SystemExit("[tests] gh api failed: HTTP 404")
-        return f"2026-12-03T01:00:00.0000000Z {job - 100} passed in {job - 100}.00s"
-    return fake, fetched
-
-
-def test_the_shards_logs_are_read_and_every_shards_summary_is_given(monkeypatch, tmp_path):
-    """Since the suite is split into shards (gates.yml `unit_pytest`), the required check only gathers their results: the pytest output is in the shards' logs."""
-    runs = [RUN, _shard(1), _shard(2), {**RUN, "name": "unit tests: imports resolve, contracts that read no database", "id": 50}]
-    fake, fetched = _fake_api(runs)
-    monkeypatch.setattr(rt, "gh_api", fake)
-    out = tmp_path / "tests.txt"
-    assert rt.main(["--repo", "o/r", "--head", "a" * 40, "--out", str(out)]) == 0
-    text = out.read_text(encoding="utf-8")
-    assert fetched == ["repos/o/r/actions/jobs/101/logs", "repos/o/r/actions/jobs/102/logs"]          # the shards', not the gathering job's
-    assert "pytest summary: 1 passed in 1.00s; 2 passed in 2.00s" in text.splitlines()
-    assert text.startswith('CI\'s "unit tests (no database)" job at this head: completed, success')
-
-
-def test_a_shard_whose_log_cannot_be_read_is_named(monkeypatch, tmp_path):
-    fake, _ = _fake_api([RUN, _shard(1), _shard(2)], unreadable={102})
-    monkeypatch.setattr(rt, "gh_api", fake)
-    out = tmp_path / "tests.txt"
-    assert rt.main(["--repo", "o/r", "--head", "a" * 40, "--out", str(out)]) == 0
-    assert "--- unit tests: pytest, shard 2 of 4: its log could not be read ---" in out.read_text(encoding="utf-8")
-
-
-def test_the_latest_run_of_each_shard_stands_and_an_older_head_has_none():
-    old = _shard(1, started_at="2026-11-01T00:00:00Z", conclusion="failure")
-    new = {**_shard(1), "id": 7}
-    assert [r["id"] for r in rt.shard_runs([new, old, _shard(2)])] == [7, 102]
-    assert rt.shard_runs([RUN]) == []                                                                   # before the shards: the check's own log is read, as before

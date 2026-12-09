@@ -1456,7 +1456,7 @@ autoscaler, Actions Runner Controller, does the same but needs Kubernetes, which
 controller's loop on the account's rootless Docker, without the cluster.
 
 Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
-`gates.yml` the jobs `changes`, `web`, `unit_checks`, `unit_pytest` (four shards), `unit`, the guard of the result
+`gates.yml` the jobs `changes`, `web`, `unit`, the guard of the result
 (`guard_diff.yml`), the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
 of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below), the agent job's two jobs (`agent_job.yml`, "Agent jobs on ESI") and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
 required checks among them (`unit tests (no database)`, the guard of the result and the database job) all run here, so while the
@@ -1464,26 +1464,20 @@ scaler is stopped every pull request waits in GitHub's queue and none can merge.
 why, are listed in `tests/unit/test_runner_labels.py` (`WINDOWS_HOST_JOBS`): the image build, the staging deploy, the production records
 and the reviewer. The few tests that run only on Windows skip themselves on the pool, so no CI job runs them (`full_suite.yml` names them).
 
-**The unit tests run side by side** (2026-12-03): `unit_checks` runs the imports check and the contracts that read no database at the
-same time in one container; `unit_pytest` runs the whole suite in four containers, each `pytest tests --ci-shard I/4`, a partition of
-the test files by a stable hash of their paths (`tests/ci_shard.py`, `tests/conftest.py`: a shard never imports another shard's
-files) with pytest-xdist inside; `unit`, the required check `unit tests (no database)`, checks out nothing and passes only when all of
-them passed. One container ran the three in turn in 291 to 308 s. To change the number of shards, change the matrix list in
-`gates.yml`; the reviewer's test summary (`governance/review_tests.py`) reads the shards' logs. A pull request now asks the pool for
-about seven `esi` containers at once (with `changes`, the guard and the supply-chain filter) beside its database job, against a cap of
-sixteen running containers for the two labels together (raised from eight on 2026-12-04 by the project lead: at eight the shards of one
-pull request queued for a wave). The cap (`--max-runners`) is the host's to weigh: a container may use 6 CPUs and 16 GB at most, so a full
-pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
-
-**A pull request runs only the tests its change reaches** (test impact analysis, E18 slice 2). `unit_pytest` on `pull_request` adds
-`--changed-from "$BASE_SHA"` (the pull request's base): `tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks
-`contract_scope.tests_needed` (the import graph of `import_closure`, plus the tests that name a changed file in their text), and skips the
-other test files before importing them; the shard filter then applies to what is left, and a shard with nothing selected ends green (exit
-code 5 counts as success only with that option). The first line of the pytest output says how many test files were selected, or why the
-whole suite runs: a change to a non-Python file, to `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or
-a module that cannot be read. The merge queue (`merge_group`), `workflow_dispatch` and `full_suite.yml` give no `--changed-from` and run
-everything, so the queue is the place where the whole suite must pass before a merge. `governance/review_tests.py` counts what the shards ran, so a
-pull request's totals are the selection's, not the suite's.
+**One unit job** (2026-12-09): the required check `unit tests (no database)` is the single job `unit` of `gates.yml`. It sets the Python environment up
+once (`setup-pgdt`: the runner image's locked environment, linked in, when the checkout's lock is the one the image was built from, so only the editable
+install of the repository runs; any other lock builds the environment from the lock, with a warning to rebuild the image), then runs the imports check and the
+contracts that read no database side by side, then pytest with pytest-xdist over `PGDT_CPUS`. The pytest step runs even when the first failed, so one failure
+never hides the other. Six jobs, each with its own 40-120 s install, ran this before; the whole suite on main (`full_suite.yml`) was already one job. A pull
+request runs only the tests its change reaches: on `pull_request` the step adds `--changed-from "$BASE_SHA"` (the pull request's base), and
+`tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks `contract_scope.tests_needed` (the import graph of `import_closure`, plus the tests that
+name a changed file in their text) and skips the other test files before importing them. The first line of the pytest output says how many test files were
+selected, or why the whole suite runs: a change to a non-Python file, to `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or a
+module that cannot be read. The merge queue (`merge_group`) and `workflow_dispatch` give no `--changed-from` and run everything, so the queue is the place where
+the whole suite must pass before a merge. The reviewer's test summary (`governance/review_tests.py`) reads this job's log. The cap on running containers
+(`--max-runners`) is sixteen for the two labels together (raised from eight on 2026-12-04 by the project lead); it is the host's to weigh: a container may use 6
+CPUs and 16 GB at most, so a full pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
+`tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the job's shape.
 
 The image carries what those jobs call and cannot download through the egress allowlist: Python 3.12 and uv, Node.js of the major
 `web/.nvmrc` names, curl and jq, Debian's psql client (dt/db's DSN route runs it for the database job), and Playwright's headless shell with its system libraries and fonts at the version
