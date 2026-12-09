@@ -153,12 +153,13 @@ def revision_round(labels):
 
 
 def human_only_paths(paths, firewall_paths=()):
-    """Changed paths that only a person may approve beyond CODEOWNERS: workflows and actions (an agent job must not widen its own CI), and the
-    firewall_widening paths of governance/policies/guarded_paths.yaml (a rule is a file, or a directory ending in `/`)."""
+    """Changed paths that only a person may approve beyond CODEOWNERS: the firewall_widening paths of governance/policies/guarded_paths.yaml (a
+    rule is a file, or a directory ending in `/`). Workflows and actions are not among them since 2026-12-09 (the project lead): the AI review
+    with the strongest model approves them by policy, and authority_alert.yml tells the project lead."""
     out = set()
     for p in paths:
         q = p.lstrip("/")
-        if q.startswith((".github/workflows/", ".github/actions/")) or any(q == f or (f.endswith("/") and q.startswith(f)) for f in firewall_paths):
+        if any(q == f or (f.endswith("/") and q.startswith(f)) for f in firewall_paths):
             out.add(q)
     return sorted(out)
 
@@ -168,7 +169,7 @@ def risk_tier(paths, changed_lines, codeowners_text, firewall_paths=()):
     or a firewall_widening path, or lies under db/, dt/ or governance/ (the data layer, the firewall, disclosure, the engine interface): the full review.
     `low`: documents only, tests only, or at most LOW_LINES changed lines: no model review. `standard`: any other code: the full review."""
     owned = owned_paths(paths, parse_codeowners(codeowners_text))
-    human = human_only_paths(paths, firewall_paths)
+    human = sorted(set(human_only_paths(paths, firewall_paths)) | {p.lstrip("/") for p in paths if p.lstrip("/").startswith((".github/workflows/", ".github/actions/"))})
     core = sorted(p for p in paths if p.lstrip("/").startswith(("db/", "dt/", "governance/")))
     for why, hits in (("a path has a CODEOWNERS owner", owned), ("a path is a workflow, an action or a firewall_widening path", human),
                       ("a path is under db/, dt/ or governance/", core)):

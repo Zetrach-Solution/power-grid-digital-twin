@@ -47,7 +47,10 @@ project_lead_account: "@Zhihua-Zhong"
 # derives it and fails when it drifts); requirements_lock.txt is left out on purpose (the dependency audit covers it), and so is this file: the guard classifies by
 # guarded_paths.yaml alone and reads this one only at a base from before the split.
 code_owner_review:
-  - .github/workflows/
+  # .github/workflows/ left this list on 2026-12-09 (the project lead): the AI review approves a workflow change by policy and
+  # authority_alert.yml tells the project lead after the merge. The guard's own workflow and the alert itself stay.
+  - .github/workflows/guard_diff.yml
+  - .github/workflows/authority_alert.yml
   - .github/CODEOWNERS
   - governance/guard_diff.py
   - governance/firewall_scope.py
