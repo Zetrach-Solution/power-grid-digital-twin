@@ -287,3 +287,36 @@ def test_cli_refuses_on_a_missing_or_broken_findings_file(tmp_path):
         assert rd.main(_cli(tmp_path, path)) == 0
         assert json.loads((tmp_path / "d.json").read_text())["approve"] is False
     assert not (tmp_path / "summary.md").exists() and (tmp_path / "comment.md").exists()
+
+
+MODEL_OWNERS = "docs/charter/ @lead\n"
+FIREWALL = ("dt/firewall/",)
+
+
+def _model(paths, lines=10):
+    return rd.review_model(paths, lines, MODEL_OWNERS, FIREWALL)[0]
+
+
+@pytest.mark.parametrize("paths,lines", [
+    (["docs/charter/x.md"], 5),                      # a CODEOWNERS owner
+    ([".github/workflows/ci.yml"], 5),               # a workflow
+    ([".github/actions/setup/action.yml"], 5),       # an action
+    (["dt/firewall/rules.py"], 5),                   # a firewall_widening path
+    (["db/schema.sql"], 5), (["dt/foo.py"], 5), (["governance/x.py"], 5),   # core directories
+    (["docs/x.md"], 201),                            # over 200 changed lines
+])
+def test_the_strong_classes_get_the_strongest_model(paths, lines):
+    assert _model(paths, lines) == rd.STRONG_MODEL
+
+
+@pytest.mark.parametrize("paths,lines", [(["docs/x.md"], 5), (["tests/unit/test_x.py"], 5), (["web/src/copy.ts"], 5), (["docs/x.md"], 200)])
+def test_a_small_low_risk_diff_gets_the_fast_model(paths, lines):
+    model, rule = rd.review_model(paths, lines, MODEL_OWNERS, FIREWALL)
+    assert model == rd.FAST_MODEL and "small and low-risk" in rule
+
+
+def test_the_model_command_reads_numstat(tmp_path, capsys):
+    (tmp_path / "n").write_text("3\t2\tdocs/x.md\n-\t-\timg.png\n", encoding="utf-8")
+    (tmp_path / "o").write_text(MODEL_OWNERS, encoding="utf-8")
+    assert rd.main(["model", "--numstat", str(tmp_path / "n"), "--codeowners", str(tmp_path / "o")]) == 0
+    assert f"model={rd.FAST_MODEL}" in capsys.readouterr().out

@@ -50,6 +50,9 @@ CONDITIONS = ("checks", "owners", "blocking", "label")
 POLICY_ACTORS = ("github-actions[bot]",)  # the actor of a label the workflow sets with its own token
 MAX_ROUNDS = 3                            # agent revision rounds per pull request (orchestration/agent_job/worker.py MAX_ROUNDS; labels revision/1..3)
 ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
+STRONG_MODEL = "claude-opus-5-5"          # the review's model for owned, protected and core paths and for large diffs
+FAST_MODEL = "claude-sonnet-5-5"          # for every other pull request (E40, PR latency)
+STRONG_LINES = 200
 HUMAN_ONLY_WORDS = ("firewall", "disclosure", "proprietary")   # a finding that names these concerns what only a person approves
 
 
@@ -159,6 +162,35 @@ def human_only_paths(paths, firewall_paths=()):
         if q.startswith((".github/workflows/", ".github/actions/")) or any(q == f or (f.endswith("/") and q.startswith(f)) for f in firewall_paths):
             out.add(q)
     return sorted(out)
+
+
+def review_model(paths, changed_lines, codeowners_text, firewall_paths=()):
+    """(model, rule) for the review of a pull request: the strongest model when a changed path has a CODEOWNERS owner, is a workflow, an action or a
+    firewall_widening path, or lies under db/, dt/ or governance/, or when more than STRONG_LINES lines changed; the fast model otherwise."""
+    owned = owned_paths(paths, parse_codeowners(codeowners_text))
+    human = human_only_paths(paths, firewall_paths)
+    core = sorted(p for p in paths if p.lstrip("/").startswith(("db/", "dt/", "governance/")))
+    for why, hits in (("a path has a CODEOWNERS owner", owned), ("a path is a workflow, an action or a firewall_widening path", human),
+                      ("a path is under db/, dt/ or governance/", core)):
+        if hits:
+            return STRONG_MODEL, f"{why} (`{hits[0]}`)"
+    if changed_lines > STRONG_LINES:
+        return STRONG_MODEL, f"the diff changes {changed_lines} lines, over {STRONG_LINES}"
+    return FAST_MODEL, f"small and low-risk: {changed_lines} changed lines, no owned, protected or core path"
+
+
+def main_model(argv):
+    """`model --numstat F --codeowners F [--guarded F]`: print `model=...` and `rule=...` (lines for $GITHUB_OUTPUT). F is `git diff --numstat --no-renames`."""
+    ap = argparse.ArgumentParser(prog="review_decision.py model")
+    ap.add_argument("--numstat", required=True)
+    ap.add_argument("--codeowners", required=True)
+    ap.add_argument("--guarded")
+    a = ap.parse_args(argv)
+    rows = [line.split("\t", 2) for line in pathlib.Path(a.numstat).read_text(encoding="utf-8").splitlines() if line.count("\t") == 2]
+    lines = sum(int(x) + int(y) for x, y, _ in rows if x.isdigit() and y.isdigit())
+    model, rule = review_model([p for _, _, p in rows], lines, pathlib.Path(a.codeowners).read_text(encoding="utf-8"), _firewall_paths(a.guarded))
+    print(f"model={model}\nrule={rule}")
+    return 0
 
 
 def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findings, labels, required=REQUIRED_CHECKS, label_events=None, firewall_paths=()):
@@ -312,6 +344,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["pending"]:
         return main_pending(argv[1:])
+    if argv[:1] == ["model"]:
+        return main_model(argv[1:])
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pr", required=True)
     ap.add_argument("--head", required=True, help="the pull request's head sha now")
