@@ -4,10 +4,9 @@ The workflow pins the audit's code to a commit (`.github/workflows/main_audit.ym
 cannot be fetched, and the run used to die at checkout. The audit then runs from the checked-out main and logs a note; a pin that is reachable from origin/main
 is checked out as before.
 
-    python governance/audit_pin.py <sha>
+    python3 -c 'import sys; sys.path.insert(0, "governance"); import audit_pin; audit_pin.apply(sys.argv[1])' <sha>
 """
 import subprocess
-import sys
 
 
 def _git(*args):
@@ -27,9 +26,3 @@ def apply(pin, git=_git, log=print):
         raise SystemExit(f"[audit_pin] cannot check out {pin}: {p.stderr.strip()[:200]}")
     log(f"audit code pinned at {pin}")
     return True
-
-
-if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit(__doc__)
-    apply(sys.argv[1])
