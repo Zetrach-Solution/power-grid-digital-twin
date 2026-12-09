@@ -23,8 +23,7 @@ env:
 jobs:
   audit:
     name: "audit: automatic approvals of the week"
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read

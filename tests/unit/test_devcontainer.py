@@ -176,31 +176,15 @@ def test_the_image_records_the_sha256_of_the_lock_its_environment_was_built_from
     assert '"$VIRTUAL_ENV/.pgdt-lock-sha256"' in action and "sha256sum requirements_lock.txt" in action
 
 
-def test_the_runner_image_carries_the_node_major_and_the_playwright_browser_the_web_jobs_need():
-    """gates.yml `web` and e2e.yml run on the pool: Node.js of the major web/.nvmrc names, and Playwright's headless shell at the version
-    web/package-lock.json locks, installed when the image is built (the egress allowlist does not reach Playwright's download hosts)."""
+def test_the_image_carries_the_node_major_web_pins_and_no_browser():
+    """The agent sandbox and the agent job work in web/ with Node.js of the major web/.nvmrc names. No browser is baked in: the end-to-end specs run on
+    GitHub-hosted runners (2026-12-09), where e2e.yml installs Playwright's headless shell at the locked version."""
     nvmrc = (REPO / "web" / ".nvmrc").read_text(encoding="utf-8").strip()
     node = re.search(r"^ARG NODE_IMAGE=\S+\s+#\s*node:(\d+)\.", DOCKERFILE, re.M)
     assert node and node.group(1) == nvmrc.split(".")[0], (node and node.group(1), nvmrc)
-    lock = json.loads((REPO / "web" / "package-lock.json").read_text(encoding="utf-8"))
-    locked = lock["packages"]["node_modules/playwright-core"]["version"]
-    runner = _stage("runner")
-    pinned = re.search(r"^ARG PLAYWRIGHT_VERSION=(\S+)$", "\n".join(runner), re.M)
-    assert pinned and pinned.group(1) == locked, (pinned and pinned.group(1), locked)
-    integrity = re.search(r"^ARG PLAYWRIGHT_CORE_INTEGRITY=(sha512-\S+)$", "\n".join(runner), re.M)
-    assert integrity and integrity.group(1) == lock["packages"]["node_modules/playwright-core"]["integrity"]   # the lock's own hash
-    assert not lock["packages"]["node_modules/playwright-core"].get("dependencies")                           # one tarball is the whole installer
-    text = "\n".join(runner)
-    assert '"https://registry.npmjs.org/playwright-core/-/playwright-core-${PLAYWRIGHT_VERSION}.tgz"' in text and "npx" not in text
-    check = text.index("| sha512sum -c -")
-    assert check < text.index("tar -xzf /tmp/playwright-core.tgz") < text.index("node /tmp/playwright-core/package/cli.js install --with-deps --only-shell chromium")
-    assert any("PGDT_PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}" in ln for ln in runner)
-    assert not [ln for ln in _stage("sandbox") if "playwright" in ln.lower() and not ln.startswith("#")]   # the agent sandbox is unchanged
-    users = [i for i, ln in enumerate(runner) if ln.startswith("USER ")]
-    install = next(i for i, ln in enumerate(runner) if "cli.js install" in ln)
-    assert runner[users[-2]] == "USER root" and users[-2] < install < users[-1]                       # apt needs root; the runner still runs as dev
+    assert not [ln for ln in DOCKERFILE.splitlines() if "playwright" in ln.lower() and not ln.startswith("#")]
     e2e = (REPO / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8")
-    assert "PGDT_PLAYWRIGHT_VERSION" in e2e and "npx playwright install --only-shell chromium" in e2e
+    assert "npx playwright install --with-deps --only-shell chromium" in e2e
 
 
 def test_a_runner_reads_the_meta_from_the_scalers_root_owned_copy_and_anything_else_from_api_github_com():

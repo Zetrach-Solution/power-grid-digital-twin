@@ -22,13 +22,13 @@ BASH = usable_bash()
 
 def test_it_runs_when_a_pull_request_is_merged_and_a_skip_ci_cannot_skip_it_and_it_says_it_is_a_notice_not_a_protection():
     assert set(ON) == {"pull_request_target"} and ON["pull_request_target"]["types"] == ["closed"] and ON["pull_request_target"]["branches"] == ["main"]
-    assert DOC["jobs"]["alert"]["if"].startswith("${{ (github.event.pull_request.merged == true) && ")
+    assert DOC["jobs"]["alert"]["if"] == "${{ github.event.pull_request.merged == true }}"                  # a fork's merged pull request alerts too
     assert "actions/checkout" not in TEXT and "uses:" not in TEXT                         # nothing of the pull request is fetched or run
     assert "[skip ci]" in TEXT and "a notice, not a protection" in TEXT and "runs its own edited copy" in TEXT   # the header is true about whose copy runs
 
 
-def test_it_runs_on_the_runner_pool_in_bash():
-    assert DOC["jobs"]["alert"]["runs-on"] == ["self-hosted", "linux", "x64", "esi"]
+def test_it_runs_on_a_github_hosted_runner_in_bash():
+    assert DOC["jobs"]["alert"]["runs-on"] == "ubuntu-latest"
     assert DOC["defaults"]["run"]["shell"] == "bash" and "$env:" not in STEP and "$LASTEXITCODE" not in STEP
 
 

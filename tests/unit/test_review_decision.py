@@ -1,6 +1,7 @@
 """The approval decision (governance/review_decision.py): empty findings and no firewall_widening path, only at the head that was reviewed."""
 import json
 import pathlib
+import re
 import sys
 
 import pytest
@@ -127,10 +128,14 @@ def test_the_workflow_is_one_fast_pass_with_the_model_pinned():
     text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
     assert set(doc["jobs"]) == {"review"} and doc[True]["pull_request_target"]["types"] == ["opened", "synchronize"] and set(doc[True]) == {"pull_request_target"}
     job = doc["jobs"]["review"]
-    assert job["timeout-minutes"] <= 3
+    assert job["timeout-minutes"] <= 4 and job["runs-on"] == "ubuntu-latest"
     assert "setup-pgdt" not in text and "sleep" not in text and "seq 1" not in text and "check-runs" not in text
-    # The image's Claude Code is called directly: no action, no Bun, nothing installed (PR #688: the action's `bun install` outlasted the job).
-    assert "claude-code-action" not in text and "bun" not in text.lower() and "npm " not in text and "pip install" not in text
+    # Claude Code is called directly: no action, no Bun (PR #688: the action's `bun install` outlasted the job). The one install is the CLI, at the image's pin.
+    assert "claude-code-action" not in text and not re.search(r"\bbun\b", text, re.I) and "pip install" not in text
+    install = next(s for s in job["steps"] if s.get("id") == "claude")["run"]
+    assert "s/^ARG CLAUDE_CODE_VERSION=" in install and '"@anthropic-ai/claude-code@${version}"' in install and text.count("npm install") == 1
+    pinned = re.search(r"^ARG CLAUDE_CODE_VERSION=(\d+\.\d+\.\d+)$", (ROOT / ".devcontainer" / "Dockerfile").read_text(encoding="utf-8"), re.M)
+    assert pinned, "the reviewer installs the version .devcontainer/Dockerfile pins"
     model = next(s for s in job["steps"] if s.get("id") == "model")
     args = " ".join(model["run"].split())
     assert '"$CLAUDE" -p --model claude-opus-5-5 --tools "" --max-turns 2 --output-format json --json-schema' in args

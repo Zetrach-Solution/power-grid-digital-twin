@@ -762,7 +762,7 @@ def test_a_dispatch_from_any_branch_but_main_runs_no_job():
     assert set(jobs) == {"status", "record"}
     for name, job in jobs.items():
         cond = job["if"].replace("${{", "").replace("}}", "").strip()
-        assert cond.startswith("(github.ref == 'refs/heads/main' && "), name
+        assert cond.lstrip("(").startswith("github.ref == 'refs/heads/main' && "), name
 
 
 def test_only_the_record_job_writes_and_it_runs_in_the_production_environment():
@@ -784,7 +784,7 @@ def test_the_record_job_runs_where_the_image_records_are_and_passes_by_tag_throu
     wf = workflow()
     record_job = wf["jobs"]["record"]
     assert record_job["runs-on"] == ["self-hosted", "deploy-staging"]          # the runner that writes the image records (build_images.yml)
-    assert wf["jobs"]["status"]["runs-on"] == ["self-hosted", "linux", "x64", "esi"]          # a read needs no records: the runner pool on ESI
+    assert wf["jobs"]["status"]["runs-on"] == "ubuntu-latest"          # a read needs no records: a GitHub-hosted runner
     by_tag = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["by_tag"]
     assert by_tag["type"] == "boolean" and by_tag["default"] is False
     step = record_job["steps"][-1]

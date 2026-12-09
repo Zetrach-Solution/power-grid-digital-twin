@@ -7,8 +7,7 @@
 # (conf/deploy/host.env.template).
 
 runners:
-  pgdt-ai-1:           {labels: [pgdt-ai]}              # .\pgdt-ai, the reviewer workflow
+  pgdt-ai-1:           {labels: [pgdt-ai]}              # .\pgdt-ai; no workflow selects pgdt-ai (the reviewer runs on GitHub-hosted runners)
   pgdt-deploy:         {labels: [deploy]}               # NETWORK SERVICE (orchestration/register_deploy_runner.ps1); takes the staging deploy next
-  pgdt-esi-pool:       {labels: [esi]}                  # the runner pool on ESI (E8): one ephemeral container per queued job, named pgdt-esi-<stamp>; every self-hosted job that needs neither the database nor the Windows host (tests/unit/test_runner_labels.py lists the others); runner group esi, this repository only; rootless Docker on the host, none in the container
-  pgdt-esi-db-pool:    {labels: [esi-db]}               # the runner pool on ESI's database runners (E10 step 2): one ephemeral container per queued job labelled esi-db, named pgdt-esi-db-<stamp>, at most six; the gates workflow's database job alone (tests/unit/test_runner_labels.py, DATABASE_JOBS); on the docker network pgdt-dev with the read-only role's files mounted read-only; runner group esi, this repository only
+  pgdt-esi-db-pool:    {labels: [esi-db]}               # the runner pool on ESI (E10 step 2): one ephemeral container per queued job labelled esi-db, named pgdt-esi-db-<stamp>, at most six; the jobs that need the database alone (tests/unit/test_runner_labels.py, DATABASE_JOBS: the gates workflow's database job and the agent job's `work`); on the docker network pgdt-dev with the read-only role's files mounted read-only; runner group esi, this repository only. Every job that needs no database runs on GitHub-hosted runners (2026-12-09)
   ${PGDT_SESSION_RUNNER_2}:  {labels: [deploy-staging]}     # the logged-on session; the image build, the staging deploy and the production records. Live it still carries `unit`, which no job selects, until the Operator's step (RUNBOOK, "Runner labels")

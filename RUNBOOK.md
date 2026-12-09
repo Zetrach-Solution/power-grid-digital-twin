@@ -1128,7 +1128,7 @@ author's own, and a code owner's approval when a changed path is in `.github/COD
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
-**No merge queue (the project lead, 2026-12-09).** The queue of 2026-12-06 is off: a pull request merges once its required checks pass. Every agent revision merges the current `main` first (#620), the database job runs on request only (#656), and `main` is checked after the merge by `full_suite.yml`, so the queue only ran the unit jobs a second time. The workflows' `merge_group` triggers no longer fire; they are removed with the unit-job consolidation (#647).
+**No merge queue (the project lead, 2026-12-09).** The queue of 2026-12-06 is off: a pull request merges once its required checks pass. Every agent revision merges the current `main` first (#620), the database job runs on request only (#656), and `main` is checked after the merge by `full_suite.yml`, so the queue only ran the unit jobs a second time. `gates.yml` has no `merge_group` trigger.
 
 **The database job runs on request only (the project lead, 2026-12-09).** `contracts, golden, imports (needs the database)` runs only on `workflow_dispatch`, never on a pull request, a merge group or a push: ESI's disk is rotational and the job held every database runner. It is no required check. Run it by hand with `workflow_dispatch` on `gates.yml`. Where the paragraph below says the database job runs in the queue or on a push, this paragraph wins.
 
@@ -1461,61 +1461,57 @@ platform on ESI").
 
 ## Runner pool on ESI (2026-12-02)
 
-The **runner pool** runs GitHub Actions jobs labelled `esi` or `esi-db` on the ESI server, one ephemeral runner per job, each in its own
-container. It is GitHub's mainstream form for autoscaled self-hosted runners: for each runner the scaler asks GitHub for a **JIT
-configuration** (`POST /orgs/Zetrach-Solution/actions/runners/generate-jitconfig`), which registers one runner for one job, and starts
-one container with it; the runner takes one job, removes itself and exits, and `docker run --rm` removes the container. GitHub's own
-autoscaler, Actions Runner Controller, does the same but needs Kubernetes, which the ESI server does not have; the scaler is that
-controller's loop on the account's rootless Docker, without the cluster.
+The **runner pool** runs the GitHub Actions jobs that need the development database, labelled `esi-db`, on the ESI server, one ephemeral
+runner per job, each in its own container. It is GitHub's mainstream form for autoscaled self-hosted runners: for each runner the scaler
+asks GitHub for a **JIT configuration** (`POST /orgs/Zetrach-Solution/actions/runners/generate-jitconfig`), which registers one runner
+for one job, and starts one container with it; the runner takes one job, removes itself and exits, and `docker run --rm` removes the
+container. GitHub's own autoscaler, Actions Runner Controller, does the same but needs Kubernetes, which the ESI server does not have; the
+scaler is that controller's loop on the account's rootless Docker, without the cluster.
 
-Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
-`gates.yml` the jobs `changes`, `web`, `unit`, the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the authority alert, the `status` job
-of `promote.yml` and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` and the database agent job (`claude_db.yml`, "Agent jobs") alone ("The database job's runners", below). The
-required check among them (`unit tests (no database)`) runs here, so while the
-scaler is stopped every pull request waits in GitHub's queue and none can merge. The jobs that stay on the Windows host's runners, and
-why, are listed in `tests/unit/test_runner_labels.py` (`WINDOWS_HOST_JOBS`): the image build, the staging deploy, the production records
-and the reviewer. The few tests that run only on Windows skip themselves on the pool, so no CI job runs them (`full_suite.yml` names them).
+**Which runner takes which job** (the project lead, 2026-12-09). Every job that needs neither the database nor the Windows host runs on
+GitHub-hosted runners (`ubuntu-latest`; the repository is public, so they cost nothing): in `gates.yml` the jobs `changes`, `web` and
+`unit`, the whole suite on main (`full_suite.yml`, which also measures coverage), the end-to-end specs (`e2e.yml`, on request: eight
+shards of `e2e`, `e2e_all`), the dependency review (`supply_chain.yml`), the authority alert, the reviewer and its weekly audit, the `status` job of
+`promote.yml`, the agent jobs of `claude.yml` and the `admit` and `publish` jobs of `claude_db.yml` ("Agent jobs"). Only the jobs that
+need the database run here, on runners labelled `esi-db`: the database job of `gates.yml` (on request) and the database agent job's
+`work` (`claude_db.yml`; "The database job's runners", below; `DATABASE_JOBS` in
+`tests/unit/test_runner_labels.py`). The jobs that stay on the Windows host's runners, and why, are listed in the same test
+(`WINDOWS_HOST_JOBS`): the image build, the staging deploy and the production records. The required check `unit tests (no database)` no
+longer waits for the scaler. The few tests that run only on Windows skip themselves on Linux, so no CI job runs them (`full_suite.yml`
+names them). The label `esi` is retired: no workflow selects it and `.github/runners.yaml` declares no runner with it.
 
-**One unit job** (2026-12-09): the required check `unit tests (no database)` is the single job `unit` of `gates.yml`. It sets the Python environment up
-once (`setup-pgdt`: the runner image's locked environment, linked in, when the checkout's lock is the one the image was built from, so only the editable
-install of the repository runs; any other lock builds the environment from the lock, with a warning to rebuild the image), then runs the imports check and the
-contracts that read no database side by side, then pytest with pytest-xdist over `PGDT_CPUS`. The pytest step runs even when the first failed, so one failure
-never hides the other. Six jobs, each with its own 40-120 s install, ran this before; the whole suite on main (`full_suite.yml`) was already one job. A pull
-request runs only the tests its change reaches: on `pull_request` the step adds `--changed-from "$BASE_SHA"` (the pull request's base), and
-`tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks `contract_scope.tests_needed` (the import graph of `import_closure`, plus the tests that
-name a changed file in their text) and skips the other test files before importing them. The first line of the pytest output says how many test files were
-selected, or why the whole suite runs: a change to a non-Python file, to `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or a
-module that cannot be read. The merge queue (`merge_group`) and `workflow_dispatch` give no `--changed-from` and run everything, so the queue is the place where
-the whole suite must pass before a merge. The reviewer's test summary (`governance/review_tests.py`) reads this job's log. The cap on running containers
-(`--max-runners`) is sixteen for the two labels together (raised from eight on 2026-12-04 by the project lead); it is the host's to weigh: a container may use 6
-CPUs and 16 GB at most, so a full pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
-`tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the job's shape.
-
-The image carries what those jobs call and cannot download through the egress allowlist: Python 3.12 and uv, Node.js of the major
-`web/.nvmrc` names, curl and jq, Debian's psql client (dt/db's DSN route runs it for the database job), and Playwright's headless shell with its system libraries and fonts at the version
-`web/package-lock.json` locks (`PLAYWRIGHT_VERSION` and `PLAYWRIGHT_CORE_INTEGRITY` in the `runner` stage, the installer tarball
-checked against that hash; a test holds both equal to the lock's). A pull request that moves Playwright in the lock raises both
-there too, from the lock's `node_modules/playwright-core` entry, and the image is rebuilt (below) before it merges: until then the e2e
-jobs stop at their version check.
+**One unit job** (2026-12-09): the required check `unit tests (no database)` is the single job `unit` of `gates.yml`, on a GitHub-hosted
+runner. It sets the Python environment up once (`setup-pgdt`: uv from `astral-sh/setup-uv`, its cache keyed on `requirements_lock.txt`,
+then the venv from the lock and the editable install of the repository), then runs the imports check and the contracts that read no
+database in the background beside pytest with pytest-xdist, each over the runner's CPUs (`nproc`). Each is reported, so one failure never
+hides another. A pull request runs only the tests its change reaches: on `pull_request` the step adds `--changed-from "$BASE_SHA"` (the
+pull request's base), and `tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks `contract_scope.tests_needed` (the import
+graph of `import_closure`, plus the tests that name a changed file in their text) and skips the other test files before importing them.
+The first line of the pytest output says how many test files were selected, or why the whole suite runs: a change to a non-Python file, to
+`tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or a module that cannot be read. `workflow_dispatch`
+gives no `--changed-from` and runs everything; `full_suite.yml` runs the whole suite on main after each merge. The reviewer's test summary
+(`governance/review_tests.py`) reads this job's log. `tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the
+job's shape.
 
 **The end-to-end specs run in eight shards** (2026-12-03), on request only (tiered gates, 2026-12-08; "Tiered gates" under
-"The GitHub rulesets"): `e2e.yml` answers `workflow_dispatch` and nothing else, so no pull request, merge group or push starts it, and the ruleset requires none of its
-checks. A manual run (an agent dispatches it through `governance/as_app.py`) runs every shard whatever changed; `contract_scope.py --needs-e2e` is not called by a
-workflow now. `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer's decision waits for the required checks, which a red end-to-end run must not hold. Its aggregate,
-`end-to-end (web/e2e)`, passes only when every shard passed. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
-path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
-splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
-1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They run in full on each manual run.
+"The GitHub rulesets"): `e2e.yml` answers `workflow_dispatch` and nothing else, so no pull request or push starts it, and the ruleset
+requires none of its checks. A manual run (an agent dispatches it through `governance/as_app.py`) runs every shard whatever changed. Each
+shard runs on a GitHub-hosted runner: `actions/setup-node` installs the Node.js `web/.nvmrc` names, and `npx playwright install
+--with-deps --only-shell chromium` the headless shell of the Playwright version `web/package-lock.json` locks, with its system libraries.
+Its aggregate, `end-to-end (web/e2e)`, passes only when every shard passed. Each shard runs `npx playwright test` with
+`PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose path hashes to shard I, by the unit tests' rule
+(`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which splits a file's three projects across shards: the skip
+guard needs a test's three projects in one run.
 
-The image also carries the locked Python environment (`/opt/venv`, built from `requirements_lock.txt` with every hash checked) and
-that lock's sha256 beside it (`/opt/venv/.pgdt-lock-sha256`). `.github/actions/setup-pgdt` links the job's `.venv` to it when the
-checkout's lock has that sha256 and then installs only the repository (editable, without dependencies): a few seconds where a build from
-the lock took about 40. Any other lock builds `.venv` from the lock as before and prints a warning that names both hashes, so the lock
-stays the only dependency truth and a stale image costs time, never correctness. The front end's jobs (`gates.yml` `web`, `e2e.yml`)
-need Python only for the product copy's reader, which puts the repository on its own path, so they link the environment and install
-nothing (`install-repository: "false"`). The scaler rebuilds the image when a lock change merges (`--rebuild-image`: it compares main's
-lock with the baked sha256 every 5 minutes); Docker's build cache keys the environment's layer on the lock's content, so only that layer
-and the ones after it are built again.
+The image carries what the database jobs call and cannot download through the egress allowlist: Python 3.12 and uv, Node.js of the major
+`web/.nvmrc` names and Claude Code (for the agent job), curl and jq, and Debian's psql client (dt/db's DSN route runs it for the database
+job). It also carries the locked Python environment (`/opt/venv`, built from `requirements_lock.txt` with every hash checked) and that
+lock's sha256 beside it (`/opt/venv/.pgdt-lock-sha256`). `.github/actions/setup-pgdt` links the job's `.venv` to it when the checkout's
+lock has that sha256 and then installs only the repository (editable, without dependencies). Any other lock builds `.venv` from the lock
+and prints a warning that names both hashes, so the lock stays the only dependency truth and a stale image costs time, never correctness.
+The scaler rebuilds the image when a lock change merges (`--rebuild-image`: it compares main's lock with the baked sha256 every 5
+minutes); Docker's build cache keys the environment's layer on the lock's content, so only that layer and the ones after it are built
+again.
 
 | part | where | what |
 |---|---|---|
@@ -1524,34 +1520,23 @@ and the ones after it are built again.
 | user unit `pgdt-runner-scaler.service` | `conf/deploy/host_tasks.yaml`, `user_host_services` | the scaler, restarted on failure; written by `install_user_env.sh`, enabled by hand (below) |
 | GitHub App `pgdt-runners` | key `~/.config/pgdt/runner-app.pem`, mode 0600 | organisation self-hosted runners (write) and actions (read); the scaler names the key by path and openssl signs with it |
 
-**What a poll does.** One poll serves both labels, with one read of GitHub for the two. For each label it stops a container of that
-label older than 6 hours; it deletes a registered pool runner (name `pgdt-esi-...` or `pgdt-esi-db-...`) that is offline and has no
-running container of either label; it reads the queued jobs of `Zetrach-Solution/power-grid-digital-twin` that a runner of each label can take
-(labels within `self-hosted`, `linux`, `x64` and the label, and the label among them: a job never matches both), and for each label,
-`esi-db` first, starts min(queued - idle, cap - running) runners, where idle is the label's running containers whose runner has no job
-yet and the cap is 2 for `esi-db`, all within 16 running containers of the two labels together (`--max-runners`). Each container gets 6 CPUs, 16 GB of
-memory and 4096 processes, the agent sandbox's capabilities (NET_ADMIN and NET_RAW, for the egress allowlist; IPv6 off), the labels
-`pgdt.runner-pool=<label>` and `pgdt.runner-pool.started=<Unix seconds>`, no Docker socket, no checkout, and no secret but its own JIT
-configuration, which reaches it in an environment variable, never on a command line. Every runner mounts the scaler's copy of
-GitHub's `/meta` read-only (below); beyond it, a runner labelled `esi` gets no volume and no network but Docker's default one; what a
-runner labelled `esi-db` gets besides is below. Each action is one line in the unit's journal;
-no line carries the key, the JWT, a token, a JIT configuration or anything of the database's files. The flags (`--max-runners`,
-`--max-database-runners`, `--max-age`, `--cpus`, `--memory`, `--label` once per label, `--database-credentials`, `--state`, `--repositories`,
-`--runner-group-id`) change these for one run.
+**What a poll does.** The host's unit runs the scaler for the label `esi-db` alone (`--label esi-db` on `ExecStart` in
+`conf/deploy/host_tasks.yaml`). Each poll stops a container of that label older than 6 hours; it deletes a registered pool runner (name
+`pgdt-esi-db-...`) that is offline and has no running container; it reads the queued jobs of `Zetrach-Solution/power-grid-digital-twin`
+that a runner of the label can take (labels within `self-hosted`, `linux`, `x64` and the label, and the label among them), and starts
+min(queued - idle, cap - running) runners, where idle is the label's running containers whose runner has no job yet and the cap is
+`--max-database-runners` (6 on the host), within `--max-runners`. Each container gets 6 CPUs, 16 GB of memory and 4096 processes, the
+agent sandbox's capabilities (NET_ADMIN and NET_RAW, for the egress allowlist; IPv6 off), the labels `pgdt.runner-pool=<label>` and
+`pgdt.runner-pool.started=<Unix seconds>`, no Docker socket, no checkout, and no secret but its own JIT configuration, which reaches it in
+an environment variable, never on a command line. Every runner mounts the scaler's copy of GitHub's `/meta` read-only (below); what a
+runner labelled `esi-db` gets besides is below. Each action is one line in the unit's journal; no line carries the key, the JWT, a
+token, a JIT configuration or anything of the database's files. The flags (`--max-runners`, `--max-database-runners`, `--max-age`,
+`--cpus`, `--memory`, `--label` once per label, `--database-credentials`, `--state`, `--repositories`, `--runner-group-id`) change these
+for one run.
 
-**Warm runners** (`--warm-runners`, 2026-12-04; Actions Runner Controller calls it `minRunners`). Each job waits for a poll (every 15 s)
-and a container start: about 30 s queued at the median of the recent pull requests, paid once for each wave of jobs (the first wave,
-then `unit`, which gathers the unit tests' parts). With `--warm-runners N` the scaler keeps N idle `esi` containers started ahead
-of the queue, so up to N queued jobs start within seconds, and refills them each poll within `--max-runners`; never for `esi-db`.
-The default is 0, the pool as before. It is the host's choice, not the repository's, because it changes fork safety: an idle
-container takes whatever queued job its labels match, so a fork's approved run can reach a warm runner before a poll holds the
-label, and the hold then stops that container after it took the job instead of registering none. The host runs `--warm-runners 8`
-(the project lead, 2026-12-04): a pull request's first wave is about ten `esi` jobs, and eight cover the required checks' jobs and
-the gathering wave. The repository is public, and a fork's workflows run only after approval for every external contributor. Every
-self-hosted job's condition also skips a pull request from a fork (`fork_findings`, governance/runner_labels.py), so an approved
-fork run queues no job a warm runner can take. Each idle container holds the runner's listener, a few hundred MB, so watch
-`docker stats` as for `--max-runners`. The flag sits on `ExecStart` in `conf/deploy/host_tasks.yaml` (`pgdt-runner-scaler.service`);
-after a change, install the unit as below and restart it.
+The scaler still serves the retired label `esi` when it is started without `--label` (its default is both labels) or with `--label esi`,
+and keeps `--warm-runners` (idle `esi` containers ahead of the queue; never `esi-db`). No workflow selects `esi` since 2026-12-09, so
+neither starts anything the unit needs; that half of `orchestration/runners/scaler.py` and its tests are left for a change of their own.
 
 **GitHub's addresses come from the scaler.** Each container's egress allowlist needs GitHub's `/meta` (its address ranges and the
 names a runner reaches). Read without a token, `/meta` counts against GitHub's limit of 60 requests an hour for one address, which every
@@ -1559,8 +1544,8 @@ container on the server shares: on 2026-12-04 the pool started about 260 contain
 container exited at its start ("cannot read https://api.github.com/meta"); even without that churn the limit would cap the pool at 60
 jobs an hour. The scaler now reads `/meta` with its installation token (5,000 requests an hour) when a runner is about to start and its
 copy is more than an hour old, keeps it as `~/.config/pgdt/runner-pool/github-meta.json` (mode 0600, in a 0700 folder;
-`PGDT_RUNNER_STATE` or `--state` names another folder), and mounts it read-only at `/etc/pgdt/github-meta.json` into every runner of
-either label. The script reads that file only when the runner profile holds and the file is root's (the mount); otherwise, as in the
+`PGDT_RUNNER_STATE` or `--state` names another folder), and mounts it read-only at `/etc/pgdt/github-meta.json` into every runner.
+The script reads that file only when the runner profile holds and the file is root's (the mount); otherwise, as in the
 agent sandbox, it asks api.github.com. Its first summary line names the source. A failed read keeps the last good copy (a `meta-failed`
 line, tried again after five minutes); with no copy at all the runners start without the mount, as before. The script is part of the
 image, so the image is rebuilt (below) for a change to it to reach the runners.
@@ -1601,8 +1586,8 @@ systemctl --user enable --now pgdt-runner-scaler.service
 
 ```bash
 systemctl --user status pgdt-runner-scaler.service
-journalctl --user -u pgdt-runner-scaler.service -n 50          # begin, token, poll (one line per label), start, stop, delete, refuse, transient, error lines
-docker ps --filter label=pgdt.runner-pool=esi                  # the pool's containers of one label (esi-db for the other)
+journalctl --user -u pgdt-runner-scaler.service -n 50          # begin, token, poll, start, stop, delete, refuse, transient, error lines
+docker ps --filter label=pgdt.runner-pool=esi-db               # the pool's containers
 ```
 
 **Check an agent job on the pool.** Dispatch `claude_db.yml` on a small database issue ("Agent jobs"; trial T0 of decision 0066).

@@ -131,28 +131,6 @@ RUN git init -q /tmp/cca \
  && for d in /tmp/cca /tmp/cca/base-action; do if [ -f "$d/package.json" ]; then (cd "$d" && bun install --frozen-lockfile); fi; done \
  && rm -rf /tmp/cca \
  && test -d "${BUN_INSTALL_CACHE_DIR}"
-USER root
-# Playwright's headless shell for the e2e jobs (.github/workflows/e2e.yml), at the version web/package-lock.json locks (tests/unit/test_devcontainer.py
-# holds the two equal), with the system libraries and fonts it needs (`--with-deps`: Playwright's own list for this Debian release, Japanese fonts
-# among them). It is installed here, when the image is built, because the runner's egress allowlist does not reach Playwright's download hosts and
-# `dev` cannot run apt. PGDT_PLAYWRIGHT_VERSION tells the job which version the image carries, and the job stops by name when the lock names
-# another: a lock that moves Playwright raises PLAYWRIGHT_VERSION and PLAYWRIGHT_CORE_INTEGRITY here in the same pull request, and the image is
-# rebuilt. The installer is playwright-core, which has no dependencies and carries the `install` command and the browser revisions: its npm
-# tarball is checked against the lock's own integrity (sha512) before it is unpacked or run, as the runner's archive is. The browser archives
-# it then downloads are Playwright's, checked by nothing here beyond TLS. The browsers folder is dev's, because Playwright records there which
-# installations use it.
-ARG PLAYWRIGHT_VERSION=1.65.1
-ARG PLAYWRIGHT_CORE_INTEGRITY=sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
-    PGDT_PLAYWRIGHT_VERSION=${PLAYWRIGHT_VERSION}
-RUN curl -fsSL --retry 3 -o /tmp/playwright-core.tgz \
-      "https://registry.npmjs.org/playwright-core/-/playwright-core-${PLAYWRIGHT_VERSION}.tgz" \
- && echo "$(printf '%s' "${PLAYWRIGHT_CORE_INTEGRITY#sha512-}" | base64 -d | od -An -v -tx1 | tr -d ' \n')  /tmp/playwright-core.tgz" | sha512sum -c - \
- && mkdir -p /tmp/playwright-core \
- && tar -xzf /tmp/playwright-core.tgz -C /tmp/playwright-core \
- && node /tmp/playwright-core/package/cli.js install --with-deps --only-shell chromium \
- && chown -R dev:dev /opt/ms-playwright \
- && rm -rf /tmp/playwright-core /tmp/playwright-core.tgz /var/lib/apt/lists/*
 COPY --chown=root:root --chmod=0755 orchestration/runners/entrypoint.sh /usr/local/bin/runner-entrypoint.sh
 USER dev
 WORKDIR /opt/actions-runner

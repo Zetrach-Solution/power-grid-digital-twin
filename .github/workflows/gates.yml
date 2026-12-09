@@ -1,58 +1,32 @@
-# The gates, in three tiers (the project lead's decision of 2026-12-08; RUNBOOK.md, "Tiered gates"). A pull request's checks stay fast; the heavy ones run once per
-# merge, in the merge queue, and still block main.
+# The gates, in two tiers (the project lead's decisions of 2026-12-08 and 2026-12-09; RUNBOOK.md, "Tiered gates"). There is no merge queue (decision 0068; the
+# ruleset in infra/terraform/github/main.tf): a pull request merges once its required check passes, and main is checked after the merge.
 #   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: ruff and mypy, the imports check,
 #       the contracts that read no database, the unit tests the change reaches).
-#   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
 #   T3, a push to main: full_suite.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
 # The ruleset requires `unit tests (no database)` only (issue #678): it runs C17 with the other contracts that read no database. The database job and
 # `end-to-end (web/e2e)` are no required check.
 #
-# One database run at a time on a push to main follows the pull request's old rule (2026-11-24, 2026-11-27): the five state contracts run when the merge touches one of their
-# inputs, and in full when the database is written and daily. They were 1,269 s of the push run's 1,669 s contracts step and held a database runner.
-# The golden reference is not read again, on a push or in the queue, while its recorded pass holds: the same database fingerprint and the same inputs, within a day
-# (2026-12-03; governance/state_cache.py, the step's comment).
+# The golden reference is not read again while its recorded pass holds: the same database fingerprint and the same inputs, within a day (2026-12-03;
+# governance/state_cache.py, the step's comment).
 #
-# Two tiers of contracts (2026-11-24). `unit` (no database) runs the 16 contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
-# side, on every pull request and in the queue; the database job runs every contract on the merge group's commit and on main. The count of contracts does not change
-# (C27 counts them against the runner).
+# Two tiers of contracts (2026-11-24). `unit` (no database) runs the contracts that read none (`check_contracts.py --no-db`) and the imports check, side by
+# side, on every pull request; the database job runs every contract. The count of contracts does not change (C27 counts them against the runner).
 #
-# The merge queue (2026-12-06): `merge_group` runs every job in full on the merge group's commit, so each required check reports there: `changes` runs on a pull request
-# only (the queue has no pull request to list files of), so the queue runs `web` and every contract, the imports check and the golden reference. A failed run in the queue
-# removes the pull request from the queue; agent_job_trigger.yml sees the failed run and dispatches a revision (RUNBOOK, "Revise a pull request").
+# Why two jobs. The unit tests (`unit`, one job) need no database; `gates` does. Splitting them means a database outage (there was a twenty-six day one) cannot
+# hide a genuine code regression behind an infrastructure failure.
 #
-# Everything here already existed and was run by hand. That is the problem this
-# file solves: a check somebody has to remember is a check that lapses. Three
-# incidents in this repository were found by these gates, and each was found
-# because somebody happened to run them.
-#
-# Why a self-hosted runner. The contracts and the golden reference need the
-# development database on ESI (the warehouse's allowed schemas, all but proprietary,
-# archive and exp_estimation; RUNBOOK, "Development database on ESI"), read as the
-# read-only role pgdt_ci_ro over TCP, with no Docker in the job. A GitHub-hosted runner
-# cannot reach it, and running only the checks that need no database would leave
-# out the three that matter most.
-#
-# Why two jobs. The unit tests (`unit`, one job) need no database; `gates` does. Splitting them means a
-# database outage — and there was a twenty-six day one — cannot hide a genuine
-# code regression behind an infrastructure failure.
-#
-# Every job runs on the Linux runner pool on ESI (RUNBOOK, "Runner pool on ESI"), in
-# bash, each in a new container: `changes`, `web` and the unit tests' jobs on runners
-# labelled esi, which reach no database, and `gates` on a runner labelled esi-db, the
-# only runners that join the development database's network and hold the read-only
-# role's files. The jobs that do not wait for one another start together, so a pull
-# request's checks take as long as the longest job, not the sum (2026-12-03). Only `web`
-# waits for `changes`; the jobs behind the required checks wait for nothing that
-# another runner must start first.
+# Where they run (the project lead, 2026-12-09). `changes`, `web` and `unit` need no database, so they run on GitHub-hosted runners (`ubuntu-latest`; the
+# repository is public, so they cost nothing), each a new virtual machine. `gates` needs the development database on ESI (the warehouse's allowed schemas, all but
+# proprietary, archive and exp_estimation; RUNBOOK, "Development database on ESI"), read as the read-only role pgdt_ci_ro over TCP, which a GitHub-hosted runner
+# cannot reach: it runs on a runner of the pool on ESI labelled esi-db (RUNBOOK, "Runner pool on ESI"), the only runners that join the database's network and
+# hold the read-only role's files. Only `web` waits for `changes`; the required check waits for nothing.
 
 name: gates
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]   # a draft runs nothing until it is marked ready (2026-11-22)
-  merge_group:
-    types: [checks_requested]   # GitHub's merge queue: the required check reports on the merge group's commit
   push:
     branches: [main]
   workflow_dispatch:
@@ -82,10 +56,10 @@ jobs:
     # reads it, the API description, the environment, the rule, this file; e2e.yml asks the same rule for the end-to-end specs). The database job asks its own
     # question in its first step (2026-12-04), so no required check waits for this job. A manual run has no `changes`, so its output is empty, which is not 'false',
     # and the `web` job runs.
-    # A few seconds on the runner pool on ESI (2026-12-03: 55 s before, 41 of them building a Python environment only to run one standard-library script): no checkout
-    # of the pull request, no environment, the base's one file and the runner image's own Python. dorny/paths-filter is pinned by commit (v3.0.4).
-    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    # A few seconds (2026-12-03: 55 s before, 41 of them building a Python environment only to run one standard-library script): no checkout of the pull request,
+    # no environment, the base's one file and the runner's own python3. dorny/paths-filter is pinned by commit (v3.0.4).
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     defaults:
       run:
@@ -115,7 +89,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       # Which jobs does the pull request need? The rules are governance/contract_scope.py's, applied to the list of its files (for a pull request paths-filter reads it
-      # from the API, so the pull request is never checked out here). The script reads only the standard library, so the runner image's Python runs it isolated (-I)
+      # from the API, so the pull request is never checked out here). The script reads only the standard library, so the runner's own python3 runs it isolated (-I)
       # and without site-packages (-S). Anything unreadable, an empty list or a failed step leaves an output empty, which is not 'false', so that job runs.
       - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
         id: l
@@ -139,11 +113,11 @@ jobs:
     name: front end (web/)
     # The checks web/ has always had and nothing ran: types, lint, formatting and the unit tests, from a clean install. They are at zero, so each holds at zero from the
     # first run. Skipped (and so passed, for the required check) when a pull request changes nothing the front end reads (`changes.web`); `changes` is empty for a
-    # manual run or when it failed, which is not 'false', so the job runs. On the runner pool on ESI, with no database; the runner image carries the Node.js major
-    # web/.nvmrc names. The browser specs are e2e.yml, run by the same rule.
+    # manual run or when it failed, which is not 'false', so the job runs. GitHub-hosted, with no database; actions/setup-node installs the Node.js web/.nvmrc
+    # names and caches npm's downloads on web/package-lock.json. The browser specs are e2e.yml, on request.
     needs: [changes]
-    if: ${{ (!cancelled() && github.event_name != 'push' && needs.changes.outputs.web != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}      # a draft runs nothing: `changes` is skipped on a draft, its output is empty, and empty is not 'false'
-    runs-on: [self-hosted, linux, x64, esi]
+    if: ${{ !cancelled() && github.event_name != 'push' && needs.changes.outputs.web != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}      # a draft runs nothing: `changes` is skipped on a draft, its output is empty, and empty is not 'false'
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -154,16 +128,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - name: node is the major version web/ pins
-        run: |
-          # web/.nvmrc and package.json `engines` pin the version; the runner image has one installed (.devcontainer/Dockerfile, NODE_IMAGE). A different major would change what the checks mean.
-          want="$(tr -d '[:space:]' < .nvmrc)"; want="${want%%.*}"
-          have="$(node --version)"; have="${have#v}"; have="${have%%.*}"
-          if [ "$have" != "$want" ]; then echo "::error::node $have is installed, web/.nvmrc names $want"; exit 1; fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       # Python, for one reader: the product copy goes into the build and the tests through the copy loader's own rule (web/scripts/publishedCopy.ts runs
       # web/scripts/bundle_rows.py, whose dt.core imports numpy). Those scripts run isolated (-I) and put the repository on sys.path themselves, so the locked
-      # packages are all they need: no repository install, and on the runner pool the image's environment is linked as it is (2026-12-03: 25 s before).
+      # packages are all they need: no repository install.
       - name: the Python environment from the lock file, for the product copy's reader (no repository install)
         uses: ./.github/actions/setup-pgdt
         with:
@@ -184,20 +157,18 @@ jobs:
       - name: unit tests
         run: npm test
 
-  # The unit tests, in one container of the ESI runner pool (RUNBOOK, "Runner pool on ESI"), the required check. Six jobs each built the environment (40-120 s) to run
-  # a few tests (2026-12-09); now the environment is set up once (setup-pgdt: the runner image's locked environment when the lock is the one it was built from), and the
-  # imports check, the contracts that read no database and the test files the change reaches run in it. The container is new from the runner image and nothing persists
-  # between jobs. It needs no database (DT_DB_CONTAINER and DT_DSN point nowhere, so a test that reaches for one fails rather than finding the development database),
-  # and the repository holds no NDA data. A pull request runs the test files its change reaches (`--changed-from`, tests/conftest.py; governance/contract_scope.py
-  # `tests_needed`: the import graph, and the tests that read a changed file as text), or all of them when the rule cannot tell; the merge queue and a manual run, where
-  # BASE_SHA is empty, run the whole suite. PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and pytest-xdist size their workers to it,
-  # and a step fails if it is unset rather than guessing a number. The four run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a failure of one does not hide another.
-  # Lint and types are plain `ruff check .`, `ruff format --check .` and `mypy`, configured in pyproject.toml, over the whole repository.
-  # The job is not skipped by any path condition: a skipped required check counts as passed.
+  # The unit tests, the required check, on a GitHub-hosted runner. The environment is set up once (setup-pgdt: uv, its cache keyed on the lock), and lint and types,
+  # the imports check, the contracts that read no database and the test files the change reaches run in it. It needs no database (DT_DB_CONTAINER and DT_DSN point
+  # nowhere, so a test that reaches for one fails rather than finding a database), and the repository holds no NDA data. A pull request runs the test files its change
+  # reaches (`--changed-from`, tests/conftest.py; governance/contract_scope.py `tests_needed`: the import graph, and the tests that read a changed file as text), or all
+  # of them when the rule cannot tell; a manual run, where BASE_SHA is empty, runs the whole suite. The imports check and pytest-xdist size their workers to the
+  # runner's CPUs (nproc). The four run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a
+  # failure of one does not hide another. Lint and types are plain `ruff check .`, `ruff format --check .` and `mypy`, configured in pyproject.toml, over the whole
+  # repository. The job is not skipped by any path condition: a skipped required check counts as passed.
   unit:
     name: unit tests (no database)
-    if: ${{ (github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}      # a draft runs nothing; a push runs the database job only
-    runs-on: [self-hosted, linux, x64, esi]
+    if: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}      # a draft runs nothing; a push runs nothing here (full_suite.yml tests main)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
@@ -226,7 +197,7 @@ jobs:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
         # Fails closed: a contract in this set that tries to read the database raises (governance/check_contracts.py --no-db), it is not skipped.
         run: |
-          cpus="${PGDT_CPUS:?the ESI pool scaler sets it}"
+          cpus="$(nproc)"
           ( rc=0
             .venv/bin/python -m ruff check . || rc=1
             .venv/bin/python -m ruff format --check . || rc=1
@@ -266,10 +237,9 @@ jobs:
     # 120, not 45 (2026-12-03): a run that touches the inputs of the five state contracts runs them in full; they took 1,269 s on the Windows
     # runner and outran 45 minutes on ESI's rotational disk (C2 alone over 33 minutes). The state cache and a faster C2 are the follow-up.
     timeout-minutes: 120
-    # On request only (the project lead, 2026-12-09): ESI's disk is rotational and the job held every database runner, so no pull request, merge group or push
-    # starts it; the project lead runs it by hand (workflow_dispatch) on a schedule of their own. Until then (2026-12-08) it was tier T2: the merge queue, a push to main and a manual run, never a pull request. On a pull request the job is skipped, which a required check counts as
-    # passed, so the name stays what the ruleset requires and a pull request's checks do not wait for a database runner. Beside the unit job, not after it (2026-11-22): a
-    # failing test must not hide a database regression, nor the reverse (the reason for two jobs). Nothing comes first: a merge group and a push run every contract in full.
+    # On request only (the project lead, 2026-12-09): ESI's disk is rotational and the job held every database runner, so no pull request or push starts it; the
+    # project lead runs it by hand (workflow_dispatch) on a schedule of their own, and it runs every contract in full. It is no required check, so a pull request's
+    # checks never wait for a database runner. Not after the unit job (2026-11-22): a failing test must not hide a database regression, nor the reverse.
     if: ${{ (github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     defaults:
       run:
@@ -387,7 +357,7 @@ jobs:
         env:
           # The unit job runs the whole suite and is a required check of its own, so this job does not wait for it (2026-11-22):
           # the two run side by side and feedback takes the longer leg, not the sum. A push to main has no unit job: full_suite.yml runs the suite there.
-          DT_C19_JUDGED_BY: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
+          DT_C19_JUDGED_BY: ${{ github.event_name == 'pull_request' && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}
           PGDT_GOLDEN_CACHE: ${{ runner.temp }}/golden-pass/golden_pass.json
         run: |
           before="$(sha256sum "$PGDT_GOLDEN_CACHE" 2>/dev/null || true)"
