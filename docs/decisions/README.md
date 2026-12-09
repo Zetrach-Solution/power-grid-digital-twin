@@ -65,7 +65,7 @@ number stays taken here.
 | [0012](0012-c17-publication-reads-and-bare-roots.md) | C17 accepts one publication read, and skips a bare root only when it is joined further | 2026-09-13 | Project lead |
 | [0013](0013-integrated-methods-reproduced-faithfully.md) | A method another researcher owns is reproduced faithfully, and its validity is theirs to claim | 2026-09-13 | Project lead |
 | [0014](0014-two-new-key-numbers.md) | Two new key numbers: TEPCO H0 full-year accuracy and the monthly CV under sample SD | 2026-09-13 | Project lead |
-| 0015 (pgdt-ops) | Agents act under their own identity, merges go through a program, and every framework change is measured | 2026-09-15 | Project lead |
+| 0015 (pgdt-ops) | Agents act under their own identity, merges go through a program, and every framework change is measured (§4 superseded by 0068) | 2026-09-15 | Project lead |
 | [0016](0016-scores-on-the-validation-side-and-a-standing-validator.md) | Scores live on the validation side, three open questions are settled, and the validator becomes a standing role | 2026-09-15 | Project lead |
 | [0017](0017-platform-first.md) | The platform comes first, and the estimation workflow is re-orchestrated on it later | 2026-09-15 | Project lead |
 | 0018 (pgdt-ops) | The merge gate goes live, and three residual risks are ruled on | 2026-09-15 | Project lead |
@@ -95,7 +95,7 @@ number stays taken here.
 | 0043 (pgdt-ops) | An envelope can cover class 6 for the member exports it names | 2026-11-12 | Project lead |
 | [0044](0044-the-member-product-may-order-stations-by-value.md) | The member product may order stations by value | 2026-11-18 | Project lead |
 | [0045](0045-apache-iceberg-for-versioned-analytical-data.md) | Apache Iceberg for versioned analytical data | 2026-11-18 | Project lead |
-| 0046 (pgdt-ops) | Merging is GitHub-native; the merge gate retires | 2026-11-22 | Project lead |
+| 0046 (pgdt-ops) | Merging is GitHub-native; the merge gate retires (its audit of `main` superseded by 0068) | 2026-11-22 | Project lead |
 | [0047](0047-the-agents-approve-claims-and-the-firewall.md) | The agents approve claims and the firewall documents; `owners` is advisory | 2026-11-22 | Project lead |
 | [0048](0048-the-owners-check-is-removed.md) | The `owners` check and the owner-OK rule are removed | 2026-11-24 | Lead (project lead merges) |
 | [0049](0049-one-source-for-each-kind-of-fact.md) | One source for each kind of fact: the target architecture of the data platform | 2026-11-24 | Project lead (one orchestrator, Airflow, and the declared-table contract; the dataset version members see) and Lead (the rest of the table) |
@@ -115,7 +115,8 @@ number stays taken here.
 | [0064](0064-migrations-by-the-pipeline-as-a-migration-role.md) | Migrations are applied by the pipeline as a migration role (Flyway, baselined at 073 and pub_011); the superuser is break-glass only (Proposed) | 2026-12-06 | Project lead |
 | [0065](0065-the-engine-has-its-own-role-and-each-layer-a-group-role.md) | The engine has its own login role, and each layer a group role (Proposed) | 2026-12-06 | Project lead |
 | [0066](0066-claude-code-action-for-the-agent-pipeline.md) | Evaluate anthropics/claude-code-action as the replacement for the agent dispatch, revision loop and review runner; guards move to the merge (Proposed; trial first) | 2026-12-09 | Project lead (direction); the trial awaits approval |
-| [0067](0067-tiered-gates-heavy-checks-run-in-the-merge-queue.md) | Tiered gates: a pull request keeps the fast checks, the database job and the full suite run in the merge queue, the end-to-end specs on request only | 2026-12-08 | Project lead |
+| [0067](0067-tiered-gates-heavy-checks-run-in-the-merge-queue.md) | Tiered gates: a pull request keeps the fast checks, the database job and the full suite run in the merge queue, the end-to-end specs on request only (superseded by 0068) | 2026-12-08 | Project lead |
+| [0068](0068-the-pull-request-path-is-one-required-check-and-the-ruleset.md) | The pull request path is one required check and the ruleset; the admin role is the only bypass, in pull-request mode, and Rule insights record it; the homegrown main audit and the merge queue retire (supersedes 0067, and 0015 §4 and 0046 in part) | 2026-12-09 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,

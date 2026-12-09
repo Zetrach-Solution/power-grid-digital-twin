@@ -2,7 +2,7 @@
 
 - Date: 2026-12-08
 - Decided by: the project lead (approval of 2026-12-08, issue #610); recorded by an agent job
-- Status: accepted
+- Status: accepted; superseded by 0068
 
 ## Context
 

@@ -1,15 +1,17 @@
 # The accounts and labels the merge checks trust (decision 0015 §2, §4; decision 0019 §4 for
-# reviewer_login; decision 0046), read by orchestration/agent_job/worker.py. The name is
-# the retired merge gate's. None of these is a secret.
+# reviewer_login; decision 0046), read by orchestration/agent_job/worker.py here and by
+# governance/go_check.py in the private repository pgdt-ops. The name is the retired merge
+# gate's. None of these is a secret.
 #
 #   bot_login           the account every agent acts as (governance/as_app.py, the `agents`
 #                       identity): commits, pushes, opens and merges pull requests. Its own
 #                       pgdt-verdict comments do not count — see reviewer_login.
 #   reviewer_login      the reviewer App's bare GraphQL login (governance/as_app.py, the
 #                       `reviewer` identity — it never runs git, so unlike bot_login there is
-#                       no separate git-identity spelling to derive from). Only a genuine
-#                       Bot-typed actor with this login, or the project lead, gives a review
-#                       that counts (decision 0019 §4, plan B).
+#                       no separate git-identity spelling to derive from). The agent job acts
+#                       on a review only from a genuine Bot-typed actor with this login, or a
+#                       code owner (orchestration/agent_job/worker.py, `trusted_reviewer`;
+#                       decision 0019 §4, plan B).
 #   project_lead_login  the project lead's account: the only one whose merge of a reserved
 #                       pull request, or approving review, counts as the project lead's
 #   live_since          this repository's root commit (the cut-over of 2026-12-04); the history
@@ -18,7 +20,8 @@
 bot_login: "pgdt-agents[bot]"
 reviewer_login: "pgdt-reviewer"
 project_lead_login: "Zhihua-Zhong"
-# go_label_id       the GraphQL node id of the repository label `go` (governance/go_check.py). A GO is that label on a `kind/go` issue, added by
+# go_label_id       the GraphQL node id of the repository label `go`, read by governance/go_check.py in the private repository pgdt-ops
+#                   (tests/unit/test_merge_gate_config.py pins its format here). A GO is that label on a `kind/go` issue, added by
 #                   project_lead_login; the id is pinned so that renaming another label to `go` cannot turn its past events into a GO. Until it is
 #                   set every check is refused. Both labels were created by the agents App on 2026-11-10 ("Added only by the project lead's own
 #                   login; agents never add it"); a label grants nothing. Residual: any agents-App session can withdraw a GO by posting a

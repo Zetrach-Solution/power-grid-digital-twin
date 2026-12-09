@@ -125,6 +125,7 @@ def test_the_required_status_checks_are_present():
     want = [(c["context"], str(c["integration_id"])) for c in SNAP["ruleset"]["required_checks"]]
     assert len(want) == 1
     assert sorted(found) == sorted(want)
+    assert {i for _, i in found} == {"15368"}      # GitHub Actions: a check of that name from another app does not satisfy the rule
 
 
 def _max_timeout(workflow: str) -> int:
