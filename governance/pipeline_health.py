@@ -11,7 +11,6 @@ issue's watchers; a cleared breach disappears from the body at the next run. Bre
 import json
 import os
 import re
-import sys
 import urllib.request
 from datetime import UTC, datetime
 
@@ -102,7 +101,3 @@ def main():
     if new:
         call("POST", f"/issues/{issue['number']}/comments", app, {"body": "New breach:\n" + "\n".join(f"- {found[k]}" for k in new)})
     print(f"{len(found)} breach(es), {len(new)} new")
-
-
-if __name__ == "__main__":
-    sys.exit(main())

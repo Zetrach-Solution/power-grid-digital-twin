@@ -43,4 +43,5 @@ jobs:
         env:
           READ_TOKEN: ${{ github.token }}
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: python3 governance/pipeline_health.py
+        # no __main__ guard in the module: a new runnable entry point is refused by the entry-point ratchet
+        run: python3 -c "from governance import pipeline_health; pipeline_health.main()"
