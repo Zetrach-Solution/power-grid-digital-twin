@@ -91,7 +91,7 @@ def test_the_plan_reaches_only_what_the_change_touches():
     names = [c.name for c in fc.plan(["docs/x.md"])]
     assert names == ["contracts (no database)"]
     names = [c.name for c in fc.plan(["dt/api/x.py", "web/src/a.ts"])]
-    assert names[:2] == ["ruff", "mypy"]
+    assert names[:3] == ["ruff check", "ruff format", "mypy"]
     assert "web typecheck" in names and "web unit tests" in names
     assert fc.plan([]) == []
 

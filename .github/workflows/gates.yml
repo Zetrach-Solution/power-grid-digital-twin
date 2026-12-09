@@ -1,7 +1,7 @@
 # The gates, in three tiers (the project lead's decision of 2026-12-08; RUNBOOK.md, "Tiered gates"). A pull request's checks stay fast; the heavy ones run once per
 # merge, in the merge queue, and still block main.
-#   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: the imports check, the contracts that
-#       read no database, the unit tests the change reaches).
+#   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: ruff and mypy, the imports check,
+#       the contracts that read no database, the unit tests the change reaches).
 #   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
 #   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
@@ -191,7 +191,8 @@ jobs:
   # and the repository holds no NDA data. A pull request runs the test files its change reaches (`--changed-from`, tests/conftest.py; governance/contract_scope.py
   # `tests_needed`: the import graph, and the tests that read a changed file as text), or all of them when the rule cannot tell; the merge queue and a manual run, where
   # BASE_SHA is empty, run the whole suite. PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and pytest-xdist size their workers to it,
-  # and a step fails if it is unset rather than guessing a number. The three run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a failure of one does not hide another.
+  # and a step fails if it is unset rather than guessing a number. The four run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a failure of one does not hide another.
+  # Lint and types are plain `ruff check .`, `ruff format --check .` and `mypy`, configured in pyproject.toml, over the whole repository.
   # The job is not skipped by any path condition: a skipped required check counts as passed.
   unit:
     name: unit tests (no database)
@@ -216,9 +217,9 @@ jobs:
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
 
-      # The contracts that read no database and the imports check run in the background while pytest runs in the foreground (2026-12-09: in sequence
-      # they took about 60 s before the tests started). The contracts' and the imports' logs are printed whole afterwards; the step fails when any of the three failed.
-      - name: contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side
+      # Lint and types, the contracts that read no database and the imports check run in the background while pytest runs in the foreground (2026-12-09: in
+      # sequence they took about 60 s before the tests started). Their logs are printed whole afterwards; the step fails when any of the four failed.
+      - name: ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side
         env:
           # The suite runs in this step, and this check passes only when it passed: contract C19 is judged here.
           DT_C19_JUDGED_BY: the unit tests job
@@ -226,6 +227,12 @@ jobs:
         # Fails closed: a contract in this set that tries to read the database raises (governance/check_contracts.py --no-db), it is not skipped.
         run: |
           cpus="${PGDT_CPUS:?the ESI pool scaler sets it}"
+          ( rc=0
+            .venv/bin/python -m ruff check . || rc=1
+            .venv/bin/python -m ruff format --check . || rc=1
+            .venv/bin/python -m mypy || rc=1
+            exit "$rc" ) > "$RUNNER_TEMP/lint.log" 2>&1 &
+          lpid=$!
           .venv/bin/python governance/check_contracts.py --no-db > "$RUNNER_TEMP/contracts.log" 2>&1 &
           cpid=$!
           .venv/bin/python governance/check_imports.py --jobs "$cpus" > "$RUNNER_TEMP/imports.log" 2>&1 &
@@ -238,12 +245,16 @@ jobs:
           wait "$cpid" || contracts=$?
           imports=0
           wait "$ipid" || imports=$?
+          lint=0
+          wait "$lpid" || lint=$?
+          echo "==== ruff check, ruff format --check, mypy (exit $lint)"; cat "$RUNNER_TEMP/lint.log"
           echo "==== contracts that read no database (exit $contracts)"; cat "$RUNNER_TEMP/contracts.log"
           echo "==== imports resolve (exit $imports)"; cat "$RUNNER_TEMP/imports.log"
           if [ "$contracts" != 0 ]; then echo "::error::contracts that read no database: exit $contracts"; fi
           if [ "$imports" != 0 ]; then echo "::error::imports resolve: exit $imports"; fi
+          if [ "$lint" != 0 ]; then echo "::error::ruff or mypy: exit $lint"; fi
           if [ "$tests" != 0 ]; then echo "::error::pytest: exit $tests"; fi
-          [ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$tests" = 0 ]
+          [ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$lint" = 0 ] && [ "$tests" = 0 ]
 
   gates:
     name: contracts, golden, imports (needs the database)

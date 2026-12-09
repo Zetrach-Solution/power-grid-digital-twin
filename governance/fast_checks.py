@@ -6,13 +6,13 @@
     python -m orchestration.agent_job fast-checks --only ruff,mypy # a subset, by name
 
 The checks, each only when the change reaches it:
-  ruff       governance/lint_changed.py on the changed Python files (defect rules, held families, formatting of formatted packages)
+  ruff       `python -m ruff check .` and `python -m ruff format --check .` (pyproject.toml's configuration) when a Python file changed
   mypy       `python -m mypy` (the paths pyproject.toml's [tool.mypy] files hold) when a changed file is under one of them
   pytest     the changed test files, and the test files whose source names a changed module (its dotted name or its file name)
   contracts  governance/check_contracts.py --no-db: the contracts that read no database, whenever anything changed
   web        `npm --prefix web run typecheck` and `npm --prefix web test` when something under web/ changed (and `npm ci` when web/node_modules is missing)
 
-There is no second list: mypy's paths are pyproject.toml's, the ruff rules are lint_changed.py's, the contracts are check_contracts.py's own
+There is no second list: ruff's rules and mypy's paths are pyproject.toml's, the contracts are check_contracts.py's own
 --no-db set. The reach of pytest is a floor, not a promise: the pull request's gates run the whole suite.
 Exit 0 when every check passed, 1 when one failed. The output of a failed check ends the report, cut to its last lines.
 """
@@ -102,7 +102,8 @@ def plan(changed: list[str], root: Path = REPO, cpus: str | None = None) -> list
     out: list[Check] = []
     py = [p for p in changed if p.endswith(".py")]
     if py:
-        out.append(Check("ruff", (PY, "governance/lint_changed.py", "--files", *py), "ruff"))
+        out.append(Check("ruff check", (PY, "-m", "ruff", "check", "."), "ruff"))
+        out.append(Check("ruff format", (PY, "-m", "ruff", "format", "--check", "."), "ruff"))
         if any(_under(p, mypy_paths(root)) for p in py):
             out.append(Check("mypy", (PY, "-m", "mypy"), "mypy"))
     tests = reached_tests(changed, root)

@@ -127,7 +127,6 @@
   "governance/guarded_paths.py",
   "governance/host_paths.py",
   "governance/host_tasks.py",
-  "governance/lint_changed.py",
   "governance/lint_ratchet.py",
   "governance/main_audit.py",
   "governance/migration_engine_reads.py",

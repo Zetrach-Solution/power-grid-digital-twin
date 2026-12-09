@@ -1,14 +1,20 @@
-# The same check CI runs (governance/lint_changed.py, through tests/unit/test_lint_changed.py), on the files staged for this commit.
-# One local hook rather than the ruff-pre-commit repository: it runs the ruff pinned in requirements_lock.txt, so the commit and the
-# pull request cannot disagree about the version, and it needs no network.
-# The mypy hook checks the `files` of [tool.mypy] in pyproject.toml, not the staged files, so a type error surfaces at the commit.
+# The checks CI runs (the unit job of .github/workflows/gates.yml): plain ruff and mypy, configured in pyproject.toml. Local hooks rather than the
+# ruff-pre-commit repository: they run the ruff and mypy pinned in requirements_lock.txt, so the commit and the pull request cannot disagree about the
+# version, and they need no network. ruff gets the staged files (--force-exclude keeps pyproject.toml's exclude lists in force for named files);
+# mypy checks the `files` of [tool.mypy], not the staged files, so a type error surfaces at the commit.
 #   .venv/Scripts/python.exe -m pre-commit install
 repos:
   - repo: local
     hooks:
-      - id: defect-rules
-        name: ruff defect rules and held families (I, B, UP, TID251) on the changed files
-        entry: python governance/lint_changed.py --files
+      - id: ruff-check
+        name: ruff check
+        entry: python -m ruff check --force-exclude
+        language: system
+        types: [python]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format --check
+        entry: python -m ruff format --check --force-exclude
         language: system
         types: [python]
         require_serial: true

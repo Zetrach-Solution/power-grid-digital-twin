@@ -27,7 +27,7 @@ stop. A later job checks your commits and opens the pull request; its gates and 
 5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
 6. English in every file you write (CLAUDE.md, "Language").
 7. Run the unit tests that cover what you changed, `.venv/bin/python -m pytest -q <files>` (add `-n "$PGDT_CPUS"` for many files),
-   then `.venv/bin/python governance/lint_changed.py --base origin/main` and `.venv/bin/python governance/lint_ratchet.py --check`.
+   then `.venv/bin/python -m ruff check .`, `.venv/bin/python -m ruff format --check .`, `.venv/bin/python -m mypy` and `.venv/bin/python governance/lint_ratchet.py --check`.
    For a data-layer change also run `.venv/bin/python governance/check_contracts.py --no-db`. For `web/`, run
    `npm --prefix web ci` once, then `npm --prefix web run typecheck`, `npm --prefix web run lint` and `npm --prefix web test`.
    `.venv/bin/python -m orchestration.agent_job fast-checks` runs the PR gate's fast checks for your change in one command (ruff, mypy, the unit

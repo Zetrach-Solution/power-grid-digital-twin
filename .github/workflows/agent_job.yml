@@ -160,7 +160,7 @@ jobs:
       - name: check out main, no credential kept
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
-          fetch-depth: 0                  # the model reads history; lint_changed.py diffs against origin/main
+          fetch-depth: 0                  # the model reads history and diffs against origin/main
           persist-credentials: false
 
       - name: the Python environment from the lock file, the repository installed

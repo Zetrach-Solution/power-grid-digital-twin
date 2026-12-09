@@ -3,7 +3,6 @@ approved by digest, in a project of its own. File-only: nothing here starts Dock
 import pathlib
 import re
 
-import pytest
 import yaml
 
 LINEAGE = pathlib.Path(__file__).resolve().parents[2] / "orchestration" / "lineage"
