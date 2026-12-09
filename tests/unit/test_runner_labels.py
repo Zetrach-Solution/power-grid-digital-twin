@@ -112,7 +112,7 @@ def test_every_self_hosted_job_runs_for_a_fork_s_event_only_when_its_head_is_thi
     found, seen = rl.fork_findings(ROOT)
     assert found == [] and seen >= 14, (found, seen)
     review = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]
-    assert rl.SAME_REPOSITORY["workflow_run"] in rl.condition(review)                       # a gates run of a fork's head starts no review
+    assert rl.SAME_REPOSITORY["pull_request_target"] in rl.condition(review)                # a fork's pull request starts no review
     base_copy = {wf for wf, doc in rl.load_workflows(ROOT).items() if rl.triggers(doc) & rl.BASE_COPY_EVENTS}
     assert base_copy == {f".github/workflows/{n}.yml" for n in ("agent_job_trigger", "authority_alert", "guard_diff", "reviewer")}, base_copy   # each checks out main only, or nothing at all (agent_job_trigger: hosted, dispatch only; fork_findings)
 
