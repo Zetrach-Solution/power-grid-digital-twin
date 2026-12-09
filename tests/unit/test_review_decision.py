@@ -37,10 +37,17 @@ def test_required_checks_are_the_rulesets_three():
     assert len(rd.REQUIRED_CHECKS) == 3
 
 
-@pytest.mark.parametrize("state", [{"conclusion": "failure"}, {"conclusion": "skipped"}, {"conclusion": None, "status": "in_progress"}])
-def test_a_required_check_that_is_not_success_refuses(state):
+@pytest.mark.parametrize("state", [{"conclusion": "failure"}, {"conclusion": "cancelled"}, {"conclusion": None, "status": "in_progress"}])
+def test_a_required_check_that_did_not_pass_refuses(state):
     d = decide(check_runs=runs(**{rd.REQUIRED_CHECKS[0]: state}))
     assert not d["approve"] and not d["conditions"]["checks"] and "(a)" in d["reasons"][0]
+
+
+@pytest.mark.parametrize("conclusion", ["skipped", "neutral"])
+def test_a_skipped_required_check_counts_as_passed_as_github_counts_it(conclusion):
+    """2026-12-09: the database job is skipped on every pull request (#657); requiring `success` left every agent pull request unapproved (#680)."""
+    d = decide(check_runs=runs(**{"contracts, golden, imports (needs the database)": {"conclusion": conclusion}}))
+    assert d["approve"] and d["conditions"]["checks"]
 
 
 def test_a_missing_required_check_refuses():

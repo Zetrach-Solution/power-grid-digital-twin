@@ -229,7 +229,9 @@ def decide(*, head, reviewed, check_runs, changed_paths, codeowners_text, findin
     for name in required:
         run = standing.get(name)
         state = "missing" if run is None else (run.get("conclusion") if run.get("status") == "completed" else run.get("status"))
-        if state != "success":
+        # Passed as GitHub counts a required check (main_audit.PASSING): the database job is skipped on every pull request since 2026-12-09 (#657), and requiring
+        # `success` here left every agent pull request without an approval, waiting for a person.
+        if state not in main_audit.PASSING:
             bad.append(f"{name}: {state}")
     conditions["checks"] = not bad
     if bad:
