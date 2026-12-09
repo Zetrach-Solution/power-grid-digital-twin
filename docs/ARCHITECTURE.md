@@ -101,7 +101,7 @@ PGDT against the six pillars of the AWS Well-Architected Framework, with the ord
 |---|---|---|
 | `dt/` | the computation kernel: `core`, `db`, `ingest`, `foundation`, `calib`, `engine`, `validate`, `publish`, `disclosure`, `registry`, `grid`, `api` | The only package meant to be imported (`dt/README.md` has the import rules) |
 | `pipelines/` | two entry-point scripts (`sync_canonical.py`, `persist_stage2_fy2024.py`) | Call into `dt/`; nothing in `dt/` calls back |
-| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope, the merge audit (`main_audit.py`) and the policies | What stops the project from breaking its own rules |
+| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope and the policies | What stops the project from breaking its own rules |
 | `db/` | numbered migrations for `lab_database` (`migrate_NNN_*.sql`, applied by `apply_migrations.py`), `init/`, `tuning.py`, and `db/pub/` (the publication database's migrations, grants and loaders) | Schema as code |
 | `conf/` | run parameters (`run/fy2024.yaml`), model settings (`model/`), deployment (`deploy/`), and `gateway/` (Caddyfile, the Keycloak realm file, compose, invitation and preflight scripts) | Configuration only; no derived number is ever configured |
 | `web/` | the product front end, with its own tests (vitest, Playwright) | Reads data through one interface; talks to the API |

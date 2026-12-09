@@ -81,7 +81,13 @@ machine-readable form of the verdict; the prose above it is for people.
   widening, the firewall class's own code) is recorded as `reserved` true with its class,
   never as a must-fix, and stays the project lead's.
 - **The reviewer posts the block itself,** through the reviewer identity. A review counts
-  only from that identity or from the project lead (main_audit.py, decision 0019 §4).
+  only from that identity or from the project lead (decision 0019 §4); the agent job acts on no
+  other (`trusted_reviewer` in `orchestration/agent_job/worker.py`). The ruleset on `main`
+  requires one approving review, never the author's own (`required_approving_review_count = 1`),
+  and a code owner's approval when a changed path is listed in `.github/CODEOWNERS`
+  (`require_code_owner_review = true`); that file names one code owner, the project lead. A
+  push dismisses earlier approvals (`dismiss_stale_reviews_on_push = true`;
+  `infra/terraform/github/main.tf`, `pull_request`; decision 0068).
 - **One verdict per head, never edited or deleted.** A changed mind on the same head is a
   new comment that says it supersedes the earlier one; the latest verdict governs. A reversal
   is also sent at once to the lead assistant and to the author, who does not merge while it
@@ -100,7 +106,7 @@ GitHub pull-request review on the exact head, through the reviewer identity:
 - **It never dismisses a review**, its own or anyone else's. A changed mind is a new review on
   the same head.
 - **The reviewer posts both** the review and the block, and they must agree. The review is
-  what GitHub and main_audit.py read; the block is the record for people.
+  the approval the ruleset requires; the block is the record for people.
 
 ## 7. Escalation
 

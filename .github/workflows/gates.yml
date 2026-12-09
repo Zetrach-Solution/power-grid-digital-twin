@@ -3,7 +3,7 @@
 #   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: the imports check, the contracts that
 #       read no database, the unit tests the change reaches).
 #   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
-#   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
+#   T3, a push to main: full_suite.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
 # The ruleset requires `unit tests (no database)` only (issue #678): it runs C17 with the other contracts that read no database. The database job and
 # `end-to-end (web/e2e)` are no required check.

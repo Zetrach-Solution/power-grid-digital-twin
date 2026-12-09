@@ -14,7 +14,7 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 INSTALL = "-e . --no-deps --no-build-isolation"
-RECIPES = ["orchestration/setup_pgdt_env.ps1", ".github/workflows/main_audit.yml", "orchestration/wsl/install_linux_env.sh", "governance/verify.py"]
+RECIPES = ["orchestration/setup_pgdt_env.ps1", "orchestration/wsl/install_linux_env.sh", "governance/verify.py"]
 
 
 def _pyproject():

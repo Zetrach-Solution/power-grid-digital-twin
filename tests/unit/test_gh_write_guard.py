@@ -157,7 +157,7 @@ def test_a_call_that_is_refused_is_still_refused_beside_japanese_text(script):
 # the rules below were already in the script, and these pin them)
 AS_APP = "python governance/as_app.py --identity agents -- "
 VERBS = {
-    "gh workflow run": ("gh workflow run main_audit.yml --ref main", "gh workflow list"),
+    "gh workflow run": ("gh workflow run full_suite.yml --ref main", "gh workflow list"),
     "gh run rerun": ("gh run rerun 45050817013", "gh run view 45050817013"),
     "gh run cancel": ("gh run cancel 45050817013", "gh run list --limit 5"),
     "gh api -X POST": ("gh api -X POST repos/o/r/issues", "gh api repos/o/r/issues"),

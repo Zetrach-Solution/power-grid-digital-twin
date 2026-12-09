@@ -25,7 +25,7 @@
 #            and the run fails.
 #
 # Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
-# required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
+# required checks (gates.yml) would never run. The App's push does start them, and its commits carry the agents' identity (merge_gate.yaml's bot_login).
 #
 # The database: read only (E31 gap a, #447). `work` runs on a runner labelled esi-db, which the scaler starts for the gates' database job and
 # for this job's `work` alone (tests/unit/test_runner_labels.py, DATABASE_JOBS); `publish` stays on esi and reaches no database. Before the

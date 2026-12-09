@@ -65,7 +65,7 @@ groups:
                 ROW_NUMBER() OVER (PARTITION BY p.name ORDER BY p.created_date DESC) AS rn
                 FROM cicd_pipelines p JOIN cicd_pipeline_commits pc ON pc.pipeline_id = p.id
                 WHERE pc.branch = 'main' AND p.status = 'DONE'
-                AND p.name IN ('gates', 'full unit suite', 'supply chain', 'main audit')) latest
+                AND p.name IN ('gates', 'full unit suite', 'supply chain')) latest
                 WHERE rn = 1 AND result = 'FAILURE' AND finished_date < NOW() - INTERVAL 4 HOUR
           - refId: B
             datasourceUid: __expr__
