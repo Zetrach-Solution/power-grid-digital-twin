@@ -162,39 +162,43 @@ def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_co
     assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}"                           # github.ref is unique per merge group
 
 
-def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
+def test_the_unit_checks_run_the_contracts_and_the_imports_beside_pytest_and_none_hides_another():
     job = JOBS["unit"]
     assert job["env"]["DT_DB_CONTAINER"] == "none-no-db" and job["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
-    step = next(s for s in job["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")
+    step = next(s for s in job["steps"] if s.get("name") == "contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")
     run = step["run"]
     assert step["env"]["DT_C19_JUDGED_BY"] == "the unit tests job"
     assert 'cpus="${PGDT_CPUS:?' in run and 'check_imports.py --jobs "$cpus"' in run
-    assert "check_contracts.py --no-db >" in run and run.index("check_contracts.py --no-db") < run.index("&\n") < run.index("check_imports.py")    # in the background, then the imports
-    assert '|| imports=$?' in run and 'wait "$pid" || contracts=$?' in run                       # bash -e does not stop at the first: both are waited for and both reported
-    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ]')
+    # the contracts and the imports in the background, then pytest in the foreground (2026-12-09: no longer a minute before the tests)
+    assert run.index("check_contracts.py --no-db") < run.index("check_imports.py") < run.index("-m pytest")
+    assert run.count("2>&1 &\n") == 2
+    assert 'wait "$cpid" || contracts=$?' in run and 'wait "$ipid" || imports=$?' in run and "|| tests=$?" in run   # bash -e does not stop at the first
+    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$tests" = 0 ]')
     assert run.index('cat "$RUNNER_TEMP/contracts.log"') < run.index('cat "$RUNNER_TEMP/imports.log"')                   # each log whole, the contracts first
     assert job["steps"][0]["with"]["fetch-depth"] == 0                                            # contract C21 reads the history
 
 
-@pytest.mark.parametrize("contracts_rc, imports_rc", [(0, 0), (1, 0), (0, 3), (2, 1)])
-def test_the_side_by_side_step_fails_when_either_check_fails_and_prints_both_logs(tmp_path, contracts_rc, imports_rc):
-    """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each script with a set exit code."""
+@pytest.mark.parametrize("contracts_rc, imports_rc, tests_rc", [(0, 0, 0), (1, 0, 0), (0, 3, 0), (0, 0, 1), (2, 1, 1)])
+def test_the_side_by_side_step_fails_when_any_check_fails_and_prints_every_log(tmp_path, contracts_rc, imports_rc, tests_rc):
+    """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each program with a set exit code."""
     from bash_support import usable_bash
     bash = usable_bash()
     if bash is None:
         pytest.skip("no usable bash")
-    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")["run"]
+    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == "contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")["run"]
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
     fake.write_text("#!/usr/bin/env bash\n"
                     f'case "$1" in governance/check_contracts.py) echo "contracts said $2"; exit {contracts_rc};; '
-                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
+                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; '
+                    f'-m) echo "pytest said $3 $5 $6"; exit {tests_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
     fake.chmod(0o755)
-    env = {**os.environ, "PGDT_CPUS": "6", "RUNNER_TEMP": str(tmp_path)}
+    env = {**os.environ, "PGDT_CPUS": "6", "RUNNER_TEMP": str(tmp_path), "BASE_SHA": ""}
     r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
-    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0), r.stdout + r.stderr
-    assert "contracts said --no-db" in r.stdout and "imports said --jobs 6" in r.stdout                 # both ran and both logs are shown, whichever failed
+    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0 and tests_rc == 0), r.stdout + r.stderr
+    assert "contracts said --no-db" in r.stdout and "imports said --jobs 6" in r.stdout and "pytest said tests -n 6" in r.stdout   # all three ran and are shown
     assert f"contracts that read no database (exit {contracts_rc})" in r.stdout and f"imports resolve (exit {imports_rc})" in r.stdout
+    assert ("::error::pytest: exit" in r.stdout) == (tests_rc != 0)
     unset = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env={k: v for k, v in env.items() if k != "PGDT_CPUS"},
                            capture_output=True, text=True, timeout=60)
     assert unset.returncode != 0 and "the ESI pool scaler sets it" in unset.stderr                      # no CPU allotment: the step stops rather than guess
