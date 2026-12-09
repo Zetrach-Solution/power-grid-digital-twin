@@ -1,0 +1,79 @@
+# The two alert rules of issue #581, provisioned into DevLake's Grafana (mounted by docker-compose.yml). Both read DevLake's domain tables
+# (`cicd_pipelines`, `cicd_pipeline_commits`) through the dashboard image's MySQL data source, whose uid is `mysql`.
+# Test: tests/unit/test_devlake_alerts.py runs both queries against an in-memory copy of the tables; the live test is in dora.yml's "Done when".
+# Contact point: the platform account adds one in Grafana (the alert goes to it through the default policy); no address is kept here.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: pgdt-delivery
+    folder: PGDT delivery
+    interval: 5m
+    rules:
+      - uid: pgdt-reviewer-3-red
+        title: The reviewer workflow failed three times in a row
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: page, workflow: reviewer}
+        annotations:
+          summary: The last three finished runs of the reviewer workflow all failed.
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: mysql
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              rawSql: >-
+                SELECT COUNT(*) AS failed FROM (
+                SELECT result FROM cicd_pipelines
+                WHERE name = 'reviewer' AND status = 'DONE'
+                ORDER BY created_date DESC LIMIT 3) last3
+                WHERE result = 'FAILURE'
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last, settings: {mode: dropNN}}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{evaluator: {type: gt, params: [2.5]}}]
+      - uid: pgdt-required-red-4h
+        title: A required workflow has been red on main for more than four hours
+        condition: C
+        for: 0m
+        noDataState: OK
+        execErrState: Error
+        labels: {severity: page, branch: main}
+        annotations:
+          summary: The latest finished run on main of a required workflow failed more than four hours ago and no later run has passed.
+        data:
+          - refId: A
+            relativeTimeRange: {from: 600, to: 0}
+            datasourceUid: mysql
+            model:
+              refId: A
+              format: table
+              rawQuery: true
+              rawSql: >-
+                SELECT COUNT(*) AS red FROM (
+                SELECT p.name, p.result, p.finished_date,
+                ROW_NUMBER() OVER (PARTITION BY p.name ORDER BY p.created_date DESC) AS rn
+                FROM cicd_pipelines p JOIN cicd_pipeline_commits pc ON pc.pipeline_id = p.id
+                WHERE pc.branch = 'main' AND p.status = 'DONE'
+                AND p.name IN ('gates', 'full unit suite', 'supply chain', 'main audit')) latest
+                WHERE rn = 1 AND result = 'FAILURE' AND finished_date < NOW() - INTERVAL 4 HOUR
+          - refId: B
+            datasourceUid: __expr__
+            model: {refId: B, type: reduce, expression: A, reducer: last, settings: {mode: dropNN}}
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{evaluator: {type: gt, params: [0.5]}}]

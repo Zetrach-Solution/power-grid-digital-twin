@@ -112,7 +112,7 @@ def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_
 
 def test_the_database_job_condition_and_the_push_trigger():
     assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
-    assert JOBS["gates"]["if"].startswith("${{ (github.event_name != 'pull_request') && ")              # T2 (2026-12-08): the queue, a push to main and a manual run; skipped on a pull request, which a required check counts as passed
+    assert JOBS["gates"]["if"].startswith("${{ (github.event_name == 'workflow_dispatch') && ")              # on request only (2026-12-09): no pull request, merge group or push
     assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
     for name in ("unit", "unit_checks", "unit_pytest", "web"):
         assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
@@ -141,8 +141,11 @@ def _if_holds(expr, event):
 def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_contract():
     """The merge queue (`merge_group`) waits for the three required checks on its own commit: nothing is skipped by a changed-files rule and no contract is cut."""
     assert ON["merge_group"] == {"types": ["checks_requested"]} and "push" in ON           # the push runs on main stay: a bypass merge does not go through the queue
-    for name in ("web", "unit_checks", "unit_pytest", "unit", "gates"):
+    for name in ("web", "unit_checks", "unit_pytest", "unit"):
         assert _if_holds(JOBS[name]["if"], "merge_group"), name                                # runs, and reads no pull request field (a merge group has none)
+    for event in ("merge_group", "push", "pull_request"):
+        assert not _if_holds(JOBS["gates"]["if"], event), event                                # the database job: on request only (2026-12-09)
+    assert _if_holds(JOBS["gates"]["if"], "workflow_dispatch")
     for name in ("web", "unit_checks", "unit_pytest", "unit"):
         assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # T1: the pull request's own run is as before
     assert not _if_holds(JOBS["gates"]["if"], "pull_request")                                  # T2 only: skipped on a pull request, the required check counts as passed

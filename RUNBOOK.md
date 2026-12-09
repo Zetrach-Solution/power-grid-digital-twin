@@ -1115,15 +1115,16 @@ as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
-**The merge queue (2026-12-06).** Both workflows answer `merge_group` (`checks_requested`), so the three required checks report on a merge group's commit once the queue is on for `main` (turning it on is the ruleset's change, not the workflows'). In the queue every job runs in full: `gates.yml` skips nothing by changed files (`changes` and the database job's scope step belong to a pull request) and the database job runs every contract, with no `--db-only`, beside the unit job's whole suite. `guard_diff.yml` takes `governance/guard_diff.py` from the merge group's `base_sha` (the queue's own copy of the workflow file is never what judges), lays out its `head_sha` as the tree the guard reads, judges `--base <base_sha> --head <head_sha>` and fails closed if the head does not descend from the base; `fork-gate` runs for `pull_request_target` only. The `push` runs on `main` stay, because the project lead's bypass merge does not go through the queue.
+**No merge queue (the project lead, 2026-12-09).** The queue of 2026-12-06 is off: a pull request merges once its required checks pass. Every agent revision merges the current `main` first (#620), the database job runs on request only (#656), and `main` is checked after the merge by `full_suite.yml`, so the queue only ran the unit jobs a second time. The workflows' `merge_group` triggers no longer fire; they are removed with the unit-job consolidation (#647).
 
-**Tiered gates (2026-12-08, decision 0067).** A pull request's checks stay fast, and the heavy ones run once per merge, in the queue. They still block `main`: no change reaches it without passing the queue.
+**The database job runs on request only (the project lead, 2026-12-09).** `contracts, golden, imports (needs the database)` no longer runs on a pull request, a merge group or a push: ESI's disk is rotational and the job held every database runner. Its required check reports skipped, which counts as passed. Run it by hand with `workflow_dispatch` on `gates.yml`. The guard of the result (C17) still runs on every pull request. Where the paragraph below says the database job runs in the queue or on a push, this paragraph wins.
+
+**Tiered gates (2026-12-08, decision 0067; the queue tier removed 2026-12-09).** A pull request's checks stay fast; the heavier checks run after the merge.
 
 | Tier | Runs on | Content |
 |---|---|---|
 | T1, the pull request gate | every push to a pull request | `changes` (the path filter); the front end's types, lint, formatting and unit tests when `web/` changed; `unit tests (no database)`: the imports check, the contracts that read no database (`check_contracts.py --no-db`) and the suite in shards; the guard of the result |
-| T2, the merge queue | each merge group (`merge_group`) | T1's jobs on the merge group's commit, and the database job `contracts, golden, imports (needs the database)` (every contract, including the validation firewall C17, the golden reference, the imports check) |
-| T3, after the merge | a push to `main`, the schedule | the database job again (a bypass merge does not go through the queue), `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
+| T3, after the merge | a push to `main`, the schedule | `full_suite.yml`, `main_audit.yml`, `build_images.yml` and the staging deploy, the scans |
 
 The ruleset's required checks are the same on a pull request and in the queue; what differs is which of them have work. On a pull request the database job is skipped by its `if`, and a skipped required check counts as passed, so the names stay as they were. The database contracts therefore run first in the queue: a pull request that breaks one is green until it is queued, and the queue then stops it. The same contract runner and the same contracts run in every tier (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request and in the queue, every contract in the queue and on `main`. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards.
 
@@ -1814,7 +1815,7 @@ sessions stay interactive on Windows. The parts:
 |---|---|
 | `.github/workflows/agent_job_trigger.yml` | on `issues: labeled` with the label `agent:work`: a GitHub-hosted job that only dispatches `agent_job.yml` on main with the issue's number. An issue event may not start a self-hosted job (`fork_findings`: anyone can open an issue), so the relay runs nothing of the repository |
 | `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database but the read-only one below |
-| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (`governance/as_app.py`: its key, its root guard, its request), comments on the issue and removes the label |
+| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (the token from the step before it, below; `governance/as_app.py`: its command check and root guard), comments on the issue and removes the label |
 | `orchestration/agent_job/worker.py` | every decision: admission, the queue, the model's flags and tool rules, the checks before the push, the pull request's text and the measurement |
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
 
@@ -1910,7 +1911,12 @@ commit by anyone but the bot before they merged, or were closed unmerged.
 1. Create the label `agent:work` ("an agent job works on this issue; only the project lead and the agents App add it").
 2. Create the environment `agent-job` (Settings, Environments): deployment branches and tags "Selected", the branch `main` only; add the
    environment secret `PGDT_AGENTS_KEY_PEM`, the agents App's private key (the same `.pem` as_app.py uses). Never a repository secret:
-   the branch rule is what keeps a copy of the workflow on another branch from reading it.
+   the branch rule is what keeps a copy of the workflow on another branch from reading it. The key's path through the job: the secret
+   is the `private-key` input of the step `app-token` of job `publish` (`actions/create-github-app-token`), which signs for the App,
+   mints an installation token narrowed to this repository with write on contents, pull requests and issues, and revokes it when the
+   job ends. The token reaches the publish step as `APP_TOKEN`; `worker.py` refuses an empty one. No step writes the key to a file. A
+   bad key (a fingerprint pasted instead of the file, a cut paste, lost line breaks) is reported by that action's step, which fails the
+   job before the publish step runs; read its log.
 3. The organisation secret `CLAUDE_CODE_OAUTH_TOKEN` (the one `agent_smoke.yml` uses) must reach this repository; run `agent_smoke.yml`
    first if the pool's image was rebuilt.
 4. The runner pool serves `esi` already; nothing changes on the host.
