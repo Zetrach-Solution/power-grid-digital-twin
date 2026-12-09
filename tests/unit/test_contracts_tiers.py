@@ -149,11 +149,11 @@ def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_co
     assert not _if_holds(JOBS["changes"]["if"], "merge_group")
     assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && ")      # `changes` runs on a pull request only; `web`'s answer is then empty, not 'false'
     assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"]
-    assert _step("gates", "does this need the database? (the base's contract_scope decides)")["if"] == "${{ github.event_name == 'pull_request' }}"    # skipped in a queue: no answer
+    assert "github.event_name == 'merge_group'" in _step("gates", "does this need the database? (the base's contract_scope decides)")["if"]    # the queue asks the scope (2026-12-09)
     run = _step("gates", "contracts and the golden reference")["run"]
     assert "--db-only" in run and 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run      # --db-only only on a pull request
     assert "merge_group" not in run and "--skip-state" in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # so a merge group's mode stays empty: every contract
-    assert _step("gates", "imports resolve")["if"] == "${{ github.event_name != 'pull_request' }}"                       # a merge group runs the imports check here too
+    assert _step("gates", "imports resolve")["if"].startswith("${{ github.event_name != 'pull_request'")                  # a merge group runs the imports check here too, by scope
     env = _step("gates", "contracts and the golden reference")["env"]
     assert "github.event_name == 'merge_group'" in env["DT_C19_JUDGED_BY"] and "the unit tests job" in env["DT_C19_JUDGED_BY"]   # the suite runs in `unit_pytest` in the queue as on a pull request
     assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}"                           # github.ref is unique per merge group
@@ -202,7 +202,7 @@ def test_the_database_job_runs_the_database_half_on_a_pull_request_and_everythin
     run = _step("gates", "contracts and the golden reference")["run"]
     assert 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run and 'check_contracts.py "${mode[@]}"' in run
     imp = _step("gates", "imports resolve")
-    assert imp["if"] == "${{ github.event_name != 'pull_request' }}" and 'check_imports.py --jobs "${PGDT_CPUS:?' in imp["run"]    # a pull request ran them in the unit job
+    assert imp["if"] == "${{ github.event_name != 'pull_request' && steps.scope.outputs.needed != 'false' }}" and 'check_imports.py --jobs "${PGDT_CPUS:?' in imp["run"]    # a pull request ran them in the unit job
     golden = next(s for s in JOBS["gates"]["steps"] if s.get("id") == "golden")
     assert "golden.py --check" in golden["run"] and golden["if"] == "${{ steps.scope.outputs.needed != 'false' }}"   # every database-job run that needs it, a push too
 
@@ -214,7 +214,7 @@ def test_a_push_gives_the_state_cut_what_its_merge_brought_and_keeps_no_other_sk
 
 
 def test_a_push_run_is_not_cancelled_by_the_next_merge_and_a_pull_request_run_still_is():
-    assert GATES["concurrency"] == {"group": "gates-${{ github.ref }}", "cancel-in-progress": "${{ github.event_name != 'push' }}"}
+    assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}" and GATES["concurrency"]["cancel-in-progress"] == "${{ github.event_name == 'pull_request' }}"
 
 
 def test_the_changes_job_asks_the_bases_contract_scope_for_the_front_end_alone_and_a_failure_runs_it():
@@ -242,10 +242,11 @@ def test_no_required_check_waits_for_changes_and_the_database_job_asks_the_bases
         assert "changes" not in (JOBS[name].get("needs") or []), name
     steps = JOBS["gates"]["steps"]
     scope = next(s for s in steps if s.get("id") == "scope")
-    assert scope["if"] == "${{ github.event_name == 'pull_request' }}"                          # a push and a manual run have no answer: everything runs
+    assert scope["if"] == "${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push' }}"     # the nightly and a manual run have no answer: everything runs
     assert steps.index(scope) == 1 and str(steps[0].get("uses", "")).startswith("actions/checkout@") and steps[0]["with"]["fetch-depth"] == 0
-    assert "git show 'HEAD^1:governance/contract_scope.py'" in scope["run"] and "python3 -I -S \"$dir/contract_scope.py\" --needs-db-job" in scope["run"]
-    assert "git diff --name-only --no-renames 'HEAD^1' HEAD" in scope["run"] and 'echo "needed=$answer"' in scope["run"]
+    assert "merge_group.base_sha" in scope["env"]["BASE_SHA"] and "github.event.before" in scope["env"]["BASE_SHA"]     # the queue's base, the push's previous head
+    assert 'git show "$base:governance/contract_scope.py"' in scope["run"] and "python3 -I -S \"$dir/contract_scope.py\" --needs-db-job" in scope["run"]
+    assert 'git diff --name-only --no-renames "$base" HEAD' in scope["run"] and 'echo "needed=$answer"' in scope["run"]
     for s in steps[2:]:
         assert "steps.scope.outputs.needed != 'false'" in s.get("if", "") or s.get("if") == "${{ github.event_name != 'pull_request' }}" or \
             "steps.golden.outputs." in s.get("if", ""), s.get("name")
@@ -291,6 +292,39 @@ def test_the_scope_step_answers_from_the_merge_commit_as_github_checks_it_out(tm
     r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(repo), env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
     assert out.read_text(encoding="utf-8").strip() == want, (r.stdout, r.stderr)
+
+
+@pytest.mark.parametrize("changed, want", [(["docs/decisions/0048.md", "web/src/a.tsx"], "needed=false"), (["docs/a.md", "dt/db/client.py"], "needed=true"),
+                                           ([".github/workflows/gates.yml"], "needed=true"), (["requirements_lock.txt"], "needed=true")])
+@pytest.mark.parametrize("event", ["merge_group", "push"])
+def test_the_scope_step_answers_a_merge_group_and_a_push_from_the_diff_against_their_base(tmp_path, event, changed, want):
+    """DB by scope (2026-12-09): the queue's merge group and a push to main list the change against `BASE_SHA` (base_sha, the push's `before`), whatever shape the checkout has."""
+    from bash_support import usable_bash
+    bash = usable_bash()
+    if bash is None:
+        pytest.skip("no usable bash")
+    repo = _merge_repo(tmp_path, bash, changed)
+    base = subprocess.run(["git", "rev-parse", "HEAD^1"], cwd=str(repo), check=True, capture_output=True, text=True).stdout.strip()
+    run = next(s for s in JOBS["gates"]["steps"] if s.get("id") == "scope")["run"]
+    out, env = _scope_env(tmp_path)
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(repo), env={**env, "GITHUB_EVENT_NAME": event, "BASE_SHA": base},
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    assert out.read_text(encoding="utf-8").strip() == want, (r.stdout, r.stderr)
+    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(repo), env={**env, "BASE_SHA": "0" * 40}, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "the database job runs" in r.stdout            # a push that created the branch has no base to read: the job runs
+
+
+def test_the_nightly_run_runs_the_database_job_in_full_and_reports_a_red_one_by_one_issue():
+    assert ON["schedule"] == [{"cron": "0 18 * * *"}]                              # 03:00 JST
+    gates = JOBS["gates"]
+    assert "schedule" not in gates["if"] and not any(s.get("id") == "scope" and "schedule" in s["if"] for s in gates["steps"])     # no scope question: every contract and golden run
+    drift = JOBS["drift"]
+    assert drift["needs"] == ["gates"] and "github.event_name == 'schedule'" in drift["if"] and drift["permissions"]["issues"] == "write"
+    run = drift["steps"][0]["run"]
+    assert "--label cause/drift" in run and "gh issue create" in run and "gh issue comment" in run     # one issue: the next red night comments on it
+    for name in ("unit_checks", "unit_pytest", "unit", "web"):
+        assert "github.event_name != 'schedule'" in JOBS[name]["if"], name         # full_suite.yml runs the whole suite nightly; these are for a change
 
 
 def test_the_scope_step_gives_no_answer_when_the_checkout_is_not_a_merge(tmp_path):

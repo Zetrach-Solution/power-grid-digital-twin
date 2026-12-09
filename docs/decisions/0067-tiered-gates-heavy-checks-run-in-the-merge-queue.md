@@ -18,6 +18,8 @@ Every push to a pull request ran the database job (every database contract, the 
 6. **Open.** The unit tests a change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite.
 7. **The end-to-end specs are in no tier.** The project lead ruled on 2026-12-08 that they leave CI: the product is not live yet, and front-end changes are checked by hand in the UI inner loop. `e2e.yml` answers `workflow_dispatch` only, so they run on request, and no ruleset check names them.
 
+8. **Database checks by scope everywhere (2026-12-09, the project lead, issue #646).** The database job in the queue and on a push runs only when `contract_scope.db_job_needed` says the change reaches the data layer: nothing a non-data-layer change does can alter the published figures or the contracts. The same rule decides on every event, no second one. The full database job runs nightly at 18:00 UTC (and on request), and a red nightly run opens or updates one `cause/drift` issue. C17's code-side guard stays in the unit job on every pull request.
+
 ## Mainstream equivalent
 
 A fast pull request gate with the heavy checks in the merge queue, as GitHub's own guidance for merge queues describes it. The project's departure is that the required names are shared by both events, so no ruleset has to tell a pull request's checks from the queue's.

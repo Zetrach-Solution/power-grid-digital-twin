@@ -51,7 +51,7 @@ def db_contracts_needed(paths):
 
 
 def db_job_needed(paths):
-    """True when the database job (contracts, golden) must run for a pull request that changes these paths: a path a database contract can read (db_contracts_needed, the
+    """True when the database job (contracts, golden) must run for a pull request, a merge group or a push that changes these paths: a path a database contract can read (db_contracts_needed, the
     lock and pyproject.toml among them), or one of the files that define what the job checks (DB_JOB_GATE_FILES). Nothing listed, or unreadable, runs it."""
     if not paths:
         return True
@@ -131,7 +131,7 @@ def dependencies(src, secs):
 # answer-key members). A code pull request does not write the database, so it cannot change their answer; they re-check an unchanged database (about six minutes
 # together on the development host, three full scans of the measured flows: RUNBOOK, "Contracts that check database state").
 # They are not run for a pull request in CI. They run in full where the database can have changed: verify.py after a write and the slots' runs, post-merge verify,
-# and the daily 05:00 run of the pgdt_verify job (gates.yml runs on pull requests and by hand only). C17 (the code-side firewall: the estimating side reads no validation-only source) and C15 stay on every pull request.
+# and the daily 05:00 run of the pgdt_verify job (gates.yml's database job runs by scope on a merge group and a push, in full nightly). C17 (the code-side firewall: the estimating side reads no validation-only source) and C15 stay on every pull request.
 STATE_CONTRACTS = frozenset({"C1", "C2", "C30", "C33", "C34"})
 
 
