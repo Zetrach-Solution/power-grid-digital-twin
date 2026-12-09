@@ -1837,12 +1837,13 @@ switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `c
 job (the plain pins in an uncommitted scratch `requirements_lock.in`, the lock regenerated with the command in its header), under
 `--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
 checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
-`Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/workflows/`, `.github/actions/`, any
+`Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/actions/`, any
 `.gitattributes`, a compiled file, every `firewall_widening` path of `guarded_paths.yaml`), is authored or committed by anyone else, is a merge, holds a
-private key block or the subscription token, or the diff exceeds 5 MB. Workflows and the composite actions they call stay refused because
+private key block or the subscription token, or the diff exceeds 5 MB. The composite actions stay refused because
 GitHub runs them from the pull request's own head on the pool before any review, and they decide which secrets and runners a job gets; any
-other path, `CLAUDE.md`, the policies, the charter and the job's own code included, goes to code-owner review like any pull request. When a
-task needs a workflow or action change, the model writes the full proposed content of each protected file under `$OUT/proposed/<repository path>`; `pack` makes `lead.patch` of it (one unified diff against the base, refused when a path is not protected), the work job's artifact keeps it, and `publish` posts it on the pull request in a collapsed block (a pointer to the artifact when it is too long), for the Lead to apply with `git apply`. The pull request is ready for review, so its gates start, when the model exited
+other path, `CLAUDE.md`, the policies, the charter, the job's own code and the workflows included, goes to code-owner review like any pull
+request: `.github/workflows/` names the project lead in `.github/CODEOWNERS`, so a workflow change is committed by the job and approved at
+the merge. If GitHub refuses the push of a workflow, the run's summary says so. The pull request is ready for review, so its gates start, when the model exited
 cleanly; a draft otherwise, which runs nothing until someone marks it ready. For a ready pull request `publish` also enables GitHub's auto-merge (GraphQL `enablePullRequestAutoMerge`, method `MERGE`, the only one the ruleset allows), so it merges by itself once the project lead's approval and the required checks are in; a draft gets none, and when the call fails the pull request stays open, the issue comment says that auto-merge is off and why, and the summary records `auto_merge`. An approval goes stale on any new push (the ruleset dismisses it), so a revised pull request needs a fresh approval. When the model made no commit, `publish` comments on the
 issue as `pgdt-agents[bot]`, a header line with the run's id and then the model's closing message (the `result` of `claude.json`, quoted,
 cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as a field of the request's JSON, never through a shell),

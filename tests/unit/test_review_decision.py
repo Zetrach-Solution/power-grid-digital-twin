@@ -67,7 +67,7 @@ def test_a_path_with_an_owner_refuses(path):
     assert not d["approve"] and not d["conditions"]["owners"] and path in d["reasons"][0]
 
 
-@pytest.mark.parametrize("path", [".github/workflows/reviewer.yml", "governance/review_decision.py", "dt/engine/other.py", "docs/policy.py.md", "dt/__init__.pyx"])
+@pytest.mark.parametrize("path", ["governance/review_decision.py", "dt/engine/other.py", "docs/policy.py.md", "dt/__init__.pyx"])
 def test_a_path_without_an_owner_passes(path):
     assert decide(changed_paths=[path])["conditions"]["owners"]
 

@@ -78,7 +78,7 @@ def test_the_files_it_reports(name, hit):
 def test_the_files_it_reports_are_the_ones_the_ruleset_does_not_ask_the_project_lead_to_review_and_it_is_itself_owned():
     for p in ("CLAUDE.md", "docs/charter", "merge_gate.yaml", ".github/onloop"):
         assert p not in CODEOWNERS, p
-    assert "/.github/workflows/authority_alert.yml @" in CODEOWNERS                    # a change to the alert itself waits for the project lead's review
+    assert "/.github/workflows/ @" in CODEOWNERS                    # a change to the alert itself waits for the project lead's review
 
 
 def test_when_the_files_cannot_be_listed_the_alert_is_opened_with_the_list_unknown_and_the_run_still_fails():
