@@ -523,7 +523,7 @@ def test_nothing_in_the_repository_refers_to_the_retired_lead_patch():
 
 def test_a_ready_pull_request_gets_auto_merge_by_its_node_id_with_the_merge_method(tmp_path, monkeypatch):
     code, calls, _, summary = _publish(tmp_path, monkeypatch, {"dt/core/a.py": "x = 1\n"})
-    (call,) = [body for m, p, body in calls if (m, p) == ("POST", "/graphql")]
+    (call,) = [body for m, p, body in calls if (m, p) == ("POST", "/graphql") and "projectv2" not in body["query"].lower()]   # not the board's
     assert code == 0 and "enablePullRequestAutoMerge" in call["query"]
     assert call["variables"] == {"id": "PR_node42", "method": "MERGE"}
     assert summary["auto_merge"] == "on" and "merges by itself once approved and green" in _issue_comment(calls)
@@ -532,7 +532,7 @@ def test_a_ready_pull_request_gets_auto_merge_by_its_node_id_with_the_merge_meth
 def test_a_draft_gets_no_auto_merge(tmp_path, monkeypatch):
     code, calls, _, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, model={"result": "Partial.", "is_error": True})
     assert code == 0 and summary["draft"] is True and "auto_merge" not in summary
-    assert not [c for c in calls if c[1] == "/graphql"] and "a draft" in _issue_comment(calls)
+    assert not [c for c in calls if c[1] == "/graphql" and "projectv2" not in c[2]["query"].lower()] and "a draft" in _issue_comment(calls)
 
 
 @pytest.mark.parametrize("answer", [
@@ -565,7 +565,7 @@ def test_a_run_with_no_commit_posts_the_model_s_closing_message_and_still_fails(
     code, calls, pushed, summary = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, committed=False,
                                             model={"result": text, "num_turns": 4, "is_error": False})
     assert isinstance(code, str) and "made no commit" in code and pushed == [] and summary["outcome"] == "no_change"
-    assert [(m, p) for m, p, _ in calls if m != "GET"] == [("POST", "/issues/7/comments")]      # no pull request, the label stays
+    assert [(m, p) for m, p, _ in calls if m != "GET" and p != "/graphql"] == [("POST", "/issues/7/comments")]   # no pull request, the label stays
     (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/7/comments")]
     header, rest = body.split("\n", 1)
     assert header == ("Agent job run 100 (https://github.com/o/r/actions/runs/100): the model made no commit (it exited 0); nothing was "

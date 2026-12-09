@@ -892,6 +892,54 @@ def read_issue(api, number):
     return api.get(f"/issues/{int(number)}"), api.pages(f"/issues/{int(number)}/events")
 
 
+# ── the board: the issue's phase in Project 1 (RUNBOOK.md, "Agent jobs on ESI", "The Agent pipeline board") ─────────────────────────────────
+
+PROJECT_NUMBER = 1
+STATUS_FIELD, WHY_FIELD = "Status", "Why"
+PHASE_STATUS = {"queued": "Queued", "blocked": "Blocked", "running": "Running", "pr_open": "PR open", "failed": "Failed"}   # `Done` is set by the merge
+MAX_WHY_CHARS = 200
+_PROJECT_QUERY = ("query($o: String!, $n: Int!) { repositoryOwner(login: $o) { ... on ProjectV2Owner { projectV2(number: $n) { id fields(first: 50) { "
+                  "nodes { ... on ProjectV2SingleSelectField { id name options { id name } } ... on ProjectV2Field { id name } } } } } } }")
+_ADD_ITEM = "mutation($p: ID!, $c: ID!) { addProjectV2ItemById(input: {projectId: $p, contentId: $c}) { item { id } } }"
+_SET_FIELD = ("mutation($p: ID!, $i: ID!, $f: ID!, $v: ProjectV2FieldValue!) { updateProjectV2ItemFieldValue("
+              "input: {projectId: $p, itemId: $i, fieldId: $f, value: $v}) { projectV2Item { id } } }")
+
+
+def phase_for(outcome):
+    """The phase an outcome of `publish` puts the issue in: the pull request is open, or the run failed (refused, no commit, push failed)."""
+    return "pr_open" if outcome == "pr_opened" else "failed"
+
+
+def why_line(message):
+    """The one-line reason for a Failed card: `publish`'s own message without its lead-in, on one line, cut at MAX_WHY_CHARS."""
+    text = " ".join(str(message).replace("nothing was pushed, because ", "", 1).split()).rstrip(".:")
+    return text if len(text) <= MAX_WHY_CHARS else text[:MAX_WHY_CHARS - 1] + "…"
+
+
+def set_phase(api, repo, issue_node_id, phase, why=None):
+    """Put the issue on Project 1 with its Status for `phase` and, for `failed`, its reason in the text field `Why` (cleared otherwise). Never
+    raises: the board is a view, and a run must not fail for it; the warning names what is missing. Needs the organization-projects write
+    permission on the token; a missing option or field is reported, not created."""
+    try:
+        owner = (api.graphql(_PROJECT_QUERY, {"o": repo.split("/")[0], "n": PROJECT_NUMBER}) or {}).get("repositoryOwner") or {}
+        project = owner.get("projectV2") or {}
+        fields = {f["name"]: f for f in project.get("fields", {}).get("nodes", []) if f.get("name")}
+        status = fields.get(STATUS_FIELD) or {}
+        option = next((o["id"] for o in status.get("options") or [] if o["name"] == PHASE_STATUS[phase]), None)
+        if not project.get("id") or option is None:
+            print(f"::warning::the board was not updated: Project {PROJECT_NUMBER} or its Status option '{PHASE_STATUS[phase]}' was not found")
+            return False
+        item = api.graphql(_ADD_ITEM, {"p": project["id"], "c": issue_node_id})["addProjectV2ItemById"]["item"]["id"]
+        api.graphql(_SET_FIELD, {"p": project["id"], "i": item, "f": status["id"], "v": {"singleSelectOptionId": option}})
+        if WHY_FIELD in fields:
+            api.graphql(_SET_FIELD, {"p": project["id"], "i": item, "f": fields[WHY_FIELD]["id"],
+                                     "v": {"text": why_line(why) if phase == "failed" and why else ""}})
+        return True
+    except (as_app.AppError, OSError, ValueError, KeyError, TypeError) as e:
+        print(f"::warning::the board was not updated ({type(e).__name__}: {' '.join(str(e).split())[:150]})")
+        return False
+
+
 # ── the steps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -1253,6 +1301,8 @@ def step_publish(env, api, push=None, trusted=None, bot=None):
         comment that fails is a warning: the run fails with its own reason all the same."""
         summary.update({"outcome": outcome, "finished_at": utc_now()})
         _summary(out, summary)
+        if not revision:
+            set_phase(app, repo, issue.get("node_id"), phase_for(outcome), "no commit" if outcome == "no_change" else message)
         body = f"Agent job run {env.get('GITHUB_RUN_ID')} ({run_url}): {message}" + (f"\n\n{detail}" if detail else "")
         try:
             app.request("POST", f"/issues/{target}/comments", {"body": body})
@@ -1377,6 +1427,7 @@ def step_publish(env, api, push=None, trusted=None, bot=None):
             note = f"ready for review; its gates run now. Auto-merge is off: {why}. Merge it by hand once approved and green"
     else:
         note = "a draft, because the model did not finish cleanly; mark it ready to run its gates"
+    set_phase(app, repo, issue.get("node_id"), phase_for("pr_opened"))
     app.request("POST", f"/issues/{number}/comments", {"body": f"Agent job {run_url}: opened #{pr.get('number')} ({note})."})
     app.request("DELETE", f"/issues/{number}/labels/{urllib.parse.quote(label, safe='')}")
     _summary(out, summary)
