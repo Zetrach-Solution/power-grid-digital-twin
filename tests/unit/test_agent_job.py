@@ -1369,7 +1369,8 @@ def test_publish_takes_the_app_token_from_the_action_and_writes_no_key_file():
     assert with_["private-key"] == "${{ secrets.PGDT_AGENTS_KEY_PEM }}"
     assert with_["repositories"] == wk.as_app.REPOSITORY
     assert {k: v for k, v in with_.items() if k.startswith("permission-")} == {
-        "permission-contents": "write", "permission-pull-requests": "write", "permission-issues": "write"}
+        "permission-contents": "write", "permission-pull-requests": "write", "permission-issues": "write",
+        "permission-workflows": "write"}
     for s in _doc(WORKFLOW)["jobs"]["publish"]["steps"]:
         text = str(s.get("run", ""))
         assert not (("secrets." in yaml.safe_dump(s.get("env") or {}) or "AGENTS_KEY_PEM" in text) and (">" in text or "tee" in text)), s.get("name")

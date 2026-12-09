@@ -293,7 +293,7 @@ jobs:
           path: ${{ runner.temp }}/agent_job_work
 
       # The agents App's installation token (E32 step 1, #627): the key is an input of the action, never written to disk, and the token is
-      # narrowed to this repository and to contents, pull requests and issues. It is revoked when the job ends.
+      # narrowed to this repository and to contents, pull requests, issues and workflows. It is revoked when the job ends.
       - name: a token for the agents App (the key is an input, never written to disk)
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
@@ -304,6 +304,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
+          permission-workflows: write   # the agent may commit workflow changes since #658 (lead.patch retired)
 
       - name: check the commits, then push and open the pull request as pgdt-agents[bot]
         env:
