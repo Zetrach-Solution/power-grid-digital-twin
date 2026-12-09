@@ -1841,7 +1841,7 @@ for an issue that already carries the label: `python governance/as_app.py -- gh 
 the issue only on what GitHub holds when it starts, and again before the push: the label is on the issue and its last `labeled` event is
 the project lead's or the agents App's (`governance/policies/merge_gate.yaml`, `project_lead_login` and `bot_login`; who is trusted is the
 project lead's to change there); the author is one of those or an owner, member or collaborator, since the issue's text becomes the task;
-it is an open issue; no branch `agent/issue-<n>` exists; its body is a complete spec (the headings `## Why`, `## What`, `## Budget and non-goals`, `## Done when` and a line `Blocked by #N` or `No dependencies.`; an incident issue is exempt). File the issue with the form `.github/ISSUE_TEMPLATE/agent_work.yml` ("New issue" offers it), which writes them; it never adds the label. Anything else stops at the job's first step, with the reason in the log.
+it is an open issue; no branch `agent/issue-<n>` exists; The form `.github/ISSUE_TEMPLATE/agent_work.yml` ("New issue" offers it) is the recommended shape of the body, never a rule the job checks (the project lead, 2026-12-09); it never adds the label. Anything else stops at the job's first step, with the reason in the log.
 
 **What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, and restoring
 a tracked file with `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; never another form of checkout or
