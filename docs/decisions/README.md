@@ -114,6 +114,7 @@ number stays taken here.
 | [0063](0063-one-scheduler-on-esi.md) | One scheduler on ESI: Airflow for data jobs, systemd user units for host upkeep (Proposed; supersedes 0009) | 2026-12-06 | Project lead |
 | [0064](0064-migrations-by-the-pipeline-as-a-migration-role.md) | Migrations are applied by the pipeline as a migration role (Flyway, baselined at 073 and pub_011); the superuser is break-glass only (Proposed) | 2026-12-06 | Project lead |
 | [0065](0065-the-engine-has-its-own-role-and-each-layer-a-group-role.md) | The engine has its own login role, and each layer a group role (Proposed) | 2026-12-06 | Project lead |
+| [0066](0066-claude-code-action-for-the-agent-pipeline.md) | anthropics/claude-code-action for the agent pipeline: adopt in part, behind a proof of concept (Proposed) | 2026-12-09 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
