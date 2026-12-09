@@ -886,7 +886,7 @@ def test_a_pushed_revision_adds_the_next_round_label_and_removes_the_hand_label(
 
 REVIEWER = "pgdt-reviewer[bot]"
 HEAD = "b" * 40
-GATES, GUARD = "/actions/workflows/gates.yml/runs", "/actions/workflows/guard_diff.yml/runs"
+GATES, GUARD, E2E = "/actions/workflows/gates.yml/runs", "/actions/workflows/guard_diff.yml/runs", "/actions/workflows/e2e.yml/runs"
 
 
 def _rpr(*labels, **kw):
@@ -914,7 +914,7 @@ def _revision_fake(pr, reviews=(), inline=(), events=(), gates=(), guard=(), iss
     return FakeApi({("GET", "/pulls/9/commits"): [_commit(date="2026-12-05T10:00:00Z")], ("GET", "/pulls/9/reviews"): list(reviews),
                     ("GET", "/pulls/9/comments"): list(inline), ("GET", "/pulls/9"): pr, ("GET", "/issues/9/events"): list(events),
                     ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(labels=[]),
-                    ("GET", GATES): {"workflow_runs": list(gates)}, ("GET", GUARD): {"workflow_runs": list(guard)},
+                    ("GET", GATES): {"workflow_runs": list(gates)}, ("GET", GUARD): {"workflow_runs": list(guard)}, ("GET", E2E): {"workflow_runs": []},
                     ("GET", "/actions/runs/1/jobs"): JOBS, ("GET", "/actions/runs/2/jobs"): {"jobs": []},
                     ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}})
 
@@ -999,6 +999,15 @@ def test_a_run_belongs_to_the_head_by_its_sha_or_by_the_pull_request_it_lists_at
     assert wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}]), 9, HEAD)
     assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[other]), 9, HEAD)
     assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 10, "head": {"sha": HEAD}}]), 9, HEAD)
+
+
+def test_a_merge_queue_run_belongs_to_the_pull_request_and_head_its_branch_names():
+    def queued(number=9, sha=HEAD, event="merge_group", workflow="gates.yml"):
+        return {**_run(workflow, head="e" * 40), "event": event, "head_branch": f"gh-readonly-queue/main/pr-{number}-{sha}"}
+    assert wk.run_matches(queued(), 9, HEAD) and wk.run_matches(queued(workflow="e2e.yml"), 9, HEAD)
+    assert not wk.run_matches(queued(number=19), 9, HEAD) and not wk.run_matches(queued(number=99), 9, HEAD)      # another pull request, even one ending in 9
+    assert not wk.run_matches(queued(sha="c" * 40), 9, HEAD)                                                      # a queue run of an older head is stale
+    assert not wk.run_matches(queued(event="push"), 9, HEAD) and "e2e.yml" in wk.REQUIRED_WORKFLOWS
 
 
 def test_the_brief_of_a_red_check_names_the_failed_jobs_and_the_end_of_each_failed_step_s_log(tmp_path):
@@ -1218,7 +1227,7 @@ def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     doc, work = _doc(TRIGGER), _doc(WORKFLOW)
     assert rl.triggers(doc) == {"issues", "workflow_run", "pull_request_review", "pull_request_target", "push"} and doc["permissions"] == {}
     assert doc[True]["issues"] == {"types": ["labeled", "closed"]} and doc[True]["push"] == {"branches": ["main"]}
-    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff"], "types": ["completed"]}
+    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff", "e2e"], "types": ["completed"]}
     assert doc[True]["pull_request_review"] == {"types": ["submitted"]} and doc[True]["pull_request_target"] == {"types": ["labeled"]}
     assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "guard_diff.yml")] == ["gates", "guard diff"]
     assert set(doc["jobs"]) == {"dispatch", "release", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
@@ -1268,7 +1277,7 @@ def test_the_relay_s_names_are_the_ones_the_worker_and_the_policies_use():
     doc, work, cfg = _doc(TRIGGER), _doc(WORKFLOW), yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
     assert f"github.event.review.user.login == '{cfg['reviewer_login']}[bot]'" in doc["jobs"]["revise_changes_requested"]["if"]
     assert f"github.event.label.name == '{wk.REVISION_LABEL}'" in doc["jobs"]["revise_by_label"]["if"]
-    assert wk.WORKFLOW_FILE == "agent_job.yml" and set(wk.REQUIRED_WORKFLOWS) == {"gates.yml", "guard_diff.yml"}
+    assert wk.WORKFLOW_FILE == "agent_job.yml" and set(wk.REQUIRED_WORKFLOWS) == {"gates.yml", "guard_diff.yml", "e2e.yml"}
     assert all("agent_job.yml" in " ".join(s["run"] for s in job["steps"]) for job in doc["jobs"].values())
     assert "revision" in work[True]["workflow_dispatch"]["inputs"] and work[True]["workflow_dispatch"]["inputs"]["issue"]["required"] is False
 

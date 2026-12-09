@@ -16,7 +16,6 @@ ACTION = "./.github/actions/setup-pgdt"
 EXEMPT = {
     ("main_audit.yml", "audit"): "GitHub-hosted Linux, pinned to an old commit that has no local action; its recipe is checked by test_packaging",
     ("gates.yml", "changes"): "runs only the base's contract_scope.py, which reads the standard library, with the runner image's own python3 -I -S",
-    ("e2e.yml", "changes"): "as gates.yml's changes: the base's contract_scope.py with the runner image's own python3 -I -S",
 }
 
 

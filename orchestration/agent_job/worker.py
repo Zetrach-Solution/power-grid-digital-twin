@@ -35,7 +35,7 @@ A revision (E31 gap d, E31 gap e) is the same two jobs on an existing pull reque
 The pull request is admitted only when it is open, its head branch is `agent/issue-<n>` in this repository, every commit on it was authored
 by the agents App, and the linked issue is open and its author trusted as above (the label `agent:work` is not asked for: `publish` removed
 it when it opened the pull request). The relay passes only the number; `admit` reads what starts the revision from GitHub, and refuses when
-none of these holds now: a required check (gates.yml, guard_diff.yml) red on the head; a review by a trusted reviewer (a code owner of
+none of these holds now: a required check (gates.yml, guard_diff.yml, e2e.yml) red on the head, on the pull request or in the merge queue; a review by a trusted reviewer (a code owner of
 .github/CODEOWNERS, or the reviewer App) that asks for changes after the head commit; a conflict with main; the label `agent:revise` added by
 a code owner or the agents App. The brief is the issue (its section "Revision notes" is the project lead's), the names of the failed jobs
 with the last 200 lines of each failed step's log, and the reviews and inline comments of trusted reviewers after the head commit; every
@@ -89,7 +89,7 @@ BRANCH_RE = re.compile(r"agent/issue-([0-9]+)")
 MAX_ROUNDS = 3                                               # revision rounds per pull request; labels revision/1 .. revision/3 count them
 ROUND_LABEL_RE = re.compile(r"revision/([1-9][0-9]*)")
 WAITING_LABEL = "state/waiting-human"                        # added when the rounds are used up and something is still wrong
-REQUIRED_WORKFLOWS = ("gates.yml", "guard_diff.yml")         # the workflow files whose red run on an agent pull request starts a revision
+REQUIRED_WORKFLOWS = ("gates.yml", "guard_diff.yml", "e2e.yml")       # the workflow files whose red run on an agent pull request starts a revision
 FAILED = frozenset({"failure", "timed_out"})
 CAPACITY_RE = re.compile(r"too many connections for role|too many clients already|remaining connection slots are reserved", re.I)
 LOG_TAIL_LINES = 200                                         # of each failed step's log, in the brief
@@ -423,8 +423,13 @@ LOG_TS_RE = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z ?")
 
 def run_matches(run, number, head_sha):
     """True when a workflow run is the run of this pull request's current head: its own head commit is it (gates, on `pull_request`), or the
-    pull request it lists has that head (guard diff, on `pull_request_target`, runs on the base's commit but lists the pull request and its head)."""
+    pull request it lists has that head (guard diff, on `pull_request_target`, runs on the base's commit but lists the pull request and its head). A run
+    of the merge queue (`merge_group`) is on the queue's own commit and lists no pull request; GitHub names its branch `gh-readonly-queue/<base>/pr-<number>-<head sha>`,
+    so the run is this pull request's when that name ends with this number and the current head: a queue run of an older head does not match."""
     if run.get("head_sha") == head_sha:
+        return True
+    if run.get("event") == "merge_group" and str(run.get("head_branch") or "").startswith("gh-readonly-queue/") and \
+            str(run.get("head_branch")).endswith(f"/pr-{int(number)}-{head_sha}"):
         return True
     return any(p.get("number") == number and (p.get("head") or {}).get("sha") == head_sha for p in run.get("pull_requests") or [])
 

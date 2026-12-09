@@ -69,6 +69,9 @@ resource "github_repository_ruleset" "main" {
         context        = "guard of the result (C17 diff against the base)"
         integration_id = 15368
       }
+      # Tiered gates (2026-12-08; RUNBOOK, "Tiered gates"): the database job runs its work in the merge queue only. On a pull request it is a job skipped by
+      # its `if`, and a skipped required check counts as passed, so a pull request waits for the unit tests and the guard, and the queue waits for all three.
+      # The end-to-end specs are not a required check: e2e.yml runs on request only.
     }
 
     merge_queue {

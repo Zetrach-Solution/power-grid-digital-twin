@@ -115,6 +115,7 @@ number stays taken here.
 | [0064](0064-migrations-by-the-pipeline-as-a-migration-role.md) | Migrations are applied by the pipeline as a migration role (Flyway, baselined at 073 and pub_011); the superuser is break-glass only (Proposed) | 2026-12-06 | Project lead |
 | [0065](0065-the-engine-has-its-own-role-and-each-layer-a-group-role.md) | The engine has its own login role, and each layer a group role (Proposed) | 2026-12-06 | Project lead |
 | [0066](0066-claude-code-action-for-the-agent-pipeline.md) | Evaluate anthropics/claude-code-action as the replacement for the agent dispatch, revision loop and review runner; guards move to the merge (Proposed; trial first) | 2026-12-09 | Project lead (direction); the trial awaits approval |
+| [0067](0067-tiered-gates-heavy-checks-run-in-the-merge-queue.md) | Tiered gates: a pull request keeps the fast checks, the database job and the full suite run in the merge queue, the end-to-end specs on request only | 2026-12-08 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
