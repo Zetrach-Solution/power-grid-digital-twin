@@ -1807,6 +1807,17 @@ pull request removes the unit from `user_host_services` and `install_user_env.sh
 
 ## Agent jobs on ESI (2026-12-04)
 
+**The Agent pipeline board (issue #651).** Project 1 shows where each `agent:work` issue stands in its Status field: `Queued`,
+`Blocked`, `Running`, `PR open`, `Failed` (with the reason in the text field `Why`), and `Done`, set by the merge. The mapping is
+`worker.py`, `PHASE_STATUS`. Today `step_publish` sets two of them, through the agents App token: `PR open` when it opens the pull
+request, and `Failed` with its reason when it refuses, finds no commit or fails to push. `Queued`, `Blocked` and `Running` are in the
+mapping but nothing sets them yet: they happen in the jobs `wait` and `work`, which hold no App token, and giving them one is a second
+mechanism that widens where the key goes (the issue's stop rule), so it waits for the project lead's ruling. A board call that fails
+only prints a warning; the run does not fail for it. For the board to change, the project lead does three things once, in GitHub:
+grant the App the organization permission "Projects: read and write", add the Status options and the text field `Why` to Project 1
+(`set_phase` reports a missing one and creates none), and create the saved view "Agent pipeline" (layout Board, grouped by Status,
+filter `label:agent:work`). A view cannot be created from the API, so its URL is not recorded here until that exists.
+
 An **agent job** (to-do row E20) is a writing agent run as a CI job: Claude Code, headless, in one ephemeral container of the runner
 pool (label `esi`), for one issue, ending in a pull request that goes through the normal gates. The Lead's and the project lead's
 sessions stay interactive on Windows. The parts:
