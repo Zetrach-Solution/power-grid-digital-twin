@@ -4,12 +4,10 @@
 # no publication API, nothing off the machine: a spec that needs a basemap tile or a PMTiles file answers it itself. The dev server reads the product copy through the
 # locked Python environment (web/scripts/publishedCopy.ts), so the job links or builds it, without installing the repository.
 #
-# When: on a pull request whose changes can alter what the browser renders, by the rule that runs gates.yml's `web` job (2026-12-03): `changes` below asks the base's
-# governance/contract_scope.py (`front_end_needed`, job "e2e": web/, this config and the specs under it, the product copy and the Python modules its loader imports,
-# the API description, the environment, the rule itself, and this file, not gates.yml), with the same steps as gates.yml's `changes`. One rule, read by both
-# workflows; a `paths:` list here was a second one. A pull request that touches only governance/, conf/deploy/, orchestration/, tests/ or documents runs no shard.
-# Not on a push to main, as the `web` job never was; a manual run (workflow_dispatch) runs every shard, whatever changed. This stays its own workflow, not jobs of gates.yml: it is not a required check, and the reviewer starts on
-# gates.yml's success (reviewer.yml), which a red end-to-end run must not hold.
+# When: on request only (workflow_dispatch), in no tier of the gates (the project lead's ruling of 2026-12-08, issue #610). The product is not live yet, and front-end
+# changes are checked by hand in the UI inner loop, so the specs left CI: no pull_request, no merge_group and no push trigger, and no `changes` job. A manual run runs
+# every shard, whatever changed. The PR gate (T1) and the merge queue (T2) of gates.yml do not wait for this workflow, and the ruleset requires none of its checks.
+# This stays its own workflow, not jobs of gates.yml, so that a run on request cannot hold the reviewer, which starts on gates.yml's success (reviewer.yml).
 #
 # Where: the runner pool on ESI (RUNBOOK, "Runner pool on ESI"), one new container per job. The runner image carries Node.js and the headless shell of the Playwright
 # version web/package-lock.json locks, with the system libraries and fonts it needs (.devcontainer/Dockerfile, PLAYWRIGHT_VERSION): the runner's egress allowlist
@@ -19,12 +17,10 @@
 # How: eight shards (2026-12-03; one container took 1,409-1,489 s). Each runs `npx playwright test` with PGDT_E2E_SHARD=I/8, which web/e2e/shard.ts turns into the
 # spec files whose path hashes to shard I by the unit tests' rule (tests/ci_shard.py). A spec file is the unit, not Playwright's --shard, which splits a file's three
 # projects across shards: the skip guard (web/e2e/skip-guard-reporter.ts) needs a test's three projects in one run. `end-to-end (web/e2e)` passes only when every
-# shard passed, the name the ruleset will require once the issue makes it a required check (the Control Plane's step). A failed shard keeps its HTML report.
+# shard passed. A failed shard keeps its HTML report.
 name: e2e
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]   # a draft runs nothing until it is marked ready, as in gates.yml
   workflow_dispatch:
 
 permissions:
@@ -35,60 +31,12 @@ defaults:
     shell: bash
 
 concurrency:
-  # On a pull request github.ref is refs/pull/<n>/merge, so a new commit cancels that pull request's older run instead of queueing behind it.
   group: e2e-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: changes (does this need the end-to-end specs?)
-    # gates.yml's `changes`, for the end-to-end specs: the base's copy of the rule and the files it reads (contract_scope.FRONT_END_SPARSE) are checked out, the pull
-    # request's files are listed through the API, and the runner image's own Python answers. Anything unreadable, an empty list or a failed step leaves the output
-    # empty, which is not 'false', so the specs run.
-    if: ${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      web: ${{ steps.n.outputs.web }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-        continue-on-error: true
-        with:
-          ref: ${{ github.base_ref }}
-          fetch-depth: 1
-          filter: blob:none
-          sparse-checkout: |
-            /governance/contract_scope.py
-            /web/scripts/bundle_rows.py
-            /db/pub/*.py
-            /dt/**/*.py
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
-        id: l
-        with:
-          list-files: json
-          filters: |
-            all:
-              - '**'
-      - name: do the end-to-end specs need to run? (the base's contract_scope decides)
-        id: n
-        env:
-          CHANGED_FILES_JSON: ${{ steps.l.outputs.all_files }}
-        run: |
-          if [ ! -f governance/contract_scope.py ]; then echo "the base's contract_scope.py was not checked out: the specs run"; exit 0; fi
-          answer="$(python3 -I -S governance/contract_scope.py --needs-e2e)" || answer=""
-          answer="$(printf '%s' "$answer" | tr -d '[:space:]')"
-          echo "end-to-end specs needed: ${answer:-no answer, so the specs run}"
-          if [ "$answer" = true ] || [ "$answer" = false ]; then echo "web=$answer" >> "$GITHUB_OUTPUT"; fi
-
   e2e:
     name: "end-to-end (web/e2e), shard ${{ matrix.shard }} of ${{ strategy.job-total }}"
-    needs: [changes]
-    if: ${{ (!cancelled() && needs.changes.outputs.web != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 30
     strategy:
@@ -151,10 +99,9 @@ jobs:
 
   e2e_all:
     name: end-to-end (web/e2e)
-    # Passes only when every shard passed; runs whatever they concluded, so a failed shard fails it rather than skipping it. Skipped with the shards when nothing the
-    # front end reads changed. It checks out and runs nothing of the pull request.
-    needs: [changes, e2e]
-    if: ${{ (!cancelled() && needs.changes.outputs.web != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    # Passes only when every shard passed; runs whatever they concluded, so a failed shard fails it rather than skipping it. It checks out and runs nothing.
+    needs: [e2e]
+    if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 5
     steps:
