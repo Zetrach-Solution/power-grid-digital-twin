@@ -46,7 +46,7 @@ def render(repo, approvals, since, until):
     if approvals:
         lines += ["| pull request | approved head | approved at |", "|---|---|---|"]
         lines += [f"| #{pr} | `{sha}` | {at} |" for pr, sha, at in approvals]
-        lines += ["", "Each approval's four conditions are in its run's job summary."]
+        lines += ["", "Each approval's two conditions are in its run's job summary."]
     else:
         lines.append("No pull request was approved automatically in this period.")
     return title, "\n".join(lines) + "\n"

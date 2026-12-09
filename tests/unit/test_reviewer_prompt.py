@@ -12,10 +12,10 @@ ONLOOP = ROOT / ".github" / "onloop"
 PROMPT = " ".join((ONLOOP / "reviewer.prompt.md").read_text(encoding="utf-8").split())
 
 
-def test_the_prompt_names_the_contracts_the_rejected_ideas_the_language_rule_the_disclosure_rule_and_the_firewall():
-    for needle in ("governance/check_contracts.py", "docs/REJECTED.md", "docs/GLOSSARY.md", "The language rule", "docs/key_numbers.json",
-                   "The validation firewall", "discipline 1 of `CLAUDE.md`"):
+def test_the_prompt_names_correctness_the_firewall_disclosure_and_secrets_in_a_few_hundred_words():
+    for needle in ("Correctness", "The validation firewall", "discipline 1 of `CLAUDE.md`", "Disclosure and secrets", "docs/key_numbers.json"):
         assert needle in PROMPT, needle
+    assert len(PROMPT.split()) < 450
 
 
 def test_the_prompt_keeps_the_pull_request_s_text_as_data_and_leaves_the_decision_to_code():

@@ -121,39 +121,16 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 ## 9. How it runs
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
-`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App.
-The model's review starts when the unit tests (no database) and the C17 guard are green at
-the head, on every push (a red one goes to the agent's revision, not to a review), and a new
-push cancels the superseded review. By risk tier (`risk_tier`, decided from the diff): `high`
-(CODEOWNERS, workflow, action or firewall paths, `db/`, `dt/`, `governance/`) and `standard`
-(other code) get the full review; `low` (documents or tests only, or a few changed lines
-outside the high paths) gets no model review and approves on green checks alone. The decision
-comment names the tier. The decision waits for the required checks and is
-made when both are in; a required check that completes later re-runs the decision alone.
-Its prompt and schema are under `.github/onloop/`. The
-model only reports findings, with a `blocking` list. The approval is decided by
-`governance/review_decision.py`: required checks green at the reviewed head, no path with an
-owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. A pull
-request that changes a path with an owner is never approved by the policy: its last step is the
-code owner's own review, which GitHub requests.
-
-**Routing (to-do rows E40 and item 11): the agent first, a person once, at the end.**
-- **Pending checks.** The review waits, with a bounded poll, until every required check has
-  completed, and never decides on `queued` or `in_progress`. Nothing is posted and no label is set.
-- **Red checks alone** set no label. The agent revision loop starts from the red check.
-- **Blocking findings** go to the agent as a review with changes requested, within the loop's
-  three rounds (labels `revision/1` to `revision/3`), whatever paths changed: a CODEOWNERS path
-  or the label `state/waiting-human` does not send them to a person first.
-- **Final approval.** When no blocking finding remains, the required checks are green and a
-  changed path has an owner, the action is `human` and no label is set: CODEOWNERS has already
-  requested the owner's review, and the comment says the change is ready for the code owner.
-- **The label `state/waiting-human`** is set only when the agent cannot go on: the cap is
-  reached, a finding names the firewall, the disclosure rules or proprietary data, a changed
-  path is a workflow, an action or a `firewall_widening` path, or the findings cannot be read.
-  The comment says which.
-- **The label is derived state.** A label the policy set (read from the actor of the issue
-  events) is removed by the policy at a later review when its cause no longer holds, and the
-  review then decides on current facts. A label a person set stays.
+`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
+on the pull request event itself: it reads the diff through the API (at most 3,000 lines),
+builds no environment, runs no code and waits for no check. One pass of the strongest model
+(`claude-opus-5-5`, no tools) writes the review, a few hundred words, with a `blocking` list;
+a push cancels the superseded review, and one head is reviewed once. Its prompt and schema
+are under `.github/onloop/`. The model only reports findings. The approval is decided by
+`governance/review_decision.py`: no blocking finding and no changed `firewall_widening` path
+is an approval of the reviewer App; otherwise the review asks for changes once, listing the
+blocking items, and the agent revises (at most three rounds). The ruleset still requires the
+checks and the code owners, so the approval does not wait for them.
 
 The lead assistant or a builder may start a reviewer subagent through
 `.claude/agents/reviewer.md` for a reading before the job runs. That subagent posts
