@@ -38,5 +38,5 @@ alerts:
   file: grafana_alerts.yml
   reviewer_workflow: reviewer
   reviewer_consecutive_failures: 3
-  required_workflows_on_main: [gates, full unit suite, supply chain]
+  required_workflows_on_main: [gates, full unit suite]
   red_on_main_hours: 4

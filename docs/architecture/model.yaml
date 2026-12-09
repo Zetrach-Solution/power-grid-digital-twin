@@ -651,7 +651,7 @@ concerns:
       replaces: none
       row: "none yet"
     canonical: [conf/deploy/host.env.template]
-    owns: "each secret file is named by a host setting or lives under the state folder's secrets/; values never enter Git (gitleaks)"
+    owns: "each secret file is named by a host setting or lives under the state folder's secrets/; values never enter Git (GitHub secret scanning with push protection)"
     check: manual
     allow: []
     elsewhere:

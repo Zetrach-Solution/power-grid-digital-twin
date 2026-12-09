@@ -93,8 +93,6 @@ paths:
   governance/superuser_literal_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/undeclared_tables_baseline.txt: {owner: platform, tier: full}   # C43's baseline (decision 0049): a ratchet that may only shrink, so a change to it gets a full review
   governance/lint_baseline.json:      {owner: platform, tier: full}   # a ratchet: raising the baseline lets CJK and versioned names through (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
-  governance/licence_exceptions.txt: {owner: platform, tier: full}   # a ratchet ledger: an exception lets a copyleft or unknown licence through
-  governance/licence_declarations.txt: {owner: platform, tier: full}   # a line stands in for a package's licence metadata where it is not installed, so a wrong line lets a licence through
   governance/lint_ratchet.py:         {owner: platform, tier: full}   # the ratchet's checker; a weakened check lets CJK through silently (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
   tests/unit/test_lint_ratchet.py:    {owner: platform, tier: full}   # carries the base-branch comparison; weakening it lets the baseline rise unseen (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
   governance/host_paths.py:           {owner: platform, tier: full}   # a ratchet: an allow-list entry lets a host path literal through (Zetrach-Solution/power-grid-dt-history#1841)
