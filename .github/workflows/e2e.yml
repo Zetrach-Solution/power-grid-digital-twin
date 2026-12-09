@@ -37,6 +37,7 @@ concurrency:
 jobs:
   e2e:
     name: "end-to-end (web/e2e), shard ${{ matrix.shard }} of ${{ strategy.job-total }}"
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 30
     strategy:
@@ -101,7 +102,7 @@ jobs:
     name: end-to-end (web/e2e)
     # Passes only when every shard passed; runs whatever they concluded, so a failed shard fails it rather than skipping it. It checks out and runs nothing.
     needs: [e2e]
-    if: ${{ !cancelled() }}
+    if: ${{ (!cancelled()) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 5
     steps:
