@@ -1,0 +1,59 @@
+name: Agent work
+description: A task for an agent job. The agent reads only this body, so every section is required.
+title: "[role] "
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form never adds the label `agent:work`; dispatch is a separate act (RUNBOOK.md, "Agent jobs on ESI").
+        Admission refuses an `agent:work` issue whose body lacks a section below.
+  - type: input
+    id: intent
+    attributes:
+      label: Intent line
+      description: One line - the intent, the events it relays (or none), the ruling it rests on, what it buys, what it removes.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem, with the evidence; the direction the project lead gave.
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: The change, as numbered, checkable items.
+    validations:
+      required: true
+  - type: textarea
+    id: budget
+    attributes:
+      label: Budget and non-goals
+      description: The size the change may reach, what it must not do, and the stop rule - what the agent does if it cannot stay inside.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Observable conditions that end the task.
+    validations:
+      required: true
+  - type: textarea
+    id: decisions
+    attributes:
+      label: Decision log
+      description: What is chosen, and the options rejected, with the reason for each.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: "One line per prerequisite, `Blocked by #N`, or the literal `No dependencies.`"
+    validations:
+      required: true

@@ -45,8 +45,12 @@ def _hermetic_git(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
+SPEC = ("Intent: x\n\n## Why\nw\n\n## What\nw\n\n## Budget and non-goals\nb\n\n## Done when\nd\n\n## Decision log\nl\n\n## Dependencies\n"
+        "No dependencies.\n")
+
+
 def _issue(**kw):
-    base = {"number": 7, "title": "Fix a thing", "body": "Do it.", "state": "open", "labels": [{"name": LABEL}],
+    base = {"number": 7, "title": "Fix a thing", "body": SPEC, "state": "open", "labels": [{"name": LABEL}],
             "user": {"login": LEAD}, "author_association": "OWNER"}
     return {**base, **kw}
 
@@ -93,6 +97,29 @@ def test_a_trusted_label_on_a_trusted_issue_is_admitted_by_the_relay_or_a_truste
 def test_what_may_not_start_a_job_is_refused_with_its_reason(issue, events, dispatcher, said):
     reasons = wk.admission(issue, events, TRUSTED, LABEL, dispatcher)
     assert reasons and any(said in r for r in reasons), reasons
+
+
+@pytest.mark.parametrize("body, said", [
+    pytest.param(SPEC.replace("## Why\nw\n\n", ""), "## Why", id="no why"),
+    pytest.param(SPEC.replace("## What\n", "## Whatever\n"), "## What'", id="a heading that only starts like one"),
+    pytest.param(SPEC.replace("## Budget and non-goals", "## Budget"), "Budget and non-goals", id="no budget"),
+    pytest.param(SPEC.replace("## Done when", "Done when"), "Done when", id="not a heading"),
+    pytest.param(SPEC.replace("No dependencies.", "none"), "dependencies line", id="no dependencies line"),
+    pytest.param("Do it.", "dependencies line", id="a bare body"),
+    pytest.param(None, "## Why", id="no body"),
+])
+def test_an_agent_work_issue_missing_a_spec_section_is_refused_and_names_it(body, said):
+    reasons = wk.admission(_issue(body=body), [_labeled(LEAD)], TRUSTED, LABEL, wk.RELAY_LOGIN)
+    assert len(reasons) == 1 and said in reasons[0], reasons
+
+
+def test_a_complete_spec_passes_in_the_forms_own_shape_and_with_a_blocker_and_a_revision_or_incident_needs_none():
+    form = SPEC.replace("## ", "### ").replace("No dependencies.", "Blocked by #638\nBlocked by #12")
+    assert wk.admission(_issue(body=form), [_labeled(LEAD)], TRUSTED, LABEL, LEAD) == []
+    assert wk.missing_spec_sections(SPEC.replace("## What\n", "## what\n")) == []
+    assert wk.admission(_issue(body="Do it.", labels=[]), [], TRUSTED, LABEL, wk.RELAY_LOGIN, need_label=False) == []
+    inc = _issue(body="red", user={"login": wk.RELAY_LOGIN}, author_association="NONE", labels=[{"name": LABEL}, {"name": wk.INCIDENT_LABEL}])
+    assert wk.admission(inc, [_labeled(wk.RELAY_LOGIN)], TRUSTED, LABEL, wk.RELAY_LOGIN) == []
 
 
 def test_an_incident_issue_of_the_job_token_is_admitted_and_nothing_near_it_is():
