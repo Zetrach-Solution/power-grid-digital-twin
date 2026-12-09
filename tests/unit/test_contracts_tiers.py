@@ -420,7 +420,7 @@ def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are
     assert set(e2e[True]) == {"workflow_dispatch"} and "changes" not in E2E                      # on request only (2026-12-08): no pull_request, merge_group or push; a manual run runs every shard
     assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"] and "changes" in JOBS["web"]["needs"] and "github.event_name != 'push'" in JOBS["web"]["if"]
     shards = E2E["e2e"]
-    assert "if" not in shards and "needs" not in shards
+    assert "needs" not in shards and "head.repo.full_name == github.repository" in shards["if"]              # only the fork guard (governance/runner_labels.py): no scope condition
     assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["matrix"]["shard"] == list(range(1, len(shards["strategy"]["matrix"]["shard"]) + 1))
     spec = next(s for s in shards["steps"] if s.get("name") == "the specs of this shard")
     assert spec["env"] == {"PGDT_E2E_SHARD": "${{ matrix.shard }}/${{ strategy.job-total }}"} and spec["run"] == "npx playwright test"   # no --shard: see web/e2e/shard.ts
