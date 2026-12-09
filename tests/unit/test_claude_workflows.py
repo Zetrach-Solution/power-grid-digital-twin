@@ -37,6 +37,35 @@ def test_admit_reads_the_trust_list_of_merge_gate_yaml_and_the_author_s_associat
     assert gate["project_lead_login"] and gate["bot_login"] == "pgdt-agents[bot]"
 
 
+def _action(name, job):
+    return next(s for s in _load(name)["jobs"][job]["steps"] if str(s.get("uses", "")).startswith("anthropics/claude-code-action@"))
+
+
+def test_the_model_is_denied_by_default_loads_no_project_settings_and_no_mcp_server_of_the_checkout():
+    fw = yaml.safe_load((ROOT / "governance" / "policies" / "guarded_paths.yaml").read_text(encoding="utf-8"))["paths"]
+    firewall = [p for p, r in fw.items() if isinstance(r, dict) and r.get("class") == "firewall_widening"]
+    assert firewall
+    for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
+        args = _action(name, job)["with"]["claude_args"]
+        for flag in ("--permission-mode dontAsk", "--setting-sources user", "--strict-mcp-config"):
+            assert flag in args, (name, flag)
+        deny = args.split("--disallowedTools", 1)[1]
+        for rule in ("Edit(/${{ github.workspace }}/.github/**)", "Edit(/${{ github.workspace }}/.claude/**)", "Edit(**/.gitattributes)",
+                     "Edit(**/*.pyc)", "Edit(**/*.so)", "Bash(git push:*)", "Bash(gh:*)"):
+            assert rule in deny, (name, rule)
+        for p in firewall:                                      # guarded_paths.yaml's firewall_widening paths, every one
+            assert f"Edit(/${{{{ github.workspace }}}}/{p})" in deny, (name, p)
+
+
+def test_the_hosted_model_job_starts_with_harden_runner_blocking_egress():
+    first = _load("claude.yml")["jobs"]["agent"]["steps"][0]
+    assert first["uses"].startswith("step-security/harden-runner@")
+    assert first["with"]["egress-policy"] == "block"
+    hosts = first["with"]["allowed-endpoints"].split()
+    assert "api.anthropic.com:443" in hosts and all(h.endswith(":443") for h in hosts)
+    assert not any(h.startswith("*") for h in hosts)                         # no wildcard: every host by name
+
+
 def test_publish_refuses_the_token_s_value_and_only_its_check_step_holds_the_secret():
     steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
     holding = [s for s in steps if "secrets.CLAUDE_CODE_OAUTH_TOKEN" in str(s)]

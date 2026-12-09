@@ -354,8 +354,8 @@ def test_the_program_prints_no_token(monkeypatch, capsys):
 def test_the_agents_identity_may_not_do_what_only_the_reviewer_now_may_in_the_checks_eyes(monkeypatch):
     """The `agents` identity is not narrowed (it may run any gh command short of the token ones). What guards the merge is
     the ruleset, not this tool: it requires one approving review, never the pull request author's own, and the agents App
-    authors the pull requests (infra/terraform/github/main.tf, `pull_request`); the agent job acts only on a review from the
-    reviewer App or a code owner (orchestration/agent_job/worker.py, `trusted_reviewer`)."""
+    authors the pull requests (infra/terraform/github/main.tf, `pull_request`); an agent job starts only for the project
+    lead or the agents App (.github/workflows/claude_admit.yml)."""
     # check_command resolves gh on PATH; the Linux clone Airflow verifies in has none, so the test supplies one.
     monkeypatch.setattr(aa.shutil, "which", lambda name: "/usr/bin/" + name if name == "gh" else None)
     aa.check_command(["gh", "pr", "edit", "123", "--remove-label", "reserved"])          # allowed to run; not believed

@@ -8,6 +8,9 @@
 # unless the session is that role. As in claude.yml ("safe outputs"), `work` holds the job's read-only token and no other secret but the
 # model's own; after the model only the bundle and its upload run there. The job `publish` (claude_publish.yml) is GitHub-hosted: it needs no
 # database.
+#
+# Egress: the job runs inside the ESI runners' allowlist (.devcontainer/egress-allowlist.sh), so it needs no Harden-Runner; claude_args deny by
+# default as in claude.yml.
 
 name: claude (database)
 
@@ -90,12 +93,18 @@ jobs:
             Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Your task is issue #${{ inputs.issue }}, in
             ${{ runner.temp }}/agent/task.md. Commit on the branch that is checked out and run the unit tests of what you touched; never push.
             When you are done, write the pull request text to ${{ runner.temp }}/agent/pr.md.
+          # Deny by default (dontAsk: only the allow list runs; the user's --permission-mode comes after the action's own and wins), no project or
+          # local settings (a branch's .claude/ settings and hooks never load), no MCP server but the action's own --mcp-config. The Edit denials
+          # (they bind Write too) mirror the publish refusals; the firewall_widening paths are guarded_paths.yaml's (a test holds them equal).
           claude_args: >-
             --model claude-opus-5-5
             --max-turns 300
+            --permission-mode dontAsk
+            --setting-sources user
+            --strict-mcp-config
             --add-dir ${{ runner.temp }}/agent
-            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
+            --allowedTools "Read,Grep,Glob,TodoWrite,Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**),Edit(/${{ github.workspace }}/governance/firewall_scope.py),Edit(/${{ github.workspace }}/governance/firewall_scope_selftest.py),Edit(/${{ github.workspace }}/dbt/firewall_check.py),Edit(/${{ github.workspace }}/dbt/grants.yml),Edit(/${{ github.workspace }}/docs/HOLDOUT_CONTRACT.md)"
       - name: the commits as a git bundle, and the pull request's text (no secret in this step)
         if: ${{ !cancelled() }}
         env:

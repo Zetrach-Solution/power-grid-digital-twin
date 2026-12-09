@@ -53,6 +53,31 @@ jobs:
       N: ${{ github.event.issue.number }}
       ON_PR: ${{ github.event.issue.pull_request != null }}
     steps:
+      # Egress: StepSecurity's Harden-Runner blocks every host but these, for the whole job. The list is no wider than the ESI runners' allowlist
+      # (.devcontainer/egress-allowlist.sh: the Anthropic API, the package indexes, GitHub's own ranges and, for a runner, the artifact service's
+      # hosts of GitHub's meta). The model needs the OAuth token to call the model, as the action does; denied every command but the allow
+      # list, it can reach only these hosts. That narrows the token's way out, it does not close it: the allowed Python can still speak HTTPS
+      # to GitHub, the package indexes and the artifact storage.
+      - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab   # v2.24.0
+        with:
+          egress-policy: block
+          disable-telemetry: true
+          allowed-endpoints: >-
+            api.anthropic.com:443
+            github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            pypi.org:443 files.pythonhosted.org:443 registry.npmjs.org:443
+            results-receiver.actions.githubusercontent.com:443
+            productionresultssa0.blob.core.windows.net:443 productionresultssa1.blob.core.windows.net:443
+            productionresultssa2.blob.core.windows.net:443 productionresultssa3.blob.core.windows.net:443
+            productionresultssa4.blob.core.windows.net:443 productionresultssa5.blob.core.windows.net:443
+            productionresultssa6.blob.core.windows.net:443 productionresultssa7.blob.core.windows.net:443
+            productionresultssa8.blob.core.windows.net:443 productionresultssa9.blob.core.windows.net:443
+            productionresultssa10.blob.core.windows.net:443 productionresultssa11.blob.core.windows.net:443
+            productionresultssa12.blob.core.windows.net:443 productionresultssa13.blob.core.windows.net:443
+            productionresultssa14.blob.core.windows.net:443 productionresultssa15.blob.core.windows.net:443
+            productionresultssa16.blob.core.windows.net:443 productionresultssa17.blob.core.windows.net:443
+            productionresultssa18.blob.core.windows.net:443 productionresultssa19.blob.core.windows.net:443
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
           ref: ${{ needs.admit.outputs.ref }}
@@ -74,9 +99,16 @@ jobs:
           git config user.email "328700928+pgdt-agents[bot]@users.noreply.github.com"
           [ "$ON_PR" = "true" ] || git switch -q -c "claude/issue-${N}-${GITHUB_RUN_ID}"
           echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          # Claude Code from the npm registry, at the runner image's version (.devcontainer/Dockerfile, CLAUDE_CODE_VERSION): the action's own
+          # installer reaches a host the egress list does not hold.
+          npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@2.1.334"
+          echo "claude=$(command -v claude)" >> "$GITHUB_OUTPUT"
       - name: Claude Code, with the job's read-only token
         uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"   # no telemetry or update check: the egress list holds only the API
         with:
+          path_to_claude_code_executable: ${{ steps.task.outputs.claude }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}   # read only: a push or a comment by the action fails harmlessly
           bot_name: pgdt-agents[bot]
@@ -89,12 +121,18 @@ jobs:
             Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Your task is in ${{ runner.temp }}/agent/task.md
             (for #${{ github.event.issue.number }}). Commit on the branch that is checked out and run the unit tests of what you touched; never
             push. When you are done, write the pull request text to ${{ runner.temp }}/agent/pr.md.
+          # Deny by default (dontAsk: only the allow list runs; the user's --permission-mode comes after the action's own and wins), no project or
+          # local settings (a branch's .claude/ settings and hooks never load), no MCP server but the action's own --mcp-config. The Edit denials
+          # (they bind Write too) mirror the publish refusals; the firewall_widening paths are guarded_paths.yaml's (a test holds them equal).
           claude_args: >-
             --model claude-opus-5-5
             --max-turns 300
+            --permission-mode dontAsk
+            --setting-sources user
+            --strict-mcp-config
             --add-dir ${{ runner.temp }}/agent
-            --allowedTools "Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*)"
+            --allowedTools "Read,Grep,Glob,TodoWrite,Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**),Edit(/${{ github.workspace }}/governance/firewall_scope.py),Edit(/${{ github.workspace }}/governance/firewall_scope_selftest.py),Edit(/${{ github.workspace }}/dbt/firewall_check.py),Edit(/${{ github.workspace }}/dbt/grants.yml),Edit(/${{ github.workspace }}/docs/HOLDOUT_CONTRACT.md)"
       - name: the commits as a git bundle, and the pull request's text (no secret in this step)
         if: ${{ !cancelled() }}
         env:
