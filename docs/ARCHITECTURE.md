@@ -101,7 +101,7 @@ PGDT against the six pillars of the AWS Well-Architected Framework, with the ord
 |---|---|---|
 | `dt/` | the computation kernel: `core`, `db`, `ingest`, `foundation`, `calib`, `engine`, `validate`, `publish`, `disclosure`, `registry`, `grid`, `api` | The only package meant to be imported (`dt/README.md` has the import rules) |
 | `pipelines/` | two entry-point scripts (`sync_canonical.py`, `persist_stage2_fy2024.py`) | Call into `dt/`; nothing in `dt/` calls back |
-| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope, the merge checks (`guard_diff.py`, `main_audit.py`) and the policies | What stops the project from breaking its own rules |
+| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope, the merge audit (`main_audit.py`) and the policies | What stops the project from breaking its own rules |
 | `db/` | numbered migrations for `lab_database` (`migrate_NNN_*.sql`, applied by `apply_migrations.py`), `init/`, `tuning.py`, and `db/pub/` (the publication database's migrations, grants and loaders) | Schema as code |
 | `conf/` | run parameters (`run/fy2024.yaml`), model settings (`model/`), deployment (`deploy/`), and `gateway/` (Caddyfile, the Keycloak realm file, compose, invitation and preflight scripts) | Configuration only; no derived number is ever configured |
 | `web/` | the product front end, with its own tests (vitest, Playwright) | Reads data through one interface; talks to the API |
@@ -184,7 +184,7 @@ How these fit the security target, and what is open, is in the security proposal
 | Secrets | host environment variables and files outside the repository | a secret store |
 | Backups | the warehouse database, `pgdt_pub` and the members' site Keycloak are backed up nightly to `D:\backup` by WSL timers, and the warehouse archives are sealed by a SYSTEM task (`governance/check_backup_fresh.py` fails when the newest is stale); all three are encrypted with the same key, the Keycloak one by `db/archive_keycloak.py` at 01:45 (decision 0053; RUNBOOK "The Keycloak backup"), and no Keycloak archive has been restored yet; **staging's Keycloak has no scheduled backup**, only the one taken by hand before a change (RUNBOOK, "The gateway's administration"); the LAN and staging instances use the embedded file store | scheduled backups of every store, and a tried restore |
 | Hosting | the on-prem host on the university's PROTECTED network | outside hosting is planned (AWS, Tokyo); the design is in the security proposal, section 7 |
-| Quality gate | `governance/check_contracts.py`, `verify.py`, CI (`.github/workflows/gates.yml`, `guard_diff.yml`; the daily 05:00 `verify.py` covers main) and the repository ruleset that requires their checks | unchanged; the required checks already stop a failing change |
+| Quality gate | `governance/check_contracts.py`, `verify.py`, CI (`.github/workflows/gates.yml`; the daily 05:00 `verify.py` covers main) and the repository ruleset that requires its unit tests | unchanged; the required checks already stop a failing change |
 
 Host-specific values live in environment variables: `DT_DB_CONTAINER`, `DT_DSN`, `DT_PUB_CONTAINER`, `DT_SCRATCH`, `DT_NODE` and `DT_MAPSHAPER`.
 

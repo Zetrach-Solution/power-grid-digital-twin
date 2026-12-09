@@ -4,8 +4,8 @@ The one recipe for the Python environment of a CI job on a Windows runner (2026-
 
     powershell -File orchestration/setup_pgdt_env.ps1 [-Directory <checkout>] [-NoInstall]
 
--NoInstall builds the venv from the lock only and does not install the repository into it. The guard of the result uses it: `uv pip install -e .` executes pyproject.toml and any
-build hook of the checkout, and that job judges code it must not have run first (it imports nothing from dt).
+-NoInstall builds the venv from the lock only and does not install the repository into it (`uv pip install -e .` executes pyproject.toml and any
+build hook of the checkout), for a job that needs the locked packages but not the repository's own install.
 
 Used by the composite action .github/actions/setup-pgdt (every workflow job that runs Python) and by the post-merge verify when it builds the merge's first parent. uv is
 found on PATH, or in the places a machine-wide or per-user install puts it, so a runner whose service account has no user PATH (NETWORK SERVICE) still finds it.

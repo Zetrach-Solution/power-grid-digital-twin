@@ -823,7 +823,7 @@ _ps.loader.exec_module(_pol)
 _pol_ok, _pol_lines = _pol.self_test()
 _tracked_all = _pol.tracked_paths(_root)
 _pol_probs = _pol.problems(_tracked_all)
-# The guard of the result is its own file (governance/policies/guarded_paths.yaml, read by guard_diff.py): well formed, and every rule matches a tracked path.
+# The guarded paths are their own file (governance/policies/guarded_paths.yaml): well formed, and every rule matches a tracked path.
 sys.path.insert(0, str(_root / "governance"))
 import guarded_paths as _gp
 

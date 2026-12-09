@@ -54,8 +54,7 @@ proves this in two parts:
   b. The database. The head engine itself, plain and perturbed, as in a comparison.
 
 Part b is skipped only on a host that declares it has no database (DT_DB_CONTAINER=
-none-no-db and no DT_DSN, as the CI jobs without one set them; the guard of the result
-runs this self-test there), and the output says so. A database that is named but does
+none-no-db and no DT_DSN, as the CI jobs without one set them), and the output says so. A database that is named but does
 not answer is a failed run, not a skip. It exits 0 when every part that ran catches the
 perturbation, and 2 when one misses it: a check that does not bite cannot be trusted,
 which is not the same as finding a difference.

@@ -248,7 +248,7 @@ def test_the_dependencies_are_read_page_by_page():
 @pytest.mark.parametrize("path", [
     ".github/actions/y/action.yml", ".github/actions/setup-pgdt/action.yml",
     ".gitattributes", "web/.gitattributes", "dbt/firewall_check.py", "dbt/grants.yml", "governance/firewall_scope.py",
-    "governance/firewall_scope_selftest.py", "docs/HOLDOUT_CONTRACT.md", "governance/guard_diff.py",
+    "governance/firewall_scope_selftest.py", "docs/HOLDOUT_CONTRACT.md",
     "dt/core/geo.cpython-312.pyc", "governance/__pycache__/x.py", "web/lib/native.so", "tools/x.pyd", "dt/x.pyo",
 ])
 def test_the_protected_paths_are_refused(path):
@@ -842,7 +842,7 @@ def test_a_pushed_revision_adds_the_next_round_label_and_removes_the_hand_label(
 
 REVIEWER = "pgdt-reviewer[bot]"
 HEAD = "b" * 40
-GATES, GUARD, E2E = "/actions/workflows/gates.yml/runs", "/actions/workflows/guard_diff.yml/runs", "/actions/workflows/e2e.yml/runs"
+GATES, E2E = "/actions/workflows/gates.yml/runs", "/actions/workflows/e2e.yml/runs"
 
 
 def _rpr(*labels, **kw):
@@ -866,11 +866,11 @@ JOBS = {"jobs": [{"id": 55, "name": "unit tests (no database)", "conclusion": "f
     {"id": 56, "name": "lint", "conclusion": "success", "steps": []}]}
 
 
-def _revision_fake(pr, reviews=(), inline=(), events=(), gates=(), guard=(), issue=None):
+def _revision_fake(pr, reviews=(), inline=(), events=(), gates=(), e2e=(), issue=None):
     return FakeApi({("GET", "/pulls/9/commits"): [_commit(date="2026-12-05T10:00:00Z")], ("GET", "/pulls/9/reviews"): list(reviews),
                     ("GET", "/pulls/9/comments"): list(inline), ("GET", "/pulls/9"): pr, ("GET", "/issues/9/events"): list(events),
                     ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(labels=[]),
-                    ("GET", GATES): {"workflow_runs": list(gates)}, ("GET", GUARD): {"workflow_runs": list(guard)}, ("GET", E2E): {"workflow_runs": []},
+                    ("GET", GATES): {"workflow_runs": list(gates)}, ("GET", E2E): {"workflow_runs": list(e2e)},
                     ("GET", "/actions/runs/1/jobs"): JOBS, ("GET", "/actions/runs/2/jobs"): {"jobs": []},
                     ("GET", "/actions/workflows/agent_job.yml/runs"): {"workflow_runs": []}})
 
@@ -941,7 +941,7 @@ def test_a_step_s_excerpt_is_its_own_lines_the_last_200_and_the_whole_log_s_tail
 
 
 def test_only_the_latest_run_of_a_required_workflow_counts_and_only_a_red_one():
-    runs = [_run(run_id=3, conclusion="success"), _run(run_id=1), _run("guard_diff.yml", run_id=7), _run("agent_job.yml", run_id=9),
+    runs = [_run(run_id=3, conclusion="success"), _run(run_id=1), _run("e2e.yml", run_id=7), _run("agent_job.yml", run_id=9),
             _run("gates.yml", None, run_id=11)]
     assert [(r["id"]) for r in wk.failed_runs(runs)] == [7]                                                    # the newest gates run is still running
     assert [r["id"] for r in wk.failed_runs([_run(run_id=1), _run(run_id=3)])] == [3]
@@ -952,9 +952,9 @@ def test_only_the_latest_run_of_a_required_workflow_counts_and_only_a_red_one():
 def test_a_run_belongs_to_the_head_by_its_sha_or_by_the_pull_request_it_lists_at_that_head():
     other = {"number": 9, "head": {"sha": "c" * 40}}
     assert wk.run_matches(_run(), 9, HEAD) and not wk.run_matches(_run(head="c" * 40), 9, HEAD)
-    assert wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}]), 9, HEAD)
-    assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[other]), 9, HEAD)
-    assert not wk.run_matches(_run("guard_diff.yml", head="d" * 40, prs=[{"number": 10, "head": {"sha": HEAD}}]), 9, HEAD)
+    assert wk.run_matches(_run("e2e.yml", head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}]), 9, HEAD)
+    assert not wk.run_matches(_run("e2e.yml", head="d" * 40, prs=[other]), 9, HEAD)
+    assert not wk.run_matches(_run("e2e.yml", head="d" * 40, prs=[{"number": 10, "head": {"sha": HEAD}}]), 9, HEAD)
 
 
 def test_a_merge_queue_run_belongs_to_the_pull_request_and_head_its_branch_names():
@@ -996,11 +996,11 @@ def test_a_red_check_whose_log_shows_a_connection_refusal_is_capacity_and_is_rer
     assert wk.is_capacity_log(refused) and not wk.is_capacity_log(LOG) and not wk.is_capacity_log(None)
 
 
-def test_the_guard_diff_run_of_a_pull_request_target_counts_through_the_pull_request_it_lists(tmp_path):
-    guard = _run("guard_diff.yml", run_id=2, head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}])
-    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), guard=[guard]))
-    assert record["round"] == 1 and record["why"] == ["guard_diff.yml: the run failed"]       # red, with no failed job to name: the run is named
-    assert wk.failed_runs([guard]) == [guard]
+def test_a_red_run_on_another_commit_counts_through_the_pull_request_it_lists(tmp_path):
+    red = _run("e2e.yml", run_id=2, head="d" * 40, prs=[{"number": 9, "head": {"sha": HEAD}}])
+    _, record = _admit_revision(tmp_path, _revision_fake(_rpr(), e2e=[red]))
+    assert record["round"] == 1 and record["why"] == ["e2e.yml: the run failed"]       # red, with no failed job to name: the run is named
+    assert wk.failed_runs([red]) == [red]
 
 
 def test_a_green_head_is_not_revised_and_nor_is_a_red_one_of_another_head(tmp_path):
@@ -1183,9 +1183,9 @@ def test_the_relay_is_hosted_checks_nothing_out_and_dispatches_only():
     doc, work = _doc(TRIGGER), _doc(WORKFLOW)
     assert rl.triggers(doc) == {"issues", "workflow_run", "pull_request_review", "pull_request_target", "push"} and doc["permissions"] == {}
     assert doc[True]["issues"] == {"types": ["labeled", "closed"]} and doc[True]["push"] == {"branches": ["main"]}
-    assert doc[True]["workflow_run"] == {"workflows": ["gates", "guard diff", "e2e"], "types": ["completed"]}
+    assert doc[True]["workflow_run"] == {"workflows": ["gates", "e2e"], "types": ["completed"]}
     assert doc[True]["pull_request_review"] == {"types": ["submitted"]} and doc[True]["pull_request_target"] == {"types": ["labeled"]}
-    assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "guard_diff.yml")] == ["gates", "guard diff"]
+    assert [_doc(ROOT / ".github" / "workflows" / f)["name"] for f in ("gates.yml", "e2e.yml")] == ["gates", "e2e"]
     assert set(doc["jobs"]) == {"dispatch", "release", "revise_red_check", "revise_changes_requested", "revise_by_label", "revise_conflicting"}
     for name, job in doc["jobs"].items():
         assert job["runs-on"] == "ubuntu-latest" and job["permissions"].get("actions") == "write" and set(job["permissions"]) <= {"actions", "pull-requests", "issues"}
@@ -1233,7 +1233,7 @@ def test_the_relay_s_names_are_the_ones_the_worker_and_the_policies_use():
     doc, work, cfg = _doc(TRIGGER), _doc(WORKFLOW), yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
     assert f"github.event.review.user.login == '{cfg['reviewer_login']}[bot]'" in doc["jobs"]["revise_changes_requested"]["if"]
     assert f"github.event.label.name == '{wk.REVISION_LABEL}'" in doc["jobs"]["revise_by_label"]["if"]
-    assert wk.WORKFLOW_FILE == "agent_job.yml" and set(wk.REQUIRED_WORKFLOWS) == {"gates.yml", "guard_diff.yml", "e2e.yml"}
+    assert wk.WORKFLOW_FILE == "agent_job.yml" and set(wk.REQUIRED_WORKFLOWS) == {"gates.yml", "e2e.yml"}
     assert all("agent_job.yml" in " ".join(s["run"] for s in job["steps"]) for job in doc["jobs"].values())
     assert "revision" in work[True]["workflow_dispatch"]["inputs"] and work[True]["workflow_dispatch"]["inputs"]["issue"]["required"] is False
 

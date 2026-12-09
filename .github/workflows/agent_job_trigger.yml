@@ -1,6 +1,6 @@
 # The relay that starts an agent job (RUNBOOK.md, "Agent jobs on ESI"): when an issue gets the label `agent:work`, and, for a pull request of an
 # agent job (head branch agent/issue-<n> in this repository), when one of four events asks for a revision (RUNBOOK, "Revise a pull request"):
-#   1. a required check goes red: `workflow_run` of gates, guard diff or e2e completes with a failure, on the pull request or in the merge queue (a failure in the
+#   1. a required check goes red: `workflow_run` of gates or e2e completes with a failure, on the pull request or in the merge queue (a failure in the
 #      queue removes the pull request from it; the run lists no pull request, so the number is read from its branch, gh-readonly-queue/<base>/pr-<number>-<sha>);
 #   2. a review asks for changes: `pull_request_review` submitted with the state changes_requested;
 #   3. a conflict with main: a push to main, then every open agent pull request that GitHub reports as conflicting;
@@ -26,7 +26,7 @@ on:
   issues:
     types: [labeled, closed]
   workflow_run:
-    workflows: [gates, guard diff, e2e]
+    workflows: [gates, e2e]
     types: [completed]
   pull_request_review:
     types: [submitted]

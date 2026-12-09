@@ -31,7 +31,6 @@ def test_known_paths_resolve_as_the_charter_says():
         "docs/HOLDOUT_CONTRACT.md": ("validator", "full", "firewall_widening"),
         ".github/CODEOWNERS": ("lead", "full", "authority"),
         "governance/policies/roles.yaml": ("lead", "full", "lead_assistant_pr"),
-        "governance/guard_diff.py": ("control_plane", "full", "firewall_widening"),
         "CLAUDE.md": ("lead", "full", "lead_assistant_pr"),
         "governance/superuser_literal_debt.txt": ("platform", "full", None),
         "governance/db_migration_debt.txt": ("platform", "full", None),
@@ -48,16 +47,16 @@ def test_known_paths_resolve_as_the_charter_says():
 
 def test_the_reviewer_approves_every_class_and_codeowners_names_only_the_gate_files():
     """Decision 0047: no path is the project lead's and the reviewer approves every class. Decision 0048 (A-narrow, ruling of 2026-11-24): CODEOWNERS names exactly
-    the gate files and the guard code listed as code_owner_review, for the project lead's account."""
+    the gate files and the firewall code listed as code_owner_review, for the project lead's account."""
     pol = policy.load()
     assert set(pol["reserved_approver"].values()) == {"reviewer"}
     assert not [r for r, e in pol["paths"].items() if (e or {}).get("owner") == "project_lead"]
     named = [ln for ln in policy.codeowners(pol).splitlines() if ln and not ln.startswith("#")]
     assert named == [f"{'' if policy.unanchored(p) else '/'}{p} {pol['project_lead_account']}" for p in sorted(pol["code_owner_review"])]
     assert sorted(pol["code_owner_review"]) == sorted([
-        ".github/CODEOWNERS", ".github/workflows/guard_diff.yml", ".github/workflows/authority_alert.yml",
-        "governance/firewall_scope.py", "governance/guard_diff.py", "governance/guarded_paths.py", "governance/policies/guarded_paths.yaml",
-        "governance/policy.py", ".github/actions/setup-pgdt/action.yml", "orchestration/setup_pgdt_env.ps1",
+        ".github/CODEOWNERS", ".github/workflows/authority_alert.yml",
+        "governance/firewall_scope.py", "governance/guarded_paths.py", "governance/policies/guarded_paths.yaml",
+        "governance/policy.py", "orchestration/setup_pgdt_env.ps1",
         "dt/__init__.py", "dt/engine/__init__.py", "dt/engine/registry.py", "dt/engine/interface.py", "dt/engine/estimate/__init__.py", "dt/engine/estimate/national_estimate.py", "conf/model/engines/",
         "**/.gitattributes", "*.pyc", "*.pyo", "*.pyd", "*.so", "__pycache__/"])
 

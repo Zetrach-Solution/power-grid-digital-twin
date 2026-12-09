@@ -57,7 +57,7 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 
 [tool.ruff.lint.per-file-ignores]
 # The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5), held out of a lint-only change,
-# and two guard checkers whose self-tests need a database, so the guard of the result cannot judge a change to them on a runner without one.
+# and two governance checkers whose self-tests need a database.
 # Each line holds exactly the codes its file holds today, so governance/lint_changed.py does not push a change of behaviour into whatever
 # pull request next touches the file. The file's owner clears the codes and deletes the line in one change; tests/unit/test_lint_changed.py
 # fails when a line names a code its file no longer holds, so the list only shrinks.
