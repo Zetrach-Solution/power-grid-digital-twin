@@ -101,7 +101,7 @@ jobs:
       # imports), nothing else: one commit deep, no file contents but those (a sparse checkout without blobs), no credentials kept. With the rule's file alone the
       # front-end rule could not read the loader's imports and answered "in doubt" for every pull request (2026-12-04). The base's copy judges, so a pull request
       # cannot change the rule that decides whether its own checks run. If this fails, the step below finds no file and leaves its output empty, so the job runs.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         continue-on-error: true
         with:
           ref: ${{ github.base_ref }}
@@ -117,7 +117,7 @@ jobs:
       # Which jobs does the pull request need? The rules are governance/contract_scope.py's, applied to the list of its files (for a pull request paths-filter reads it
       # from the API, so the pull request is never checked out here). The script reads only the standard library, so the runner image's Python runs it isolated (-I)
       # and without site-packages (-S). Anything unreadable, an empty list or a failed step leaves an output empty, which is not 'false', so that job runs.
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d   # v4.0.3
         id: l
         with:
           list-files: json
@@ -152,7 +152,7 @@ jobs:
     env:
       CI: "true"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
 
       - name: node is the major version web/ pins
         run: |
@@ -207,7 +207,7 @@ jobs:
       DT_DB_CONTAINER: none-no-db
       DT_DSN: ""
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           # Full history, not the default shallow clone: contract C21 asks whether each published run's provenance commit exists in this repository, and it answers
           # with git cat-file, which finds nothing in a clone one commit deep; a test may read the history too.
@@ -271,7 +271,7 @@ jobs:
       # runner's entrypoint copied from the mount with mode 0600. Neither value is printed by any step.
       DT_DB_ROLE: pgdt_ci_ro
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           # Full history, not the default shallow clone. Contract C21 asks whether
           # each published run's provenance commit exists in this repository, and
@@ -343,7 +343,7 @@ jobs:
       # wrote a new one. A cache that cannot be reached is a miss, never a failure: the check then runs in full, as before.
       - name: the golden reference's last recorded pass
         if: ${{ steps.scope.outputs.needed != 'false' }}
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
         with:
@@ -418,7 +418,7 @@ jobs:
 
       - name: the golden reference's pass, kept for the next run
         if: ${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830   # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9   # v6.1.0
         continue-on-error: true
         timeout-minutes: 2
         with:
@@ -430,7 +430,7 @@ jobs:
       - name: dbt's test results, kept seven days
         if: ${{ !cancelled() && steps.scope.outputs.needed != 'false' }}
         continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: dbt-run-results-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/dbt-tests/run_results.json
