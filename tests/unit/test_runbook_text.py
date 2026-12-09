@@ -57,7 +57,7 @@ def _writes_without_the_opt_in(text):
 
 def test_every_window_write_step_sets_the_superuser_opt_in_beside_allow_db_write():
     sheet = (REPO / "docs" / "runbook" / "db_write_window.md").read_text(encoding="utf-8")
-    assert sheet.count("ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 ") >= 5          # the five write steps
+    assert sheet.count("ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 ") >= 1          # the standing rule's example
     assert _writes_without_the_opt_in(sheet) == []
 
 

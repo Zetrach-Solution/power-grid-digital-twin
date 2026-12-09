@@ -8,7 +8,7 @@
 -- changed stops the file (a ruling was recorded on it; undo that first). The holds of migrate_029 are not touched.
 --
 -- A database write: the Lead runs it under its own GO, on pgdt-db only, as a superuser, in one transaction:
---   docker exec -i "$PGDT_DB" psql -X -U postgres -d lab_database -1 -v ON_ERROR_STOP=1 < db/rollback/068_hold_chubu_backbone_lines_before.sql
+--   (on ESI, as pgdt-svc, with that account's DOCKER_HOST) docker exec -i pgdt-db psql -X -U postgres -d lab_database -1 -v ON_ERROR_STOP=1 < db/rollback/068_hold_chubu_backbone_lines_before.sql
 -- Then the dbt model input_coverage needs a manual run of the DAG pgdt_dbt (a change of the hold is not a flow load).
 
 DO $$
@@ -16,8 +16,9 @@ DECLARE
   got text;
 BEGIN
   SELECT system_identifier::text INTO got FROM pg_control_system();
-  IF got IS DISTINCT FROM '7652183840304943142' THEN
-    RAISE EXCEPTION 'the rollback of migrate_068 refuses to run: this server''s system_identifier is % and the warehouse''s is 7652183840304943142.', got;
+  -- The migration ran on the Windows warehouse; its result reached the record with the dump of T0 (2026-12-04T01:24:11Z).
+  IF got IS DISTINCT FROM '7715257019992313899' THEN
+    RAISE EXCEPTION 'the rollback of migrate_068 refuses to run: this server''s system_identifier is % and the warehouse of record''s is 7715257019992313899.', got;
   END IF;
 END $$;
 

@@ -117,7 +117,7 @@ from dt.engine.estimate.v6_5 import IDX, compute_region
 r = compute_region("TEPCO", blend=True)
 src = pd.Series(r["src"], index=r["stations"])
 old = qdf(
-    "SELECT station_id, src FROM lab_data.estimated_demand_fy2024 WHERE utility='TEPCO' AND run_id LIKE 'stage2_pvaware%' GROUP BY 1,2",
+    "SELECT station_id, src FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND utility='TEPCO' AND run_id LIKE 'stage2_pvaware%' GROUP BY 1,2",
     ["k", "s"],
 )
 oldmap = old.set_index("k")["s"]
@@ -137,8 +137,8 @@ verdict_rows = []
 if chk:
     keys = "','".join(chk)
     eo = qdf(
-        f"""SELECT station_id, to_char(ts,'YYYY-MM-DD HH24:00'), demand_net_mw FROM lab_data.estimated_demand_fy2024
-      WHERE utility='TEPCO' AND run_id LIKE 'stage2_pvaware%' AND station_id IN ('{keys}')""",
+        f"""SELECT station_id, to_char(ts,'YYYY-MM-DD HH24:00'), demand_net_mw FROM lab_data.estimated_demand
+      WHERE fiscal_year = 2024 AND utility='TEPCO' AND run_id LIKE 'stage2_pvaware%' AND station_id IN ('{keys}')""",
         ["k", "ts", "mw"],
         ["mw"],
     )

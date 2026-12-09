@@ -87,7 +87,15 @@ const publishedCopy = (): Plugin => {
 };
 
 // The dev and preview servers bind the loopback address only. The scaffold reads fixtures; no data is served from anywhere else.
-export default defineConfig({
+// Dev proxy to staging (issue #598): only when PGDT_DEV_PROXY_TARGET is set (in the shell or in .env.development.local), /api is forwarded to that target. Unset, there is no
+// proxy and the page reads fixtures as before. Certificate checks stay on: staging's internal CA is trusted through NODE_EXTRA_CA_CERTS (README, "Data source").
+const devProxy = (mode: string) => {
+  const target =
+    loadEnv(mode, process.cwd(), "PGDT_DEV_PROXY_").PGDT_DEV_PROXY_TARGET || process.env.PGDT_DEV_PROXY_TARGET;
+  return target ? { "/api": { target, changeOrigin: true } } : undefined;
+};
+
+export default defineConfig(({ mode }) => ({
   plugins: [react(), requireApiUrl(), servePmtiles(), thirdPartyNotices(), publishedCopy()],
   resolve: { alias: { "@": path.resolve(__dirname, "src") } },
   // The chart library is imported only when a chart first shows, so the dev server would find it late and reload the page once; naming it here has it bundled at start.
@@ -95,11 +103,17 @@ export default defineConfig({
   // In CI the dev server watches no files (watch: null). Every runner container on the ESI pool runs as one host user, and that user's
   // inotify instances (128 on that host) ran out when the end-to-end shards started their servers at once: EMFILE, too many open files
   // (2026-12-04). Nothing edits files during a CI run, so nothing needs a reload. Locally the watcher stays.
-  server: { host: "127.0.0.1", port: 18950, strictPort: true, watch: process.env.CI ? null : undefined },
+  server: {
+    host: "127.0.0.1",
+    port: 18950,
+    strictPort: true,
+    watch: process.env.CI ? null : undefined,
+    proxy: devProxy(mode),
+  },
   // The end-to-end run starts three dev servers in this folder at once (playwright.config.ts), and each names its own dependency cache here. In Vite's one default
   // folder they raced to rename node_modules/.vite/deps_temp_* to deps (ENOTEMPTY, a shard of 2026-12-04), and that shard's first map test lost its page to a
   // navigation at the same moment. Unset, Vite's default.
   cacheDir: process.env.PGDT_VITE_CACHE_DIR || undefined,
   preview: { host: "127.0.0.1", port: 18950, strictPort: true },
   test: { environment: "node", include: ["src/**/*.test.{ts,tsx}"] },
-});
+}));

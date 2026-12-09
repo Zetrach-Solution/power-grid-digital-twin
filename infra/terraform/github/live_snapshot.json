@@ -1,0 +1,31 @@
+{
+  "recorded": "2026-12-06",
+  "source": "the project lead's comparison with gh api repos/Zetrach-Solution/power-grid-digital-twin and .../rulesets/28723514",
+  "repository": {
+    "visibility": "public",
+    "has_issues": true,
+    "has_projects": true,
+    "has_wiki": false,
+    "allow_merge_commit": true,
+    "allow_squash_merge": true,
+    "allow_rebase_merge": false,
+    "allow_auto_merge": true
+  },
+  "ruleset": {
+    "id": 28723514,
+    "name": "main",
+    "enforcement": "active",
+    "bypass_mode": "pull_request",
+    "deletion": true,
+    "non_fast_forward": true,
+    "required_approving_review_count": 1,
+    "require_code_owner_review": true,
+    "dismiss_stale_reviews_on_push": true,
+    "allowed_merge_methods": ["merge"],
+    "strict_required_status_checks_policy": false,
+    "required_checks": [
+      {"context": "unit tests (no database)", "integration_id": 15368}
+    ]
+  },
+  "environments": ["agent-job", "production", "staging"]
+}

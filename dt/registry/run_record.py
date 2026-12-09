@@ -1,6 +1,6 @@
 """What a run's rows contain, recorded when persist writes them (migrate_056, 2026-11-23).
 
-C15 used to count stations, runs and the source mix by scanning lab_data.estimated_demand_fy2024 (about 55 million rows, about 50 s of its 56 s in CI). Those are
+C15 used to count stations, runs and the source mix by scanning lab_data.estimated_demand (about 55 million rows, about 50 s of its 56 s in CI). Those are
 properties of a run's rows and known the moment persist writes them, so persist records them on lab_data.estimation_run.persist_record in the transaction that
 writes the rows, and C15 reads the record (discipline 5: computed and recorded, never configured). The full recomputation from the rows is `compare`, run in the
 full tier (the state contracts' rule: not a pull request in CI), where it must equal the record.
@@ -16,7 +16,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 FISCAL_YEAR = 2024
-VIEW = "lab_data.estimated_demand_fy2024"
+TABLE = "lab_data.estimated_demand"
 REFRESH_HINT = "re-run pipelines/persist_stage2_fy2024.py for the area (it writes the record with the rows), or apply db/migrate_056 for the first backfill"
 
 # every run in the FY2024 rows, its record: the one query C15 makes
@@ -30,7 +30,9 @@ LOAD_SQL = (
 FRESH_SQL = (
     "SELECT coalesce(json_agg(json_build_object('run_id', run_id, 'utility', utility, 'station_id', station_id, 'src', src, 'n', n)), '[]'::json) "
     "FROM (SELECT run_id, utility, station_id, coalesce(max(src), '') AS src, count(*) AS n FROM "
-    + VIEW
+    + TABLE
+    + " WHERE fiscal_year = "
+    + str(FISCAL_YEAR)
     + " GROUP BY run_id, utility, station_id) t"
 )
 

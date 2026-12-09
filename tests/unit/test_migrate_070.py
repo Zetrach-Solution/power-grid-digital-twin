@@ -255,6 +255,7 @@ def test_the_rollback_restores_the_builders_table_and_runs_before_the_code_is_re
     assert "execute format('grant select on canonical.substation_pv to %i', r);" in code
     assert "execute format('alter table canonical.substation_pv owner to %i', owner_);" in code
     assert "cascade" not in _strings_out(code)
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '070'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert ROLLBACK.index("expected migrate_070''s view over dbt_prod.substation_pv") < ROLLBACK.index("DROP VIEW")

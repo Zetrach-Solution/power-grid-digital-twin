@@ -7,17 +7,18 @@
 No `__main__` guard, on purpose: the entry-point ratchet takes no new runnable script (see governance/review_decision.py).
 
 The approvals are found by the marker governance/review_decision.py writes into every approval's body (`pgdt-auto-approval pr=N sha=SHA`), so a
-review a person made by hand is not listed. The reads are `gh api` GETs; the workflow (reviewer_audit.yml) opens the issue, labelled
+review a person made by hand is not listed. The reads are HTTPS GETs of GitHub's REST API (no gh CLI), with GH_TOKEN; the workflow (reviewer_audit.yml) opens the issue, labelled
 `kind/audit`, from the two files this writes. A week with no approval still gets its issue: an empty list is a fact worth reading.
 """
 import argparse
 import datetime as dt
-import json
+import importlib.util
+import os
 import pathlib
 import re
-import subprocess
 import sys
 
+ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import review_decision as rd  # noqa: E402
 
@@ -45,27 +46,37 @@ def render(repo, approvals, since, until):
     if approvals:
         lines += ["| pull request | approved head | approved at |", "|---|---|---|"]
         lines += [f"| #{pr} | `{sha}` | {at} |" for pr, sha, at in approvals]
-        lines += ["", "Each approval's four conditions are in its run's job summary."]
+        lines += ["", "Each approval's two conditions are in its run's job summary."]
     else:
         lines.append("No pull request was approved automatically in this period.")
     return title, "\n".join(lines) + "\n"
 
 
-def _gh(*args):
-    done = subprocess.run(["gh", "api", *args], capture_output=True, text=True, check=True)
-    return json.loads(done.stdout or "null")
+def _worker():
+    """The agent job's REST client (orchestration/agent_job/worker.py), loaded by path: there is one client, not two."""
+    spec = importlib.util.spec_from_file_location("pgdt_agent_job_worker", ROOT / "orchestration" / "agent_job" / "worker.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
-def collect(repo, since):
-    """The reviews of the pull requests updated since `since`. GETs only."""
-    prs = _gh("--paginate", "--slurp", f"repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=100")
+def fetch_pages(repo, path):
+    """Every item of a list endpoint of `repo` (`path` is relative to the repository), 100 a page, by HTTPS GET. The token is GH_TOKEN or
+    GITHUB_TOKEN from the environment; it is sent to GitHub's API only. Tests replace this function."""
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        raise SystemExit("review_audit: GH_TOKEN (or GITHUB_TOKEN) is not set")
+    return _worker().Api(token, repo).pages(path)
+
+
+def collect(repo, since, fetch=None):
+    """The reviews of the pull requests updated since `since`. GETs only. `fetch(repo, path)` defaults to fetch_pages."""
+    fetch = fetch or fetch_pages
     reviews = []
-    for page in prs:
-        for pr in page:
-            if str(pr.get("updated_at") or "") < since:
-                continue
-            for page2 in _gh("--paginate", "--slurp", f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100"):
-                reviews += [dict(r, pr=pr["number"]) for r in page2]
+    for pr in fetch(repo, "/pulls?state=all&sort=updated&direction=desc"):
+        if str(pr.get("updated_at") or "") < since:
+            continue
+        reviews += [dict(r, pr=pr["number"]) for r in fetch(repo, f"/pulls/{pr['number']}/reviews")]
     return reviews
 
 

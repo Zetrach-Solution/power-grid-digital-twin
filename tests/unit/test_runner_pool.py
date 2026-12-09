@@ -76,7 +76,11 @@ class FakeGitHub:
                 raise self.meta
             return json.loads(json.dumps(self.meta))
         if method == "GET" and bare == f"/repos/{REPO}/actions/runs":
-            got = [r for r in self.runs if r.get("_status", "queued") == query["status"]]
+            # `hidden`: a run the status filters leave out, as run 47593529476 was (it shows only in the unfiltered list)
+            got = [r for r in self.runs if "status" not in query or r.get("_status", "queued") == query["status"]]
+            if "status" in query:
+                got = [r for r in got if not r.get("_hidden")]
+            got = [{**r, "status": r.get("_status", "queued")} for r in got]
             return {"workflow_runs": got if query.get("page") == "1" else []}
         m = re.fullmatch(rf"/repos/{REPO}/actions/runs/(\d+)/jobs", bare)
         if method == "GET" and m:
@@ -288,6 +292,47 @@ def test_a_poll_starts_one_runner_for_each_queued_job_the_idle_containers_do_not
     gh2, docker2 = FakeGitHub(runs, jobs, runners), FakeDocker(live)
     assert scale(gh2, docker2, key, "--max-runners", "2")[0] == 0
     assert len(docker2.verbs("run")) == 1                                                             # the maximum holds
+
+
+def test_a_run_the_status_lists_leave_out_is_still_read_from_the_newest_runs(key):
+    runs = [run_job(1) | {"_hidden": True}, run_job(2, status="completed") | {"_hidden": True}]
+    jobs = {1: [job(11), job(12, status="completed")], 2: [job(21)]}
+    gh, docker = FakeGitHub(runs, jobs), FakeDocker()
+    rc, out = scale(gh, docker, key)
+    assert rc == 0 and len(docker.verbs("run")) == 1, out            # job 11 only: a completed run is not read
+    assert re.search(r"\bpoll label=esi queued=1 ", out), out
+
+
+def test_a_job_queued_past_the_limit_with_no_idle_online_runner_is_logged_stale_and_gets_one_runner(key):
+    old = {"created_at": _stamp(NOW - 11 * 60)}
+    runs = [run_job(1)]
+    jobs = {1: [job(11) | old]}
+    live = {"pgdt-esi-a": NOW - 600}                                  # a container whose runner never came online: it covers the job
+    gh, docker = FakeGitHub(runs, jobs, [{"id": 5, "name": "pgdt-esi-a", "status": "offline", "busy": False}]), FakeDocker(live)
+    rc, out = scale(gh, docker, key)
+    assert rc == 0 and re.search(r"\bstale label=esi job=11 ", out), out
+    assert len(docker.verbs("run")) == 1
+    # an idle online runner, or a job younger than the limit, starts nothing and says nothing
+    online = [{"id": 5, "name": "pgdt-esi-a", "status": "online", "busy": False}]
+    gh2, docker2 = FakeGitHub(runs, jobs, online), FakeDocker(live)
+    assert " stale label=" not in scale(gh2, docker2, key)[1] and not docker2.verbs("run")
+    young = {1: [job(11) | {"created_at": _stamp(NOW - 5 * 60)}]}
+    gh3, docker3 = FakeGitHub(runs, young, runners=[]), FakeDocker(live)
+    assert " stale label=" not in scale(gh3, docker3, key)[1]
+
+
+def test_the_stale_limit_is_a_flag_and_a_job_is_logged_stale_once(key):
+    jobs = {1: [job(11) | {"created_at": _stamp(NOW - 120)}]}
+    gh, docker = FakeGitHub([run_job(1)], jobs), FakeDocker()
+    assert " stale label=" not in scale(gh, docker, key)[1]
+    refused = set()
+    cfg = sc.parse(["--stale-minutes", "1", "--once"], {})
+    gh = FakeGitHub([run_job(1)], jobs)
+    gh_api = sc.GitHub(sc.InstallationToken(1, 2, key, ["power-grid-digital-twin"], sign=fake_sign, call=gh), gh)
+    docker = sc.Docker("docker", FakeDocker({"pgdt-esi-a": NOW - 9}), {})
+    for _ in range(2):
+        sc.poll(cfg, gh_api, docker, refused, lambda: NOW)
+    assert ("stale", 11) in refused and len(gh.made("POST", "generate-jitconfig")) == 1
 
 
 # ---- fork safety

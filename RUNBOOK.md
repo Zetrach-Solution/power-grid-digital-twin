@@ -1109,14 +1109,40 @@ of the publication run). Whoever stops it for a window checks that 8001 stays fr
 
 ## The GitHub rulesets (2026-10-09)
 
-`main` and the release tags are protected by rulesets: no direct push, no force push, three required checks (`unit tests (no
-database)`, `contracts, golden, imports (needs the database)` and the guard of the result), tags immutable. The ruleset's code-owner review (the project lead for the files listed
-as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048) is **off until the project lead switches it on** (Settings, Rules, Rulesets, `main`, "Require review from Code Owners"); until then CODEOWNERS names the files and nothing asks for the review. The project lead is the one bypass actor; `governance/main_audit.py` lists every bypass. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
+`main` and the release tags are protected by rulesets: no direct push, no force push, one required check (`unit tests (no
+database)`, which runs C17 with the other contracts that read no database; issue #678), tags immutable. The ruleset of `main` requires one approving review, never the
+author's own, and a code owner's approval when a changed path is in `.github/CODEOWNERS` (`require_code_owner_review = true`: the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048); a push dismisses earlier approvals. The only bypass actor is the repository admin role, in pull-request mode only: an admin merges through a pull request, never pushes. The ruleset's Rule insights and the organisation audit log record every bypass (decision 0068). The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
+**No merge queue (the project lead, 2026-12-09).** The queue of 2026-12-06 is off: a pull request merges once its required checks pass. Every agent revision merges the current `main` first (#620), the database job runs on request only (#656), and `main` is checked after the merge by `full_suite.yml`, so the queue only ran the unit jobs a second time. The workflows' `merge_group` triggers no longer fire; they are removed with the unit-job consolidation (#647).
+
+**The database job runs on request only (the project lead, 2026-12-09).** `contracts, golden, imports (needs the database)` runs only on `workflow_dispatch`, never on a pull request, a merge group or a push: ESI's disk is rotational and the job held every database runner. It is no required check. Run it by hand with `workflow_dispatch` on `gates.yml`. Where the paragraph below says the database job runs in the queue or on a push, this paragraph wins.
+
+**Tiered gates (2026-12-08, decision 0067; the queue tier removed 2026-12-09).** A pull request's checks stay fast; the heavier checks run after the merge.
+
+| Tier | Runs on | Content |
+|---|---|---|
+| T1, the pull request gate | every push to a pull request | `changes` (the path filter); the front end's types, lint, formatting and unit tests when `web/` changed; `unit tests (no database)`: the imports check, the contracts that read no database (`check_contracts.py --no-db`, C17 among them) and the suite in shards |
+| T3, after the merge | a push to `main`, the schedule | `full_suite.yml`, `build_images.yml` and the staging deploy, the scans |
+
+The ruleset requires `unit tests (no database)` only. A pull request that breaks a database contract is green on its checks; the database job finds it when it is run on request. The same contract runner and the same contracts run everywhere (contract C27 counts them against the runner; the count does not change): the no-database half on a pull request, every contract in the database job. The unit tests the change reaches (#547) are not chosen by path yet, so T1 still runs the whole suite, about a minute in parallel shards.
+
+**The end-to-end specs are in no tier.** The project lead ruled on 2026-12-08 that they leave CI: the product is not live yet, and a front-end change is checked by hand in the UI inner loop. `e2e.yml` answers `workflow_dispatch` alone, no `pull_request`, no `merge_group`, no `push`, and the ruleset requires none of its checks. They run on request (see "The end-to-end specs run in eight shards" below).
+
+A failure in the queue removes the pull request from it. The relay `agent_job_trigger.yml` listens for the `workflow_run` of `gates` and `e2e`; the run of a merge group lists no pull request, so `revise_red_check` reads the number from its branch, `gh-readonly-queue/<base>/pr-<number>-<head sha>`, and dispatches a revision for an agent pull request. The worker matches the same branch name to the pull request's current head (`run_matches`, `orchestration/agent_job/worker.py`), so a queue run of an older head starts nothing.
 The author merges its own pull request through `governance/as_app.py` once GitHub allows it (SO-11):
 `python governance/as_app.py -- gh pr merge <N> --merge --match-head-commit <head>`. After the merge, the 05:00 `verify.py` on the main checkout covers main; a failure there is read by a person, and a revert is a pull request like any other.
+
+## The ruleset of main (Terraform)
+
+The ruleset `main` is declared in `infra/terraform/github/main.tf` (`github_repository_ruleset.main`), not set in the web interface: the pull request rule, the required check (compared with the live snapshot, `infra/terraform/github/live_snapshot.json`, by `tests/unit/test_terraform_files.py`), and the merge queue. The queue builds at most three entries because the database job runs on `esi-db` runners and the scaler starts at most six (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`); the other three serve agent jobs (`AGENT_JOB_MAX_RUNNING`, 3 when unset); its response timeout stays above the longest `timeout-minutes` of a required job. The Operator's steps, in this order:
+
+1. The workflows answer `merge_group` first: `gates.yml` on `main` (see the merge queue note above). A queue switched on before they do waits for checks that never report.
+2. For the tiered gates (decision 0067): `gates.yml`, `e2e.yml` and `agent_job_trigger.yml` of that change are on `main` before the plan is applied, and `e2e.yml` is enabled again on GitHub (it was disabled; it now answers `workflow_dispatch` only).
+3. Then `terraform plan` and read it: it must show the ruleset changing only by the end-to-end check `end-to-end (web/e2e)` removed from the required checks (no workflow reports it on a pull request or in the queue any more), never another required check dropped. Then `terraform apply`, and record the ruleset's new state in `infra/terraform/github/live_snapshot.json`.
+
+The Operator runs both; no agent does.
 
 ## Runner labels (2026-11-26)
 
@@ -1219,6 +1245,37 @@ fails, it puts the previous commit back and exits 1. Every run appends a line, i
 `$PGDT_STATE_DIR/operator/ops_checkout.jsonl`. **Roll back** with `checkout --target ops --back`. A move of the jobs checkout changes the
 venv the ops checkout runs in, so after one, run `checkout --target ops --to` the commit `--show` names: a move that stays repeats the
 smoke import in the new venv.
+
+### The clone of an ESI account
+
+The accounts of the ESI server (`pgdt-svc`, `pgdt-stg`, `pgdt-prd` and the personal account) run their code from `~/pgdt/repo`. Each
+clone is pinned to one release tag from one source, GitHub, moved by one command with a record and a rollback, as the jobs checkout is
+(`host_tasks.py checkout --target clone`, Linux only). The WSL clone is not covered: it follows `main` under `sync_clone.sh`.
+
+1. **Re-point the origin** (once per account; a clone made from another clone on the server has that clone as its origin):
+   `git -C ~/pgdt/repo remote set-url origin git@github.com:Zetrach-Solution/power-grid-digital-twin.git`.
+   `install_user_env.sh` prints the origin and the pinned tag in step 4, and ends with a `not done` line holding this command when the
+   origin is not GitHub's.
+2. **Read key.** One read-only deploy key per account: `ssh-keygen -t ed25519` on the account, the private key never leaves it, the
+   public key added to the repository as read-only by the project lead (by Terraform once #501 lands). No script here makes or places a key.
+3. **Move** to a release tag: `git -C ~/pgdt/repo fetch --tags origin`, then
+   `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>`. It refuses, changing nothing, an
+   origin that is not GitHub's, a name that is not a `conf/deploy/promote.py` tag, a tag the clone does not know or whose commit is not
+   on `origin/main`, and a clone with any change or untracked file (bytecode caches aside). Then it detaches the clone at the tag,
+   rebuilds the environments (`install_linux_env.sh --env`) and imports, in the clone's `.venv`, every repository script the role's units
+   run. Any failure puts the previous commit back and exits 1. Afterwards restart the long-running services (`pgdt-airflow` on
+   `pgdt-svc`) and run `install_user_env.sh --role <role>`, which writes the units of the new tag.
+4. **Back**: `checkout --target clone --role <role> --back` moves to the commit the newest successful move came from.
+5. **Show**: `checkout --target clone --show` says where the clone is and lists the recorded moves. Every run appends one JSON line (UTC
+   time, role, from, to, tag, outcome) to `~/pgdt/logs/clone_checkout.jsonl`.
+6. **The fetch timer.** `pgdt-clone-fetch.timer` runs `git fetch --prune --tags origin` hourly, niced, so a new tag is already in the
+   clone. It never moves the checkout. It is written disabled; enable it once the origin is GitHub's and the key reads it:
+   `systemctl --user enable --now pgdt-clone-fetch.timer`.
+7. **A pinned clone under `sync_clone.sh`.** The DAGs of `pgdt-svc` run `orchestration/wsl/sync_clone.sh`. On a clone detached at the
+   commit of the newest successful record line it moves nothing, checks and rebuilds the environments as usual, and prints
+   `[sync] pinned at <tag> (<commit>)`. Detached anywhere else it refuses (exit 3); on `main` (the WSL host) it is unchanged.
+
+Move `pgdt-svc` outside 01:45-07:00 Tokyo time with no DAG running. Moving to new tags automatically is not done here (S6, #497).
 
 ## Development environment (WSL) (2026-12-01)
 
@@ -1399,24 +1456,27 @@ autoscaler, Actions Runner Controller, does the same but needs Kubernetes, which
 controller's loop on the account's rootless Docker, without the cluster.
 
 Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
-`gates.yml` the jobs `changes`, `web`, `unit_checks`, `unit_pytest` (four shards), `unit`, the guard of the result
-(`guard_diff.yml`), the end-to-end specs (`e2e.yml`: `changes`, eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
+`gates.yml` the jobs `changes`, `web`, `unit`, the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
 of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below), the agent job's two jobs (`agent_job.yml`, "Agent jobs on ESI") and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
-required checks among them (`unit tests (no database)`, the guard of the result and the database job) all run here, so while the
+required check among them (`unit tests (no database)`) runs here, so while the
 scaler is stopped every pull request waits in GitHub's queue and none can merge. The jobs that stay on the Windows host's runners, and
 why, are listed in `tests/unit/test_runner_labels.py` (`WINDOWS_HOST_JOBS`): the image build, the staging deploy, the production records
 and the reviewer. The few tests that run only on Windows skip themselves on the pool, so no CI job runs them (`full_suite.yml` names them).
 
-**The unit tests run side by side** (2026-12-03): `unit_checks` runs the imports check and the contracts that read no database at the
-same time in one container; `unit_pytest` runs the whole suite in four containers, each `pytest tests --ci-shard I/4`, a partition of
-the test files by a stable hash of their paths (`tests/ci_shard.py`, `tests/conftest.py`: a shard never imports another shard's
-files) with pytest-xdist inside; `unit`, the required check `unit tests (no database)`, checks out nothing and passes only when all of
-them passed. One container ran the three in turn in 291 to 308 s. To change the number of shards, change the matrix list in
-`gates.yml`; the reviewer's test summary (`governance/review_tests.py`) reads the shards' logs. A pull request now asks the pool for
-about seven `esi` containers at once (with `changes`, the guard and the supply-chain filter) beside its database job, against a cap of
-sixteen running containers for the two labels together (raised from eight on 2026-12-04 by the project lead: at eight the shards of one
-pull request queued for a wave). The cap (`--max-runners`) is the host's to weigh: a container may use 6 CPUs and 16 GB at most, so a full
-pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
+**One unit job** (2026-12-09): the required check `unit tests (no database)` is the single job `unit` of `gates.yml`. It sets the Python environment up
+once (`setup-pgdt`: the runner image's locked environment, linked in, when the checkout's lock is the one the image was built from, so only the editable
+install of the repository runs; any other lock builds the environment from the lock, with a warning to rebuild the image), then runs the imports check and the
+contracts that read no database side by side, then pytest with pytest-xdist over `PGDT_CPUS`. The pytest step runs even when the first failed, so one failure
+never hides the other. Six jobs, each with its own 40-120 s install, ran this before; the whole suite on main (`full_suite.yml`) was already one job. A pull
+request runs only the tests its change reaches: on `pull_request` the step adds `--changed-from "$BASE_SHA"` (the pull request's base), and
+`tests/conftest.py` lists `git diff --name-only BASE...HEAD`, asks `contract_scope.tests_needed` (the import graph of `import_closure`, plus the tests that
+name a changed file in their text) and skips the other test files before importing them. The first line of the pytest output says how many test files were
+selected, or why the whole suite runs: a change to a non-Python file, to `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or a
+module that cannot be read. The merge queue (`merge_group`) and `workflow_dispatch` give no `--changed-from` and run everything, so the queue is the place where
+the whole suite must pass before a merge. The reviewer's test summary (`governance/review_tests.py`) reads this job's log. The cap on running containers
+(`--max-runners`) is sixteen for the two labels together (raised from eight on 2026-12-04 by the project lead); it is the host's to weigh: a container may use 6
+CPUs and 16 GB at most, so a full pool could ask for more memory than the host has; watch `docker stats` and the host's load before raising it further.
+`tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the job's shape.
 
 The image carries what those jobs call and cannot download through the egress allowlist: Python 3.12 and uv, Node.js of the major
 `web/.nvmrc` names, curl and jq, Debian's psql client (dt/db's DSN route runs it for the database job), and Playwright's headless shell with its system libraries and fonts at the version
@@ -1425,20 +1485,14 @@ checked against that hash; a test holds both equal to the lock's). A pull reques
 there too, from the lock's `node_modules/playwright-core` entry, and the image is rebuilt (below) before it merges: until then the e2e
 jobs stop at their version check.
 
-**The end-to-end specs run in eight shards** (2026-12-03), only when a change can alter what the browser renders: `e2e.yml`'s `changes`
-asks the base's `governance/contract_scope.py --needs-e2e` (`front_end_needed`, job `e2e`: `web/` with the Playwright config and the
-specs, the product copy and the Python modules its loader imports, found from `web/scripts/bundle_rows.py`'s imports, the API
-description, the setup action, the lock, the rule itself and `e2e.yml`), the rule `gates.yml`'s `changes` applies to the `web` job
-with `gates.yml` in place of `e2e.yml`. Both `changes` jobs check out the base's copy of exactly what the rule reads
-(`contract_scope.FRONT_END_SPARSE`; a test holds the two equal): until 2026-12-04 they checked out the rule's file alone, it could not
-read the loader, answered "in doubt", and every pull request ran the `web` job and all eight shards. A pull request of
-`governance/`, `conf/deploy/`, `orchestration/`, `tests/` or documents alone now runs neither. The full set on demand is a manual
-run of `e2e.yml` (workflow_dispatch; an agent dispatches it through `governance/as_app.py`). `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer starts on `gates.yml`'s
-success, which a red end-to-end run must not hold. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
+**The end-to-end specs run in eight shards** (2026-12-03), on request only (tiered gates, 2026-12-08; "Tiered gates" under
+"The GitHub rulesets"): `e2e.yml` answers `workflow_dispatch` and nothing else, so no pull request, merge group or push starts it, and the ruleset requires none of its
+checks. A manual run (an agent dispatches it through `governance/as_app.py`) runs every shard whatever changed; `contract_scope.py --needs-e2e` is not called by a
+workflow now. `e2e.yml` stays a workflow of its own: it is not a required check, and the reviewer's decision waits for the required checks, which a red end-to-end run must not hold. Its aggregate,
+`end-to-end (web/e2e)`, passes only when every shard passed. Each shard runs `npx playwright test` with `PGDT_E2E_SHARD=I/8`, which `web/e2e/shard.ts` turns into the spec files whose
 path hashes to shard I, by the unit tests' rule (`tests/ci_shard.py`). A spec file is the unit, not Playwright's `--shard`, which
 splits a file's three projects across shards: the skip guard needs a test's three projects in one run. One container took 1,409 to
-1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They no longer run on a push to main, as the `web` job never
-did; a manual run of `e2e.yml` runs them in full. `end-to-end (web/e2e)` passes only when every shard passed.
+1,489 s; a shard is about an eighth of that, the heaviest about a fifth. They run in full on each manual run.
 
 The image also carries the locked Python environment (`/opt/venv`, built from `requirements_lock.txt` with every hash checked) and
 that lock's sha256 beside it (`/opt/venv/.pgdt-lock-sha256`). `.github/actions/setup-pgdt` links the job's `.venv` to it when the
@@ -1446,9 +1500,9 @@ checkout's lock has that sha256 and then installs only the repository (editable,
 the lock took about 40. Any other lock builds `.venv` from the lock as before and prints a warning that names both hashes, so the lock
 stays the only dependency truth and a stale image costs time, never correctness. The front end's jobs (`gates.yml` `web`, `e2e.yml`)
 need Python only for the product copy's reader, which puts the repository on its own path, so they link the environment and install
-nothing (`install-repository: "false"`). After a pull request that changes the lock merges,
-rebuild the image (below); Docker's build cache keys the environment's layer on the lock's content, so only that layer and the ones
-after it are built again.
+nothing (`install-repository: "false"`). The scaler rebuilds the image when a lock change merges (`--rebuild-image`: it compares main's
+lock with the baked sha256 every 5 minutes); Docker's build cache keys the environment's layer on the lock's content, so only that layer
+and the ones after it are built again.
 
 | part | where | what |
 |---|---|---|
@@ -1568,7 +1622,7 @@ cd ~/pgdt/repo && DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock python3 -s -E 
 journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove and build cache lines
 ```
 
-To install it after a pull request that changes the unit: `git -C ~/pgdt/repo pull --ff-only`, then
+To install it after a pull request that changes the unit: `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role <role> --to <tag>` ("The clone of an ESI account"), then
 `bash ~/pgdt/repo/orchestration/host/install_user_env.sh` (it writes `pgdt-docker-hygiene.service` again and keeps the timer enabled), and
 `systemctl --user start pgdt-docker-hygiene.service` for a first run now.
 
@@ -1591,7 +1645,17 @@ a runner, and no other:
 | the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 (libpq ignores a password file others may read) and sets `PGPASSFILE`; nothing prints it |
 | `pgdt-dev-db:5432` through the egress allowlist | `egress-allowlist.sh` admits TCP to that port of the address `pgdt-dev-db` resolves to, by its own rule, only when the runner profile holds and `/etc/pgdt/ci-ro` is a root-owned folder (the mount: rootless Docker shows the account as root, and `dev` cannot make a folder under root's `/etc/pgdt`). When the name resolves to nothing (the copy is stopped) no rule is added and the start says so; the job's first step then fails by name |
 
-At most two run at once (`--max-database-runners`), within the pool's sixteen, and one is started only for the database job itself: a
+**The role's connection limit follows the runner cap.** Every database runner connects as `pgdt_ci_ro`: three connections each (dbt's one
+thread, the `ci` target's `threads` in `dbt/profiles.yml`, and two sessions of the job's own), so the limit is the cap times three plus a quarter
+of headroom: 24 for the cap of 6 (`db/migrate_075_ci_ro_connection_limit.sql`). Raising `--max-database-runners` or `threads` raises the limit in
+a new migration, in the same pull request. A refusal that still happens (`too many connections for role "pgdt_ci_ro"`) is capacity, not code:
+dbt retries its connection (`retries` of the `ci` target), and the revision worker (`orchestration/agent_job/worker.py`, `real_failed_runs`) does
+not start a revision on a required run whose failed jobs all show it. Open for the Lead: the gates' database job has no retry step of its own
+(a workflow change), and PgBouncer in front of `pgdt-dev-db` is not set up.
+
+At most six run at once (`--max-database-runners 6` in `conf/deploy/host_tasks.yaml`), within the pool's sixteen. The role's connection
+limit above (24) leaves a quarter of headroom over six runners. The merge queue builds three entries at once (`max_entries_to_build`), which
+leaves three database runners for agent jobs, whose `work` takes one each (`AGENT_JOB_MAX_RUNNING`, 3 when unset; builds plus the cap stay within six). One is started only for the database job itself: a
 queued job of `.github/workflows/gates.yml` named `contracts, golden, imports (needs the database)`, of a run whose head repository is
 this repository. Any other job that asks for `esi-db` is refused and logged once (`refuse ... label=esi-db`). Since 2026-12-04 the job is queued
 for every ready pull request, not only one that needs the database: it no longer waits for `changes`, and its own first step (`scope`)
@@ -1636,6 +1700,14 @@ the unit's journal only. No alert path reaches the scaler today: the dead-man sw
 needs a check of its own, its URL file under a state folder the ESI account does not have, and a period, none of which exists for the
 scaler. Until one is added, the waiting required check on the pull request is the signal, and `journalctl` says why.
 
+**A job queued with no runner (2026-12-06).** Symptom: a job labelled `esi` or `esi-db` stays `queued` for many minutes while the scaler's
+`poll` lines say `queued=0` for its label (on 2026-12-06 a database job of a gates run waited 30 minutes after the scaler had started one
+runner for it, and that runner took another job). A queued job that never gets a runner looks like a healthy queue. Remedy by hand:
+cancel the run, then rerun the failed jobs; a new runner starts within a minute. The scaler now guards against it: it also reads the
+newest page of runs that are not completed, whatever the status filters list, and a job queued longer than `--stale-minutes` (default
+10) while no runner of its label is online and idle is logged `stale job=<id>` and gets one more runner. The change reaches the host only
+when the scaler's checkout there moves (#476); until then, use the manual remedy and look for `stale` in the journal afterwards.
+
 **Enable it, once, on the ESI account.** The copy must be live first ("Development database on ESI"). The pull request that moves the
 job runs its own database job before it merges, and its `gates.yml` already asks for `esi-db`, which the unit's scaler (main's code)
 does not serve. The branch's scaler serves it instead, for both labels, while the unit is stopped: two scalers side by side would each
@@ -1673,7 +1745,7 @@ cd ~ && git -C ~/pgdt/repo worktree remove ~/pgdt/trial-db-job
 
 ```bash
 journalctl --user -u pgdt-runner-scaler.service -n 50 | grep -E 'label=esi-db|refuse-start'
-docker ps --filter label=pgdt.runner-pool=esi-db                   # at most two, while database jobs run
+docker ps --filter label=pgdt.runner-pool=esi-db                   # at most six, while database jobs run
 ```
 
 In the job's log the first step ends with `database answering as pgdt_ci_ro`, and the container's start (`docker logs` of a running
@@ -1709,10 +1781,9 @@ anything but the default branch (`governance/runner_labels.py`, `fork_findings`;
 `pull_request_target` and `workflow_run`, GitHub runs main's copy, so the condition holds against any fork; for `pull_request` it runs
 the fork's own copy, which the fork can change, so there the condition is defence in depth and the boundary is the approval of a fork's
 runs, the scaler's hold above, and, on the Windows host (whose runners stay registered between jobs), runner groups restricted to main's
-workflows (the publication settings). A skipped job counts as passed for a required check, so a fork's pull request would show the
-guard and the gates green without running them: `guard_diff.yml`'s job `fork-gate` ("pull request from this repository", on a
-GitHub-hosted runner, from main's copy) fails instead, and once the ruleset requires it a fork's pull request cannot be merged on its
-checks. Its change is read and taken into a branch of this repository, whose pull request runs every check.
+workflows (the publication settings). A skipped job counts as passed for a required check, so a fork's pull request shows the
+unit tests green without running them. A fork's pull request is never merged on its checks: its change is read and taken into a branch of
+this repository, whose pull request runs every check.
 
 **Limits of the runner's egress.** The runner image allows what the agent sandbox allows, and the names GitHub publishes for a
 self-hosted runner (`domains.actions_inbound.full_domains` of `https://api.github.com/meta`, about 220 names, the wildcards left out),
@@ -1728,6 +1799,17 @@ pull request removes the unit from `user_host_services` and `install_user_env.sh
 
 ## Agent jobs on ESI (2026-12-04)
 
+**The Agent pipeline board (issue #651).** Project 1 shows where each `agent:work` issue stands in its Status field: `Queued`,
+`Blocked`, `Running`, `PR open`, `Failed` (with the reason in the text field `Why`), and `Done`, set by the merge. The mapping is
+`worker.py`, `PHASE_STATUS`. Today `step_publish` sets two of them, through the agents App token: `PR open` when it opens the pull
+request, and `Failed` with its reason when it refuses, finds no commit or fails to push. `Queued`, `Blocked` and `Running` are in the
+mapping but nothing sets them yet: they happen in the jobs `wait` and `work`, which hold no App token, and giving them one is a second
+mechanism that widens where the key goes (the issue's stop rule), so it waits for the project lead's ruling. A board call that fails
+only prints a warning; the run does not fail for it. For the board to change, the project lead does three things once, in GitHub:
+grant the App the organization permission "Projects: read and write", add the Status options and the text field `Why` to Project 1
+(`set_phase` reports a missing one and creates none), and create the saved view "Agent pipeline" (layout Board, grouped by Status,
+filter `label:agent:work`). A view cannot be created from the API, so its URL is not recorded here until that exists.
+
 An **agent job** (to-do row E20) is a writing agent run as a CI job: Claude Code, headless, in one ephemeral container of the runner
 pool (label `esi`), for one issue, ending in a pull request that goes through the normal gates. The Lead's and the project lead's
 sessions stay interactive on Windows. The parts:
@@ -1736,42 +1818,53 @@ sessions stay interactive on Windows. The parts:
 |---|---|
 | `.github/workflows/agent_job_trigger.yml` | on `issues: labeled` with the label `agent:work`: a GitHub-hosted job that only dispatches `agent_job.yml` on main with the issue's number. An issue event may not start a self-hosted job (`fork_findings`: anyone can open an issue), so the relay runs nothing of the repository |
 | `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database but the read-only one below |
-| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (`governance/as_app.py`: its key, its root guard, its request), comments on the issue and removes the label |
+| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (the token from the step before it, below; `governance/as_app.py`: its command check and root guard), comments on the issue and removes the label |
 | `orchestration/agent_job/worker.py` | every decision: admission, the queue, the model's flags and tool rules, the checks before the push, the pull request's text and the measurement |
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
 
 **The database, read only.** Job `work` runs on a runner labelled `esi-db` (the scaler starts one for that job and never for `publish`), so the model reads the development database as `pgdt_ci_ro`, the role CI's database job uses: `select` and no write, nothing on `proprietary`. Before the model starts, `python -m orchestration.agent_job db-env` proves the session is read-only (a write and a read of `proprietary` must both be refused, or the job stops) and only then hands the model's shell `DT_DB_ROLE=pgdt_ci_ro` and `PGDT_CI_RO_DSN_FILE`; row values go into no commit, pull request text or comment, and discipline 1 of `CLAUDE.md` still binds.
+
+**The Stop hook runs the unit suite without a database.** `governance/fast_checks.py` starts the pytest process and the no-database contracts (whose C19 runs the whole suite) without any `DT_DB*`, `DT_DSN` or `PG*` variable (`PGDT_CPUS` stays), as the gate `unit tests (no database)` runs it, so tests that assume no database (`test_dsn_route`, `test_dev_database`) pass in the container; the model's own shell keeps the read-only role.
+
+**Incident issues.** A required workflow red on main opens one issue per workflow (`incident_main_red.yml`, on `workflow_run`, a GitHub-hosted runner, `actions/github-script`), labelled `incident/main-red` and `agent:work`, and closes it on the workflow's next success on main. Labels set by the job token start no `issues` event, so that workflow dispatches `agent_job.yml` itself. The worker admits such an issue although its author and labeller are `github-actions[bot]`, only when it carries `incident/main-red` and both the issue and the label are that token's (`incident_issue` in `orchestration/agent_job/worker.py`).
 
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App). By hand,
 for an issue that already carries the label: `python governance/as_app.py -- gh workflow run agent_job.yml -f issue=<n>`. The job admits
 the issue only on what GitHub holds when it starts, and again before the push: the label is on the issue and its last `labeled` event is
 the project lead's or the agents App's (`governance/policies/merge_gate.yaml`, `project_lead_login` and `bot_login`; who is trusted is the
 project lead's to change there); the author is one of those or an owner, member or collaborator, since the issue's text becomes the task;
-it is an open issue; no branch `agent/issue-<n>` exists. Anything else stops at the job's first step, with the reason in the log.
+it is an open issue; no branch `agent/issue-<n>` exists; The form `.github/ISSUE_TEMPLATE/agent_work.yml` ("New issue" offers it) is the recommended shape of the body, never a rule the job checks (the project lead, 2026-12-09); it never adds the label. Anything else stops at the job's first step, with the reason in the log.
 
 **What the job may do.** The model reads and edits the checkout, runs `git` (status, diff, log, show, add, commit, rm, mv, and restoring
 a tracked file with `git restore <path>`, `git restore --staged <path>` or `git checkout -- <path>`; never another form of checkout or
-switch), `.venv/bin/python` (the tests, `lint_changed.py`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, and `uv pip compile` alone of the `uv` commands, so a change to `requirements_lock.txt` now goes through an agent
+switch), `.venv/bin/python` (the tests, `-m ruff`, `-m mypy`, `lint_ratchet.py`, `check_contracts.py --no-db`) and `npm --prefix web`, and `uv pip compile` alone of the `uv` commands, so a change to `requirements_lock.txt` now goes through an agent
 job (the plain pins in an uncommitted scratch `requirements_lock.in`, the lock regenerated with the command in its header), under
 `--permission-mode dontAsk`: anything else is denied without asking. No web tool, no `gh`, no push, no MCP server, no settings from the
 checkout; the pool's egress allowlist admits GitHub, Anthropic and the package indexes only. Its commits carry the bot's identity and a
-`Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/workflows/`, `.github/actions/`, any
+`Co-Authored-By` trailer. `publish` pushes nothing when a commit changes a protected path (`.github/actions/`, any
 `.gitattributes`, a compiled file, every `firewall_widening` path of `guarded_paths.yaml`), is authored or committed by anyone else, is a merge, holds a
-private key block or the subscription token, or the diff exceeds 5 MB. Workflows and the composite actions they call stay refused because
+private key block or the subscription token, or the diff exceeds 5 MB. The composite actions stay refused because
 GitHub runs them from the pull request's own head on the pool before any review, and they decide which secrets and runners a job gets; any
-other path, `CLAUDE.md`, the policies, the charter and the job's own code included, goes to code-owner review like any pull request. When a
-task needs a workflow or action change, the model writes it as a unified diff in its closing message and the Lead applies it. The pull request is ready for review, so its gates start, when the model exited
+other path, `CLAUDE.md`, the policies, the charter, the job's own code and the workflows included, goes to code-owner review like any pull
+request: `.github/workflows/` names the project lead in `.github/CODEOWNERS`, so a workflow change is committed by the job and approved at
+the merge. If GitHub refuses the push of a workflow, the run's summary says so. The pull request is ready for review, so its gates start, when the model exited
 cleanly; a draft otherwise, which runs nothing until someone marks it ready. For a ready pull request `publish` also enables GitHub's auto-merge (GraphQL `enablePullRequestAutoMerge`, method `MERGE`, the only one the ruleset allows), so it merges by itself once the project lead's approval and the required checks are in; a draft gets none, and when the call fails the pull request stays open, the issue comment says that auto-merge is off and why, and the summary records `auto_merge`. An approval goes stale on any new push (the ruleset dismisses it), so a revised pull request needs a fresh approval. When the model made no commit, `publish` comments on the
 issue as `pgdt-agents[bot]`, a header line with the run's id and then the model's closing message (the `result` of `claude.json`, quoted,
 cut at 6,000 characters, secrets removed, mentions defused; it reaches GitHub as a field of the request's JSON, never through a shell),
 and the run fails; a comment GitHub refuses is a warning in the log and the run fails with its own reason. The database checks are the
 pull request's own gates (`esi-db` serves the gates' database job alone).
 
-**Revise a pull request.** The same job revises the same agent pull request, and starts on its own (E31 gaps d and e). The relay (`agent_job_trigger.yml`) dispatches `agent_job.yml` with `-f revision=<pull request number>` on four events, each for an open pull request whose head branch is `agent/issue-<n>` in this repository: (1) a required check goes red (`workflow_run` of `gates` or `guard diff` completes with a failure); (2) a review asks for changes (`pull_request_review` submitted with the state `changes_requested`, by the reviewer App `pgdt-reviewer[bot]` or an owner, member or collaborator); (3) the pull request conflicts with main (a push to main; the relay waits while GitHub still says `UNKNOWN`, then dispatches each `CONFLICTING` agent pull request); (4) by hand: a code owner (`.github/CODEOWNERS`), or the agents App, adds the label `agent:revise` (a dispatch by hand: `python governance/as_app.py -- gh workflow run agent_job.yml -f revision=<n>`). The relay passes only the number and keeps out what can never be admitted; the worker reads what GitHub holds now and starts only when one of these holds: a required run of `gates.yml` or `guard_diff.yml` (the latest of each file, on the current head) is red; a code owner's or the reviewer App's latest review asks for changes after the head commit; GitHub reports a conflict; `agent:revise` is on the pull request, last added by a code owner or the agents App. Otherwise it stops with "nothing to revise", so a replayed or stale event does nothing. It admits the pull request only when it is open, its head branch is an agent branch of this repository, every commit on it was authored by `pgdt-agents[bot]`, and the linked issue is open with an author as above. The issue's label `agent:work` is not asked for: `publish` removes it when it opens the pull request.
+**The review is fast and reads the diff only (issue #677; the project lead, 2026-12-09).** `reviewer.yml` is one job on `pull_request_target` (`opened`, `synchronize`) for the pull requests of `pgdt-agents[bot]` from this repository. It builds no environment, runs no code and waits for no check: it reads the diff through the API (`application/vnd.github.diff`, at most 3,000 lines; above that the first part is reviewed and the comment says so), gives it to one pass of the runner image's own Claude Code (`claude -p --model claude-opus-5-5`, no tools, `--max-turns 2`, `--json-schema`; nothing is installed and the model holds no GitHub token; `timeout-minutes: 3`), and posts one pull request comment, the review, and one review of the reviewer App at that head. The model's token cannot write; the App's token is made after the model step. `governance/review_decision.py` decides: an empty `blocking` list and no changed `firewall_widening` path of `guarded_paths.yaml` is an approval; otherwise the review asks for changes once, listing the blocking items, and the relay dispatches the agent's revision. The ruleset still requires the checks and the code owners, so the approval does not wait for them. One review per head: a push cancels the superseded run, and a head the App has reviewed is skipped. Findings that cannot be read post nothing and fail the run; the next push reviews again.
+
+**Revise a pull request.** The same job revises the same agent pull request, and starts on its own (E31 gaps d and e). The relay (`agent_job_trigger.yml`) dispatches `agent_job.yml` with `-f revision=<pull request number>` on four events, each for an open pull request whose head branch is `agent/issue-<n>` in this repository: (1) a check goes red (`workflow_run` of `gates` or `e2e` completes with a failure); (2) a review asks for changes (`pull_request_review` submitted with the state `changes_requested`, by the reviewer App `pgdt-reviewer[bot]` or an owner, member or collaborator); (3) the pull request conflicts with main (a push to main; the relay waits while GitHub still says `UNKNOWN`, then dispatches each `CONFLICTING` agent pull request); (4) by hand: a code owner (`.github/CODEOWNERS`), or the agents App, adds the label `agent:revise` (a dispatch by hand: `python governance/as_app.py -- gh workflow run agent_job.yml -f revision=<n>`). The relay passes only the number and keeps out what can never be admitted; the worker reads what GitHub holds now and starts only when one of these holds: a run of `gates.yml` or `e2e.yml` (the latest of each file, on the current head) is red; a code owner's or the reviewer App's latest review asks for changes after the head commit; GitHub reports a conflict; `agent:revise` is on the pull request, last added by a code owner or the agents App. Otherwise it stops with "nothing to revise", so a replayed or stale event does nothing. It admits the pull request only when it is open, its head branch is an agent branch of this repository, every commit on it was authored by `pgdt-agents[bot]`, and the linked issue is open with an author as above. The issue's label `agent:work` is not asked for: `publish` removes it when it opens the pull request.
 
 The brief is trusted input only (the repository is public): the issue body (the project lead's notes for the round go in it, under the heading "Revision notes"), the names of the failed jobs with the last 200 lines of each failed step's log (read through the API), and the review bodies and inline comments written after the head commit by a code owner or the reviewer App (a Bot-typed account of that login). Every other comment is ignored, and the log says how many and whose. For a conflict the job begins `git merge --no-commit --no-ff origin/main` before the model starts and the model resolves it and commits: a rebase would not be a fast-forward, which is all `publish` pushes. `publish` applies every check above to the new commits (a merge commit passes only when its other parents are on main, and the protected-path check then reads the pull request's whole change against main), pushes them to the same branch only as a fast-forward of the head the job started from (if the head moved meanwhile it stops and pushes nothing; it never forces and never opens a second pull request), comments on the pull request with the model's closing message, adds the label `revision/<n>` and removes `agent:revise`. The push makes the earlier approval stale, so the revised pull request needs a fresh approval.
 
 **At most three rounds, one run at a time.** The labels `revision/1` to `revision/3` count the rounds `publish` has pushed (the highest one is the count; a run that pushed nothing is not a round). One run per pull request at a time: the concurrency group `agent-job-pr-<n>`. When the third round is done and an event still holds, `admit` records `limit`, the model does not run, and `publish` adds `state/waiting-human` and one comment naming what is still wrong (the red jobs, the reviewer, the conflict); a later event finds the label and stays quiet. The project lead takes it from there: a hand revision after the limit needs the `revision/*` labels removed first.
+
+**Review routing (E40, cycle-time item 11).** `governance/review_decision.py` sends blocking findings to the agent as a review with changes requested (`revise`); the agent's three rounds are counted by `worker.py`, which sets `state/waiting-human` at the cap. The code owner's approval, where CODEOWNERS names one, is the ruleset's own step; this file does not read it.
+
+**Failure taxonomy (E40).** `admit` puts each red required job in one class (`orchestration/agent_job/failure_class.py`, the only place of the patterns): `cause/infra` (runner lost or cancelled, a timeout with no test output, a network or registry error, a database connection or role error, a GitHub API error), `cause/drift` (the same job is red in main's latest run) or `cause/code` (the rest). When every red job is `infra`, on its first attempt, and nothing else asks for a revision, the model does not run: `admit` records `rerun`, and `publish` (which holds the write token) reruns the failed jobs once (`rerun-failed-jobs`) and labels the pull request `cause/infra`; no round is used, so `revision/N` does not advance. A second infrastructure failure on the same head (run attempt 2) is revised as usual, labelled `cause/infra`. `publish` adds the class label of each revision it pushes; `cause/policy` is added with `state/waiting-human`, when a person takes over. The run summary (`summary.json`) carries `cause`, `evidence` and `action`. Count the labels by cause to learn which class to fix first. Nobody creates the `cause/*` labels: GitHub's add-labels call creates a label that is missing. A network fault such as `EHOSTUNREACH` or `ENETUNREACH` is `infra`, so a red required check of an agent pull request that shows one is rerun once without a person. A failed agent job run itself (not a required check) is not rerun by event: that would need the taxonomy in a workflow that checks out nothing, so rerun it by hand.
 
 **The order of the work.** The order comes from GitHub's own issue dependencies, and from nothing else (no label, no text in the body, no file). State it on the issue that has to wait: in its sidebar, "Relationships", "Blocked by" the prerequisite (the prerequisite then shows "Blocking"); or with the API, `python governance/as_app.py -- gh api repos/<owner>/<repo>/issues/<n>/dependencies/blocked_by -f issue_id=<the prerequisite's id>` (the id is the issue's `id` field, not its number; `gh api repos/<owner>/<repo>/issues/<m> --jq .id`). Read them back at `.../issues/<n>/dependencies/blocked_by` and `.../blocking`. An issue with no open prerequisite goes to a worker as before. An issue with one **waits**, and needs nothing more than its label `agent:work`:
 - *Hold.* The job `wait` of `agent_job.yml` reads the issue's `blocked_by` before the slot wait. When any of those issues is open, or was closed as not planned, the run ends green with `ready=false`, so `work` and `publish` are skipped and no ESI runner starts; the job summary and one comment on the issue (the first time only) name the prerequisites. The label stays on: the issue is queued and held. A revision (`-f revision=`) is never held.
@@ -1786,9 +1879,15 @@ At most `AGENT_JOB_MAX_RUNNING` runs at once across the repository (a repository
 waits while that many runs started before it are in progress, up to 5 hours, then fails ("remove the label and add it again later"; the
 next heartbeat or the project lead relabels it). The wait is the job `wait` of `agent_job.yml`, on a GitHub-hosted runner, so a queued run
 holds no ESI runner; `work` then starts on an `esi-db` runner and finds a slot (its own wait is 10 minutes, `AGENT_JOB_WAIT_MINUTES`). The scaler's
-`--max-database-runners` must be at least the cap. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
+`--max-database-runners` (6) must be at least the cap plus the merge queue's three builds. One run per issue at a time (the concurrency group `agent-job-<n>`). The model may use
 45 minutes and 300 turns. Every run spends the one subscription the desktop sessions share; lower the cap in `agent_job.yml` when the
 sessions are short of it.
+
+**A failed upload.** The step that keeps the model's commits for `publish` is tried once more after 30 seconds, because one failed
+connection (EHOSTUNREACH, 2026-12-06) lost a whole model run; a second failure fails the job. The measurement upload of `publish` cannot
+fail the run. A second EHOSTUNREACH points at the runner's egress allowlist (section "Runner pool on ESI"), not at GitHub: the allowlist
+rejects a refused destination with `icmp-admin-prohibited`, which Linux reports as EHOSTUNREACH. The operator compares the host named in
+the step's log with the addresses the allowlist holds; a host that resolved to an address outside it is the cause.
 
 **Stop one.** Before the push: remove the label. `publish` reads the issue again and pushes nothing ("does not carry the label"). At
 once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); the container ends with it and nothing was pushed unless
@@ -1796,7 +1895,7 @@ once: cancel the run (`python governance/as_app.py -- gh run cancel <run id>`); 
 
 **Measure it.** Each `publish` keeps `summary.json` as the artifact `agent-job-summary-<n>-<run>` (90 days): the label's time and author,
 admission, the model's start, end, exit and turns, the outcome and the pull request. The pull request's description carries the same
-facts in an HTML comment, `<!-- pgdt-agent-job {...} -->`, which outlives the artifact. The trial's two measures: lead time, from
+facts in an HTML comment, `<!-- pgdt-agent-job {...} -->`, which outlives the artifact; every revision's `publish` rewrites the whole description from the current head (`Closes #N`, the model's latest closing message, the updated comment), so it is never stale. The trial's two measures: lead time, from
 `labeled_at` to the time the pull request's last required check turned green; rework rate, the share of agent pull requests that took a
 commit by anyone but the bot before they merged, or were closed unmerged.
 
@@ -1805,7 +1904,12 @@ commit by anyone but the bot before they merged, or were closed unmerged.
 1. Create the label `agent:work` ("an agent job works on this issue; only the project lead and the agents App add it").
 2. Create the environment `agent-job` (Settings, Environments): deployment branches and tags "Selected", the branch `main` only; add the
    environment secret `PGDT_AGENTS_KEY_PEM`, the agents App's private key (the same `.pem` as_app.py uses). Never a repository secret:
-   the branch rule is what keeps a copy of the workflow on another branch from reading it.
+   the branch rule is what keeps a copy of the workflow on another branch from reading it. The key's path through the job: the secret
+   is the `private-key` input of the step `app-token` of job `publish` (`actions/create-github-app-token`), which signs for the App,
+   mints an installation token narrowed to this repository with write on contents, pull requests and issues, and revokes it when the
+   job ends. The token reaches the publish step as `APP_TOKEN`; `worker.py` refuses an empty one. No step writes the key to a file. A
+   bad key (a fingerprint pasted instead of the file, a cut paste, lost line breaks) is reported by that action's step, which fails the
+   job before the publish step runs; read its log.
 3. The organisation secret `CLAUDE_CODE_OAUTH_TOKEN` (the one `agent_smoke.yml` uses) must reach this repository; run `agent_smoke.yml`
    first if the pool's image was rebuilt.
 4. The runner pool serves `esi` already; nothing changes on the host.
@@ -2063,9 +2167,21 @@ first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-pr
 made again from the bundle folder the served deploy log entry names, checked against its manifest. The units are stopped (and refused
 while any container mounts the volume), the volume is copied to `<volume>-quarantine-<UTC stamp>` and the copy proved (the same files,
 bytes and sha256 list), the volume is removed and restored from the snapshot, and the units are started and probed. A failed restore or
-probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it; **the
-Lead removes it by hand after 14 days (`docker volume rm`) and adds a line to the deploy log**. No timer removes volumes. A `rebuild`
-entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+probe puts the quarantine copy back into a fresh volume of the original name. The quarantine volume is kept; `show` lists it with the
+rule and its expiry date. A `rebuild` entry in the deploy log serves the same tag, and a rollback still goes to the release before it.
+
+**Expiring the quarantine volumes.** The rule is *quarantine, 14 days* (decision 0055): `staging_deploy.py expire --environment production`
+is a dry run that lists the quarantine volumes under the database prefix that are at least 14 days old by the stamp in their name (never
+Docker's creation time). It never selects the served release's volumes, the rollback target's, a volume any container mounts, or a name
+whose stamp does not parse. With `--apply` it runs `docker volume rm <name>` on each (never `prune`, never `--force`) and appends one
+`expire` line to the deploy log (`outcome` `removed` or `failed`, the volume, its stamp and age, the rule); a dry run writes nothing, and
+`show`, `rollback` and the served entry ignore these lines. **The breaker:** when more than 2 volumes are selected, none is removed, they
+are named and the command exits 1; look at them, then remove by hand and add a line to the deploy log. The timer
+`pgdt-prd-quarantine-expiry` (daily 05:30 Tokyo time, `Persistent=true`) runs the `--apply` form from `~/pgdt/repo` as the deploy is run
+in "Staging on ESI" (uv with the locked PyYAML); a breaker stop fails the unit and shows in `systemctl --user --failed`. It is written
+disabled and in no role's list: after one dry run by hand shows what the timer would remove, as `pgdt-prd` run
+`install_user_env.sh --role prd` and `systemctl --user enable --now pgdt-prd-quarantine-expiry.timer`. Until the timer is enabled, an
+expired copy is removed by running `expire --apply` by hand.
 
 **Retire condition.** Production on ESI retires when the members' site moves to another host. Then: `systemctl --user disable --now`
 its units and timers, and one pull request removes `prd_host_timers` and `prd_host_services`, the role `prd` of
@@ -2178,6 +2294,39 @@ runner-files`, `pgdt_ci_ro`'s password, its `work_mem` and the copy's mark in `c
 `user_host_services` and `install_user_env.sh`, the label `esi-db` with its parts (the scaler's database half, the database lines of
 `egress-allowlist.sh` and `entrypoint.sh`, the C43 set-aside in `governance/declared_tables.py`), this section and the glossary row; the
 module and `db/dev_database_init/` stay while the warehouse of record uses them.
+
+## Lake services on ESI development (2026-12-06)
+
+The lake of decision 0060 on the development account: SeaweedFS (S3 API with STS, one volume) and Apache Polaris (the Iceberg REST catalog)
+in the Compose project `pgdt-lake` (`conf/lake/compose.yaml`), rootless. Both publish on 127.0.0.1 only (S3 on 8333, Polaris on 8181 and
+its management port 8182); on a shared server a loopback port is open to every account, so the S3 keys and Polaris credentials are the
+only guard. Polaris keeps its metadata in the database `polaris` of the development Postgres (`pgdt-dev-db`, reached on the docker
+network `pgdt-dev`). Nothing secret is in the repository.
+
+**Outside the repository**, in `~/.config/pgdt/lake/` (mode 0700, each file 0600): `env` (the env file: `PGDT_LAKE_SEAWEED_IMAGE`,
+`PGDT_LAKE_POLARIS_IMAGE`, `PGDT_LAKE_POLARIS_ADMIN_IMAGE`, each `<name>@sha256:<hex>`, resolved by the Lead when the pin is chosen and
+never a tag; `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` for SeaweedFS's admin identity; `POLARIS_ROOT_CLIENT_ID` and
+`POLARIS_ROOT_CLIENT_SECRET`; `QUARKUS_DATASOURCE_USERNAME` and `QUARKUS_DATASOURCE_PASSWORD` for the database `polaris`), and `s3.json`
+(SeaweedFS's identity and STS configuration). The scripts read `LAKE_S3_ENDPOINT`, `LAKE_S3_ACCESS_KEY`, `LAKE_S3_SECRET_KEY`,
+`LAKE_POLARIS_URI`, `POLARIS_ROOT_CLIENT_ID`, `POLARIS_ROOT_CLIENT_SECRET`, `LAKE_PIPELINE_CREDENTIALS_FILE` (`~/.config/pgdt/lake/pipelines.json`,
+written once by bootstrap) and, to make the database `polaris`, `LAKE_PG_ADMIN_DSN`, from the shell.
+
+```bash
+export PGDT_LAKE_ENV=~/.config/pgdt/lake/env PGDT_LAKE_SECRET_DIR=~/.config/pgdt/lake
+docker volume create pgdt-lake-seaweed                                       # once
+docker compose -f conf/lake/compose.yaml up -d seaweedfs                     # start
+docker compose -f conf/lake/compose.yaml --profile bootstrap run --rm polaris-realm   # once: the realm and root credentials in the database polaris
+docker compose -f conf/lake/compose.yaml up -d polaris
+set -a; . ~/.config/pgdt/lake/env; set +a                                    # then LAKE_* as above
+.venv/bin/python -c "from orchestration.lake.bootstrap import main; raise SystemExit(main())"   # bucket pgdt-lake (versioned, noncurrent versions expire after 7 days), catalog pgdt, five namespaces, principal pipelines; safe to repeat
+.venv/bin/python -c "from orchestration.lake.smoke import main; raise SystemExit(main())"       # one line per check, then `failures: <n>`; exit 1 on any failure
+docker compose -f conf/lake/compose.yaml down                                # stop; never `down -v`, and the volume is external
+```
+
+The database `polaris` must exist before the realm step: bootstrap makes it when `LAKE_PG_ADMIN_DSN` is set, so run the bootstrap once
+before `polaris` starts if it is not there yet (its Polaris step then waits for the service: run it again). DuckDB fetches its `iceberg`
+extension at the first `INSTALL iceberg`, so the account needs to reach DuckDB's extension host once. The smoke test decides decision 0060:
+its output goes into the decision's record; a `FAIL` line names the check, and the decision is not accepted while any shows.
 
 ## Warehouse of record on ESI (2026-12-03)
 
@@ -2447,7 +2596,7 @@ Outside 01:45-07:00 Tokyo time, with the DAGs that write the warehouse paused (t
 their connections for the length of a stop and a start).
 
 ```bash
-git -C ~/pgdt/repo pull --ff-only
+~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>
 docker build -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f ~/pgdt/repo/db/pgbackrest/Dockerfile ~/pgdt/repo/db/pgbackrest/
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade --check      # reports only; exit 1 on anything that blocks
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade
@@ -2623,7 +2772,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the
 off-site copy's 3-hour limit):
 
-1. ESI, as `pgdt-svc`: `git -C ~/pgdt/repo pull --ff-only`, so the clone is at the merged commit.
+1. ESI, as `pgdt-svc`: `~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>`, so the clone is at the release tag that holds the merged commit.
 2. WSL host: `PGDT_OFFSITE_KINDS=pub,keycloak` in the host env file of the account that runs the WSL off-site copy, then its dry run
    lists `pub` and `keycloak` alone ("Off-site copy (OneDrive)", On the WSL host). This comes before step 5, so no kind ever has two
    writers.

@@ -12,7 +12,7 @@ inputs:
   install-repository:
     description: >-
       "true" installs the repository into the venv (`-e . --no-deps --no-build-isolation`, which executes pyproject.toml). "false" builds the venv from the lock only: for a job that
-      judges code it must not run first (the guard of the result).
+      needs the locked packages but not the repository's own install.
     default: "true"
 
 runs:

@@ -26,6 +26,14 @@ class Recorder:
         return subprocess.CompletedProcess(cmd, 0, stdout=b"a|b\nc|d\n", stderr=b"")
 
 
+@pytest.fixture(autouse=True)
+def _hermetic_environment(monkeypatch):
+    """Whatever the runner holds (DT_DSN, DT_DB_ROLE, the PG* client variables), a test sees only what it sets itself."""
+    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "DT_DB_FROZEN_READ", "ALLOW_DB_WRITE",
+                 "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSERVICE", "PGOPTIONS", "PGPASSFILE", "PGSSLMODE", "PGCONNECT_TIMEOUT"):
+        monkeypatch.delenv(name, raising=False)
+
+
 @pytest.fixture
 def rec(monkeypatch):
     r = Recorder()

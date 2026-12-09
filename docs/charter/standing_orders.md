@@ -122,17 +122,14 @@ A role new to as_app runs `--whoami` first.
 
 This part covers documents only: Markdown files under `docs/`. Code of the class, which
 means `governance/firewall_scope.py`, its self-test and any other file that is not such a
-document, stays with the project lead: the contracts job refuses it, so only their merge
-lands it. The reason is that a checker cannot judge a change to itself: at the head it
+document, stays with the project lead: the reviewer App never approves it
+(`governance/review_decision.py`). The reason is that a checker cannot judge a change to itself: at the head it
 would compute the head's own listing.
 
 A `firewall_widening` document, `docs/HOLDOUT_CONTRACT.md` included, merges without the
 project lead, as SO-11 says, on the reviewer's approving verdict with the Validator's READY
-at its head (decision 0047), when the contracts job proves the following by machine
-(`governance/guard_diff.py`, the
-`guard diff against the base` step). It runs the **base branch's** checker on the base tree
-and on the merged tree, and the job summary carries the result. For every engine class,
-registered or planned:
+at its head (decision 0047), when the **base branch's** checker, run on the base tree and on
+the merged tree, shows for every engine class, registered or planned:
 
 - the reachable closure is equal;
 - `ALLOW` and `ALLOW_FILES` are equal;
@@ -140,7 +137,8 @@ registered or planned:
 - the required inputs are equal;
 - `FORBIDDEN` and `FORBIDDEN_FILES` are each no smaller.
 
-A red step leaves the pull request to the project lead. The Lead lists each merge of such a
+No CI job runs that comparison (issue #678), so such a pull request is left to the project
+lead. The Lead lists each merge of such a
 document in its hourly report, one line each, and the project lead may revert any of them
 without a reason.
 
@@ -193,8 +191,7 @@ the Lead's approval of each pull request with the machine's readiness check, so 
 two-way door merges on evidence alone.
 
 A pull request is ready to merge when GitHub allows its merge at its full head: the
-ruleset's three required checks are green (`unit tests (no database)`, `contracts, golden,
-imports (needs the database)` and the guard of the result, `guard diff`), and CODEOWNERS asks for no
+ruleset's required check is green (`unit tests (no database)`), and CODEOWNERS asks for no
 code-owner review other than the project lead's on the files listed as `code_owner_review` in
 `governance/policies/roles.yaml` (decision 0048). No role adds a per-pull-request approval on top of these. The one-way doors
 are unchanged: the top of this file, SO-7 part D, and write slots on a GO by hash for
@@ -247,9 +244,8 @@ their own pull requests, and the project lead takes no part.
 The role that authored a pull request merges it itself, through `governance/as_app.py`
 with the `agents` identity, when all four of the following hold at its full head:
 
-1. the three required checks of the repository ruleset are green at that head:
-   `unit tests (no database)`, `contracts, golden, imports (needs the database)` and
-   `guard of the result (C17 diff against the base)`;
+1. the required check of the repository ruleset, `unit tests (no database)`, is green at
+   that head;
 2. every code-owner review GitHub requires is present at that head. CODEOWNERS names the
    project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml`
    (decision 0048);

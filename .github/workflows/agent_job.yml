@@ -25,7 +25,7 @@
 #            and the run fails.
 #
 # Why the App and not the job token for the push: a push or a pull request made with GITHUB_TOKEN starts no workflow, so the pull request's
-# required checks (gates.yml) would never run. The App's push does start them, and its commits carry the identity main_audit.py expects.
+# required checks (gates.yml) would never run. The App's push does start them, and its commits carry the agents' identity (merge_gate.yaml's bot_login).
 #
 # The database: read only (E31 gap a, #447). `work` runs on a runner labelled esi-db, which the scaler starts for the gates' database job and
 # for this job's `work` alone (tests/unit/test_runner_labels.py, DATABASE_JOBS); `publish` stays on esi and reaches no database. Before the
@@ -40,6 +40,9 @@
 # reviewer.yml and agent_smoke.yml). One run per issue, or per pull request for a revision, at a time: the concurrency group below.
 
 name: agent job
+
+# The run's title names its issue: governance/pipeline_health.py matches "issue #<n>" in it.
+run-name: "agent job for ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"   # quoted: an unquoted ' #' starts a YAML comment
 
 on:
   workflow_dispatch:
@@ -157,7 +160,7 @@ jobs:
       - name: check out main, no credential kept
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
         with:
-          fetch-depth: 0                  # the model reads history; lint_changed.py diffs against origin/main
+          fetch-depth: 0                  # the model reads history and diffs against origin/main
           persist-credentials: false
 
       - name: the Python environment from the lock file, the repository installed
@@ -225,16 +228,41 @@ jobs:
           BASE_SHA="$base" MODEL_STARTED_AT="$started" MODEL_ENDED_AT="$ended" MODEL_EXIT="$status" .venv/bin/python -m orchestration.agent_job pack
 
       - name: keep the model's commits and the run's record for publish
+        id: keep
         if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' }}
+        continue-on-error: true   # one failed connection must not lose the run: the second attempt below
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/agent_job/work.json
             ${{ runner.temp }}/agent_job/work.bundle
+            ${{ runner.temp }}/agent_job/lead.patch
             ${{ runner.temp }}/agent_job/claude.json
           if-no-files-found: warn
           retention-days: 30
+
+      # EHOSTUNREACH here may be the runner's egress allowlist refusing an address (icmp-admin-prohibited), not the network: a second failure
+      # names the host in the log (RUNBOOK, "Agent jobs on ESI").
+      - name: the first upload failed; wait 30 seconds
+        if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.keep.outcome == 'failure' }}
+        run: |
+          echo "::warning::the first upload of the model's commits failed; trying once more in 30 seconds"
+          sleep 30
+
+      - name: keep the model's commits and the run's record for publish
+        if: ${{ !cancelled() && steps.admit.outputs.admitted == 'true' && steps.keep.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        with:
+          name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/agent_job/work.json
+            ${{ runner.temp }}/agent_job/work.bundle
+            ${{ runner.temp }}/agent_job/lead.patch
+            ${{ runner.temp }}/agent_job/claude.json
+          if-no-files-found: warn
+          retention-days: 30
+          overwrite: true
 
   publish:
     name: "agent job: check and publish the work on ${{ inputs.revision != '' && format('pull request #{0}', inputs.revision) || format('issue #{0}', inputs.issue) }}"
@@ -242,7 +270,7 @@ jobs:
     if: ${{ (!cancelled() && needs.wait.outputs.ready == 'true' && needs.work.outputs.admitted == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, linux, x64, esi]
     timeout-minutes: 15
-    # Holds the agents App's key (PGDT_AGENTS_KEY_PEM). Its deployment branches are main only, so a copy of this file on another branch,
+    # Holds the agents App's key (PGDT_AGENTS_KEY_PEM), read only by the token step. Its deployment branches are main only, so a copy of this file on another branch,
     # dispatched by hand, cannot read it (RUNBOOK, "Agent jobs on ESI").
     environment: agent-job
     permissions:
@@ -267,39 +295,35 @@ jobs:
           name: agent-job-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}
           path: ${{ runner.temp }}/agent_job_work
 
-      # The key is written to a file under RUNNER_TEMP for as_app.py, which takes a path, and removed in the same step, as reviewer.yml does.
+      # The agents App's installation token (E32 step 1, #627): the key is an input of the action, never written to disk, and the token is
+      # narrowed to this repository and to contents, pull requests, issues and workflows. It is revoked when the job ends.
+      - name: a token for the agents App (the key is an input, never written to disk)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
+        with:
+          app-id: "4929812"
+          private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          repositories: power-grid-digital-twin
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write   # the agent may commit workflow changes since #658 (lead.patch retired)
+          permission-organization-projects: write   # the board (Project 1): worker.py moves the issue's Status; without it the update warns and the board goes stale
+
       - name: check the commits, then push and open the pull request as pgdt-agents[bot]
         env:
           GH_TOKEN: ${{ github.token }}
-          AGENTS_KEY_PEM: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds it
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -uo pipefail
           export OUT="$RUNNER_TEMP/agent_job" ARTIFACT="$RUNNER_TEMP/agent_job_work"
-          if [ -z "${AGENTS_KEY_PEM:-}" ]; then echo "::error::the secret PGDT_AGENTS_KEY_PEM of the environment agent-job is empty or not set"; exit 1; fi
-          key="$RUNNER_TEMP/agents-app.pem"
-          trap 'rm -f "$key"' EXIT
-          ( umask 077; printf '%s\n' "$AGENTS_KEY_PEM" > "$key" )
-          unset AGENTS_KEY_PEM
-          # The key's shape, never its content: a PEM header and footer are public text, so they are printed; anything else is described only by its
-          # length. A fingerprint (SHA256:...) pasted instead of the file, or a key whose line breaks were lost, fails here with a plain reason.
-          first="$(head -n 1 "$key" | tr -d '\r')"; last="$(grep -v '^[[:space:]]*$' "$key" | tail -n 1 | tr -d '\r')"; n="$(wc -l < "$key")"
-          case "$first" in
-            "-----BEGIN "*"PRIVATE KEY-----") ;;   # the glob keeps a literal key header out of the file (gitleaks reads one as a key)
-            SHA256:*) echo "::error::PGDT_AGENTS_KEY_PEM holds a key fingerprint (SHA256:...), not the key: paste the whole downloaded .pem file"; exit 1 ;;
-            *) echo "::error::PGDT_AGENTS_KEY_PEM does not start with a PEM private-key header (first line: ${#first} characters; ${n} lines): paste the whole downloaded .pem file"; exit 1 ;;
-          esac
-          case "$last" in
-            "-----END "*"PRIVATE KEY-----") ;;
-            *) echo "::error::PGDT_AGENTS_KEY_PEM has its header but not the matching footer as its last line (${n} lines): the paste was cut or its line breaks were lost"; exit 1 ;;
-          esac
-          if [ "$n" -lt 20 ]; then echo "::error::PGDT_AGENTS_KEY_PEM has ${n} lines; a 2048-bit PEM key has about 27: its line breaks were lost"; exit 1; fi
-          echo "the App key: ${first}, ${n} lines"
-          PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish
+          .venv/bin/python -m orchestration.agent_job publish
 
       - name: keep the run's measurement (label to pull request)
         if: ${{ !cancelled() }}
+        continue-on-error: true   # a measurement, and the pull request exists by now
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
         with:
           name: agent-job-summary-${{ inputs.issue || format('pr{0}', inputs.revision) }}-${{ github.run_id }}

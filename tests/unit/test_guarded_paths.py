@@ -1,4 +1,4 @@
-"""governance/policies/guarded_paths.yaml: the guard of the result is its own file, and the split changed nothing about what the policy says."""
+"""governance/policies/guarded_paths.yaml: the guarded paths are their own file, and the split changed nothing about what the policy says."""
 import pathlib
 import sys
 
@@ -59,17 +59,17 @@ def test_the_merged_policy_gives_every_guarded_path_its_class_and_approver():
     pol = policy.load()
     assert pol["reserved_classes"][:2] == g["classes"]
     for cls, who in g["approver"].items():
-        assert pol["reserved_approver"][cls] == who == "reviewer"          # decision 0047: the reviewer approves the guard of the result approval class
+        assert pol["reserved_approver"][cls] == who == "reviewer"          # decision 0047: the reviewer approves both guarded classes
     for rule, e in g["paths"].items():
         merged = pol["paths"][rule]
         assert merged["reserved"] == e["class"] and bool(merged.get("conditional")) == bool(e.get("conditional")), rule
         assert policy.resolve(rule, pol, [rule])["reserved"] == e["class"]
 
 
-# the guard of the result, as a literal: what every reader of the policy must see (2026-11-23)
+# the guarded paths, as a literal: what every reader of the policy must see (2026-11-23)
 CLAIMS = {"docs/key_numbers.json": False, "artifacts/golden/": False, "dt/engine/": True, "dt/calib/": True, "pipelines/persist_stage2_fy2024.py": True, "conf/model/": True,
           "artifacts/out/": True}
-WIDENING = {"governance/firewall_scope.py": True, "governance/firewall_scope_selftest.py": True, "governance/guard_diff.py": True, "docs/HOLDOUT_CONTRACT.md": False,
+WIDENING = {"governance/firewall_scope.py": True, "governance/firewall_scope_selftest.py": True, "docs/HOLDOUT_CONTRACT.md": False,
             "dbt/firewall_check.py": False, "dbt/grants.yml": True}          # the two dbt files C17 reads to follow a dbt model (2026-11-28)
 
 
@@ -87,7 +87,7 @@ def _mismatches(pol):
     return out + [f"unexpected guarded rule {r}" for r in sorted(extra)]
 
 
-def test_every_reader_sees_the_guard_of_the_result_as_the_literal_above():
+def test_every_reader_sees_the_guarded_paths_as_the_literal_above():
     assert _mismatches(policy.load()) == []
 
 

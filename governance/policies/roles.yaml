@@ -1,6 +1,6 @@
 # Who owns each tracked path, how much review a change to it needs, and which reserved
 # class it carries (reserved_approver says who approves that class). Charter §5 as data (decision 0015 §3), read by
-# governance/policy.py: contract C29, the guard diff, the CI Reviewer's route, and the
+# governance/policy.py: contract C29, the CI Reviewer's route, and the
 # generated .github/CODEOWNERS.
 #
 # A rule is a file, or a directory ending in `/`. The longest matching rule wins, so each
@@ -40,23 +40,20 @@ reserved_approver:
 # `lead` is the lead assistant (decision 0019 §4): it merges its own pull requests (SO-11)
 # after an independent review.
 project_lead_account: "@Zhihua-Zhong"
-# The gate files and the guard code the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
+# The gate files and the firewall code the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
 # .github/CODEOWNERS (generated from this list by governance/policy.py --codeowners), and the repository ruleset's require_code_owner_review makes GitHub ask for
 # that review. Each entry is one tracked file, or a directory ending in / that holds one; C29 fails on one that is not. CLAUDE.md and docs/charter/** are not here: a merge that changes them opens an
-# alert issue (.github/workflows/authority_alert.yml). The list includes everything the guard job executes or reads to decide (its input closure: tests/unit/test_guard_input_closure.py
-# derives it and fails when it drifts); requirements_lock.txt is left out on purpose (the dependency audit covers it), and so is this file: the guard classifies by
-# guarded_paths.yaml alone and reads this one only at a base from before the split.
+# alert issue (.github/workflows/authority_alert.yml). The firewall entries are contract C17's checker, the guarded paths and what C17 reads to decide (the engine
+# registry and its loaders, conf/model/engines/); requirements_lock.txt is left out on purpose (the dependency audit covers it).
 code_owner_review:
-  - .github/workflows/gates.yml
-  - .github/workflows/guard_diff.yml
+  # .github/workflows/ is not on this list (the project lead, 2026-12-09): the AI review approves a workflow change by policy and
+  # authority_alert.yml tells the project lead after the merge. The alert itself stays.
+  - .github/workflows/authority_alert.yml
   - .github/CODEOWNERS
-  - governance/guard_diff.py
   - governance/firewall_scope.py
   - governance/guarded_paths.py
   - governance/policy.py
-  - .github/actions/setup-pgdt/action.yml
   - orchestration/setup_pgdt_env.ps1
-  - .github/workflows/authority_alert.yml
   - dt/__init__.py
   - dt/engine/__init__.py
   - dt/engine/registry.py
@@ -72,7 +69,7 @@ code_owner_review:
   - __pycache__/
   - governance/policies/guarded_paths.yaml
 defaults: {tier: routine}
-# The guard of the result lives in governance/policies/guarded_paths.yaml: the classes claims and firewall_widening, their approver, and which paths carry them.
+# The guarded paths live in governance/policies/guarded_paths.yaml: the classes claims and firewall_widening, their approver, and which paths carry them.
 # policy.load() merges that file into this one, so a reader of the policy sees one dict. A rule named there needs a
 # rule here too (its owner and tier).
 
@@ -87,6 +84,7 @@ paths:
   dt/api/:           {owner: platform, tier: full}          # decision 0033: the read-only API over the publication database
   db/:               {owner: platform, tier: full}          # migrations and grants
   governance/:       {owner: platform}
+  infra/:            {owner: platform}          # decision 0059: Terraform for the layers provisioned through an API (E38)
   governance/check_contracts.py:       {owner: platform, tier: full}
   governance/db_migration_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/input_provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
@@ -104,7 +102,7 @@ paths:
   governance/firewall_scope.py:        {owner: platform, tier: full}
   governance/firewall_scope_selftest.py: {owner: platform, tier: full}
   governance/policies/roles.yaml:      {owner: lead, tier: full, reserved: lead_assistant_pr}   # charter §5 as data; a change that moves who approves is authority, which the reviewer approves
-  # The merge checks and their audit (decisions 0015 and 0046). Tier full. A review counts only
+  # The merge checks' configuration (decisions 0015 and 0046). Tier full. A review counts only
   # from the reviewer identity or the project lead (decision 0019 §4); the configuration
   # (governance/policies/) is reserved.
   governance/policies/:  {owner: platform, tier: full, reserved: project_lead_approval}
@@ -113,9 +111,7 @@ paths:
   # Decision 0024: the code that decides who may merge is authority. Conditional: the reviewer judges whether a change
   # moves who approves (class authority, the reviewer's since 2026-11-22) or only how it is done.
   governance/policy.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
-  governance/main_audit.py: {owner: control_plane, tier: full, reserved: authority, conditional: true}
   governance/as_app.py:  {owner: control_plane, tier: full, reserved: authority, conditional: true}
-  governance/guard_diff.py: {owner: control_plane, tier: full}   # the contracts job's C17 comparison against the base (SO-7 C); a change to it is the class's own code, so it judges itself red
   .github/:          {owner: platform}
   .github/actions/:  {owner: control_plane, tier: full}   # composite actions the workflows use (setup-pgdt)
   .github/workflows/: {owner: control_plane, tier: full}   # SO-10: the agents own and change workflow files; no reserved class
@@ -160,6 +156,7 @@ paths:
   conf/gateway/:     {owner: control_plane, tier: full}     # decision 0033: identity (Keycloak) and the reverse proxy (Caddy)
   conf/deploy/:      {owner: platform, decide: "deployment settings"}
   conf/run/:         {owner: platform, decide: "run settings"}
+  conf/lake/:        {owner: platform, decide: "the lake services of decision 0060 on development"}
   artifacts/flow_fy2024_manifest.csv: {owner: platform, decide: "flow data manifest"}
   requirements_lock.txt: {owner: platform, tier: full}      # the only source of dependency truth
   pyproject.toml:    {owner: platform}
@@ -167,7 +164,7 @@ paths:
   Makefile:          {owner: platform}
   .gitignore:        {owner: platform}
   .gitattributes:    {owner: platform}
-  .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips (governance/lint_changed.py FORMATTED)
+  .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips ([tool.ruff.format] in pyproject.toml)
   .pre-commit-config.yaml: {owner: platform}
   .devcontainer/:    {owner: platform, tier: full}        # the agent sandbox: image, egress allowlist, start steps
   .env.example:      {owner: platform}
@@ -243,4 +240,3 @@ paths:
   tests/unit/test_pgdt_pipeline_dag.py:   {owner: control_plane, tier: light}  # tests orchestration/dags/pgdt_pipeline.py
   tests/unit/test_gh_write_guard.py:      {owner: control_plane, tier: light}  # tests orchestration/hooks/gh_write_guard.py (Zetrach-Solution/power-grid-dt-history#151)
   tests/unit/test_dbt_project.py:         {owner: control_plane, tier: light}  # tests the dbt project under dbt/ (IWA-123); CI collects tests/ only
-  tests/unit/test_guard_diff.py:          {owner: control_plane, tier: full}   # tests governance/guard_diff.py (named here)

@@ -1,5 +1,5 @@
 # A post-merge alert for the authority files the project lead does not review before the merge (decision 0048, the ruling of 2026-11-24, A-narrow): CLAUDE.md, the charter
-# (docs/charter/**, standing_orders.md among them), the merge-gate policy, the CI roles' onloop folder and this workflow. When a pull request that changes one of them is merged
+# (docs/charter/**, standing_orders.md among them), the merge-gate policy, the CI roles' onloop folder, and every workflow and action (since 2026-12-09, when workflows left CODEOWNERS). When a pull request that changes one of them is merged
 # into main, one issue is opened, labelled for a human (state/waiting-human), so the project lead sees it after the fact and may revert the merge without giving a reason.
 #
 # The trigger is pull_request_target (closed, then merged), not a push to main, so that a `[skip ci]` in a commit message or a title cannot skip it (GitHub honours that
@@ -75,7 +75,7 @@ jobs:
             nfiles="$(wc -l < "$raw")"
             # case-insensitive, as the PowerShell -eq and -like of the first version were
             mapfile -t hit < <(tr '\t' '\n' < "$raw" | grep -v '^$' \
-              | grep -iE '^(CLAUDE\.md|docs/charter/.*|governance/policies/merge_gate\.yaml|\.github/onloop/.*|\.github/workflows/authority_alert\.yml)$' || true)
+              | grep -iE '^(CLAUDE\.md|docs/charter/.*|governance/policies/merge_gate\.yaml|\.github/onloop/.*|\.github/workflows/.*|\.github/actions/.*)$' || true)
             if [ "${#hit[@]}" -eq 0 ]; then echo "no authority file in pull request #$PR"; exit 0; fi
             if [ "$nfiles" -ge 3000 ]; then cut=$'\n\nThe pull request lists 3,000 or more files, the most the files API returns: the list above may be incomplete.'; fi
             list="$(printf '%s\n' "${hit[@]:0:50}" | tr -d '`' | sed 's/.*/- `&`/')"

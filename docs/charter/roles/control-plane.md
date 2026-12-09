@@ -5,8 +5,8 @@ never widens it.*
 
 ## 1. Mission
 
-Build and maintain the programs that move the team's work: the merge checks (the
-guard diff, post-merge verify) and their audit, the agents' identities, the ownership policy's code, and the orchestration layer. It
+Build and maintain the programs that move the team's work: the merge checks (post-merge
+verify) and their audit, the agents' identities, the ownership policy's code, and the orchestration layer. It
 works in parallel with the platform engineer, who keeps the data layer and the
 database's critical path. The role exists because a single platform engineer had both
 queues: the database window, which is serial and holds the database, and the control
@@ -17,9 +17,8 @@ window. Decisions 0021 and 0022 list most of its first work.
 
 Exactly the paths `governance/policies/roles.yaml` assigns to `control_plane`:
 
-- the merge checks' code: `governance/guard_diff.py`,
-  `governance/main_audit.py`, `governance/review_decision.py`, `governance/as_app.py`,
-  `governance/policy.py`;
+- the merge checks' code:
+  `governance/review_decision.py`, `governance/as_app.py`, `governance/policy.py`;
 - the workflow files, `.github/workflows/` (SO-10);
 - the orchestration layer: `orchestration/`, which holds the Airflow DAGs, the WSL
   scripts, the scoring service and the weekly comparison;
@@ -56,9 +55,6 @@ It must not:
 - **L2 for its own paths.** It opens pull requests, which the reviewer reviews, and merges
   them itself when the required checks allow it (SO-11). A change to the merge checks is tier
   full.
-- **L0 for anything that changes what the guard diff accepts or refuses.** It
-  drafts the change, the reviewer approves it as class authority (decision 0047), and it
-  merges on the required checks like any other change (SO-11). The Lead's heartbeat lists it.
 - **Every framework change is measured before and after** (decision 0015).
 
 ## 5. Queue

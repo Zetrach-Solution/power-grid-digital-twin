@@ -1,0 +1,42 @@
+# What DevLake is told to collect and how it reads it (issue #581). Entered once in the config UI (or posted to its REST API) as the
+# project `pgdt`; this file is the record of that entry, and tests/unit/test_devlake_compose.py checks it against the workflows' names.
+#
+# Before the first start (platform account, on the ESI host):
+#   1. write the env file named in docker-compose.yml, outside the repository, with generated secrets;
+#   2. replace each image tag in docker-compose.yml with its digest;
+#   3. start the project, open the config UI through the loopback port, add the GitHub connection with the agents App's read-only token;
+#   4. create the project `pgdt` with the blueprint below, run it once, and open the "DORA" and "GitHub" dashboards in Grafana.
+# Done when the DORA dashboard shows the E40 baseline for the last 14 days and both alerts of grafana_alerts.yml fire in a test.
+
+project: pgdt
+repo: Zetrach-Solution/power-grid-digital-twin
+
+connection:
+  plugin: github
+  token_scope: read-only       # the agents App's token: repository metadata, pull requests, actions (read). No write scope, ever.
+  rate_limit_per_hour: 4500
+
+blueprint:
+  cron: "0 */1 * * *"          # hourly: the four-hour alert needs data fresher than that
+  collect_window_days: 180     # retention on the collected side: DevLake collects PRs, runs and issues no older than this (the plugin's timeAfter)
+  entities: [CODE, TICKET, CICD, CROSS]
+  mysql_binlog_days: 7         # retention on the database side: --binlog-expire-logs-seconds in docker-compose.yml
+
+dora:
+  deployments:
+    # A deployment is a run of one of these workflows (by its `name:` in .github/workflows/), on main, that finished.
+    workflow_names: [promote]  # the S6 deployment workflow is added here when it exists
+    environment: PRODUCTION
+    deployment_pattern: "(?i)^promote$"
+    production_pattern: ".*"
+  incidents:
+    # An incident is a GitHub issue with this label; it is resolved when the issue is closed (recovery time = closed - created).
+    issue_label: incident/main-red
+    issue_type: INCIDENT
+
+alerts:
+  file: grafana_alerts.yml
+  reviewer_workflow: reviewer
+  reviewer_consecutive_failures: 3
+  required_workflows_on_main: [gates, full unit suite, supply chain]
+  red_on_main_hours: 4

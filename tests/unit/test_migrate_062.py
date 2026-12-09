@@ -123,6 +123,7 @@ def test_the_rollback_restores_migrate_058_s_view_comment_and_catalogue_row_and_
     assert comment(ROLLBACK) == comment(M058) and catalogue(ROLLBACK) == catalogue(M058)
     view = "create or replace view public_data.input_coverage as select " + ", ".join(COLUMNS) + " from dbt_dev.input_coverage;"
     assert _norm(ROLLBACK).count(view) == 1 and not re.search(r"\b(drop|grant|revoke)\b", re.sub(r"'(?:[^']|'')*'", "''", _norm(ROLLBACK)))
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '062'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("CREATE OR REPLACE VIEW")
     assert ROLLBACK.index("expected migrate_062''s view over dbt_prod.input_coverage") < ROLLBACK.index("CREATE OR REPLACE VIEW")

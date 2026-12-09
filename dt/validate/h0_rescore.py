@@ -102,8 +102,8 @@ def tier_bridge():
 
 def z_layers(run_id):
     s = qdf(
-        f"""SELECT station_id, src FROM lab_data.estimated_demand_fy2024
-                WHERE run_id='{run_id}' AND ts='2024-04-01 00:00:00' ORDER BY 1""",
+        f"""SELECT station_id, src FROM lab_data.estimated_demand
+                WHERE fiscal_year = 2024 AND run_id='{run_id}' AND ts='2024-04-01 00:00:00' ORDER BY 1""",
         ["key", "src"],
     )
     return dict(zip(s.key, s.src, strict=False))
@@ -113,15 +113,15 @@ def monthly_blind(U, run_id):
     """The monthly blind metric of stage2_monthly_blend.py:225-239, on the persisted run."""
     tot = qdf(
         f"""SELECT to_char(ts,'YYYY-MM-DD HH24:00'), sum(demand_net_mw), count(*)
-                  FROM lab_data.estimated_demand_fy2024 WHERE run_id='{run_id}'
+                  FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND run_id='{run_id}'
                   GROUP BY 1 ORDER BY 1""",
         ["ts", "mw", "n"],
         ["mw", "n"],
     )
     n_st = int(
         qdf(
-            f"""SELECT count(DISTINCT station_id) FROM lab_data.estimated_demand_fy2024
-                       WHERE run_id='{run_id}'""",
+            f"""SELECT count(DISTINCT station_id) FROM lab_data.estimated_demand
+                       WHERE fiscal_year = 2024 AND run_id='{run_id}'""",
             ["n"],
             ["n"],
         ).n.iloc[0]

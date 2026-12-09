@@ -558,6 +558,34 @@ user_host_timers:
 
         [Install]
         WantedBy=timers.target
+  clone fetch:
+    schedule: hourly, Persistent=true
+    command: git -C ~/pgdt/repo fetch --prune --tags origin; it never moves the checkout (governance/host_tasks.py checkout --target clone does, RUNBOOK, "The clone of an ESI account"); written, disabled until the account's read-only deploy key is in place
+    healthchecks: []
+    enabled: false
+    # Only the clone's remote-tracking refs and tags change, so a release tag the Lead names is already there when `checkout --target clone
+    # --to <tag>` runs, and `checkout` can tell whether its commit is on origin/main. Enabled by hand once the origin is GitHub's and the key
+    # reads it (`systemctl --user enable --now pgdt-clone-fetch.timer`).
+    units:
+      pgdt-clone-fetch.service: |
+        [Unit]
+        Description=PGDT clone fetch: the clone's branches and release tags from origin; the checkout is never moved
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/bin/git -C %h/pgdt/repo fetch --prune --tags origin
+        Nice=10
+        TimeoutStartSec=300
+      pgdt-clone-fetch.timer: |
+        [Unit]
+        Description=PGDT clone fetch, hourly
+
+        [Timer]
+        OnCalendar=hourly
+        Persistent=true
+
+        [Install]
+        WantedBy=timers.target
 
 # Long-running systemd user services of the user-space host: each unit's text whole, as user_host_timers above, with no placeholder. The
 # installer writes each file and reloads systemd, and never enables or starts a service: each one's RUNBOOK section has that step, run by
@@ -581,7 +609,7 @@ user_host_services:
         Environment=DOCKER_HOST=unix://%t/docker.sock
         Environment=PGDT_RUNNER_APP_KEY=%h/.config/pgdt/runner-app.pem
         Environment=PGDT_RUNNER_DB_CREDENTIALS=%h/.config/pgdt/dev-db/runner
-        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --warm-runners 8
+        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --warm-runners 8 --max-database-runners 6 --rebuild-image
         Restart=on-failure
         RestartSec=30
         TimeoutStopSec=30
@@ -1231,6 +1259,36 @@ prd_host_timers:
 
         [Timer]
         OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
+
+        [Install]
+        WantedBy=timers.target
+  quarantine expiry:
+    schedule: daily 05:30 Tokyo time, Persistent=true
+    command: conf/deploy/staging_deploy.py expire --environment production --apply, the clone ~/pgdt/repo's copy, run by uv with the locked PyYAML as RUNBOOK "Staging on ESI" runs the deploy; removes the quarantine volumes of `rebuild` that are 14 days old (decision 0055), at most 2 a run; written, disabled until the Lead has run it once by hand (RUNBOOK, "Production on ESI")
+    healthchecks: []
+    enabled: false
+    # The retention rule of the quarantine volumes (decision 0055, points 1, 3 and 4): the schedule is the agents', the breaker (more than 2 selected
+    # removes none and fails the unit, so it shows in `systemctl --user --failed`) is the script's. Not in ROLE_TIMERS of install_user_env.sh: the Lead
+    # enables it by hand after the first dry run. The lock's PyYAML version is read from requirements_lock.txt as the deploy's command does.
+    units:
+      pgdt-prd-quarantine-expiry.service: |
+        [Unit]
+        Description=PGDT production expiry of the quarantine volumes of a database rebuild (docker volume rm of those 14 days old or more; one line each in the deploy log)
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=/bin/bash -c 'pyyaml="$$(grep ^pyyaml== requirements_lock.txt | cut -d= -f3 | cut -d" " -f1)"; exec uv run --no-project --quiet --python 3.12 --with "pyyaml==$$pyyaml" -- python -I conf/deploy/staging_deploy.py expire --environment production --apply'
+        TimeoutStartSec=10min
+      pgdt-prd-quarantine-expiry.timer: |
+        [Unit]
+        Description=PGDT production expiry of the quarantine volumes, daily 05:30 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 05:30:00 Asia/Tokyo
         Persistent=true
         AccuracySec=1min
 

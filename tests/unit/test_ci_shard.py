@@ -94,32 +94,79 @@ def test_a_malformed_shard_is_a_usage_error(tmp_path):
     assert r.returncode == 4 and "--ci-shard takes I/N" in r.stderr
 
 
-def test_the_workflow_runs_every_shard_and_the_required_check_needs_them_all():
-    shards, checks, unit = GATES["jobs"]["unit_pytest"], GATES["jobs"]["unit_checks"], GATES["jobs"]["unit"]
-    matrix = shards["strategy"]["matrix"]["shard"]
-    assert matrix == list(range(1, len(matrix) + 1)) and shards["strategy"]["fail-fast"] is False
-    step = next(s for s in shards["steps"] if "-m pytest" in str(s.get("run", "")))
-    assert step["env"] == {"SHARD": "${{ matrix.shard }}", "SHARDS": "${{ strategy.job-total }}"}      # the total is the matrix's own length
-    assert step["run"].strip().endswith('--ci-shard "$SHARD/$SHARDS"') and '-m pytest tests -q -n "${PGDT_CPUS:?' in step["run"]
-    assert unit["name"] == "unit tests (no database)" and unit["needs"] == ["unit_checks", "unit_pytest"]
-    assert unit["if"].startswith("${{ (!cancelled() && ")                                              # a failed part fails the check; a skipped check would pass
-    assert '[ "$CHECKS" = success ] && [ "$PYTEST" = success ]' in unit["steps"][0]["run"]
-    assert unit["steps"][0]["env"] == {"CHECKS": "${{ needs.unit_checks.result }}", "PYTEST": "${{ needs.unit_pytest.result }}"}
-    assert not [s for s in unit["steps"] if "uses" in s]                                              # it checks out and runs nothing of the pull request
-    for job in (shards, checks):
-        assert "needs" not in job and "outputs." not in job["if"]                                        # no path condition can skip a part of the required check
+def _git(root, *args):
+    r = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args], cwd=str(root), capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    return r
 
 
-@pytest.mark.parametrize("checks, shards", [("success", "success"), ("failure", "success"), ("success", "failure"), ("success", "cancelled"), ("skipped", "success")])
-def test_the_required_check_passes_only_when_every_part_passed(checks, shards):
-    from bash_support import usable_bash
-    bash = usable_bash()
-    if bash is None:
-        pytest.skip("no usable bash")
-    run = GATES["jobs"]["unit"]["steps"][0]["run"]
-    r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], env={**os.environ, "CHECKS": checks, "PYTEST": shards},
-                       capture_output=True, text=True, timeout=30)
-    assert (r.returncode == 0) == (checks == shards == "success"), r.stdout
+def _changed_repo(tmp_path, touched):
+    """The planted tree as a git repository: a base commit, then a second commit that changes `touched` (repository-relative files)."""
+    root = _planted(tmp_path, 6)
+    (root / "governance").mkdir()
+    shutil.copy(ROOT / "governance" / "contract_scope.py", root / "governance" / "contract_scope.py")
+    (root / "mod.py").write_text("X = 1\n", encoding="utf-8")
+    (root / "tests" / "unit" / "test_f0.py").write_text((root / "tests" / "unit" / "test_f0.py").read_text(encoding="utf-8") + "from mod import X\n", encoding="utf-8")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+    for f in touched:
+        p = root / f
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text((p.read_text(encoding="utf-8") if p.exists() else "") + "# changed\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "change")
+    for f in (root / "tests" / "unit").glob("*.imported"):
+        f.unlink()
+    return root
+
+
+def _imported_files(root):
+    return sorted(p.with_suffix(".py").name for p in (root / "tests" / "unit").glob("*.imported"))
+
+
+def test_changed_from_runs_only_the_files_the_change_reaches_and_says_so(tmp_path):
+    root = _changed_repo(tmp_path, ["mod.py"])
+    r = _pytest(root, "--changed-from", "HEAD~1")
+    assert r.returncode == 0 and _imported_files(root) == ["test_f0.py"], r.stdout[-600:]
+    assert "changed since HEAD~1: 1 of 6 test files selected" in r.stdout
+
+
+def test_changed_from_gives_the_whole_suite_when_the_rule_cannot_tell_and_names_why(tmp_path):
+    root = _changed_repo(tmp_path, ["tests/conftest.py"])
+    r = _pytest(root, "--changed-from", "HEAD~1")
+    assert r.returncode == 0 and len(_imported_files(root)) == 6, r.stdout[-600:]
+    assert "the whole suite, 6 test files" in r.stdout and "shared test code" in r.stdout
+    unreadable = _pytest(root, "--changed-from", "no-such-base")
+    assert unreadable.returncode == 0 and len(_imported_files(root)) == 6 and "the whole suite" in unreadable.stdout       # git cannot list it: everything
+
+
+def test_changed_from_applies_the_shard_to_the_selected_files_and_an_empty_shard_is_green(tmp_path):
+    root = _changed_repo(tmp_path, ["mod.py"])
+    codes = {}
+    for i in (1, 2, 3):
+        for f in (root / "tests" / "unit").glob("*.imported"):
+            f.unlink()
+        r = _pytest(root, "--changed-from", "HEAD~1", "--ci-shard", f"{i}/3")
+        codes[i] = (r.returncode, _imported_files(root))
+    owner = ci_shard.shard_of("tests/unit/test_f0.py", 3)
+    assert codes[owner] == (0, ["test_f0.py"])
+    assert all(c == (0, []) for i, c in codes.items() if i != owner)                      # nothing collected is a pass with the option ...
+    other = next(i for i in (1, 2, 3) if i != owner)
+    assert _pytest(root, "--ci-shard", f"{other}/3").returncode == (0 if ci_shard.files_of(other, 3, [f"tests/unit/test_f{k}.py" for k in range(6)]) else 5)      # ... and not without it
+
+
+def test_the_one_unit_job_runs_the_reached_tests_after_one_environment_and_no_failure_hides_another():
+    unit = GATES["jobs"]["unit"]
+    assert unit["name"] == "unit tests (no database)" and "strategy" not in unit and "needs" not in unit and "outputs." not in unit["if"]
+    assert [GATES["jobs"].get(k) for k in ("unit_checks", "unit_pytest")] == [None, None]
+    assert len([s for s in unit["steps"] if s.get("uses") == "./.github/actions/setup-pgdt"]) == 1            # the environment is set up once
+    step = next(s for s in unit["steps"] if "-m pytest" in str(s.get("run", "")))
+    assert set(step["env"]) == {"BASE_SHA", "DT_C19_JUDGED_BY"}   # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only
+    base, run = step["env"]["BASE_SHA"], step["run"].strip()
+    assert "pull_request" in base and "base.sha" in base and "''" in base
+    assert '-m pytest tests -q -n "$cpus" -p no:cacheprovider "${changed[@]}" || tests=$?' in run and "--ci-shard" not in run
+    assert 'changed=(--changed-from "$BASE_SHA")' in run and 'if [ -n "$BASE_SHA" ]' in run
 
 
 # ---- the end-to-end shards (web/e2e/shard.ts)

@@ -281,6 +281,7 @@ def test_the_rollback_restores_the_tables_of_migrate_027_and_migrate_033_and_run
     assert "execute format('grant select on %s to %i', stored[i], r);" in code
     assert "execute format('alter table %s owner to %i', stored[i], owners[i]);" in code
     assert "cascade" not in _strings_out(code)
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '069'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert ROLLBACK.index("expected migrate_069''s view") < ROLLBACK.index("DROP VIEW")
