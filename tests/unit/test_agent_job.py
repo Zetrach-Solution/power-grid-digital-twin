@@ -1406,17 +1406,7 @@ def test_the_work_upload_is_tried_twice():
     assert "continue-on-error" not in download
 
 
-def _workflow_has_the_token_step():
-    steps = _doc(WORKFLOW)["jobs"]["publish"]["steps"]
-    return any(str(s.get("uses", "")).startswith("actions/create-github-app-token@") for s in steps)
 
-
-# The workflow file is changed by the Lead (lead.patch, E32 step 1), not by a commit; until it is applied, the two tests that read the
-# new shape of `publish` have nothing to read. Once it is applied the skip ends by itself.
-_AWAITING_LEAD_PATCH = pytest.mark.skipif(not _workflow_has_the_token_step(), reason="lead.patch for agent_job.yml (E32 step 1) is not applied yet")
-
-
-@_AWAITING_LEAD_PATCH
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
     doc = _doc(WORKFLOW)
     upload = next(s for s in doc["jobs"]["work"]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
@@ -1434,7 +1424,6 @@ def _app_token_step():
     return next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
 
 
-@_AWAITING_LEAD_PATCH
 def test_publish_takes_the_app_token_from_the_action_and_writes_no_key_file():
     step = _app_token_step()
     assert re.fullmatch(r"actions/create-github-app-token@[0-9a-f]{40}", step["uses"])
