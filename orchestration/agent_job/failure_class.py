@@ -28,7 +28,7 @@ INFRA_PATTERNS = (
     ("runner lost", re.compile(r"(?i)the runner has received a shutdown signal|lost communication with the server|runner .* lost|"
                                r"the hosted runner .* encountered an error|the operation was canceled|the job was canceled")),
     ("network", re.compile(r"(?i)temporary failure in name resolution|connection reset by peer|connection timed out|read timed out|"
-                           r"network is unreachable|\bETIMEDOUT\b|\bECONNRESET\b|\bEAI_AGAIN\b|tls handshake timeout|"
+                           r"network is unreachable|\bETIMEDOUT\b|\bECONNRESET\b|\bEAI_AGAIN\b|\bEHOSTUNREACH\b|\bENETUNREACH\b|tls handshake timeout|"
                            r"remote end hung up unexpectedly|early eof")),
     ("registry", re.compile(r"(?i)(?:registry|pypi|files\.pythonhosted|npmjs).*(?:\b50[234]\b|timed? ?out|unreachable)|"
                             r"\b50[234]\b.*(?:registry|pypi|npmjs)|failed to fetch .* from the index|npm ERR! network|"
