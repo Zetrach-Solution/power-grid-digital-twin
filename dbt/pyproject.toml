@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "dbt project for PGDT: the models that define its datasets (decision 0049), each written only to its target's schema (dbt_dev, dbt_prod)"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "dbt-core==1.12.5",
+    "dbt-core==1.12.8",
     "dbt-postgres==1.11.0",
 ]
 
