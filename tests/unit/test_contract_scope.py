@@ -352,11 +352,22 @@ def test_a_test_file_that_changed_is_selected_and_a_package_init_reaches_its_imp
 
 
 @pytest.mark.parametrize("paths", [
-    ["config/x.yml"], ["pkg/a.py", "docs/a.md"], ["tests/conftest.py"], ["tests/ci_shard.py"], ["tests/unit/fixture.json"], ["tests/unit/conftest.py"],
+    ["tests/conftest.py"], ["tests/ci_shard.py"], ["tests/unit/fixture.json"], ["tests/unit/conftest.py"],
     ["requirements_lock.txt"], ["pyproject.toml"], [], None])
 def test_the_whole_suite_runs_when_the_rule_cannot_tell(tmp_path, paths):
     files, why = cs.tests_scope(paths, _tree(tmp_path))
     assert files is None and why and cs.tests_needed(paths, _tree(tmp_path)) is None
+
+
+def test_a_file_that_is_not_python_selects_the_tests_that_name_it_not_the_whole_suite(tmp_path):
+    """2026-12-09: 22 of the last 25 merges ran all 322 test files because a RUNBOOK or workflow line was in the diff. Now such a file selects the tests that name it."""
+    root = _tree(tmp_path)
+    (root / "tests" / "unit" / "test_reads_config.py").write_text('import pathlib\nP = pathlib.Path("config") / "x.yml"\n', encoding="utf-8")
+    (root / "tests" / "unit" / "test_globs_workflows.py").write_text('import pathlib\nW = sorted(pathlib.Path(".github", "workflows").glob("*.yml"))\n', encoding="utf-8")
+    assert cs.tests_needed(["config/x.yml"], root) == ["tests/unit/test_reads_config.py"]
+    assert cs.tests_needed([".github/workflows/gates.yml"], root) == ["tests/unit/test_globs_workflows.py"]
+    assert cs.tests_needed(["RUNBOOK.md"], root) == []                                            # named by no test: nothing to run for it
+    assert cs.tests_needed(["pkg/a.py", "docs/a.md"], root) == ["tests/unit/test_direct.py", "tests/unit/test_two_hops.py"]
 
 
 def test_an_unreadable_module_means_the_whole_suite(tmp_path):
