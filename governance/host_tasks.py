@@ -13,6 +13,7 @@ PowerShell that would register a task as declared. The shape is governance/runne
     python -I governance/host_tasks.py checkout --back                            # undoes the last recorded move
     python -I governance/host_tasks.py checkout --show                            # where the jobs checkout is, and the recorded moves (read-only)
     python -I governance/host_tasks.py checkout --target ops --to <commit>        # the same for the ops checkout, a clone of pgdt-ops (--back, --show too)
+    python -I governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>   # ~/pgdt/repo of an ESI account, at a release tag (Linux only; --back, --show too)
 
 No mode registers, changes or runs a task or a unit: `compare` reads XML and files, `render` prints text, `checkout` moves one folder. The Lead
 reads the comparison and runs what `render` printed.
@@ -85,6 +86,14 @@ checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the c
             venv, built from this repository's requirements_lock.txt (one dependency truth), and the smoke import loads OPS_WRAPPED_SCRIPTS in
             that venv. A failed smoke import puts the previous commit back. The moves are recorded in $PGDT_STATE_DIR/operator/ops_checkout.jsonl,
             beside the jobs checkout's record and in its form, so `--back` and `--show` read one checkout's moves only.
+            `--target clone --role user|svc|prd` moves ~/pgdt/repo of an ESI account (Linux only; refused on Windows) to a release tag. `--to`
+            refuses, before it changes anything, an origin that is not GitHub's Zetrach-Solution/power-grid-digital-twin (HTTPS or SSH), a name
+            that is not a conf/deploy/promote.py TAG, a tag the clone does not know or whose commit is not on origin/main, and a clone with any
+            change or untracked file. Then `git checkout --detach <tag>`, orchestration/wsl/install_linux_env.sh --env, and an import, in the
+            clone's .venv, of every repository script the role's units run (user_host_units, unit_scripts); any failure puts the previous
+            commit back (and its environments) and exits 1. One JSON line per run goes to ~/pgdt/logs/clone_checkout.jsonl (time, role, from,
+            to, tag, outcome); `--back` and `--show` read it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of
+            the newest successful line is pinned and that script moves nothing. The fetch is the account's own timer pgdt-clone-fetch.
 
 Placeholders. The file writes no path of this host. A path is `${NAME}` plus the rest: NAME is a host setting of conf/deploy/host.env.template
 (resolved by dt/paths.py: the environment, then the host env file), PGDT_STATE_DIR (an environment variable of the account, as the template
@@ -214,6 +223,13 @@ for rel in sys.argv[1:]:
 """ + _LOAD + """\
 print("smoke import: %d scripts of pgdt-ops" % (len(sys.argv) - 1))
 """
+
+# The clone of an ESI account (`checkout --target clone`): ~/pgdt/repo, moved to a release tag of GitHub's origin, with its record in
+# ~/pgdt/logs (the account's own, not the state folder: those accounts have none). orchestration/wsl/sync_clone.sh reads the record.
+CLONE_ORIGIN_NAME = _as_app.full_name(_as_app.REPOSITORY)             # owner/name, written once in governance/as_app.py
+CLONE_ORIGIN = re.compile(r"^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)" + re.escape(CLONE_ORIGIN_NAME) + r"(\.git)?/?$", re.I)
+CLONE_PARTS = ("pgdt", "repo")
+CLONE_RECORD_PARTS = ("pgdt", "logs", "clone_checkout.jsonl")
 
 
 class Unresolved(Exception):
@@ -1119,6 +1135,71 @@ def prepare_ops(checkout, runner, run=_run):
     return [out.splitlines()[-1] if out else "smoke import: done"]
 
 
+def clone_scripts(checkout, role):
+    """The repository scripts the units of `role` run (user_host_units, unit_scripts), as the clone's own conf/deploy/host_tasks.yaml
+    declares them; repository paths with forward slashes."""
+    declared = pathlib.Path(checkout) / "conf" / "deploy" / "host_tasks.yaml"
+    doc = yaml.safe_load(declared.read_text(encoding="utf-8")) if declared.is_file() else None
+    found = []
+    for _name, text in user_host_units(doc or {}, role).values():
+        found += [s for s in unit_scripts(text) if s not in found]
+    return found
+
+
+def prepare_clone(checkout, role, run=_run):
+    """The clone's environments from its locks (orchestration/wsl/install_linux_env.sh --env), then an import of every script the role's
+    units run, in the clone's .venv. Raises MoveFailed naming the step."""
+    checkout = pathlib.Path(checkout)
+    steps = [("rebuild the environments", ["bash", "orchestration/wsl/install_linux_env.sh", "--env"]),
+             ("import the scripts", [venv_python(checkout), "-I", "-B", "-c", SMOKE, *clone_scripts(checkout, role)])]
+    said = []
+    for what, argv in steps:
+        rc, out = run(argv, cwd=checkout)
+        if rc != 0:
+            raise MoveFailed(f"{what} failed (exit {rc}): {out[-600:]}")
+        said.append(out.splitlines()[-1] if out else f"{what}: done")
+    return said
+
+
+def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run, now=None):
+    """Move the clone `target` of an ESI account to `ref` and record it. `ref` is a release tag (`tag` true: it must be a conf/deploy/promote.py
+    TAG, known to the clone, its commit on origin/main) or, for --back, a commit on origin/main. (entry, lines to print), as move()."""
+    target = pathlib.Path(target)
+    if os.name == "nt":
+        raise Refused("the clone of an ESI account is a Linux folder: this does not run on Windows")
+    if role not in HOST_ROLES:
+        raise Refused(f"role {role!r} is not one of {', '.join(HOST_ROLES)}")
+    if not target.is_dir():
+        raise Refused(f"there is no clone at {target}")
+    rc, toplevel = _git(target, "rev-parse", "--show-toplevel", run=run)
+    if rc != 0 or not _same_path(toplevel, target):
+        raise Refused(f"{target} is not a git clone of its own")
+    rc, url = _git(target, "remote", "get-url", "origin", run=run)
+    if rc != 0 or not CLONE_ORIGIN.search(url.strip()):
+        raise Refused(f"the origin of {target} is not github.com/{CLONE_ORIGIN_NAME}; re-point it first: "
+                      f"git -C {target} remote set-url origin git@github.com:{CLONE_ORIGIN_NAME}.git")
+    if tag and not _promote().TAG.fullmatch(ref or ""):
+        raise Refused(f"{ref!r} is not a release tag name (conf/deploy/promote.py TAG: grid-X.Y.Z or data-platform-X.Y.Z)")
+    sha = _on_main(target, f"refs/tags/{ref}" if tag else ref, run,
+                   f"git -C {target} fetch --tags origin" if tag else f"git -C {target} fetch origin")
+    previous = _clean_head(target, "clone", run)
+    if not tag:
+        rc, tags = _git(target, "tag", "--points-at", sha, run=run)
+        names = [t for t in tags.split() if _promote().TAG.fullmatch(t)] if rc == 0 else []
+        ref = names[-1] if names else None
+    if prepare is None:
+        def prepare(checkout):
+            return prepare_clone(checkout, role, run=run)
+    return _switch(None, target, sha, previous, record_file, prepare, run, now, "clone", extra={"role": role, "tag": ref})
+
+
+def _promote():
+    spec = importlib.util.spec_from_file_location("pgdt_promote", ROOT / "conf" / "deploy" / "promote.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def _status(checkout, run=_run):
     """(exit code, output) of git status in `checkout`: every change and untracked file, bytecode caches left out (DERIVED)."""
     return _git(checkout, "status", "--porcelain", "--untracked-files=all", "--", *DERIVED, run=run)
@@ -1149,11 +1230,11 @@ def _clean_head(target, label, run):
     return previous
 
 
-def _switch(source, target, sha, previous, record_file, prepare, run, now, label):
+def _switch(source, target, sha, previous, record_file, prepare, run, now, label, extra=None):
     """Put the checkout `target` at `sha` (a new locked worktree of `source` when `previous` is None), prepare it and record the outcome;
-    when preparing fails, put `previous` back and prepare it again."""
+    when preparing fails, put `previous` back and prepare it again. `extra` is added to every record line."""
     stamp = (now or datetime.datetime.now(datetime.UTC)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    entry = {"time": stamp, "checkout": str(target), "from": previous, "to": sha}
+    entry = {"time": stamp, "checkout": str(target), "from": previous, "to": sha, **(extra or {})}
     if previous is None:
         rc, out = _git(source, "worktree", "add", "--detach", "--lock", "--reason",
                        "the jobs checkout: moved only by governance/host_tasks.py checkout", target, sha, run=run)
@@ -1201,7 +1282,41 @@ def show(target, record_file, run=_run, last=10, label="jobs checkout"):
     return lines
 
 
+def clone_main(a):
+    if os.name == "nt":
+        print("refused: the clone of an ESI account is a Linux folder: this does not run on Windows")
+        return 2
+    home = pathlib.Path.home()
+    target, record_file = home.joinpath(*CLONE_PARTS), home.joinpath(*CLONE_RECORD_PARTS)
+    if a.show:
+        print("\n".join(show(target, record_file, label="clone")))
+        return 0
+    if not a.role:
+        print("refused: --role user|svc|prd is needed to move the clone")
+        return 2
+    if not shutil.which("git"):
+        print("cannot move: git is not on PATH")
+        return 2
+    try:
+        if a.back:
+            ref, tag = back_target(read_records(record_file)), False
+        else:
+            ref, tag = a.to, True
+        entry, said = move_clone(target, a.role, ref, record_file, tag=tag)
+    except Refused as e:
+        print(f"refused: {e}")
+        return 2
+    except MoveFailed as e:
+        print(f"failed: {e}")
+        return 1
+    print("\n".join(said))
+    print(f"moved the clone from {entry['from']} to {entry['to']} (tag {entry['tag'] or 'none'}) at {entry['time']}; recorded in {record_file}")
+    return 0
+
+
 def checkout_main(a):
+    if a.target == "clone":
+        return clone_main(a)
     paths = _paths_module()
     ops = a.target == "ops"
     label = "ops checkout" if ops else "jobs checkout"
@@ -1257,10 +1372,12 @@ def main(argv=None):
     r.add_argument("--declared", default=str(DECLARED), help=argparse.SUPPRESS)
     k = sub.add_parser("checkout", help="move the jobs checkout (PGDT_JOBS_CHECKOUT) or the ops checkout (PGDT_OPS_CHECKOUT) to a merged "
                                         "commit, or show where it is")
-    k.add_argument("--target", choices=("jobs", "ops"), default="jobs",
-                   help="jobs: this repository's worktree (the default); ops: the clone of pgdt-ops, run in the jobs checkout's venv")
+    k.add_argument("--target", choices=("jobs", "ops", "clone"), default="jobs",
+                   help="jobs: this repository's worktree (the default); ops: the clone of pgdt-ops, run in the jobs checkout's venv; "
+                        "clone: ~/pgdt/repo of an ESI account, moved to a release tag (Linux only; needs --role)")
+    k.add_argument("--role", choices=tuple(HOST_ROLES), help="with --target clone: the account's role, whose units' scripts are imported")
     which = k.add_mutually_exclusive_group(required=True)
-    which.add_argument("--to", metavar="COMMIT", help="a commit on that repository's origin/main: a sha, or a release tag")
+    which.add_argument("--to", metavar="COMMIT", help="a commit on that repository's origin/main: a sha, or a release tag (with --target clone, a release tag only)")
     which.add_argument("--back", action="store_true", help="the commit the newest successful move came from")
     which.add_argument("--show", action="store_true", help="where the checkout is, and the recorded moves")
     a = ap.parse_args(argv)

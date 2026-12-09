@@ -157,6 +157,7 @@ def test_the_rollback_restores_the_builders_table_and_runs_before_the_code_is_re
     assert _norm(ROLLBACK).count("select " + ", ".join(COLUMNS) + " from dbt_prod.substation_mesh;") == 1
     assert "grant select on canonical.substation_mesh to %i" in _norm(ROLLBACK)
     assert "cascade" not in _strings_out(_norm(ROLLBACK))
+    assert ROLLBACK.count("7715257019992313899") == 2 and "7652183840304943142" not in ROLLBACK   # the guard names the record
     assert "DELETE FROM metadata.schema_migrations WHERE version = '064'" in ROLLBACK
     assert "pg_control_system()" in ROLLBACK and ROLLBACK.index("pg_control_system()") < ROLLBACK.index("DROP VIEW")
     assert ROLLBACK.index("expected migrate_064''s view over dbt_prod.substation_mesh") < ROLLBACK.index("DROP VIEW")

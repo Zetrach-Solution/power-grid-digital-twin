@@ -29,7 +29,8 @@ SQL = FILE.read_text(encoding="utf-8")
 ROLLBACK = ROLLBACK_FILE.read_text(encoding="utf-8")
 M029 = (REPO / "db" / "migrate_029_flow_input_hold.sql").read_text(encoding="utf-8")
 DEFAULT = "default: fail closed, pending the project lead"
-PIN = "7652183840304943142"
+PIN = "7652183840304943142"              # the Windows warehouse the migration ran on; an applied migration is not edited
+RECORD = "7715257019992313899"           # the warehouse of record, where the rollback now runs
 SHEET = "275kV" + "".join(chr(c) for c in (0x4EE5, 0x4E0A, 0x9001, 0x96FB, 0x7DDA, 0x516C, 0x8868, 0x7528))   # the rule_79.xlsm sheet of the lines
 ESCAPED = "'chubu_kikan_line#275kV' || U&'\\4EE5\\4E0A\\9001\\96FB\\7DDA\\516C\\8868\\7528' || '#'"
 # column, equipment_name, flow_positive_dir, the distribution key of an end, md5(name || '|' || direction) as the file pins it
@@ -172,7 +173,7 @@ def test_both_residuals_read_the_line_flows_through_the_view_that_applies_the_ho
 
 
 def test_the_rollback_removes_only_this_files_rows_and_its_ledger_row():
-    assert ROLLBACK.count(PIN) == 2 and ROLLBACK.index(PIN) < ROLLBACK.index("DELETE FROM")
+    assert ROLLBACK.count(RECORD) == 2 and PIN not in ROLLBACK and ROLLBACK.index(RECORD) < ROLLBACK.index("DELETE FROM")   # the guard names the record
     assert "ARRAY[36, 64, 65, 66, 67, 74, 92, 95, 106, 109]" in ROLLBACK
     code = _code(ROLLBACK)
     assert re.findall(r"\bDELETE FROM\s+([\w.]+)", code) == ["public_data.flow_input_hold", "metadata.schema_migrations"]

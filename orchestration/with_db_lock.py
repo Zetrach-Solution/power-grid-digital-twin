@@ -7,7 +7,6 @@ The command's own exit code is this script's. If the lock is not free within --w
 a scheduled job that never started says so, instead of running beside a gate's contracts.
 """
 import argparse
-import os
 import pathlib
 import subprocess
 import sys

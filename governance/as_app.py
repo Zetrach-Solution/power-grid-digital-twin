@@ -72,10 +72,10 @@ Settings, from the environment (none is a secret):
                           power-grid-dt-history+power-grid-digital-twin (both, for the transfers)
 
 **The residual (decision 0019 §4):** both private keys sit under the same operating-system
-user. The separation between the two identities is by tooling and by the audit, not by the
+user. The separation between the two identities is by tooling and by the record, not by the
 operating system — misusing the reviewer key would take a deliberate act, and it would be
-visible in the record (main_audit.py, which counts a review only from a genuine `Bot`-typed actor with the
-reviewer's own login, never the agents' bot's).
+visible in the record (GitHub's review record and the ruleset's Rule insights, which name the
+actor of every review and every bypass).
 """
 import base64
 import http.client

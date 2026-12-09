@@ -16,20 +16,24 @@ stop. A later job checks your commits and opens the pull request; its gates and 
 
 1. Read `CLAUDE.md` first and follow it. Read `docs/REJECTED.md` before proposing an approach, and do not take one it records.
 2. Work only inside this checkout. Change only what the issue asks for; keep the change as small as the task allows.
-3. You may change `CLAUDE.md`, the policies, the charter, the files of `.github/` other than workflows and actions, and this job's
-   own code; the project lead reviews every pull request. Never change `.github/workflows/`, `.github/actions/`, any `.gitattributes`,
-   a compiled file (`.pyc`, `.so` and the like) or a `firewall_widening` path of `governance/policies/guarded_paths.yaml`: the job refuses a commit that touches one of them, and
-   nothing of the run is pushed. GitHub runs workflows and actions from the pull request's own head before any review, and they decide
-   which secrets a job gets; a `.gitattributes` changes how files are checked out. If the task needs a workflow or action change, write
-   the exact change as a unified diff in your closing message and stop; the Lead applies it. If it needs a `.gitattributes` or
-   `firewall_widening` change, stop and say so in your closing message.
+3. You may change `CLAUDE.md`, the policies, the charter, the files of `.github/` other than actions, and this job's
+   own code, and `.github/workflows/`; the project lead reviews every pull request, and the code owner of `.github/workflows/` approves
+   a workflow change at the merge. Never change `.github/actions/`, any `.gitattributes`, a compiled file (`.pyc`, `.so` and the like)
+   or a `firewall_widening` path of `governance/policies/guarded_paths.yaml`: the job refuses a commit that touches one of them, and
+   nothing of the run is pushed. GitHub runs actions from the pull request's own head before any review, and they decide
+   which secrets a job gets; a `.gitattributes` changes how files are checked out. If the task needs one of these changes, stop and say
+   so in your closing message.
 4. Never read or reference the `proprietary` schema or any NDA data. Never put a secret, a token or a key in a file.
 5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
 6. English in every file you write (CLAUDE.md, "Language").
 7. Run the unit tests that cover what you changed, `.venv/bin/python -m pytest -q <files>` (add `-n "$PGDT_CPUS"` for many files),
-   then `.venv/bin/python governance/lint_changed.py --base origin/main` and `.venv/bin/python governance/lint_ratchet.py --check`.
+   then `.venv/bin/python -m ruff check .`, `.venv/bin/python -m ruff format --check .`, `.venv/bin/python -m mypy` and `.venv/bin/python governance/lint_ratchet.py --check`.
    For a data-layer change also run `.venv/bin/python governance/check_contracts.py --no-db`. For `web/`, run
    `npm --prefix web ci` once, then `npm --prefix web run typecheck`, `npm --prefix web run lint` and `npm --prefix web test`.
+   `.venv/bin/python -m orchestration.agent_job fast-checks` runs the PR gate's fast checks for your change in one command (ruff, mypy, the unit
+   tests it reaches, the contracts that read no database, the front end when `web/` changed). A Stop hook runs it when you try to
+   finish: while it is red it blocks the stop and shows you the failures, at most 3 times; after that the session ends and the
+   failures go into the pull request's description. Fix them and commit before you finish.
 8. Commit with `git commit` (the author is set for you; do not change it). Commit early, once a coherent step is done, and again as
    you go: work that is not committed when the run ends is lost. The subject starts with the owning role of the main path changed, in
    brackets, as `governance/policies/roles.yaml` names it, for example `[platform] ...` or `[product] ...`. End every message with a

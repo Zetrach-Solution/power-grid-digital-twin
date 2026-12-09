@@ -8,7 +8,7 @@ It no longer writes anything, and it refuses if asked to (SharedFieldWriteRefuse
 Why. The published capture has one producer: dt/validate/coverage_reconcile.py,
 written onto the published runs by dt/validate/publish_capture.py and read by
 gen_key_numbers.py. Its basis is FY2024 annual: estimated net over the published
-stage2_pvaware runs (lab_data.estimated_demand_fy2024) divided by EGC high- plus
+stage2_pvaware runs (lab_data.estimated_demand, fiscal_year 2024) divided by EGC high- plus
 low-voltage sales (public_data.area_demand_by_voltage). This module's basis differs
 on every axis:
   numerator    the mean over every hour of lab_data.estimated_demand, the older table;

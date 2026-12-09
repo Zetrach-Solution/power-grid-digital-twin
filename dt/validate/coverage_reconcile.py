@@ -16,7 +16,7 @@ What the columns are:
       validation denominator / EGC (extra-high) = large customers supplied directly (the true source; the
       derived value is retired) / METI 6-1 total = reference (extra-high voltage included) / OCCTO = sending-end
       actuals (losses included, its own caliber)
-  our estimate: sum of substation net / gross / PV (estimated_demand_fy2024, the v5 three-way split)
+  our estimate: sum of substation net / gross / PV (estimated_demand, fiscal_year 2024, the v5 three-way split)
   reference only: METI 6-2 PV reverse flow (TEPCO 2024-08 measured reverse flow above generation, a physical
       contradiction: the column's caliber is unexplained, so it is not compared)
 """
@@ -74,7 +74,7 @@ def q1(sql, d="0"):
 
 
 out = {
-    "basis": "FY2024 whole year (2024-04 to 2025-03), area mean MW, our estimate = v5 (estimated_demand_fy2024)",
+    "basis": "FY2024 whole year (2024-04 to 2025-03), area mean MW, our estimate = v5 (estimated_demand, fiscal_year 2024)",
     "areas": {},
 }
 for u, prefs in PREF.items():
@@ -98,17 +98,17 @@ for u, prefs in PREF.items():
         f"SELECT coalesce(round(avg(pv_actual_mw)),0) FROM public_data.occto_supply_demand WHERE area_code={OCC[u]} AND ts>='{Y0}' AND ts<'{Y1}'"
     )
     ours = q1(f"""SELECT coalesce(round(sum(m)),0) FROM (SELECT avg(demand_net_mw) m
-        FROM lab_data.estimated_demand_fy2024 WHERE utility='{u}' AND run_id LIKE 'stage2_pvaware%'
+        FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND utility='{u}' AND run_id LIKE 'stage2_pvaware%'
         GROUP BY station_id) t""")
     ourg = q1(f"""SELECT coalesce(round(sum(m)),0) FROM (SELECT avg(demand_gross_mw) m
-        FROM lab_data.estimated_demand_fy2024 WHERE utility='{u}' AND run_id LIKE 'stage2_pvaware%'
+        FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND utility='{u}' AND run_id LIKE 'stage2_pvaware%'
         GROUP BY station_id) t""")
     ourp = q1(f"""SELECT coalesce(round(sum(m)),0) FROM (SELECT avg(pv_mw) m
-        FROM lab_data.estimated_demand_fy2024 WHERE utility='{u}' AND run_id LIKE 'stage2_pvaware%'
+        FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND utility='{u}' AND run_id LIKE 'stage2_pvaware%'
         GROUP BY station_id) t""")
     n_est = int(
         q1(
-            f"SELECT count(DISTINCT station_id) FROM lab_data.estimated_demand_fy2024 WHERE utility='{u}'"
+            f"SELECT count(DISTINCT station_id) FROM lab_data.estimated_demand WHERE fiscal_year = 2024 AND utility='{u}'"
         )
     )
     # PV macro check, an independent consistency check: the zero-fit regional series

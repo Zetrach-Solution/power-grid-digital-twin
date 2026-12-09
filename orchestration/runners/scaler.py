@@ -78,6 +78,15 @@ The HTTP and JWT path is governance/as_app.py's (one mechanism per concern: the 
 the scaler needs only the standard library and runs on the host's own Python 3.10 or later. Each action is one line on standard output,
 which the unit's journal keeps.
 
+Image rebuild (--rebuild-image, the host's unit sets it). At most every IMAGE_CHECK_S, before a poll, the scaler fetches origin/main in its own
+checkout and compares the sha256 of main's requirements_lock.txt with the one baked in the image (/opt/venv/.pgdt-lock-sha256). When they differ
+it tags the image :prev and builds the runner stage from `git archive origin/main`; Docker's cache keys the environment's layer on the lock, so
+only that layer and the ones after it run again. The next runner started uses the new image. A failed check or build is one `image-failed` line.
+
+Watchdog (--stale-minutes, 10). A job queued longer than that while no runner of its label is online and idle is logged `stale` with its
+job id, once, and gets one more runner (within the caps). The runs are read from the queued and in-progress lists and from the newest page
+of every run not completed, since on 2026-12-06 a database job stayed queued for 30 minutes and no poll listed it.
+
 A failed poll is one line and the next poll tries again. One that failed for a passing reason (as_app's AppError.transient: the network
 failed or an answer was cut short, or GitHub answered a 5xx or 429) is logged `transient`, and the next poll waits twice as long as the
 last, from twice the interval up to BACKOFF_MAX_S; a good poll goes back to the interval. Any other failure (a 4xx but 429: a bad token, a
@@ -88,6 +97,7 @@ from __future__ import annotations
 
 import argparse
 import calendar
+import hashlib
 import importlib.util
 import json
 import os
@@ -96,6 +106,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -122,7 +133,14 @@ MAX_RUNNERS = 16                                                      # both lab
 MAX_DATABASE_RUNNERS = 2                                              # one database: as many as the Windows host had contracts runners
 WARM_RUNNERS = 0                                                      # idle esi containers kept ahead of the queue (module docstring); the host's unit sets more
 MAX_AGE_S = 6 * 3600
+STALE_MINUTES = 10                                                    # a job queued this long with no idle runner of its label: the watchdog
 IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
+DOCKERFILE = ".devcontainer/Dockerfile"
+LOCK_FILE = "requirements_lock.txt"
+BAKED_LOCK = "/opt/venv/.pgdt-lock-sha256"                            # the Dockerfile writes the lock's sha256 here
+MAIN_REF = "origin/main"
+IMAGE_CHECK_S = 300                                                   # --rebuild-image looks at main's lock this often
+IMAGE_BUILD_TIMEOUT_S = 3600
 CPUS = "6"
 MEMORY = "16g"
 PIDS_LIMIT = "4096"
@@ -410,10 +428,60 @@ class Docker:
         if p.returncode:
             raise ScalerError(f"docker run {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
 
+    def baked_lock(self, image):
+        """The lock sha256 baked into `image` (BAKED_LOCK), or None when there is no such image or file."""
+        p = self._run(["run", "--rm", "--entrypoint", "cat", image, BAKED_LOCK])
+        return (p.stdout or "").strip() or None if p.returncode == 0 else None
+
+    def build(self, image, context, keep_previous):
+        """Builds the runner stage of DOCKERFILE from the tar `context` (stdin), as RUNBOOK's "Build the image" does; the build cache keys the
+        environment's layer on the lock, so only that layer and the ones after it run again. The old image is kept as <image>:prev first."""
+        if keep_previous:
+            p = self._run(["tag", f"{image}:latest", f"{image}:prev"])
+            if p.returncode:
+                raise ScalerError(f"docker tag {image}:prev failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+        with open(context, "rb") as fh:
+            p = self._run_fn([self.exe, "buildx", "build", "--load", "--target", "runner", "-t", image, "-f", DOCKERFILE, "-"],
+                             stdin=fh, capture_output=True, text=True, env=self._environ, timeout=IMAGE_BUILD_TIMEOUT_S)
+        if p.returncode:
+            raise ScalerError(f"docker build {image} failed (exit {p.returncode}): {(p.stderr or '').strip()[-200:]}")
+
     def stop(self, name):
         p = self._run(["stop", "--time", "30", name])
         if p.returncode:
             raise ScalerError(f"docker stop {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
+
+
+def ensure_image(cfg, docker, run, now, state):
+    """Rebuilds the runner image when main's requirements_lock.txt differs from the sha256 baked in it (--rebuild-image). Checked at most
+    every IMAGE_CHECK_S (`state` keeps the time); the checkout's `git fetch` and `git show` read main's lock, `git archive` makes the build
+    context from main's tree. A failure is one `image-failed` line, never raised: the pool goes on with the image it has."""
+    if not cfg.rebuild_image or now - state.get("checked", -IMAGE_CHECK_S) < IMAGE_CHECK_S:
+        return
+    state["checked"] = now
+    git = shutil.which("git") or "git"
+    try:
+        def g(*args, **kw):
+            p = run([git, "-C", str(ROOT), *args], capture_output=True, timeout=300, **kw)
+            if p.returncode:
+                raise ScalerError(f"git {args[0]} failed (exit {p.returncode}): {(p.stderr or b'').decode(errors='replace').strip()[:200]}")
+            return p
+        g("fetch", "--quiet", "origin", "main")
+        wanted = hashlib.sha256(g("show", f"{MAIN_REF}:{LOCK_FILE}").stdout).hexdigest()
+        baked = docker.baked_lock(cfg.image)
+        if baked == wanted:
+            return
+        if cfg.dry_run:
+            log("would-build", image=cfg.image, baked=baked or "none", main=wanted)
+            return
+        log("image-build", image=cfg.image, baked=baked or "none", main=wanted)
+        with tempfile.TemporaryDirectory() as tmp:
+            context = os.path.join(tmp, "context.tar")
+            g("archive", "--format=tar", "-o", context, MAIN_REF)
+            docker.build(cfg.image, context, keep_previous=baked is not None)
+        log("image-built", image=cfg.image, lock=wanted)
+    except (ScalerError, OSError, subprocess.SubprocessError) as e:
+        log("image-failed", why=str(e)[:300])
 
 
 def refusal(run, repository):
@@ -449,14 +517,27 @@ def database_job(run, job):
     return (path == DATABASE_WORKFLOW and name == DATABASE_JOB) or (path == AGENT_WORKFLOW and name.startswith(AGENT_WORK_JOB_PREFIX))
 
 
-def queued_jobs(gh, repositories, labels, refused, foreign=None):
+def created_s(job):
+    """A job's `created_at` (when it was queued) as Unix seconds, or None when it has none or GitHub's form changed."""
+    try:
+        return expires_at(str(job.get("created_at")))
+    except ValueError:
+        return None
+
+
+def queued_jobs(gh, repositories, labels, refused, foreign=None, ages=None):
     """{label: [(repository, run id, job id, job name)]}: every queued job a runner of each label can take, from one read of the runs and
     their jobs. A refused run, and a job labelled esi-db that is not the database job, is logged once (`refused` holds what was logged).
 
     `foreign`, when given, is filled with what a refused run of a configured repository holds: under each label [(repository, run id, job
     id)] for each of its queued jobs a runner of that label could take (an esi-db job whatever its name: a runner takes any queued job its
     labels match), and under the key None [(repository, run id, job id, runner name)] for each of its jobs in progress. Its jobs are read
-    as data and never counted for a runner."""
+    as data and never counted for a runner.
+
+    The runs are those GitHub lists as queued or in progress, and also the newest page of all runs whose status is anything but completed:
+    on 2026-12-06 a database job stayed queued for 30 minutes while no poll listed it (its run was `queued` while other jobs of it had
+    completed), so the status filter alone is not trusted. `ages`, when given, is filled with {job id: Unix seconds it was queued} for
+    each queued job counted."""
     out = {label: [] for label in labels}
     if foreign is not None:
         foreign.update({**{label: [] for label in labels}, None: []})
@@ -465,6 +546,10 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
         for status in ("queued", "in_progress"):
             for r in gh.pages(f"/repos/{repo}/actions/runs?status={status}", "workflow_runs"):
                 runs[r["id"]] = r
+        newest = (gh.request("GET", f"/repos/{repo}/actions/runs?per_page={PER_PAGE}&page=1") or {}).get("workflow_runs") or []
+        for r in newest:
+            if r.get("status") != "completed":
+                runs.setdefault(r["id"], r)
         for run_id, run in sorted(runs.items()):
             why = refusal(run, repo)
             if why:
@@ -494,6 +579,8 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None):
                                     f"gets a runner of {label}")
                         continue
                     out[label].append((repo, run_id, job["id"], job.get("name", "")))
+                    if ages is not None and created_s(job) is not None:
+                        ages[job["id"]] = created_s(job)
     return out
 
 
@@ -567,7 +654,8 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
                 log("delete", runner=r["name"], id=r["id"], why="offline with no running container")
             deleted += 1
     foreign = {}
-    queued = queued_jobs(gh, cfg.repositories, cfg.labels, refused, foreign)
+    ages = {}
+    queued = queued_jobs(gh, cfg.repositories, cfg.labels, refused, foreign, ages)
 
     def stop(label, name, **why):
         if cfg.dry_run:
@@ -607,6 +695,17 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
         cap = min(cfg.max_database_runners, cfg.max_runners) if label == DATABASE_LABEL else cfg.max_runners
         warm = cfg.warm_runners if label == POOL_LABEL else 0         # never a database runner ahead of its job: the folder's checks are per start
         want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)), warm)
+        # Watchdog: a job queued longer than --stale-minutes while no runner of its label is online and idle (a container that has not
+        # connected, or that took another job, is no such runner) gets one more runner, once for each job, and is logged `stale`.
+        idle_online = any(r.get("status") == "online" and not r.get("busy") and r["name"] in alive and pool_label(r) == label
+                          for r in runners)
+        for _, _, job_id, _ in queued[label]:
+            if job_id in ages and now - ages[job_id] > cfg.stale_minutes * 60 and not idle_online and not held_jobs:
+                if ("stale", job_id) not in refused:
+                    refused.add(("stale", job_id))
+                    log("stale", label=label, job=job_id, queued_s=now - ages[job_id], idle_runners=0)
+                    if want == 0 and len(alive) < cap and total < cfg.max_runners:
+                        want = 1
         database = None
         if want and label == DATABASE_LABEL:
             try:
@@ -636,6 +735,8 @@ def parse(argv, environ):
     ap.add_argument("--label", action="append", choices=LABELS, dest="labels",
                     help=f"a label whose queued jobs get a runner, once for each (default: {' and '.join(LABELS)})")
     ap.add_argument("--image", default=IMAGE)
+    ap.add_argument("--rebuild-image", action="store_true",
+                    help="rebuild --image from origin/main of the scaler's checkout when its requirements_lock.txt differs from the sha256 baked in the image")
     ap.add_argument("--interval", type=float, default=INTERVAL_S, help="seconds between polls")
     ap.add_argument("--max-runners", type=int, default=MAX_RUNNERS, help="the most running containers, of the labels together")
     ap.add_argument("--max-database-runners", type=int, default=MAX_DATABASE_RUNNERS, help=f"the most of them labelled {DATABASE_LABEL}")
@@ -645,6 +746,8 @@ def parse(argv, environ):
                     help=f"the folder mounted into the {DATABASE_LABEL} runners (default: {DATABASE_DIR_ENV}, else ~/{'/'.join(DATABASE_DIR_DEFAULT)})")
     ap.add_argument("--state", default=str(state_dir(environ)),
                     help=f"the scaler's state folder, which keeps its copy of GitHub's /meta (default: {STATE_ENV}, else ~/{'/'.join(STATE_DEFAULT)})")
+    ap.add_argument("--stale-minutes", type=float, default=STALE_MINUTES,
+                    help="minutes after which a queued job with no online idle runner of its label is logged `stale` and gets one more runner")
     ap.add_argument("--max-age", type=int, default=MAX_AGE_S, help="seconds after which a runner container is stopped")
     ap.add_argument("--runner-group-id", type=int, default=RUNNER_GROUP_ID)
     ap.add_argument("--cpus", default=CPUS)
@@ -682,9 +785,10 @@ def main(argv=None, environ=None, run=subprocess.run, sleep=time.sleep, clock=ti
     log("begin", labels=",".join(cfg.labels), repositories=",".join(cfg.repositories), max=cfg.max_runners,
         max_database=cfg.max_database_runners, interval_s=cfg.interval, max_age_s=cfg.max_age, image=cfg.image, dry_run=cfg.dry_run,
         once=cfg.once)
-    last, backoff = None, 0.0
+    last, backoff, image_state = None, 0.0, {}
     while True:
         pause = cfg.interval
+        ensure_image(cfg, docker, run, int(clock()), image_state)
         try:
             counts = poll(cfg, gh, docker, refused, clock, held, said, meta)
             if counts != last:

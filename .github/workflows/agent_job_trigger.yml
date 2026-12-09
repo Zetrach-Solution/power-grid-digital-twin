@@ -1,6 +1,7 @@
 # The relay that starts an agent job (RUNBOOK.md, "Agent jobs on ESI"): when an issue gets the label `agent:work`, and, for a pull request of an
 # agent job (head branch agent/issue-<n> in this repository), when one of four events asks for a revision (RUNBOOK, "Revise a pull request"):
-#   1. a required check goes red: `workflow_run` of gates or guard diff completes with a failure;
+#   1. a required check goes red: `workflow_run` of gates or e2e completes with a failure, on the pull request or in the merge queue (a failure in the
+#      queue removes the pull request from it; the run lists no pull request, so the number is read from its branch, gh-readonly-queue/<base>/pr-<number>-<sha>);
 #   2. a review asks for changes: `pull_request_review` submitted with the state changes_requested;
 #   3. a conflict with main: a push to main, then every open agent pull request that GitHub reports as conflicting;
 #   4. by hand: the label `agent:revise` is added to the pull request.
@@ -25,7 +26,7 @@ on:
   issues:
     types: [labeled, closed]
   workflow_run:
-    workflows: [gates, guard diff]
+    workflows: [gates, e2e]
     types: [completed]
   pull_request_review:
     types: [submitted]
@@ -94,7 +95,9 @@ jobs:
     name: revise the pull request whose required check is red
     if: >-
       ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.pull_requests[0] != null }}
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      (github.event.workflow_run.pull_requests[0] != null ||
+      (github.event.workflow_run.event == 'merge_group' && startsWith(github.event.workflow_run.head_branch, 'gh-readonly-queue/'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -107,8 +110,13 @@ jobs:
           REPOSITORY: ${{ github.repository }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
+          # A run of the merge queue lists no pull request: its branch is gh-readonly-queue/<base>/pr-<number>-<40 hex of the pull request's head>.
+          if [ -z "$PR" ]; then
+            if [[ "$BRANCH" =~ ^gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$ ]]; then PR="${BASH_REMATCH[1]}"; else echo "no pull request in the branch of this run: nothing to revise"; exit 0; fi
+          fi
           case "$PR" in ''|*[!0-9]*) echo "::error::not a pull request number"; exit 1 ;; esac
           # The run's own list of pull requests is matched by branch name; the pull request itself says whose branch it is.
           head="$(gh api "repos/${REPOSITORY}/pulls/${PR}" --jq '[.head.repo.full_name, .head.ref] | @tsv')"

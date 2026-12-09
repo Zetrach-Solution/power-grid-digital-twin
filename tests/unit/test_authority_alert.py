@@ -69,7 +69,7 @@ def _authority():
 @pytest.mark.parametrize("name,hit", [
     ("CLAUDE.md", True), ("claude.md", True), ("docs/charter/standing_orders.md", True), ("docs/charter/roles/x.md", True),
     ("governance/policies/merge_gate.yaml", True), (".github/onloop/reviewer.md", True), (".github/workflows/authority_alert.yml", True),
-    ("docs/CLAUDE.md", False), ("docs/charterx.md", False), ("governance/policies/merge_gate.yaml.bak", False), (".github/workflows/gates.yml", False),
+    ("docs/CLAUDE.md", False), ("docs/charterx.md", False), ("governance/policies/merge_gate.yaml.bak", False), (".github/workflows/gates.yml", True), (".github/actions/setup-pgdt/action.yml", True),
 ])
 def test_the_files_it_reports(name, hit):
     assert bool(_authority().match(name)) is hit
@@ -78,7 +78,8 @@ def test_the_files_it_reports(name, hit):
 def test_the_files_it_reports_are_the_ones_the_ruleset_does_not_ask_the_project_lead_to_review_and_it_is_itself_owned():
     for p in ("CLAUDE.md", "docs/charter", "merge_gate.yaml", ".github/onloop"):
         assert p not in CODEOWNERS, p
-    assert "/.github/workflows/authority_alert.yml @" in CODEOWNERS                    # a change to the alert itself waits for the project lead's review
+    assert "/.github/workflows/authority_alert.yml @" in CODEOWNERS   # a change to the alert itself waits for the project lead's review
+    assert "/.github/workflows/ @" not in CODEOWNERS                  # other workflows: the AI review approves, this alert reports (2026-12-09)
 
 
 def test_when_the_files_cannot_be_listed_the_alert_is_opened_with_the_list_unknown_and_the_run_still_fails():

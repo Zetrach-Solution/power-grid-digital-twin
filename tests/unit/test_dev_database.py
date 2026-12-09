@@ -21,6 +21,14 @@ import e13_freeze  # noqa: E402  (the freeze, whose NOLOGIN on dbt_runner the re
 
 DB = d.DEFAULT_DB
 SOURCE = "pgdt-test-db"
+
+
+@pytest.fixture(autouse=True)
+def _hermetic_environment(monkeypatch):
+    """Whatever the runner holds (DT_DSN, DT_DB_ROLE, the PG* client variables), a test sees only what it sets itself."""
+    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "DT_DB_FROZEN_READ", "ALLOW_DB_WRITE",
+                 "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSERVICE", "PGOPTIONS", "PGPASSFILE", "PGSSLMODE", "PGCONNECT_TIMEOUT"):
+        monkeypatch.delenv(name, raising=False)
 # The roles of a warehouse frozen at T0 (db/e13_freeze.py): dbt_runner is NOLOGIN there, with the warehouse's own connection limit.
 RUNNER_FROZEN = "ALTER ROLE dbt_runner WITH NOSUPERUSER INHERIT NOCREATEROLE NOCREATEDB NOLOGIN NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 2;"
 ROLES_SQL = f"""CREATE ROLE dbt_runner;

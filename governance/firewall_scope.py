@@ -809,7 +809,7 @@ def _module_producers(gen):
 #   call did not account for (`{% set s = source %}`, `context['source']`). A filter (`| name(...)`)
 #   is not a call.
 #   Why not dbt's own lineage: the mainstream source of a model's reads is the depends_on of dbt's
-#   manifest.json, which `dbt parse` writes. C17 does not use it because the guard of the result runs
+#   manifest.json, which `dbt parse` writes. C17 does not use it because the unit job runs
 #   C17 in an interpreter built from requirements_lock.txt, which holds no dbt (dbt has its own locked
 #   environment, dbt/.venv), so the manifest cannot be produced where C17 is judged.
 #   NOT SEEN, a known limit: a call the allowed list holds that dbt resolves at run time (var() and

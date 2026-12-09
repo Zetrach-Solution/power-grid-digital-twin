@@ -68,7 +68,7 @@ def test_compare_is_none_when_the_record_equals_the_rows_and_names_each_differen
 
 def test_the_queries_read_only_and_the_fresh_one_is_the_old_scans_grouping():
     assert "UPDATE" not in rr.LOAD_SQL and "INSERT" not in rr.FRESH_SQL
-    assert "estimated_demand_fy2024" in rr.FRESH_SQL and "estimated_demand_fy2024" not in rr.LOAD_SQL            # a pull request never scans the rows
+    assert f"FROM {rr.TABLE} WHERE fiscal_year = 2024 GROUP BY" in rr.FRESH_SQL and rr.TABLE.endswith(".estimated_demand") and "estimated_demand" not in rr.LOAD_SQL   # the table with its year predicate; a pull request never scans the rows
     assert "GROUP BY run_id, utility, station_id" in rr.FRESH_SQL and "max(src)" in rr.FRESH_SQL
 
 

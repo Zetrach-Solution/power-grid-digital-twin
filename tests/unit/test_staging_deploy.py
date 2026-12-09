@@ -623,6 +623,122 @@ def test_a_rollback_after_a_rebuild_still_goes_to_the_release_before_the_tag(tmp
         sd.user_rollback(stage, host, prober=ok)
 
 
+# ---- expire: the retention rule of the quarantine volumes (decision 0055) ----
+
+EXPIRE_AT = "2026-12-19T13:30:00Z"
+Q14, Q13 = PUB1 + "-quarantine-20261205T1330Z", PUB1 + "-quarantine-20261206T1330Z"
+
+
+def expire(stage, host, apply=False, at=EXPIRE_AT):
+    return sd.user_expire(stage, host, apply=apply, now=lambda: at)
+
+
+def test_expire_keeps_13_days_and_removes_14_by_the_stamp_in_the_name(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.vols |= {Q14, Q13}
+    assert [c["volume"] for c in expire(stage, host)] == [Q14]                   # a dry run names it
+    assert Q14 in host.vols and len(sd.read_log(stage / sd.DEPLOY_LOG)) == 1 and not [c for c in host.calls if c[:3] == ("docker", "volume", "rm")]
+    done = expire(stage, host, apply=True)
+    assert [e["volume"] for e in done] == [Q14] and host.vols == {PUB1, "pgdt-stg-basemap-" + TAG1, Q13}
+    assert ("docker", "volume", "rm", Q14) in host.calls and not [c for c in host.calls if "prune" in c or "--force" in c]
+    assert [e["volume"] for e in expire(stage, host, at="2026-12-20T13:30:00Z")] == [Q13]
+
+
+def test_an_expire_line_has_its_shape_and_a_dry_run_writes_nothing(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.vols.add(Q14)
+    log = stage / sd.DEPLOY_LOG
+    before = log.read_text(encoding="utf-8")
+    expire(stage, host)
+    assert log.read_text(encoding="utf-8") == before
+    expire(stage, host, apply=True)
+    line = sd.read_log(log)[-1]
+    assert line == {"id": 2, "at": EXPIRE_AT, "action": "expire", "outcome": "removed", "volume": Q14, "stamp": "20261205T1330Z", "age_days": 14,
+                    "rule": "quarantine, 14 days (decision 0055)"}
+
+
+def test_expire_never_selects_the_served_the_rollback_target_a_mounted_volume_or_an_unparsable_stamp(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    ok = lambda: (True, "ok")  # noqa: E731
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok)
+    pub2 = "pgdt-stg-pub-" + TAG2
+    old = "-quarantine-20250101T0000Z"
+    mounted, bad_month, trailing = PUB1 + "-quarantine-20250102T0000Z", PUB1 + "-quarantine-20251301T0000Z", PUB1 + old + "-x"
+    host.vols |= {PUB1 + old, pub2 + old, mounted, bad_month, trailing}
+    host.mounted[mounted] = ["pgdt_pub_stray"]
+    host.mounted[PUB1 + old] = []
+    # the served release's quarantine volume and the rollback target's are not named by a quarantine rule of the entries: only the entries' own volumes
+    # are protected, so a quarantine of either is selected (two of them, the breaker's limit), the mounted one, the bad stamps and the volumes themselves never
+    assert sorted(c["volume"] for c in expire(stage, host)) == sorted([PUB1 + old, pub2 + old])
+    host.vols -= {pub2 + old}
+    done = expire(stage, host, apply=True)
+    assert [e["volume"] for e in done] == [PUB1 + old]
+    assert {PUB1, pub2, mounted, bad_month, trailing} <= host.vols
+    entries = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert sd.served_entry(entries)["tag"] == TAG2 and sd.rollback_target(entries)["tag"] == TAG1
+
+
+def test_expire_never_removes_a_quarantine_named_as_a_served_or_rollback_volume(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    entries = sd.read_log(stage / sd.DEPLOY_LOG)
+    served_q = dict(entries[0], volume=Q14)                                   # a served entry whose database volume is itself an old quarantine copy
+    (stage / sd.DEPLOY_LOG).write_text(json.dumps(served_q) + "\n", encoding="utf-8")
+    host.vols.add(Q14)
+    assert expire(stage, host, apply=True) == [] and Q14 in host.vols
+    rolled = [dict(entries[0], id=1, tag="grid-0.6.0", volume=Q14, outcome="superseded"), dict(entries[0], id=2, previous=1)]
+    (stage / sd.DEPLOY_LOG).write_text("".join(json.dumps(e) + "\n" for e in rolled), encoding="utf-8")
+    assert expire(stage, host, apply=True) == [] and Q14 in host.vols
+
+
+def test_the_breaker_removes_none_and_names_them(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    three = [PUB1 + f"-quarantine-2026110{i}T0000Z" for i in (1, 2, 3)]
+    host.vols |= set(three)
+    for apply in (False, True):
+        with pytest.raises(sd.Stop, match=r"3 quarantine volumes are selected, more than the breaker's 2: none is removed") as e:
+            expire(stage, host, apply=apply)
+        assert all(v in str(e.value) for v in three)
+    assert set(three) <= host.vols and len(sd.read_log(stage / sd.DEPLOY_LOG)) == 1
+
+
+def test_a_failed_removal_is_logged_failed(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.vols.add(Q14)
+    real = host.docker
+    host.docker = lambda *a: Done(1) if a[:2] == ("volume", "rm") else real(*a)
+    done = expire(stage, host, apply=True)
+    assert [e["outcome"] for e in done] == ["failed"] and Q14 in host.vols and sd.read_log(stage / sd.DEPLOY_LOG)[-1]["outcome"] == "failed"
+
+
+def test_rollback_and_show_give_the_same_result_with_an_expire_line_in_the_log(tmp_path):
+    stage, host = tmp_path / "stage", FakeUserHost(tmp_path)
+    ok = lambda: (True, "ok")  # noqa: E731
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=ok, now=lambda: "2026-12-03T00:00:00Z")
+    sd.user_deploy(make_bundle(tmp_path / "releases", TAG2, commit=B), stage, host, prober=ok, now=lambda: "2026-12-04T00:00:00Z")
+    host.vols.add(Q14)
+    shown = sd.user_show(stage, host)
+    entries = sd.read_log(stage / sd.DEPLOY_LOG)
+    expire(stage, host, apply=True)
+    after = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert after[:-1] == entries and after[-1]["action"] == "expire"
+    assert sd.served_entry(after) == sd.served_entry(entries) and sd.rollback_target(after) == sd.rollback_target(entries)
+    assert [x for x in sd.user_show(stage, host) if "quarantine" not in x] == [x for x in shown if "quarantine" not in x]
+    back = sd.user_rollback(stage, host, prober=ok)
+    assert back["tag"] == TAG1 and back["id"] == 4 and back["rolled_back_from"] == TAG2
+    host.vols.add(Q14)
+    host.docker = lambda *a: Done(1) if a[:2] == ("volume", "rm") else FakeUserHost.docker(host, *a)
+    expire(stage, host, apply=True)                                           # a failed expire line is the log's last: show still reads the log
+    assert sd.read_log(stage / sd.DEPLOY_LOG)[-1]["outcome"] == "failed" and sd.user_show(stage, host)[0].startswith(f"served: {TAG1}")
+
+
+def test_show_states_the_rule_and_each_copys_expiry_date(tmp_path):
+    stage, host, first = served_release(tmp_path)
+    host.vols |= {Q14, PUB1 + "-quarantine-20261399T0000Z"}
+    line = next(x for x in sd.user_show(stage, host) if x.startswith("quarantine volumes"))
+    assert "quarantine, 14 days (decision 0055)" in line and f"{Q14} (expires 2026-12-19 13:30Z)" in line and "stamp does not parse: kept" in line
+    assert "by hand" not in line
+
+
 def test_the_served_file_takes_only_plain_values():
     entry = {"tag": TAG1, "images": {n: f"{n}@{digest_of(n)}" for n in sd.OWN}, "volume": "pgdt-stg-pub-grid-0.7.0", "basemap": "pgdt-stg-basemap-grid-0.7.0"}
     assert sd.served_text(entry).splitlines()[1:] == [f"{k}={v}" for k, v in sd.served_values(entry).items()]

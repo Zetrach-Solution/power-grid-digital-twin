@@ -119,12 +119,20 @@ def test_ruleset_bypass_and_merge_methods_match_the_snapshot():
     assert re.search(r"allowed_merge_methods\s*=\s*\[\"merge\"\]", rs)
 
 
-def test_the_three_required_status_checks_are_present():
+def test_the_required_status_checks_are_present():
     rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
     found = re.findall(r'required_check\s*\{\s*context\s*=\s*"([^"]*)"\s*integration_id\s*=\s*(\d+)', rs)
     want = [(c["context"], str(c["integration_id"])) for c in SNAP["ruleset"]["required_checks"]]
-    assert len(want) == 3
+    assert len(want) == 1
     assert sorted(found) == sorted(want)
+    assert {i for _, i in found} == {"15368"}      # GitHub Actions: a check of that name from another app does not satisfy the rule
+
+
+def _max_timeout(workflow: str) -> int:
+    text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    return max(int(n) for n in re.findall(r"^\s*timeout-minutes:\s*(\d+)", text, re.M))
+
+
 
 
 def test_auto_merge_is_allowed():
@@ -136,7 +144,20 @@ def test_environments_match_the_snapshot():
     assert m and sorted(re.findall(r'"([^"]+)"', m.group(1))) == sorted(SNAP["environments"])
 
 
+
+
 def test_the_state_connection_string_is_not_in_the_repository():
     for path in TF_FILES:
         text = path.read_text(encoding="utf-8")
         assert "conn_str" not in text and "postgres://" not in text, f"{path.name}: connection string in a file (use PG_CONN_STR)"
+
+
+def test_there_is_no_merge_queue_and_the_agent_cap_fits_the_database_runner_limit():
+    """No merge queue (2026-12-09): a pull request merges on its own checks. The agent jobs' `work` alone takes database runners."""
+    assert "merge_queue" not in _block(_main_tf(), 'resource "github_repository_ruleset"')
+    hosts = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
+    flags = re.findall(r"--max-database-runners[ =](\d+)", hosts)
+    assert len(flags) == 1, "the scaler unit states --max-database-runners once"
+    agent = (ROOT / ".github" / "workflows" / "agent_job.yml").read_text(encoding="utf-8")
+    cap = int(re.search(r"AGENT_JOB_MAX_RUNNING:\s*\"\$\{\{ vars\.AGENT_JOB_MAX_RUNNING \|\| '(\d+)' \}\}\"", agent).group(1))
+    assert cap <= int(flags[0]) <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"

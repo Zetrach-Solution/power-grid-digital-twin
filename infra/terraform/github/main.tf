@@ -10,7 +10,7 @@ resource "github_repository" "this" {
   allow_merge_commit     = true
   allow_squash_merge     = true
   allow_rebase_merge     = false
-  allow_auto_merge       = true # E31: the agent job's publish step enables auto-merge
+  allow_auto_merge       = true # orchestration/agent_job/worker.py enables auto-merge on every ready pull request (E31); slice 3 of E18 decides whether it enqueues
 
   delete_branch_on_merge = true
 
@@ -61,15 +61,13 @@ resource "github_repository_ruleset" "main" {
         context        = "unit tests (no database)"
         integration_id = 15368 # GitHub Actions
       }
-      required_check {
-        context        = "contracts, golden, imports (needs the database)"
-        integration_id = 15368
-      }
-      required_check {
-        context        = "guard of the result (C17 diff against the base)"
-        integration_id = 15368
-      }
+      # The only required check (issue #678): the database job runs on request only, and C17 is a contract the unit job runs.
+      # The end-to-end specs are not a required check: e2e.yml runs on request only.
     }
+
+    # No merge queue (the project lead, 2026-12-09): a pull request merges once its required checks pass. Every agent revision merges
+    # the current main first (#620), the database job runs on request only (#656), and main is checked after the merge by
+    # full_suite.yml, so a queue would only run the unit jobs a second time.
   }
 }
 

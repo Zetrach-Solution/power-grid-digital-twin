@@ -23,7 +23,7 @@ identity, which can do nothing else: a review comment, a native pull-request rev
 
 ## 4. Autonomy
 
-L0. It runs as a CI job on pull request events (section 9), never on a request from a
+L0. It runs as a CI job on pull request events and on the end of a required check (section 9), never on a request from a
 pull request's author.
 
 ## 5. What it checks
@@ -81,7 +81,13 @@ machine-readable form of the verdict; the prose above it is for people.
   widening, the firewall class's own code) is recorded as `reserved` true with its class,
   never as a must-fix, and stays the project lead's.
 - **The reviewer posts the block itself,** through the reviewer identity. A review counts
-  only from that identity or from the project lead (main_audit.py, decision 0019 §4).
+  only from that identity or from the project lead (decision 0019 §4); the agent job acts on no
+  other (`trusted_reviewer` in `orchestration/agent_job/worker.py`). The ruleset on `main`
+  requires one approving review, never the author's own (`required_approving_review_count = 1`),
+  and a code owner's approval when a changed path is listed in `.github/CODEOWNERS`
+  (`require_code_owner_review = true`); that file names one code owner, the project lead. A
+  push dismisses earlier approvals (`dismiss_stale_reviews_on_push = true`;
+  `infra/terraform/github/main.tf`, `pull_request`; decision 0068).
 - **One verdict per head, never edited or deleted.** A changed mind on the same head is a
   new comment that says it supersedes the earlier one; the latest verdict governs. A reversal
   is also sent at once to the lead assistant and to the author, who does not merge while it
@@ -100,7 +106,7 @@ GitHub pull-request review on the exact head, through the reviewer identity:
 - **It never dismisses a review**, its own or anyone else's. A changed mind is a new review on
   the same head.
 - **The reviewer posts both** the review and the block, and they must agree. The review is
-  what GitHub and main_audit.py read; the block is the record for people.
+  the approval the ruleset requires; the block is the record for people.
 
 ## 7. Escalation
 
@@ -122,11 +128,15 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
 `.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
-when the required checks complete; its prompt and schema are under `.github/onloop/`. The
-model only reports findings, with a `blocking` list. The approval is decided by
-`governance/review_decision.py`: required checks green at the reviewed head, no path with an
-owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
-with an owner still wait for the project lead.
+on the pull request event itself: it reads the diff through the API (at most 3,000 lines),
+builds no environment, runs no code and waits for no check. One pass of the strongest model
+(`claude-opus-5-5`, no tools) writes the review, a few hundred words, with a `blocking` list;
+a push cancels the superseded review, and one head is reviewed once. Its prompt and schema
+are under `.github/onloop/`. The model only reports findings. The approval is decided by
+`governance/review_decision.py`: no blocking finding and no changed `firewall_widening` path
+is an approval of the reviewer App; otherwise the review asks for changes once, listing the
+blocking items, and the agent revises (at most three rounds). The ruleset still requires the
+checks and the code owners, so the approval does not wait for them.
 
 The lead assistant or a builder may start a reviewer subagent through
 `.claude/agents/reviewer.md` for a reading before the job runs. That subagent posts

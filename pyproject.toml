@@ -27,15 +27,22 @@ requires-python = ">=3.12"
 [tool.setuptools.packages.find]
 include = ["dt", "dt.*"]
 
+# Lint and format: plain ruff, configured here and nowhere else. CI (gates.yml, the unit job), the agent job's fast checks and the pre-commit hooks run
+#   python -m ruff check .
+#   python -m ruff format --check .
+# over the whole repository, and each must pass. ruff is pinned in requirements_lock.txt.
 [tool.ruff]
 line-length = 100
 target-version = "py312"
 exclude = [".git", ".venv", "archive/", "output/", "__pycache__"]
 
+# The rules that name a defect rather than a style: an undefined name (F821), a redefined unused name (F811), a local assigned and never used (F841),
+# a bare except (E722), a mutable or call default (B006, B008), a closure over a loop variable (B023), a raise inside an except that loses its cause
+# (B904), an unused import (F401); and the families the repository is clean for: import order (I), bugbear (B), syntax upgrades (UP) and the banned
+# imports below (TID251). Other style rules (E701, E702 and the rest) are not selected. S608 (SQL built from a string) holds dt/api only, see below.
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "TID251"]
+select = ["F821", "F811", "F841", "E722", "B006", "B008", "B023", "B904", "F401", "I", "B", "UP", "TID251", "S608"]
 ignore = [
-    "E501",
     "UP040",   # PEP 695 `type X = ...`: turns a plain alias into a runtime TypeAliasType; a choice for the typed modules, not a defect
     "UP047",   # PEP 695 type parameters on functions: the same choice, made with UP040 when the typed modules adopt the syntax
 ]
@@ -56,18 +63,35 @@ known-first-party = ["dt", "governance", "tests", "orchestration", "db"]
 "docker".msg = "Reach the database through dt/db: it resolves the target, the route and the caller's role."
 
 [tool.ruff.lint.per-file-ignores]
-# The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5), held out of a lint-only change,
-# and two guard checkers whose self-tests need a database, so the guard of the result cannot judge a change to them on a runner without one.
-# Each line holds exactly the codes its file holds today, so governance/lint_changed.py does not push a change of behaviour into whatever
-# pull request next touches the file. The file's owner clears the codes and deletes the line in one change; tests/unit/test_lint_changed.py
-# fails when a line names a code its file no longer holds, so the list only shrinks.
+# dt/api builds no SQL statement from a string without a reviewed reason (2026-11-24 re-review, P0). Every value a request controls is a bound
+# parameter; an identifier picked from a fixed table of the module (it cannot be bound) carries `# noqa: S608 (...)` naming the table. The rest of
+# the repository carries about 200 more, which the database-layer plan retires directory by directory by narrowing this pattern.
+"!dt/api/**" = ["S608"]
+# The files the rule widening of Zetrach-Solution/power-grid-dt-history#1943 left as they were: the class R estimation engine (dt/engine/estimate/v6_5),
+# held out of a lint-only change, and two governance checkers whose self-tests need a database. Each line holds exactly the codes its file holds
+# today; the file's owner clears the codes and deletes the line in one change.
 "dt/engine/estimate/v6_5/engine.py" = ["B905", "I001", "UP009"]
 "governance/engine_equivalence.py" = ["B905"]
 "governance/migration_engine_reads.py" = ["I001"]
 
-# Type checking (decision 0037 point 4). mypy is pure Python (pyright downloads a Node binary at first run, which a CI runner without network would fail on).
-# It is not run over the repository: the engine seam's new modules are checked by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
-#   python governance/typecheck.py        (the modules are the lines of governance/typed_modules.txt; the list only grows)
+# What ruff format holds: dt/ whole, orchestration/dags/ and tests/unit/srcnorm.py. Everything else is excluded below; a path leaves this list in the
+# pull request that formats it, and that formatting commit goes into .git-blame-ignore-revs (git config blame.ignoreRevsFile .git-blame-ignore-revs).
+[tool.ruff.format]
+exclude = [
+    "conf/**", "db/**", "dbt/**", "docs/**", "governance/**", "pipelines/**", "web/**",
+    "orchestration/agent_job/**", "orchestration/airflow_conf/**", "orchestration/docker_hygiene/**", "orchestration/lake/**", "orchestration/runners/**",
+    "orchestration/availability_ping.py", "orchestration/coverage_summary.py", "orchestration/freshness.py", "orchestration/healthchecks_sync.py",
+    "orchestration/lineage_datasets.py", "orchestration/liveness_ping.py", "orchestration/pgdt_pins.py", "orchestration/post_to_linear.py",
+    "orchestration/scoring_service.py", "orchestration/weekly_compare.py", "orchestration/with_db_lock.py",
+    "tests/ci_shard.py", "tests/conftest.py", "tests/contract/**", "tests/unit/test_*.py", "tests/unit/conftest.py", "tests/unit/bash_support.py",
+    "tests/unit/node_required.py", "tests/unit/product_text_fixture.py",
+    "*.md", "*.ipynb", "*.pyi",   # Python sources only: ruff also formats the code blocks of Markdown
+]
+# A `*` in these patterns also matches `/` (orchestration/*.py would take orchestration/dags/ with it), hence the files named one by one.
+
+# Type checking (decision 0037 point 4): plain `python -m mypy`, over the `files` of [tool.mypy] below. mypy is pure Python (pyright downloads a Node
+# binary at first run, which a CI runner without network would fail on). It is not run over the repository: the engine seam's new modules are checked
+# by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
 # code_structure_rules (decision 0059): only dt.db imports a database driver. `lint-imports` reads the source and runs nothing.
 [tool.importlinter]
 root_package = "dt"
@@ -107,6 +131,24 @@ ignore_missing_imports = true
 follow_imports = "silent"
 check_untyped_defs = true
 warn_unused_ignores = true
+# The paths mypy holds at zero errors (python -m mypy; the unit job of gates.yml runs it on every pull request). A path that is a package
+# directory covers every module under it (mypy walks it), so a module added there is checked with no new entry. The modules the override below
+# names are the strict set: checked with disallow_untyped_defs and disallow_incomplete_defs, and a new module is written to pass them. The other
+# paths are the legacy set (their functions are not all annotated yet): a module leaves it by being annotated and put under the override.
+files = [
+    "dt/engine/__init__.py",
+    "dt/engine/interface.py",
+    "dt/engine/registry.py",
+    "dt/engine/mlflow_registry.py",
+    "dt/api",
+    "dt/db",
+    "dt/registry",
+]
+
+[[tool.mypy.overrides]]
+module = ["dt.api", "dt.api.*", "dt.db", "dt.db.*", "dt.registry", "dt.registry.*"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
 
 # Unit-test coverage (2026-11-24). The full suite (.github/workflows/full_suite.yml: push to main, nightly, by hand) runs under pytest-cov with these
 # settings, prints a per-package table (orchestration/coverage_summary.py) and keeps coverage.xml as a workflow artifact. It is measured and reported,

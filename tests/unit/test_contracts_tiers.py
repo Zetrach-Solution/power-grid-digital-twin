@@ -112,47 +112,95 @@ def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_
 
 def test_the_database_job_condition_and_the_push_trigger():
     assert "push" in ON and ON["push"]["branches"] == ["main"] and "pull_request" in ON
-    assert "github.event.pull_request.draft" in JOBS["gates"]["if"] and "outputs" not in JOBS["gates"]["if"]
+    assert JOBS["gates"]["if"].startswith("${{ (github.event_name == 'workflow_dispatch') && ")              # on request only (2026-12-09): no pull request, merge group or push
     assert "push" not in JOBS["gates"]["if"]                                                   # a push to main runs it, in full: no predicate of its own
-    for name in ("unit", "unit_checks", "unit_pytest", "web"):
+    for name in ("unit", "web"):
         assert "github.event_name != 'push'" in JOBS[name]["if"], name                         # the other jobs do not run on a push
     assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && !github.event.pull_request.draft) && ")
 
 
-def test_the_unit_checks_run_the_no_database_contracts_and_the_imports_side_by_side_and_neither_hides_the_other():
-    job = JOBS["unit_checks"]
-    for name in ("unit_checks", "unit_pytest"):
-        assert JOBS[name]["env"]["DT_DB_CONTAINER"] == "none-no-db" and JOBS[name]["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
-    step = next(s for s in job["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")
+def _if_holds(expr, event):
+    """Evaluates a job's `if` for an event whose pull request is a same-repository, non-draft one when `event` is pull_request. In a merge group there is no pull request,
+    so reading any of its fields is an error: the `if` must be decided before it gets there. `changes` has no output in a merge group, and nothing is cancelled."""
+    import re
+
+    def pr():
+        if event != "pull_request":
+            raise AssertionError(f"`if` reads a pull request field in a {event}: {expr}")
+        return False
+
+    py = expr.strip()[3:-2].strip()
+    py = re.sub(r"github\.event\.pull_request\.head\.repo\.full_name", "repo()", py)
+    py = re.sub(r"github\.event\.pull_request\.draft", "pr()", py)
+    py = py.replace("github.repository", "'r'").replace("needs.changes.outputs.web", "''").replace("cancelled()", "False").replace("github.event_name", "EVENT")
+    py = py.replace("&&", " and ").replace("||", " or ")
+    py = re.sub(r"!(?!=)", " not ", py)
+    return bool(eval(py, {"EVENT": event, "pr": pr, "repo": lambda: (pr(), "r")[1]}))       # noqa: S307 - the repository's own workflow text
+
+
+def test_a_merge_group_runs_every_job_in_full_and_the_database_job_runs_every_contract():
+    """The merge queue (`merge_group`) waits for the three required checks on its own commit: nothing is skipped by a changed-files rule and no contract is cut."""
+    assert ON["merge_group"] == {"types": ["checks_requested"]} and "push" in ON           # the push runs on main stay: a bypass merge does not go through the queue
+    for name in ("web", "unit"):
+        assert _if_holds(JOBS[name]["if"], "merge_group"), name                                # runs, and reads no pull request field (a merge group has none)
+    for event in ("merge_group", "push", "pull_request"):
+        assert not _if_holds(JOBS["gates"]["if"], event), event                                # the database job: on request only (2026-12-09)
+    assert _if_holds(JOBS["gates"]["if"], "workflow_dispatch")
+    for name in ("web", "unit"):
+        assert _if_holds(JOBS[name]["if"], "pull_request"), name                               # T1: the pull request's own run is as before
+    assert not _if_holds(JOBS["gates"]["if"], "pull_request")                                  # T2 only: skipped on a pull request, the required check counts as passed
+    assert not _if_holds(JOBS["changes"]["if"], "merge_group")
+    assert JOBS["changes"]["if"].startswith("${{ (github.event_name == 'pull_request' && ")      # `changes` runs on a pull request only; `web`'s answer is then empty, not 'false'
+    assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"]
+    assert _step("gates", "does this need the database? (the base's contract_scope decides)")["if"] == "${{ github.event_name == 'pull_request' }}"    # skipped in a queue: no answer
+    run = _step("gates", "contracts and the golden reference")["run"]
+    assert "--db-only" in run and 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run      # --db-only only on a pull request
+    assert "merge_group" not in run and "--skip-state" in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # so a merge group's mode stays empty: every contract
+    assert _step("gates", "imports resolve")["if"] == "${{ github.event_name != 'pull_request' }}"                       # a merge group runs the imports check here too
+    env = _step("gates", "contracts and the golden reference")["env"]
+    assert "github.event_name == 'merge_group'" in env["DT_C19_JUDGED_BY"] and "the unit tests job" in env["DT_C19_JUDGED_BY"]   # the suite runs in `unit` in the queue as on a pull request
+    assert GATES["concurrency"]["group"] == "gates-${{ github.ref }}"                           # github.ref is unique per merge group
+
+
+def test_the_unit_checks_run_lint_the_contracts_and_the_imports_beside_pytest_and_none_hides_another():
+    job = JOBS["unit"]
+    assert job["env"]["DT_DB_CONTAINER"] == "none-no-db" and job["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
+    step = next(s for s in job["steps"] if s.get("name") == "ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")
     run = step["run"]
     assert step["env"]["DT_C19_JUDGED_BY"] == "the unit tests job"
     assert 'cpus="${PGDT_CPUS:?' in run and 'check_imports.py --jobs "$cpus"' in run
-    assert "check_contracts.py --no-db >" in run and run.index("check_contracts.py --no-db") < run.index("&\n") < run.index("check_imports.py")    # in the background, then the imports
-    assert '|| imports=$?' in run and 'wait "$pid" || contracts=$?' in run                       # bash -e does not stop at the first: both are waited for and both reported
-    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ]')
+    # lint, the contracts and the imports in the background, then pytest in the foreground (2026-12-09: no longer a minute before the tests)
+    assert run.index("-m ruff check .") < run.index("-m ruff format --check .") < run.index("-m mypy") < run.index("check_contracts.py --no-db")
+    assert run.index("check_contracts.py --no-db") < run.index("check_imports.py") < run.index("-m pytest")
+    assert run.count("2>&1 &\n") == 3
+    assert 'wait "$lpid" || lint=$?' in run and 'wait "$cpid" || contracts=$?' in run and 'wait "$ipid" || imports=$?' in run and "|| tests=$?" in run   # bash -e does not stop at the first
+    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$lint" = 0 ] && [ "$tests" = 0 ]')
     assert run.index('cat "$RUNNER_TEMP/contracts.log"') < run.index('cat "$RUNNER_TEMP/imports.log"')                   # each log whole, the contracts first
     assert job["steps"][0]["with"]["fetch-depth"] == 0                                            # contract C21 reads the history
 
 
-@pytest.mark.parametrize("contracts_rc, imports_rc", [(0, 0), (1, 0), (0, 3), (2, 1)])
-def test_the_side_by_side_step_fails_when_either_check_fails_and_prints_both_logs(tmp_path, contracts_rc, imports_rc):
-    """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each script with a set exit code."""
+@pytest.mark.parametrize("contracts_rc, imports_rc, tests_rc, lint_rc", [(0, 0, 0, 0), (1, 0, 0, 0), (0, 3, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (2, 1, 1, 1)])
+def test_the_side_by_side_step_fails_when_any_check_fails_and_prints_every_log(tmp_path, contracts_rc, imports_rc, tests_rc, lint_rc):
+    """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each program with a set exit code."""
     from bash_support import usable_bash
     bash = usable_bash()
     if bash is None:
         pytest.skip("no usable bash")
-    run = next(s for s in JOBS["unit_checks"]["steps"] if s.get("name") == "contracts that read no database, and imports resolve, side by side")["run"]
+    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == "ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")["run"]
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
     fake.write_text("#!/usr/bin/env bash\n"
                     f'case "$1" in governance/check_contracts.py) echo "contracts said $2"; exit {contracts_rc};; '
-                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
+                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; '
+                    f'-m) if [ "$2" = pytest ]; then echo "pytest said $3 $5 $6"; exit {tests_rc}; fi; echo "lint said $2"; exit {lint_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
     fake.chmod(0o755)
-    env = {**os.environ, "PGDT_CPUS": "6", "RUNNER_TEMP": str(tmp_path)}
+    env = {**os.environ, "PGDT_CPUS": "6", "RUNNER_TEMP": str(tmp_path), "BASE_SHA": ""}
     r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
-    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0), r.stdout + r.stderr
-    assert "contracts said --no-db" in r.stdout and "imports said --jobs 6" in r.stdout                 # both ran and both logs are shown, whichever failed
+    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0 and tests_rc == 0 and lint_rc == 0), r.stdout + r.stderr
+    assert "lint said ruff" in r.stdout and "lint said mypy" in r.stdout and f"ruff check, ruff format --check, mypy (exit {1 if lint_rc else 0})" in r.stdout
+    assert "contracts said --no-db" in r.stdout and "imports said --jobs 6" in r.stdout and "pytest said tests -n 6" in r.stdout   # all four ran and are shown
     assert f"contracts that read no database (exit {contracts_rc})" in r.stdout and f"imports resolve (exit {imports_rc})" in r.stdout
+    assert ("::error::pytest: exit" in r.stdout) == (tests_rc != 0)
     unset = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env={k: v for k, v in env.items() if k != "PGDT_CPUS"},
                            capture_output=True, text=True, timeout=60)
     assert unset.returncode != 0 and "the ESI pool scaler sets it" in unset.stderr                      # no CPU allotment: the step stops rather than guess
@@ -198,7 +246,7 @@ def test_the_changes_job_asks_the_bases_contract_scope_for_the_front_end_alone_a
 def test_no_required_check_waits_for_changes_and_the_database_job_asks_the_bases_rule_itself():
     """`changes` cost a runner wave (27 s queued, 12 s run at the median, 2026-12-04) before the database job could even queue. The job now asks the base's rule in its
     first step after the checkout, and every later step runs unless the answer is 'false', so a skip is a success of the required check, never a missing one."""
-    for name in ("gates", "unit", "unit_checks", "unit_pytest"):
+    for name in ("gates", "unit"):
         assert "changes" not in (JOBS[name].get("needs") or []), name
     steps = JOBS["gates"]["steps"]
     scope = next(s for s in steps if s.get("id") == "scope")
@@ -377,25 +425,18 @@ def test_the_front_end_jobs_run_on_the_same_answer_and_the_end_to_end_shards_are
     """gates.yml's `web` and e2e.yml's shards run on the one rule (contract_scope.front_end_needed), each workflow asking the base's copy as gates.yml asks it."""
     e2e = yaml.safe_load((REPO / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))
     E2E = e2e["jobs"]
-    assert "paths" not in e2e[True]["pull_request"] and "push" not in e2e[True]                  # no second rule in a paths list; not on a push, as `web`
-    for jobs, name in ((JOBS, "web"), (E2E, "e2e"), (E2E, "e2e_all")):
-        cond = jobs[name]["if"]
-        assert "needs.changes.outputs.web != 'false'" in cond and "!cancelled()" in cond, name
-        assert "changes" in jobs[name]["needs"], name
-    assert "github.event_name != 'push'" in JOBS["web"]["if"]
-    ask = next(s for s in E2E["changes"]["steps"] if s.get("id") == "n")
-    assert 'python3 -I -S governance/contract_scope.py --needs-e2e' in ask["run"] and 'echo "web=$answer"' in ask["run"]
-    assert ask["env"]["CHANGED_FILES_JSON"] == "${{ steps.l.outputs.all_files }}" and E2E["changes"]["outputs"] == {"web": "${{ steps.n.outputs.web }}"}
-    base = next(s for s in E2E["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))
-    assert base["with"] == next(s for s in JOBS["changes"]["steps"] if str(s.get("uses", "")).startswith("actions/checkout@"))["with"]   # the base's copy, as gates.yml
+    assert set(e2e[True]) == {"workflow_dispatch"} and "changes" not in E2E                      # on request only (2026-12-08): no pull_request, merge_group or push; a manual run runs every shard
+    assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"] and "changes" in JOBS["web"]["needs"] and "github.event_name != 'push'" in JOBS["web"]["if"]
     shards = E2E["e2e"]
+    assert "needs" not in shards and "head.repo.full_name == github.repository" in shards["if"]              # only the fork guard (governance/runner_labels.py): no scope condition
     assert shards["strategy"]["fail-fast"] is False and shards["strategy"]["matrix"]["shard"] == list(range(1, len(shards["strategy"]["matrix"]["shard"]) + 1))
     spec = next(s for s in shards["steps"] if s.get("name") == "the specs of this shard")
     assert spec["env"] == {"PGDT_E2E_SHARD": "${{ matrix.shard }}/${{ strategy.job-total }}"} and spec["run"] == "npx playwright test"   # no --shard: see web/e2e/shard.ts
     report = next(s for s in shards["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
     assert "${{ matrix.shard }}" in report["with"]["name"] and report["if"] == "${{ failure() }}"           # one report per failed shard, no name clash
     gather = E2E["e2e_all"]
-    assert gather["name"] == "end-to-end (web/e2e)" and gather["needs"] == ["changes", "e2e"] and not [s for s in gather["steps"] if "uses" in s]
+    assert gather["name"] == "end-to-end (web/e2e)" and gather["needs"] == ["e2e"] and not [s for s in gather["steps"] if "uses" in s]
+    assert "!cancelled()" in gather["if"]                                                                                # runs whatever the shards concluded
     assert gather["steps"][0]["env"] == {"SHARDS": "${{ needs.e2e.result }}"} and gather["steps"][0]["run"].rstrip().endswith('[ "$SHARDS" = success ]')
 
 
