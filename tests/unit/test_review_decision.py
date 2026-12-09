@@ -129,6 +129,9 @@ def test_the_workflow_is_one_fast_pass_with_the_model_pinned():
     job = doc["jobs"]["review"]
     assert job["timeout-minutes"] <= 3
     assert "setup-pgdt" not in text and "sleep" not in text and "seq 1" not in text and "check-runs" not in text
-    model = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("anthropics/claude-code-action@"))
-    args = " ".join(model["with"]["claude_args"].split())
-    assert "--model claude-opus-5-5" in args and '--tools ""' in args and "--max-turns 2" in args
+    # The image's Claude Code is called directly: no action, no Bun, nothing installed (PR #688: the action's `bun install` outlasted the job).
+    assert "claude-code-action" not in text and "bun" not in text.lower() and "npm " not in text and "pip install" not in text
+    model = next(s for s in job["steps"] if s.get("id") == "model")
+    args = " ".join(model["run"].split())
+    assert '"$CLAUDE" -p --model claude-opus-5-5 --tools "" --max-turns 2 --output-format json --json-schema' in args
+    assert set(model["env"]) == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE"} and model["timeout-minutes"] <= 2       # no GitHub token for the model
