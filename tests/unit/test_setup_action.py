@@ -139,17 +139,14 @@ def test_the_linux_step_never_links_over_an_existing_environment(tmp_path):
     assert calls[0] == "venv -q .venv --python python3.12" and not (work / ".venv" / ".pgdt-lock-sha256").exists()
 
 
-def test_the_guard_job_builds_the_venv_without_installing_the_repository():
-    """`uv pip install -e .` executes pyproject.toml; the guard of the result judges code it must not have run first, so it asks for the lock only."""
+def test_install_repository_false_builds_the_venv_from_the_lock_only():
+    """`uv pip install -e .` executes pyproject.toml; a job that needs the locked packages only asks for the lock alone."""
     m = yaml.safe_load((ROOT / ".github" / "actions" / "setup-pgdt" / "action.yml").read_text(encoding="utf-8"))
     assert m["inputs"]["install-repository"]["default"] == "true"                      # every other job installs it, as before
     step = m["runs"]["steps"][0]
     assert "-NoInstall" not in step["run"] or "NoInstall" in step["run"] and step["env"]["INSTALL_REPOSITORY"] == "${{ inputs.install-repository }}"
     ps1 = (ROOT / "orchestration" / "setup_pgdt_env.ps1").read_text(encoding="utf-8")
     assert "[switch]$NoInstall" in ps1 and ps1.index("if (-not $NoInstall)") < ps1.rindex("-e . --no-deps --no-build-isolation")
-    wf = yaml.safe_load((WORKFLOWS / "guard_diff.yml").read_text(encoding="utf-8"))
-    uses = [s for s in wf["jobs"]["guard-diff"]["steps"] if s.get("uses") == ACTION]
-    assert len(uses) == 1 and uses[0]["with"] == {"install-repository": "false"}
 
 
 def test_the_front_end_jobs_link_the_locked_environment_without_installing_the_repository():

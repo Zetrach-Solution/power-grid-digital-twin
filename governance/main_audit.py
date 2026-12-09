@@ -9,8 +9,7 @@ have refused and every merge that went around the required checks. It walks main
 
   - an agents merge: a merge commit of a pull request whose second parent is that pull request's head, merged by a
     genuine `Bot` actor with the agents App's login, where every required check reported a passing conclusion at that
-    head before the merge. The required checks are the ruleset's: the two jobs of gates.yml and, for a merge from
-    GUARD_REQUIRED_SINCE on, the guard of the result (guard_diff.yml);
+    head before the merge. The required check is the ruleset's: `unit tests (no database)` of gates.yml;
   - the project lead's merge: the same shape, merged by the project lead's account. A required check that had not
     passed makes it a bypass. A bypass is the project lead's to make, so it is listed, never an alarm;
   - a gate revert from before reverts went through pull requests: a commit authored by the agents App's git identity
@@ -41,9 +40,7 @@ _AS_APP_SPEC.loader.exec_module(_as_app)
 REPO = _as_app.full_name()                         # owner/name, written once in governance/as_app.py
 CONFIG = "governance/policies/merge_gate.yaml"
 EXCEPTIONS = "governance/policies/audit_exceptions.yaml"
-CHECKS = ("unit tests (no database)", "contracts, golden, imports (needs the database)")
-GUARD = "guard of the result (C17 diff against the base)"
-GUARD_REQUIRED_SINCE = "2026-11-24T01:59:00Z"      # the project lead made the guard the ruleset's third required check at 10:59 JST on 2026-11-24
+CHECKS = ("unit tests (no database)",)            # the ruleset's required checks (infra/terraform/github/main.tf)
 PASSING = {"success", "neutral", "skipped"}        # a job skipped by its `if` counts as passed for a required check
 REVERT = re.compile(r"^Gate-Revert:\s*#(\d+)\s+([0-9a-f]{7,40})\s*$", re.M)
 PR_QUERY = ("query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){"
@@ -63,11 +60,6 @@ def is_bot(actor, cfg):
 def is_lead(actor, cfg):
     who = (cfg or {}).get("project_lead_login")
     return bool(actor) and bool(who) and actor.get("type") == "User" and actor.get("login") == who
-
-
-def required_checks(merged_at):
-    """The ruleset's required checks for a merge at `merged_at`: the guard is the third one from GUARD_REQUIRED_SINCE on, and was not before it."""
-    return CHECKS + (GUARD,) if str(merged_at or "") >= GUARD_REQUIRED_SINCE else CHECKS
 
 
 def missing_checks(checks, required, merged_at):
@@ -122,7 +114,7 @@ def classify(commit, pr, cfg, commit_of=None, tree_of=None):
         return False, "a merge commit with no pull request"
     if pr["head"] != parents[1]:
         return False, f"it merged {parents[1][:7]}, not the head of #{pr['number']} ({pr['head'][:7]})"
-    missing = missing_checks(pr.get("checks"), required_checks(pr.get("merged_at")), pr.get("merged_at"))
+    missing = missing_checks(pr.get("checks"), CHECKS, pr.get("merged_at"))
     if is_bot(pr.get("merged_by"), cfg):
         if missing:
             return False, f"the agents App merged #{pr['number']} without its required checks: {'; '.join(missing)}"

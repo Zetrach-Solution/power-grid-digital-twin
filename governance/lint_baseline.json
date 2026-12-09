@@ -124,7 +124,6 @@
   "governance/firewall_scope_selftest.py",
   "governance/gh_write_guard.py",
   "governance/golden.py",
-  "governance/guard_diff.py",
   "governance/guarded_paths.py",
   "governance/host_paths.py",
   "governance/host_tasks.py",

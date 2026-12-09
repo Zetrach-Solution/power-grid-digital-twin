@@ -84,7 +84,7 @@ Six more govern how the work is divided and built.
 | Decision | Made by |
 |---|---|
 | Priorities; what enters or leaves a stage | Project lead |
-| Merges into `main` | The authoring role (SO-11), when GitHub allows it: the ruleset's three required checks are green on the head (`unit tests (no database)`, `contracts, golden, imports (needs the database)` and the guard of the result); CODEOWNERS names the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (decision 0048). The reviewer approves every class: decision records, authority, and the two classes of decision 0024 §2, claims and firewall widening, with the Validator's READY at the head where the route asks for one (decision 0047). A C17 widening or a change to the firewall's own code turns the guard of the result red, which is a required check, so only the project lead's merge (the ruleset's bypass) lands it (decision 0046). A database write that deletes data, overwrites an estimate value or widens access to ground truth stays the project lead's (SO-11) |
+| Merges into `main` | The authoring role (SO-11), when GitHub allows it: the ruleset's required check is green on the head (`unit tests (no database)`); CODEOWNERS names the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (decision 0048). The reviewer approves every class: decision records, authority, and the two classes of decision 0024 §2, claims and firewall widening, with the Validator's READY at the head where the route asks for one (decision 0047). A change to a `firewall_widening` path, the firewall's own code included, is never approved by the reviewer App (`governance/review_decision.py`): a person approves it. A database write that deletes data, overwrites an estimate value or widens access to ground truth stays the project lead's (SO-11) |
 | Amendments to this charter or to a role charter | The reviewer, §3 and §6 included (decision 0024 §3, decision 0047) |
 | Anything that leaves the project: Slack posts, email, sponsor material, publication | Project lead sends it; agents draft it |
 | Methodology: interval calibration, the two `norm2` implementations, regenerating v5R, scenario methods | Professor. The open questions are listed in `docs/ROADMAP.md` |
@@ -168,7 +168,7 @@ What each role does:
 - **Platform engineer.** Ingestion, schemas and migrations, the database access
   layer, backups, CI, the publication database, runbooks, and the `lab_database`
   infrastructure repository. Keeps the roadmap and the backlog.
-- **Control-plane engineer.** The merge checks' code (the guard diff, the audit, the
+- **Control-plane engineer.** The merge checks' code (the audit, the
   agents' identities, the ownership policy's code) and the orchestration layer. It works in
   parallel with the platform engineer, never on the data layer
   (`docs/charter/roles/control-plane.md`), until its work folds into the platform
@@ -213,7 +213,7 @@ modelled, which is lowest in TEPCO and Chubu.
 | Owner | Code | Documents |
 |---|---|---|
 | Platform engineer | `dt/db` `dt/core` `dt/registry` `dt/publish` `dt/disclosure` `db/` `governance/` (except the merge path's code) `.github/` `pipelines/sync_canonical.py`, and the `lab_database` repository | `ROADMAP` `BACKLOG` `RUNBOOK` `PORTABILITY` `docs/ARCHITECTURE.md` `docs/DATA_CONTRACT.md` `docs/runbook/` |
-| Control-plane engineer | `governance/guard_diff.py` `governance/main_audit.py` `governance/as_app.py` `governance/policy.py` `orchestration/` | `docs/runbook/airflow_wsl.md` |
+| Control-plane engineer | `governance/main_audit.py` `governance/as_app.py` `governance/policy.py` `orchestration/` | `docs/runbook/airflow_wsl.md` |
 | Estimation scientist | `dt/engine` `dt/calib` `dt/foundation` `pipelines/persist_stage2_fy2024.py` | `docs/ACCURACY.md` `docs/REJECTED.md` `docs/MODEL_CARD.md` `artifacts/out/MANIFEST.md` |
 | Validator | `dt/validate` `artifacts/golden/` | the scoring protocol `docs/key_numbers.json` `docs/HOLDOUT_CONTRACT.md` (decision 0047) |
 | Product engineer | `web/` from 2026-10-22. `pipelines/build_explorer.py` `output/`, and later the API, are held by the platform engineer until Stage 3 | — |
@@ -242,9 +242,9 @@ Rules for everything else:
   `project_lead_approval`, decision 0047).
 - `governance/firewall_scope.py`, the permission table for the validation firewall,
   is owned by the platform engineer precisely so that the estimation scientist is
-  not the one who can widen it. A change to it turns the contracts job's guard diff
-  red, so only the project lead's merge lands it (decision 0046). A change that only
-  strengthens it turns the step red too, and lands the same way after a full review.
+  not the one who can widen it. A change to it, one that only strengthens it included,
+  is a `firewall_widening` change: the reviewer App never approves it
+  (`governance/review_decision.py`), so a person does.
 - Database writes follow `governance/policies/layering.yaml`. A role's grants are
   the union of what its modules may write. Where two roles write the same schema,
   the split is pinned table by table when the role grants are created.
@@ -455,7 +455,7 @@ at any time without losing anything, and that is how long work stays manageable.
   typed again each time, so the merge and the check below now carry the authority instead.
   Before acting on an order, a role confirms that every commit that ever touched
   `docs/charter/standing_orders.md` came from a merged pull request whose required checks
-  (`unit tests (no database)` and `contracts, golden, imports (needs the database)`) passed
+  (`unit tests (no database)`) passed
   at its merged head before the merge. It lists the commits with
   `git log --format=%H -- docs/charter/standing_orders.md`, maps each to its pull request
   with `gh pr list --state merged --search <sha>`, and reads the check runs at that pull
@@ -571,3 +571,4 @@ Each one adds a line here.
 | 2026-11-22 | Four standing sessions: the lead assistant as orchestrator, the platform engineer, the product engineer as the product builder, and the operator; the control plane's CI and merge-path work folds into the platform engineer when `roles.yaml` moves its paths. The product manager, product designer, validator, reviewer and writer become review lenses, run as CI checks or as short-lived subagents that the builder or the lead assistant starts when a pull request touches their paths; they keep their rules and their owned paths. The data engineer, data scout and estimation scientist are on demand. Work starts from GitHub events, and chat between sessions is for exceptions. Path ownership in `roles.yaml` is unchanged; the project lead's word in the Lead session (§4, §7, §8, §9, §12; every role charter's *How it runs*) |
 | 2026-11-24 | The `owners` check and the owner-OK rule are removed (decision 0048); the guard of the result becomes the ruleset's third required check; `.github/CODEOWNERS` names the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (the gate files, the guard's whole input closure and the engine registration), and a merge that changes `CLAUDE.md`, the charter, the merge-gate policy or the onloop folder opens an alert issue (`.github/workflows/authority_alert.yml`). The Validator's review on claims-class pull requests is a practice, not a rule |
 | 2026-12-01 | A deletion that a retention rule in this repository selects is not the "delete data" of hard stop 2; it runs automatically with no per-run approval, every store of copies has a retention rule, and data of record is copied before it is deleted. The project lead's word in the Lead session (§8, decision 0055) |
+| 2026-12-09 | The ruleset requires `unit tests (no database)` only: the guard of the result (`guard_diff.yml`, `governance/guard_diff.py`) is deleted and the database job leaves the required checks ([#678](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/678)); C17 stays a contract the unit job runs |

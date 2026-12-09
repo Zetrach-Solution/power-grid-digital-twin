@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The guard of the result as data: governance/policies/guarded_paths.yaml (2026-11-22).
+"""The guarded paths as data: governance/policies/guarded_paths.yaml (2026-11-22).
 
 Which paths belong to the classes `claims` and `firewall_widening`, who approves each class, and the Validator's number and data paths. This is a property of the
-code, so the product's own checks read it directly: governance/guard_diff.py (what a pull request does to the guard) and contract C29 (the file is well formed).
+code, so the product's own checks read it directly: contract C29 (the file is well formed) and governance/review_decision.py (a firewall_widening path is for a person).
 The team-side policy, governance/policy.py, merges the same file into the role policy for the checks that need both.
 
     python governance/guarded_paths.py --check        # the file is well formed against the tracked paths

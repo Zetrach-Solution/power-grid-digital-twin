@@ -38,35 +38,22 @@ def test_an_agents_merge_with_every_required_check_green_is_accepted():
 def test_a_check_that_is_not_required_does_not_make_an_agents_merge_an_alarm():
     red = _checks() + [{"name": "reviewer (live)", "conclusion": "FAILURE", "completed_at": "2026-11-22T09:30:00Z"}]
     assert audit.classify(_merge(), _pr(checks=red), CFG) == (True, "an agents merge of #9")
-    assert audit.CHECKS == ("unit tests (no database)", "contracts, golden, imports (needs the database)")
-
-
-def test_the_guard_of_the_result_is_the_third_required_check_from_the_day_the_ruleset_required_it():
-    before, after = "2026-11-24T01:00:00Z", "2026-11-24T02:30:00Z"
-    assert audit.required_checks(before) == audit.CHECKS and audit.required_checks(after) == audit.CHECKS + (audit.GUARD,)
-    assert audit.GUARD == "guard of the result (C17 diff against the base)"
-    two = _checks(at="2026-11-24T00:30:00Z")
-    assert audit.missing_checks(two, audit.required_checks(before), before) == []              # a merge before the ruleset change is not an alarm for lacking it
-    assert audit.missing_checks(two, audit.required_checks(after), after) == [f"{audit.GUARD}: no run at the head"]
-    three = _checks(names=audit.CHECKS + (audit.GUARD,), at="2026-11-24T02:00:00Z")
-    assert audit.missing_checks(three, audit.required_checks(after), after) == []
-    red = _checks(names=audit.CHECKS, at="2026-11-24T02:00:00Z") + [{"name": audit.GUARD, "conclusion": "FAILURE", "completed_at": "2026-11-24T02:00:00Z"}]
-    assert audit.missing_checks(red, audit.required_checks(after), after) == [f"{audit.GUARD}: FAILURE"]
+    assert audit.CHECKS == ("unit tests (no database)",)
 
 
 @pytest.mark.parametrize("checks,want", [
     (_checks(conclusion="FAILURE"), "FAILURE"),
     (_checks(at="2026-11-22T11:00:00Z"), "passed only after the merge"),
-    (_checks()[:1], "no run at the head"),
-    (_checks() + [{"name": audit.CHECKS[1], "conclusion": "FAILURE", "completed_at": "2026-11-22T09:30:00Z"}], "FAILURE"),
+    ([], "no run at the head"),
+    (_checks() + [{"name": audit.CHECKS[0], "conclusion": "FAILURE", "completed_at": "2026-11-22T09:30:00Z"}], "FAILURE"),
 ])
 def test_an_agents_merge_without_its_required_checks_alarms(checks, want):
     ok, why = audit.classify(_merge(), _pr(checks=checks), CFG)
     assert not ok and "without its required checks" in why and want in why
 
 
-def test_a_skipped_database_job_counts_as_passed_as_github_counts_it():
-    checks = _checks(audit.CHECKS[:1]) + _checks(audit.CHECKS[1:], conclusion="SKIPPED")
+def test_a_skipped_required_check_counts_as_passed_as_github_counts_it():
+    checks = _checks(conclusion="SKIPPED")
     assert audit.classify(_merge(), _pr(checks=checks), CFG)[0]
 
 

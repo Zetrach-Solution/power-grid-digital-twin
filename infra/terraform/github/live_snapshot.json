@@ -24,9 +24,7 @@
     "allowed_merge_methods": ["merge"],
     "strict_required_status_checks_policy": false,
     "required_checks": [
-      {"context": "unit tests (no database)", "integration_id": 15368},
-      {"context": "contracts, golden, imports (needs the database)", "integration_id": 15368},
-      {"context": "guard of the result (C17 diff against the base)", "integration_id": 15368}
+      {"context": "unit tests (no database)", "integration_id": 15368}
     ]
   },
   "environments": ["agent-job", "production", "staging"]

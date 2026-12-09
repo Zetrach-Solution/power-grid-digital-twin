@@ -5,10 +5,8 @@
 #   T2, the merge queue (`merge_group`): the same jobs on the merge group's commit.
 #   T3, a push to main: full_suite.yml, main_audit.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
-#       The guard of the result (C17's diff against the base, a workflow of its own) still runs on every pull request.
-# The ruleset requires `unit tests (no database)` and the guard of the result on a pull request and in the queue, and `contracts, golden, imports (needs the database)`
-# and `end-to-end (web/e2e)` as well. Those two do their work in the queue only: on a pull request the job is skipped (or passes at once), and a skipped required check counts
-# as passed. The names are the ones the ruleset has always held, so the ruleset's required checks change by the end-to-end one only.
+# The ruleset requires `unit tests (no database)` only (issue #678): it runs C17 with the other contracts that read no database. The database job and
+# `end-to-end (web/e2e)` are no required check.
 #
 # One database run at a time on a push to main follows the pull request's old rule (2026-11-24, 2026-11-27): the five state contracts run when the merge touches one of their
 # inputs, and in full when the database is written and daily. They were 1,269 s of the push run's 1,669 s contracts step and held a database runner.
@@ -35,7 +33,7 @@
 # cannot reach it, and running only the checks that need no database would leave
 # out the three that matter most.
 #
-# Why two required checks. The unit tests (`unit`, one job) need no database; `gates` does. Splitting them means a
+# Why two jobs. The unit tests (`unit`, one job) need no database; `gates` does. Splitting them means a
 # database outage — and there was a twenty-six day one — cannot hide a genuine
 # code regression behind an infrastructure failure.
 #
@@ -54,7 +52,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]   # a draft runs nothing until it is marked ready (2026-11-22)
   merge_group:
-    types: [checks_requested]   # GitHub's merge queue: the three required checks report on the merge group's commit
+    types: [checks_requested]   # GitHub's merge queue: the required check reports on the merge group's commit
   push:
     branches: [main]
   workflow_dispatch:
