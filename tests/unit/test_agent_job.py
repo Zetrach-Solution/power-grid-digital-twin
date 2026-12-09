@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -26,7 +27,8 @@ TRIGGER = ROOT / ".github" / "workflows" / "agent_job_trigger.yml"
 LABEL = "agent:work"
 LEAD, BOT = "lead-login", "pgdt-agents[bot]"
 TRUSTED = frozenset({LEAD, BOT})
-BOT_EMAIL = "328700928+pgdt-agents[bot]@users.noreply.github.com"
+BOT_ID = 328700928
+BOT_EMAIL = f"{BOT_ID}+pgdt-agents[bot]@users.noreply.github.com"
 SECRET = "sk-ant-oat-secret-value"
 
 
@@ -513,7 +515,7 @@ def test_the_patch_comment_collapses_the_diff_and_falls_back_to_the_artifact():
     assert "<details>" not in wk.patch_comment(f"+{SECRET}\n", "https://run", secrets=[SECRET])
 
 
-def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committed=True, model=None, comment=None, graphql=None):
+def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committed=True, model=None, comment=None, graphql=None, token=None):
     """step_publish on the artifact of _work. committed=False is a run in which the model made no commit (pack wrote no bundle); `model`
     replaces claude.json; `comment` answers the comment on the issue."""
     checkout, art = _work(tmp_path, files, email)
@@ -524,6 +526,7 @@ def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committe
         (art / wk.MODEL_RESULT).write_text(json.dumps(model), encoding="utf-8")
     monkeypatch.chdir(checkout)
     answers = {("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(), ("GET", "/git/matching-refs/"): [],
+               ("GET", "/users/"): {"id": BOT_ID},
                ("POST", "/pulls"): {"number": 42, "html_url": "https://github.com/o/r/pull/42", "created_at": "2026-12-04T02:00:00Z",
                                    "node_id": "PR_node42"}, ("POST", "/graphql"): {"data": {}}}
     if graphql is not None:
@@ -533,13 +536,14 @@ def _publish(tmp_path, monkeypatch, files, email=BOT_EMAIL, issue=None, committe
     fake = FakeApi(answers)
     pushed = []
     env = {"ISSUE": "7", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
-           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "CLAUDE_CODE_OAUTH_TOKEN": SECRET}
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "CLAUDE_CODE_OAUTH_TOKEN": SECRET,
+           "APP_TOKEN": "app-token" if token is None else token}
     try:
-        code = wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, "pgdt-agents[bot]", BOT_EMAIL),
-                               push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED)
+        code = wk.step_publish(env, fake.api(), push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED)
     except wk.Refused as e:
         code = str(e)
-    summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
+    written = tmp_path / "out" / wk.SUMMARY                  # a refusal before the admission's second read writes none
+    summary = json.loads(written.read_text(encoding="utf-8")) if written.is_file() else {}
     return code, fake.calls, pushed, summary
 
 
@@ -547,7 +551,7 @@ def test_publish_pushes_clean_commits_and_opens_a_ready_pull_request(tmp_path, m
     code, calls, pushed, summary = _publish(tmp_path, monkeypatch, {"dt/core/a.py": "x = 1\n"})
     assert code == 0 and len(pushed) == 1
     argv = pushed[0]
-    assert argv[:5] == ["--", "git", "push", "--quiet", "origin"] and argv[5].endswith(":refs/heads/agent/issue-7")
+    assert argv[:4] == ["git", "push", "--quiet", "origin"] and argv[4].endswith(":refs/heads/agent/issue-7")
     pr = next(body for m, p, body in calls if (m, p) == ("POST", "/pulls"))
     assert pr["title"] == "[platform] Fix a thing" and pr["head"] == "agent/issue-7" and pr["base"] == "main" and pr["draft"] is False
     assert ("DELETE", "/issues/7/labels/agent%3Awork", None) in calls
@@ -754,13 +758,14 @@ def _revise(tmp_path, monkeypatch, files, email=BOT_EMAIL, moved=False, force=Fa
     now = "c" * 40 if moved else first
     pr = _pr(head={"ref": "agent/issue-7", "sha": now, "repo": {"full_name": "o/r"}}, labels=[{"name": n} for n in labels])
     fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9/reviews"): [], ("GET", "/pulls/9/comments"): [],
-                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue()})
+                    ("GET", "/pulls/9"): pr, ("GET", "/issues/7/events"): [_labeled(LEAD)], ("GET", "/issues/7"): issue or _issue(),
+                    ("GET", "/users/"): {"id": BOT_ID}})
     pushed = []
     env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
-           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "CLAUDE_CODE_OAUTH_TOKEN": SECRET}
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "CLAUDE_CODE_OAUTH_TOKEN": SECRET,
+           "APP_TOKEN": "app-token"}
     try:
-        code = wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL),
-                               push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED, bot=BOT)
+        code = wk.step_publish(env, fake.api(), push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED, bot=BOT)
     except wk.Refused as e:
         code = str(e)
     summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
@@ -771,7 +776,7 @@ def test_a_revision_pushes_its_new_commits_to_the_same_branch_without_force_and_
     code, calls, pushed, summary = _revise(tmp_path, monkeypatch, {"a.py": "x = 2\n"})
     assert code == 0 and len(pushed) == 1 and summary["outcome"] == "revised" and summary["commits_pushed"] == 1
     argv = pushed[0]
-    assert argv[:5] == ["--", "git", "push", "--quiet", "origin"] and argv[5].endswith(":refs/heads/agent/issue-7")
+    assert argv[:4] == ["git", "push", "--quiet", "origin"] and argv[4].endswith(":refs/heads/agent/issue-7")
     assert not any("force" in a or a.startswith("+") or a.startswith("--force") for a in argv) and not any(":+" in a for a in argv)
     assert not [c for c in calls if c[0] == "POST" and c[1] in ("/pulls", "/graphql")]
     (body,) = [b["body"] for m, p, b in calls if (m, p) == ("POST", "/issues/9/comments")]
@@ -1141,12 +1146,12 @@ def _limit(tmp_path, monkeypatch, labels, why=("gates.yml: unit tests", "a confl
     (art / wk.WORK_RECORD).write_text(json.dumps({"run_id": 100, "limit": True, "head_sha": HEAD, "why": list(why), "revision": 9}), encoding="utf-8")
     monkeypatch.chdir(checkout)
     fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9"): _rpr(*labels), ("GET", "/issues/7/events"): [_labeled(LEAD)],
-                    ("GET", "/issues/7"): _issue(labels=[]), **({("POST", "/issues/9/comments"): comment} if comment else {})})
+                    ("GET", "/issues/7"): _issue(labels=[]), ("GET", "/users/"): {"id": BOT_ID},
+                    **({("POST", "/issues/9/comments"): comment} if comment else {})})
     env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
-           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN}
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "APP_TOKEN": "app-token"}
     pushed = []
-    code = wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL), push=lambda argv: pushed.append(argv) or 0,
-                           trusted=TRUSTED, bot=BOT)
+    code = wk.step_publish(env, fake.api(), push=lambda argv: pushed.append(argv) or 0, trusted=TRUSTED, bot=BOT)
     return code, fake.calls, pushed, json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
 
 
@@ -1401,14 +1406,54 @@ def test_the_work_upload_is_tried_twice():
     assert "continue-on-error" not in download
 
 
+def _workflow_has_the_token_step():
+    steps = _doc(WORKFLOW)["jobs"]["publish"]["steps"]
+    return any(str(s.get("uses", "")).startswith("actions/create-github-app-token@") for s in steps)
+
+
+# The workflow file is changed by the Lead (lead.patch, E32 step 1), not by a commit; until it is applied, the two tests that read the
+# new shape of `publish` have nothing to read. Once it is applied the skip ends by itself.
+_AWAITING_LEAD_PATCH = pytest.mark.skipif(not _workflow_has_the_token_step(), reason="lead.patch for agent_job.yml (E32 step 1) is not applied yet")
+
+
+@_AWAITING_LEAD_PATCH
 def test_the_model_s_closing_message_reaches_publish_and_a_refusal_fails_the_step():
     doc = _doc(WORKFLOW)
     upload = next(s for s in doc["jobs"]["work"]["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@"))
     assert f"${{{{ runner.temp }}}}/agent_job/{wk.MODEL_RESULT}" in upload["with"]["path"].splitlines()
     step = next(s for s in doc["jobs"]["publish"]["steps"] if "orchestration.agent_job publish" in str(s.get("run", "")))
     lines = [ln.strip() for ln in step["run"].strip().splitlines()]
-    assert lines[-1] == 'PGDT_APP_KEY="$key" .venv/bin/python -m orchestration.agent_job publish'   # its exit is the step's
+    assert lines[-1] == ".venv/bin/python -m orchestration.agent_job publish"                      # its exit is the step's
+    assert step["env"]["APP_TOKEN"] == f"${{{{ steps.{_app_token_step()['id']}.outputs.token }}}}"
+    assert "AGENTS_KEY_PEM" not in step["env"]
     assert "claude.json" not in step["run"] and "eval" not in step["run"]                         # the model's text never meets the shell
+
+
+def _app_token_step():
+    steps = _doc(WORKFLOW)["jobs"]["publish"]["steps"]
+    return next(s for s in steps if str(s.get("uses", "")).startswith("actions/create-github-app-token@"))
+
+
+@_AWAITING_LEAD_PATCH
+def test_publish_takes_the_app_token_from_the_action_and_writes_no_key_file():
+    step = _app_token_step()
+    assert re.fullmatch(r"actions/create-github-app-token@[0-9a-f]{40}", step["uses"])
+    with_ = step["with"]
+    assert str(with_["app-id"]) == wk.as_app.IDENTITIES["agents"]["app_id"]
+    assert with_["private-key"] == "${{ secrets.PGDT_AGENTS_KEY_PEM }}"
+    assert with_["repositories"] == wk.as_app.REPOSITORY
+    assert {k: v for k, v in with_.items() if k.startswith("permission-")} == {
+        "permission-contents": "write", "permission-pull-requests": "write", "permission-issues": "write"}
+    for s in _doc(WORKFLOW)["jobs"]["publish"]["steps"]:
+        text = str(s.get("run", ""))
+        assert not (("secrets." in yaml.safe_dump(s.get("env") or {}) or "AGENTS_KEY_PEM" in text) and (">" in text or "tee" in text)), s.get("name")
+        assert "RUNNER_TEMP/agents-app.pem" not in text and "PGDT_APP_KEY" not in text
+
+
+@pytest.mark.parametrize("token", ["", "  "])
+def test_publish_refuses_an_empty_app_token_and_pushes_nothing(tmp_path, monkeypatch, token):
+    code, calls, pushed, _ = _publish(tmp_path, monkeypatch, {"a.py": "x = 1\n"}, token=token)
+    assert "APP_TOKEN is empty" in code and pushed == [] and not [c for c in calls if c[0] != "GET"]
 
 
 def test_the_brief_names_every_allowed_shell_command():
@@ -1557,12 +1602,11 @@ def test_publish_reruns_the_failed_jobs_labels_the_class_and_does_not_advance_th
                                                   "revision": 9}), encoding="utf-8")
     monkeypatch.chdir(checkout)
     fake = FakeApi({("GET", "/pulls/9/commits"): [_commit()], ("GET", "/pulls/9"): _rpr("revision/1"), ("GET", "/issues/7/events"): [_labeled(LEAD)],
-                    ("GET", "/issues/7"): _issue(labels=[])})
+                    ("GET", "/issues/7"): _issue(labels=[]), ("GET", "/users/"): {"id": BOT_ID}})
     env = {"REVISION": "9", "AGENT_JOB_LABEL": LABEL, "ARTIFACT": str(art), "OUT": str(tmp_path / "out"), "GITHUB_REPOSITORY": "o/r",
-           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN}
+           "DEFAULT_BRANCH": "main", "GITHUB_RUN_ID": "100", "TRIGGERING_ACTOR": wk.RELAY_LOGIN, "APP_TOKEN": "app-token"}
     pushed = []
-    assert wk.step_publish(env, fake.api(), mint=lambda: ("app-token", None, BOT, BOT_EMAIL), push=lambda a: pushed.append(a) or 0,
-                           trusted=TRUSTED, bot=BOT) == 0
+    assert wk.step_publish(env, fake.api(), push=lambda a: pushed.append(a) or 0, trusted=TRUSTED, bot=BOT) == 0
     summary = json.loads((tmp_path / "out" / wk.SUMMARY).read_text(encoding="utf-8"))
     assert summary["outcome"] == "rerun" and summary["cause"] == "infra" and summary["action"] == "rerun failed jobs" and pushed == []
     assert ("POST", "/actions/runs/1/rerun-failed-jobs", None) in fake.calls

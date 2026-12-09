@@ -1814,7 +1814,7 @@ sessions stay interactive on Windows. The parts:
 |---|---|
 | `.github/workflows/agent_job_trigger.yml` | on `issues: labeled` with the label `agent:work`: a GitHub-hosted job that only dispatches `agent_job.yml` on main with the issue's number. An issue event may not start a self-hosted job (`fork_findings`: anyone can open an issue), so the relay runs nothing of the repository |
 | `.github/workflows/agent_job.yml`, job `work` | the model's container: admission and the rate limit, then `claude -p` on the branch `agent/issue-<n>`, then the commits as a git bundle in the run's artifact. The job token reads only; the model has no GitHub credential and no database but the read-only one below |
-| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (`governance/as_app.py`: its key, its root guard, its request), comments on the issue and removes the label |
+| `.github/workflows/agent_job.yml`, job `publish` | a new container: checks out main, fetches the bundle as data, refuses it on any check below, else pushes it and opens the pull request as `pgdt-agents[bot]` (the token from the step before it, below; `governance/as_app.py`: its command check and root guard), comments on the issue and removes the label |
 | `orchestration/agent_job/worker.py` | every decision: admission, the queue, the model's flags and tool rules, the checks before the push, the pull request's text and the measurement |
 | `.github/onloop/agent_job.prompt.md` | the model's fixed brief, before the issue's title and body (a reserved path, as the reviewer's role files are) |
 
@@ -1909,7 +1909,12 @@ commit by anyone but the bot before they merged, or were closed unmerged.
 1. Create the label `agent:work` ("an agent job works on this issue; only the project lead and the agents App add it").
 2. Create the environment `agent-job` (Settings, Environments): deployment branches and tags "Selected", the branch `main` only; add the
    environment secret `PGDT_AGENTS_KEY_PEM`, the agents App's private key (the same `.pem` as_app.py uses). Never a repository secret:
-   the branch rule is what keeps a copy of the workflow on another branch from reading it.
+   the branch rule is what keeps a copy of the workflow on another branch from reading it. The key's path through the job: the secret
+   is the `private-key` input of the step `app-token` of job `publish` (`actions/create-github-app-token`), which signs for the App,
+   mints an installation token narrowed to this repository with write on contents, pull requests and issues, and revokes it when the
+   job ends. The token reaches the publish step as `APP_TOKEN`; `worker.py` refuses an empty one. No step writes the key to a file. A
+   bad key (a fingerprint pasted instead of the file, a cut paste, lost line breaks) is reported by that action's step, which fails the
+   job before the publish step runs; read its log.
 3. The organisation secret `CLAUDE_CODE_OAUTH_TOKEN` (the one `agent_smoke.yml` uses) must reach this repository; run `agent_smoke.yml`
    first if the pool's image was rebuilt.
 4. The runner pool serves `esi` already; nothing changes on the host.
