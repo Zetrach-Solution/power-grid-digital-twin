@@ -197,10 +197,25 @@ def incident_issue(issue, last):
             and last is not None and last[0] == RELAY_LOGIN)
 
 
+SPEC_HEADINGS = ("Why", "What", "Budget and non-goals", "Done when")
+DEPENDENCIES_LINE = re.compile(r"^[\s>*_-]*(?:No dependencies\.|Blocked by #\d+)", re.MULTILINE)
+
+
+def missing_spec_sections(body):
+    """[what an agent:work issue's body lacks of the spec the form `.github/ISSUE_TEMPLATE/agent_work.yml` writes]: each required heading
+    (`## Why`; the form's own `### Why` counts) and the dependencies line (`Blocked by #N`, or the literal `No dependencies.`)."""
+    body = body or ""
+    out = [f"the heading '## {h}'" for h in SPEC_HEADINGS
+           if not re.search(rf"^#{{2,3}}[ \t]+{re.escape(h)}[ \t]*#*[ \t]*$", body, re.MULTILINE | re.IGNORECASE)]
+    if not DEPENDENCIES_LINE.search(body):
+        out.append("a dependencies line ('Blocked by #N' or 'No dependencies.')")
+    return out
+
+
 def admission(issue, events, trusted, label, dispatcher, need_label=True):
     """[reasons the issue may not start a job]; empty when it may. Reads the issue and its events as GitHub holds them. A revision passes
     need_label=False: `publish` removed the label when it opened the pull request, and what admits the revision is the pull request (its
-    branch, its bot-only commits), not the label."""
+    branch, its bot-only commits), not the label. A first run also needs the body's spec sections (missing_spec_sections), except an incident issue's."""
     reasons = []
     if issue.get("pull_request") is not None:
         reasons.append("it is a pull request, not an issue")
@@ -223,6 +238,11 @@ def admission(issue, events, trusted, label, dispatcher, need_label=True):
                        f"({issue.get('author_association')})")
     if dispatcher not in trusted and dispatcher != RELAY_LOGIN:
         reasons.append(f"the run was started by {dispatcher}, who is neither a trusted account nor the relay")
+    if need_label and not incident_issue(issue, last):
+        missing = missing_spec_sections(issue.get("body"))
+        if missing:
+            reasons.append("the issue's body is not a complete spec, it lacks " + "; ".join(missing)
+                           + " (the form .github/ISSUE_TEMPLATE/agent_work.yml writes them)")
     return reasons
 
 
