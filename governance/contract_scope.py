@@ -236,10 +236,12 @@ def import_roots(root):
 def tests_scope(paths, root=None):
     """(test files, why): the test files to run for a change of `paths`, sorted, repository-relative; or None for "the whole suite", with the reason.
 
-    The whole suite when a path is not a .py file, is under tests/ without being a test file (conftest.py, ci_shard.py, a fixture), or is in DEPENDENCY_FILES; when there
-    are no paths or they could not be read (None); or when an import closure reports `*unreadable*`. Otherwise a test file is selected when it changed itself, when the
-    import closure of its imports (resolved as the suite's sys.path does: import_roots, and its own folder) holds a changed file, or when its text names a changed file by
-    path or by dotted module name, or by its file name in quotes (`ROOT / "governance" / "x.py"`): a test that reads a module as text. No stored state."""
+    The whole suite when a path is under tests/ without being a test file (conftest.py, ci_shard.py, a fixture), or is in DEPENDENCY_FILES; when there are no paths or
+    they could not be read (None); or when an import closure reports `*unreadable*`. Otherwise a test file is selected when it changed itself, when the import closure of
+    its imports (resolved as the suite's sys.path does: import_roots, and its own folder) holds a changed file, or when its text names a changed file by path or by dotted
+    module name, or by its file name in quotes (`ROOT / "governance" / "x.py"`): a test that reads a module as text. A file that is not Python (a workflow, a document, a
+    policy) selects the tests that name it by path or by file name in quotes, or name its folder in quotes (a test that globs `.github/workflows`); until 2026-12-09 it
+    meant the whole suite, which 22 of the last 25 merges ran for a RUNBOOK or workflow line. full_suite.yml runs everything after each merge. No stored state."""
     root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
     if not paths:
         return None, "the change could not be listed or is empty"
@@ -247,8 +249,6 @@ def tests_scope(paths, root=None):
     for p in changed:
         if p in DEPENDENCY_FILES:
             return None, f"{p} pins the libraries"
-        if not p.endswith(".py"):
-            return None, f"{p} is not a Python file (a test may read it as text)"
         if p.startswith("tests/") and not _is_test_name(p.rsplit("/", 1)[-1]):
             return None, f"{p} is shared test code"
     try:
@@ -258,9 +258,13 @@ def tests_scope(paths, root=None):
     roots, cache = import_roots(root), {}
     needles = []
     for p in changed:
-        mod = p[:-3].removesuffix("/__init__").replace("/", ".")
         name = p.rsplit("/", 1)[-1]
-        needles += [p, mod, f'"{name}"', f"'{name}'"]
+        needles += [p, f'"{name}"', f"'{name}'"]
+        if p.endswith(".py"):
+            needles.append(p[:-3].removesuffix("/__init__").replace("/", "."))
+        elif "/" in p:
+            folder = p.rsplit("/", 2)[-2]
+            needles += [f'"{folder}"', f"'{folder}'"]
     picked = []
     for t in tests:
         if t in changed:
