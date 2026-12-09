@@ -162,12 +162,11 @@ def test_the_one_unit_job_runs_the_reached_tests_after_one_environment_and_no_fa
     assert [GATES["jobs"].get(k) for k in ("unit_checks", "unit_pytest")] == [None, None]
     assert len([s for s in unit["steps"] if s.get("uses") == "./.github/actions/setup-pgdt"]) == 1            # the environment is set up once
     step = next(s for s in unit["steps"] if "-m pytest" in str(s.get("run", "")))
-    assert step["if"] == "${{ !cancelled() }}"                                                         # the contracts' failure does not hide the tests'
-    assert set(step["env"]) == {"BASE_SHA"}          # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only, so the queue runs everything
+    assert set(step["env"]) == {"BASE_SHA", "DT_C19_JUDGED_BY"}   # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only
     base, run = step["env"]["BASE_SHA"], step["run"].strip()
     assert "pull_request" in base and "base.sha" in base and "''" in base
-    assert '-m pytest tests -q -n "${PGDT_CPUS:?' in run and "--ci-shard" not in run
-    assert 'changed=(--changed-from "$BASE_SHA")' in run and run.endswith('"${changed[@]}"') and 'if [ -n "$BASE_SHA" ]' in run
+    assert '-m pytest tests -q -n "$cpus" -p no:cacheprovider "${changed[@]}" || tests=$?' in run and "--ci-shard" not in run
+    assert 'changed=(--changed-from "$BASE_SHA")' in run and 'if [ -n "$BASE_SHA" ]' in run
 
 
 # ---- the end-to-end shards (web/e2e/shard.ts)
