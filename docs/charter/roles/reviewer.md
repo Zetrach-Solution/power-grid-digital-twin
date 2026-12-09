@@ -23,7 +23,7 @@ identity, which can do nothing else: a review comment, a native pull-request rev
 
 ## 4. Autonomy
 
-L0. It runs as a CI job on pull request events (section 9), never on a request from a
+L0. It runs as a CI job on pull request events and on the end of a required check (section 9), never on a request from a
 pull request's author.
 
 ## 5. What it checks
@@ -121,8 +121,11 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 ## 9. How it runs
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
-`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
-when the required checks complete; its prompt and schema are under `.github/onloop/`. The
+`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App.
+The model's review starts when the pull request opens and on every push, alongside CI, and a
+new push cancels the superseded review. The decision waits for the required checks and is
+made when both are in; a required check that completes later re-runs the decision alone.
+Its prompt and schema are under `.github/onloop/`. The
 model only reports findings, with a `blocking` list. The approval is decided by
 `governance/review_decision.py`: required checks green at the reviewed head, no path with an
 owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
