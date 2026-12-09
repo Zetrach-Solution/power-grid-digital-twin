@@ -191,8 +191,8 @@ jobs:
   # database) beside `unit_pytest` (the whole suite, split by file into shards), and `unit`, the required check, which passes only when all of them passed. One
   # container ran all three in turn until 2026-12-03 (291-308 s); each part is now under about a minute and the check takes the longest part, not the sum.
   # Every container is new from the runner image and nothing persists between jobs. None needs a database (DT_DB_CONTAINER and DT_DSN point nowhere, so a test
-  # that reaches for one fails rather than finding the development database), and the repository holds no NDA data. Every pull request runs the whole suite:
-  # choosing a subset by changed path can miss a test a change breaks. PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and
+  # that reaches for one fails rather than finding the development database), and the repository holds no NDA data. A pull request runs the test files its change
+  # reaches; the merge queue runs the whole suite (see the `unit_pytest` step). PGDT_CPUS is the pool scaler's CPU allotment for the container; the imports check and
   # pytest-xdist size their workers to it, and a step fails if it is unset rather than guessing a number.
   unit_checks:
     name: "unit tests: imports resolve, contracts that read no database"
@@ -267,11 +267,18 @@ jobs:
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
 
-      - name: pytest, this shard of the whole suite
+      # On a pull request only, BASE_SHA is the pull request's base and the shard runs just the test files the change reaches (`--changed-from`, tests/conftest.py;
+      # governance/contract_scope.py `tests_needed`: the import graph, and the tests that read a changed file as text), or all of them when the rule cannot tell. In a
+      # merge group, on a manual run and in full_suite.yml BASE_SHA is empty: the whole suite runs, the merge queue being the place where everything does.
+      - name: pytest, this shard of the suite (the files the change reaches, on a pull request)
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: .venv/bin/python -m pytest tests -q -n "${PGDT_CPUS:?the ESI pool scaler sets it}" -p no:cacheprovider --ci-shard "$SHARD/$SHARDS"
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+        run: |
+          changed=()
+          if [ -n "$BASE_SHA" ]; then changed=(--changed-from "$BASE_SHA"); fi
+          .venv/bin/python -m pytest tests -q -n "${PGDT_CPUS:?the ESI pool scaler sets it}" -p no:cacheprovider --ci-shard "$SHARD/$SHARDS" "${changed[@]}"
 
   unit:
     name: unit tests (no database)
