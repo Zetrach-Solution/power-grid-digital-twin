@@ -164,9 +164,11 @@ def test_the_workflow_runs_every_shard_and_the_required_check_needs_them_all():
     env = dict(step["env"])
     base = env.pop("BASE_SHA", None)         # a pull request's base, empty elsewhere: the selection (--changed-from) is for a pull request only, so the queue and full_suite.yml run everything
     assert env == {"SHARD": "${{ matrix.shard }}", "SHARDS": "${{ strategy.job-total }}"}      # the total is the matrix's own length
-    assert step["run"].strip().endswith('--ci-shard "$SHARD/$SHARDS"') and '-m pytest tests -q -n "${PGDT_CPUS:?' in step["run"]
+    run = step["run"].strip()
+    assert '-m pytest tests -q -n "${PGDT_CPUS:?' in run and '--ci-shard "$SHARD/$SHARDS"' in run
     if base is not None:
-        assert "pull_request" in base and "base.sha" in base and "''" in base and '${BASE_SHA:+--changed-from "$BASE_SHA"}' in step["run"]
+        assert "pull_request" in base and "base.sha" in base and "''" in base
+        assert 'changed=(--changed-from "$BASE_SHA")' in run and run.endswith('"${changed[@]}"') and 'if [ -n "$BASE_SHA" ]' in run
     else:
         assert "--changed-from" not in step["run"]
     assert unit["name"] == "unit tests (no database)" and unit["needs"] == ["unit_checks", "unit_pytest"]
