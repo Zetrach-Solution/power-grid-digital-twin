@@ -70,28 +70,13 @@ resource "github_repository_ruleset" "main" {
         integration_id = 15368
       }
       # Tiered gates (2026-12-08; RUNBOOK, "Tiered gates"): the database job runs its work in the merge queue only. On a pull request it is a job skipped by
-      # its `if`, and a skipped required check counts as passed, so a pull request waits for the unit tests and the guard, and the queue waits for all three.
+      # its `if`, and a skipped required check counts as passed, so a pull request waits for the unit tests and the guard.
       # The end-to-end specs are not a required check: e2e.yml runs on request only.
     }
 
-    merge_queue {
-      merge_method = "MERGE" # the only method pull_request.allowed_merge_methods allows
-
-      grouping_strategy = "ALLGREEN"
-
-      # The database job runs on runners labelled esi-db and the scaler starts at most six:
-      # --max-database-runners 6 in conf/deploy/host_tasks.yaml (the connection limit of pgdt_ci_ro is 24, db/migrate_075_ci_ro_connection_limit.sql). The queue builds three at
-      # once and leaves three database runners for agent jobs (AGENT_JOB_MAX_RUNNING in agent_job.yml, 3 when unset).
-      max_entries_to_build = 3
-      max_entries_to_merge = 3 # the provider requires it; as many as are built at once
-
-      min_entries_to_merge              = 1
-      min_entries_to_merge_wait_minutes = 0
-
-      # The longest timeout-minutes of a required job is 120 (the database job `gates` in gates.yml; guard-diff in
-      # guard_diff.yml is 25). 150 leaves 30 minutes for a runner to start and for the status to be reported.
-      check_response_timeout_minutes = 150
-    }
+    # No merge queue (the project lead, 2026-12-09): a pull request merges once its required checks pass. Every agent revision merges
+    # the current main first (#620), the database job runs on request only (#656), and main is checked after the merge by
+    # full_suite.yml, so a queue would only run the unit jobs a second time.
   }
 }
 

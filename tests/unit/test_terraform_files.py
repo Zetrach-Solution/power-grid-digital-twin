@@ -144,12 +144,6 @@ def test_the_ruleset_requires_the_contexts_main_audit_names():
     assert {i for _, i in found} == {"15368"}
 
 
-def test_the_merge_queue_method_is_an_allowed_merge_method():
-    rs = _block(_main_tf(), 'resource "github_repository_ruleset"')
-    allowed = re.search(r"allowed_merge_methods\s*=\s*\[([^\]]*)\]", rs)
-    assert allowed
-    methods = [m.upper() for m in re.findall(r'"([^"]+)"', allowed.group(1))]
-    assert _attr(_block(rs, "merge_queue"), "merge_method") in methods
 
 
 def _max_timeout(workflow: str) -> int:
@@ -157,10 +151,6 @@ def _max_timeout(workflow: str) -> int:
     return max(int(n) for n in re.findall(r"^\s*timeout-minutes:\s*(\d+)", text, re.M))
 
 
-def test_the_merge_queue_response_timeout_is_above_every_required_job_timeout():
-    mq = _block(_block(_main_tf(), 'resource "github_repository_ruleset"'), "merge_queue")
-    longest = max(_max_timeout("gates.yml"), _max_timeout("guard_diff.yml"))
-    assert int(_attr(mq, "check_response_timeout_minutes")) > longest
 
 
 def test_auto_merge_is_allowed():
@@ -172,21 +162,20 @@ def test_environments_match_the_snapshot():
     assert m and sorted(re.findall(r'"([^"]+)"', m.group(1))) == sorted(SNAP["environments"])
 
 
-def test_the_merge_queue_builds_and_the_agent_cap_fit_the_database_runner_limit():
-    """One limit: the scaler's flag in host_tasks.yaml. The queue's builds and the agent jobs' `work` each take a database runner."""
-    hosts = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
-    flags = re.findall(r"--max-database-runners[ =](\d+)", hosts)
-    assert len(flags) == 1, "the scaler unit states --max-database-runners once"
-    limit = int(flags[0])
-    agent = (ROOT / ".github" / "workflows" / "agent_job.yml").read_text(encoding="utf-8")
-    cap = int(re.search(r"AGENT_JOB_MAX_RUNNING:\s*\"\$\{\{ vars\.AGENT_JOB_MAX_RUNNING \|\| '(\d+)' \}\}\"", agent).group(1))
-    mq = _block(_block(_main_tf(), 'resource "github_repository_ruleset"'), "merge_queue")
-    builds = int(_attr(mq, "max_entries_to_build"))
-    assert int(_attr(mq, "max_entries_to_merge")) == builds
-    assert builds + cap <= limit <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"
 
 
 def test_the_state_connection_string_is_not_in_the_repository():
     for path in TF_FILES:
         text = path.read_text(encoding="utf-8")
         assert "conn_str" not in text and "postgres://" not in text, f"{path.name}: connection string in a file (use PG_CONN_STR)"
+
+
+def test_there_is_no_merge_queue_and_the_agent_cap_fits_the_database_runner_limit():
+    """No merge queue (2026-12-09): a pull request merges on its own checks. The agent jobs' `work` alone takes database runners."""
+    assert "merge_queue" not in _block(_main_tf(), 'resource "github_repository_ruleset"')
+    hosts = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
+    flags = re.findall(r"--max-database-runners[ =](\d+)", hosts)
+    assert len(flags) == 1, "the scaler unit states --max-database-runners once"
+    agent = (ROOT / ".github" / "workflows" / "agent_job.yml").read_text(encoding="utf-8")
+    cap = int(re.search(r"AGENT_JOB_MAX_RUNNING:\s*\"\$\{\{ vars\.AGENT_JOB_MAX_RUNNING \|\| '(\d+)' \}\}\"", agent).group(1))
+    assert cap <= int(flags[0]) <= 6, "six runners leave two of the eight pgdt_ci_ro connections free"
