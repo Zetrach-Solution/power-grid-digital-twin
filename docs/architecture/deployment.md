@@ -38,7 +38,7 @@ The services run under accounts of their own. The runners that ran in the host's
 
 | Runner | Label | Account | Jobs |
 |---|---|---|---|
-| `pgdt-esi-<stamp>` (the runner pool on the ESI server, one container per job; RUNBOOK, "Runner pool on ESI") | esi (with linux, x64) | `dev` in a container of the account's rootless Docker; no Docker socket, no database, the egress allowlist | unit, web, changes (gates and supply chain), e2e, authority alert, promote status, the full suite on main |
+| `pgdt-esi-<stamp>` (the runner pool on the ESI server, one container per job; RUNBOOK, "Runner pool on ESI") | esi (with linux, x64) | `dev` in a container of the account's rootless Docker; no Docker socket, no database, the egress allowlist | unit, web, changes (gates), e2e, authority alert, promote status, the full suite on main |
 | `pgdt-esi-db-<stamp>` (the same pool's database runners, at most six: the limit of `pgdt_ci_ro` is 24 connections, three per runner and a quarter of headroom; the merge queue builds three and agent jobs take the other three, the cap `AGENT_JOB_MAX_RUNNING` of 3) | esi-db (with linux, x64) | `dev` in a container of the same Docker, on the network `pgdt-dev`; the development database on ESI only as `pgdt_ci_ro`, from the two files the scaler mounts read-only; the egress allowlist plus `pgdt-dev-db:5432` | the gates contracts and golden (the gates workflow's database job alone) |
 | `pgdt-ai-1` (Windows service) | pgdt-ai | `.\pgdt-ai` | the reviewer workflow |
 | `pgdt-deploy` (Windows service) | deploy | NETWORK SERVICE | takes the staging deploy next |

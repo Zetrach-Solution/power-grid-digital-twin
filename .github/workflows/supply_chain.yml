@@ -1,21 +1,23 @@
-# Secrets and known-vulnerable dependencies (2026-11-22).
+# Dependency review on every pull request (2026-12-09: the supply chain runs on GitHub-native products).
 #
-# The secret scan runs on every pull request over the commits the pull request adds, and weekly over the whole history. The two dependency audits run
-# weekly and on demand: an advisory published tomorrow must not turn an unrelated pull request red. The python audit also runs on a pull request that
-# changes requirements_lock.txt, because that pull request is the change it judges (`changes` says so). None of these is a required check, so a finding
-# is an alert for the Control Plane, not a block; it becomes one when the first weekly runs are clean.
+# GitHub's dependency review compares the dependency graph of the pull request's head with its base and fails when an added or changed
+# package carries a licence outside the allow list below, or a known vulnerability of high severity or above. The graph is GitHub's and
+# covers the three locks, requirements_lock.txt, dbt/uv.lock and web/package-lock.json, development packages and every platform's pins
+# included; the repository's Insights > Dependency graph lists the manifests it reads, and each of the three must be there.
+# The rest of the supply chain is the repository's settings, not a workflow: secret scanning with push protection (a secret is refused at
+# push time), Dependabot alerts (an advisory published after a package was merged) and Dependabot updates (.github/dependabot.yml).
 #
-# GitHub-hosted Linux, not the self-hosted runners: these jobs need no database and should not queue behind the contracts. The exception is `changes`, a
-# few seconds of listing files through the API on the runner pool on ESI, as in gates.yml, so the question costs no hosted minutes. The gitleaks image is
-# pinned by digest (v8.30.1); its settings are .github/gitleaks.toml.
+# The licence policy keeps the decisions of the check it replaces. Allowed: permissive licences and the weak copyleft MPL-2.0 and OFL-1.1,
+# which bind changes to the package's own files only. Anything else fails, copyleft (GPL, LGPL, AGPL, SSPL) included, unless the package
+# is a reviewed exception in `allow-dependencies-licenses`; each exception's reason is the comment beside it. A package whose licence
+# GitHub cannot detect is reported in the job's summary, not failed: that is the action's behaviour, and the reviewer reads the summary.
+#
+# GitHub-hosted Linux: the job needs no database and no checkout, only the API. The action is pinned by commit, as every action here is.
 
 name: supply chain
 
 on:
   pull_request:
-  schedule:
-    - cron: "23 2 * * 1"
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -25,89 +27,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  secrets:
-    name: secret scan (gitleaks)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-        with:
-          fetch-depth: 0
-      - name: gitleaks
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          set -euo pipefail
-          range=()
-          mkdir -p out
-          if [ "${{ github.event_name }}" = "pull_request" ]; then range=(--log-opts="origin/${BASE}..HEAD"); fi
-          docker run --rm --user "$(id -u):$(id -g)" \
-            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
-            -v "$PWD:/repo:ro" -v "$PWD/out:/out" \
-            ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f \
-            git /repo --config /repo/.github/gitleaks.toml --no-banner --redact "${range[@]}" \
-            --report-format json --report-path /out/findings.json
-      - name: the findings, rule, file and commit only (never a value)
-        # The log above names no finding, so a red weekly run could not be read (#392). gitleaks redacts the values; this keeps only
-        # where each finding is, so the artifact carries nothing a value could be read back from.
-        if: ${{ failure() && hashFiles('out/findings.json') != '' }}
-        run: |
-          python3 -c 'import json; print(json.dumps([{k: f[k] for k in ("RuleID", "File", "Commit", "Date")} for f in json.load(open("out/findings.json"))], indent=1))' \
-            | tee findings-located.json
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
-        if: ${{ failure() && hashFiles('findings-located.json') != '' }}
-        with:
-          name: secret-scan-findings
-          path: findings-located.json
-          retention-days: 14
-
-  changes:
-    name: changes (does this change the lock?)
-    if: ${{ (github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 5
-    # paths-filter lists a pull request's files through the API, which needs pull-requests: read. dorny/paths-filter is pinned by commit (v3.0.4), as in gates.yml.
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      lock: ${{ steps.f.outputs.lock }}
-    steps:
-      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad   # v3.0.4
-        id: f
-        with:
-          filters: |
-            lock:
-              - 'requirements_lock.txt'
-
-  python:
-    name: dependency audit (python)
-    needs: [changes]
-    # Weekly, on demand, and on a pull request that changes the lock. `changes` is skipped outside a pull request and empty when it failed; neither is 'false', so the
-    # audit runs. tests/unit/test_lock_change_gates.py checks this condition and the filter it reads.
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.lock != 'false') }}
+  dependency-review:
+    name: dependency review
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-      - name: pip-audit
-        run: pipx run pip-audit==2.9.0 -r requirements_lock.txt --no-deps --disable-pip
-
-  web:
-    name: dependency audit (web)
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec   # v5.0.1
         with:
-          node-version-file: web/.nvmrc
-      - name: npm audit, what ships (high and above fails)
-        run: npm audit --omit=dev --audit-level=high
-      - name: npm audit, build and test tools (reported, not failing)
-        continue-on-error: true
-        run: npm audit --audit-level=high
+          fail-on-severity: high
+          allow-licenses: >-
+            MIT, MIT-0, MIT-CMU, X11, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, ISC, PSF-2.0, Python-2.0, Zlib, ZPL-2.1, CC0-1.0,
+            Unlicense, BSL-1.0, BlueOak-1.0.0, CC-BY-4.0, HPND, MPL-2.0, OFL-1.1
+          # The reviewed exceptions. psycopg, psycopg-binary and psycopg2-binary: LGPL-3.0, PostgreSQL drivers used as dynamically linked
+          # libraries, installed unmodified from PyPI and never copied into the repository (no module imports psycopg2; it is only the
+          # SQLAlchemy driver name for Airflow's metadata database). text-unidecode: the Artistic License or GPL-2.0-or-later at the user's
+          # choice, a dependency of python-slugify in dbt's own environment only, which is not in requirements_lock.txt or any image.
+          # eccodeslib, eckitlib (Apache-2.0), huey and skops (MIT): their metadata names no licence; the licence files in their wheels were
+          # read by hand.
+          allow-dependencies-licenses: >-
+            pkg:pypi/psycopg, pkg:pypi/psycopg-binary, pkg:pypi/psycopg2-binary, pkg:pypi/text-unidecode,
+            pkg:pypi/eccodeslib, pkg:pypi/eckitlib, pkg:pypi/huey, pkg:pypi/skops

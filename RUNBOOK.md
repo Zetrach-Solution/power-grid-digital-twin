@@ -970,7 +970,7 @@ What runs, and who watches it. The pins are the means: a container image is pinn
 
 **Cadence.** A fix for a vulnerability that is being exploited, or that reaches the gateway or the API from outside, is read within two working days of its publication and applied within seven. Everything else is gathered into one review each month, on the first working day: read the advisories of the table's components, and raise the pins that carry a security fix. A pin that is raised is tested like any change and merges on the required checks. If a fix cannot be applied in time, the reason and the date to look again are written in the pull request or ticket for that component.
 
-**How it is done today.** By reading each project's published advisories (Keycloak's security advisories, Caddy's and PostgreSQL's release and security pages, GitHub's advisories for the lock files). There is no scheduled scanner yet; a dependency scan, a secret scan and a software bill of materials are post-demo work (the mechanism freeze), proposed in `PGDT_state/platform/security_roles_proposal_2026-11-06.md`. The cadence above is a proposal that the project lead can change.
+**How it is done today.** By reading each project's published advisories (Keycloak's security advisories, Caddy's and PostgreSQL's release and security pages, GitHub's advisories for the lock files). The lock files are watched by GitHub itself: Dependabot alerts raise an advisory against a locked package, Dependabot opens the update pull requests (`.github/dependabot.yml`), and dependency review fails a pull request that adds a package with a vulnerability of high severity or above or a licence outside its allow list (`.github/workflows/supply_chain.yml`). Secret scanning with push protection refuses a secret at push time. Each image's software bill of materials and vulnerability scan are made by the image build (`build_images.yml`, below). The cadence above is a proposal that the project lead can change.
 
 ## The gateway's administration (2026-11-06)
 
@@ -1469,7 +1469,7 @@ autoscaler, Actions Runner Controller, does the same but needs Kubernetes, which
 controller's loop on the account's rootless Docker, without the cluster.
 
 Every self-hosted job that does not need the Windows host runs here, in bash. On runners labelled `esi`, which reach no database: in
-`gates.yml` the jobs `changes`, `web`, `unit`, the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the `changes` job of `supply_chain.yml`, the authority alert, the `status` job
+`gates.yml` the jobs `changes`, `web`, `unit`, the end-to-end specs (`e2e.yml`, on request: eight shards of `e2e`, `e2e_all`), the authority alert, the `status` job
 of `promote.yml`, the agent job smoke test (`agent_smoke.yml`, below), the agent job's two jobs (`agent_job.yml`, "Agent jobs on ESI") and the whole suite on main (`full_suite.yml`, which also measures coverage). On runners labelled `esi-db`, the database job of `gates.yml` alone ("The database job's runners", below). The
 required check among them (`unit tests (no database)`) runs here, so while the
 scaler is stopped every pull request waits in GitHub's queue and none can merge. The jobs that stay on the Windows host's runners, and

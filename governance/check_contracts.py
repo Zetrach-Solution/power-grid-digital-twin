@@ -1215,23 +1215,6 @@ else:
           + (f"growth judged against {_c44_sum['first']}" if _c44_sum["first"] else "not committed yet: the working copy is the first version")
           + f"; self-test bites ({sum(1 for l in _c44_st if ' is found' in l)} faults)")
 
-# C45 The dependencies' licences (to-do row B5; the code is under PolyForm Shield 1.0.0, LICENSE, decision 0057): every package of requirements_lock.txt, every
-#   platform's pins included, of dbt/uv.lock and of web/package-lock.json declares a permissive or weak-copyleft licence, or governance/licence_exceptions.txt holds a
-#   reviewed line for it that names the licence it declares now. A Python pin that is not installed here is judged from governance/licence_declarations.txt, which
-#   must equal the metadata wherever the pin is installed. A stale line fails too, and a pin not installed as locked fails closed. No database.
-#   governance/licence_check.py holds the rules; its self-test plants each fault and must find it first. It retires for GitHub's dependency review.
-_C45 = "C45 every locked dependency's licence is permissive, or a reviewed exception names it; the exceptions only shrink with the lock"
-import licence_check as _lic
-
-_c45_st_ok, _c45_st = _lic.self_test()
-if not _c45_st_ok:
-    check(_C45, False, "★the self-test does not bite: " + "; ".join(ln.strip() for ln in _c45_st if "FAILED" in ln))
-else:
-    _c45_bad, _c45_sum, _c45_exc = _lic.scan()
-    check(_C45, not _c45_bad,
-          ("★" + "; ".join(_c45_bad[:4]) + (f" (and {len(_c45_bad) - 4} more)" if len(_c45_bad) > 4 else "")) if _c45_bad else
-          "; ".join(_c45_sum) + f"; {len(_c45_exc)} reviewed exceptions; self-test bites ({sum(1 for ln in _c45_st if ' is found' in ln)} faults)")
-
 # C27 ★What the repository says about itself matches the real count (2026-08-05)
 #   Why: README and CLAUDE.md still said "25 contracts" when there were 29. key_numbers.json guards the published figures (C15), but
 #   nobody guarded the numbers the repository states about itself. Only the running checker knows the count, so it compares here.

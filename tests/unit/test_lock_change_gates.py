@@ -1,12 +1,11 @@
-"""A pull request that changes the lock gets the database job, the whole unit suite and the python dependency audit (#364), and each rule that says so is load-bearing.
+"""A pull request that changes the lock gets the database job and the whole unit suite (#364), and the rule that says so is load-bearing.
 
-Two rules decide it: DEPENDENCY_FILES in governance/contract_scope.py (the database job) and the `changes` filter with the `python` job's condition in
-.github/workflows/supply_chain.yml (the audit). Each test of a rule runs the rule's check on the real file, then on a mutant of that file with the lock dropped from the
-rule, and asserts the check holds on the first and fails on the second: a rule that stops listing the lock cannot go unnoticed. The whole unit suite needs no rule: the
-shards of .github/workflows/gates.yml's unit tests (`unit_pytest`) run every test between them on every pull request, whatever it changes, and tests hold that (this
-file, and tests/unit/test_ci_shard.py, which holds the shards to a partition of the suite).
+DEPENDENCY_FILES in governance/contract_scope.py decides the database job. Its test runs the rule's check on the real file, then on a mutant of that file with the lock
+dropped from the rule, and asserts the check holds on the first and fails on the second: a rule that stops listing the lock cannot go unnoticed. The whole unit suite
+needs no rule: the shards of .github/workflows/gates.yml's unit tests (`unit_pytest`) run every test between them on every pull request, whatever it changes, and tests
+hold that (this file, and tests/unit/test_ci_shard.py, which holds the shards to a partition of the suite). What the lock brings in is judged by GitHub's dependency
+review (.github/workflows/supply_chain.yml), which reads the dependency graph and needs no rule here.
 """
-import fnmatch
 import pathlib
 import re
 import types
@@ -17,7 +16,6 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCOPE = ROOT / "governance" / "contract_scope.py"
 GATES = ROOT / ".github" / "workflows" / "gates.yml"
-SUPPLY = ROOT / ".github" / "workflows" / "supply_chain.yml"
 LOCK = "requirements_lock.txt"
 
 
@@ -48,27 +46,6 @@ def scope_runs_the_database_job(src, name):
     return mod.db_job_needed([name]) and mod.db_contracts_needed([name])
 
 
-def audit_runs_on_a_lock_change(text):
-    """supply_chain.yml: the `dependency audit (python)` job runs on a pull request that changes the lock, by a paths-filter output it needs, and still runs on a schedule."""
-    jobs = yaml.safe_load(text)["jobs"]
-    job = next((j for j in jobs.values() if j.get("name") == "dependency audit (python)"), None)
-    if job is None:
-        return False
-    cond = str(job.get("if", ""))
-    m = re.search(r"needs\.(\w+)\.outputs\.(\w+)\s*!=\s*'false'", cond)
-    if not m or "!cancelled()" not in cond or "github.event_name != 'pull_request' ||" not in cond or m[1] not in (job.get("needs") or []):
-        return False
-    source = jobs[m[1]]
-    out = re.fullmatch(r"\$\{\{\s*steps\.(\w+)\.outputs\.(\w+)\s*\}\}", str((source.get("outputs") or {}).get(m[2], "")))
-    if not out:
-        return False
-    step = next((s for s in source.get("steps", []) if s.get("id") == out[1]), None)
-    if step is None or not str(step.get("uses", "")).startswith("dorny/paths-filter@"):
-        return False
-    patterns = (yaml.safe_load(step["with"]["filters"]) or {}).get(out[2]) or []
-    return any(fnmatch.fnmatch(LOCK, p) for p in patterns if not p.startswith("!"))
-
-
 @pytest.mark.parametrize("name", [LOCK, "pyproject.toml"])
 def test_dropping_a_dependency_file_from_the_database_job_rule_is_caught(name):
     src = _text(SCOPE)
@@ -85,19 +62,3 @@ def test_the_unit_job_runs_the_tests_the_change_reaches_on_every_pull_request():
     assert len(runs) == 1 and re.search(r"-m pytest tests\s", runs[0]), runs
     assert not re.search(r"\s(-k|-m|--deselect|--ignore|--ignore-glob|--lf|--sw)\b", runs[0].split("-m pytest", 1)[1]), runs
     assert "--ci-shard" not in runs[0]
-
-
-def test_dropping_the_lock_from_the_audit_rule_is_caught():
-    text = _text(SUPPLY)
-    assert audit_runs_on_a_lock_change(text)
-    line = f"              - '{LOCK}'\n"
-    assert text.count(line) == 1
-    assert not audit_runs_on_a_lock_change(text.replace(line, "")), "the mutant without the lock in the filter still runs the audit"
-
-
-def test_the_condition_that_skipped_the_audit_on_a_lock_only_pull_request_is_caught():
-    """Before #364 the job's condition was `github.event_name != 'pull_request'`: no pull request ran it, whatever it changed."""
-    text = _text(SUPPLY)
-    old = re.sub(r"(\n    name: dependency audit \(python\)\n(?:    #.*\n|    needs:.*\n)*)    if: .*\n", r"\1    if: ${{ github.event_name != 'pull_request' }}\n", text)
-    assert old != text
-    assert not audit_runs_on_a_lock_change(old)

@@ -95,7 +95,7 @@ make reproduce RUN=stage2_pvaware_fy2024_tepco
 
 | | |
 |---|---|
-| contracts | 34 |
+| contracts | 33 |
 | tests | 66 |
 | stations (published headline) | 5,968 |
 | station-level measured validation | 1,279 |
@@ -135,10 +135,11 @@ that the licensor can license the whole code base on other terms. That agreement
 a draft for the project lead's review and not yet in force; until it is approved,
 outside contributions are not accepted.
 
-Contract C45, the dependency licence check (`governance/licence_check.py`), reads
-every package of `requirements_lock.txt` (every platform's pins), `dbt/uv.lock` and
-`web/package-lock.json`. A copyleft or unknown licence fails it unless
-`governance/licence_exceptions.txt` holds a reviewed exception for that package.
+GitHub's dependency review (`.github/workflows/supply_chain.yml`) judges every
+package a pull request adds or changes in `requirements_lock.txt`, `dbt/uv.lock` and
+`web/package-lock.json`: a licence outside its allow list fails it unless the
+workflow names the package as a reviewed exception, and so does a known vulnerability
+of high severity or above.
 
 ## History
 
