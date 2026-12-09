@@ -892,8 +892,8 @@ def test_the_database_job_s_workflow_and_name_are_gates_yml_s():
     assert wf["jobs"]["gates"]["name"] == sc.DATABASE_JOB and wf["jobs"]["gates"]["runs-on"][-1] == sc.DATABASE_LABEL
 
 
-def test_a_database_runner_is_also_started_for_the_agent_job_s_work_job_and_never_its_publish_job(key, creds):
-    agent = ".github/workflows/agent_job.yml"
+def test_a_database_runner_is_also_started_for_the_database_agent_job_s_work_job_and_no_other_job_of_it(key, creds):
+    agent = ".github/workflows/claude_db.yml"
     runs = [run_job(1, path=agent), run_job(2, path=agent), run_job(3, path=".github/workflows/e2e.yml")]
     jobs = {1: [db_job(11, name=sc.AGENT_WORK_JOB_PREFIX + "447")],
             2: [db_job(21, name="agent job: check and open the pull request for issue #447")],
@@ -909,10 +909,11 @@ def test_a_database_runner_is_also_started_for_the_agent_job_s_work_job_and_neve
     assert not sc.database_job({"path": ".github/workflows/gates.yml"}, {"name": sc.AGENT_WORK_JOB_PREFIX + "1"})
 
 
-def test_the_agent_job_s_work_and_publish_jobs_are_named_as_the_scaler_expects():
+def test_the_database_agent_job_s_work_job_is_named_as_the_scaler_expects():
     wf = yaml.safe_load((ROOT / sc.AGENT_WORKFLOW).read_text(encoding="utf-8"))
     assert wf["jobs"]["work"]["name"].startswith(sc.AGENT_WORK_JOB_PREFIX)
-    assert wf["jobs"]["publish"]["runs-on"][-1] == "esi"                                                     # publish never reaches the database
+    assert wf["jobs"]["work"]["runs-on"][-1] == sc.DATABASE_LABEL
+    assert wf["jobs"]["publish"]["uses"] == "./.github/workflows/claude_publish.yml"                       # publish is hosted: no database, the App's key
 
 
 def test_a_scaler_for_esi_alone_never_deletes_a_database_runner(key):

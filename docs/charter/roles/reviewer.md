@@ -81,8 +81,8 @@ machine-readable form of the verdict; the prose above it is for people.
   widening, the firewall class's own code) is recorded as `reserved` true with its class,
   never as a must-fix, and stays the project lead's.
 - **The reviewer posts the block itself,** through the reviewer identity. A review counts
-  only from that identity or from the project lead (decision 0019 §4); the agent job acts on no
-  other (`trusted_reviewer` in `orchestration/agent_job/worker.py`). The ruleset on `main`
+  only from that identity or from the project lead (decision 0019 §4); an agent job is started
+  only by the project lead or the agents App (`.github/workflows/claude_admit.yml`). The ruleset on `main`
   requires one approving review, never the author's own (`required_approving_review_count = 1`),
   and a code owner's approval when a changed path is listed in `.github/CODEOWNERS`
   (`require_code_owner_review = true`); that file names one code owner, the project lead. A

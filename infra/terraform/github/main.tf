@@ -10,7 +10,7 @@ resource "github_repository" "this" {
   allow_merge_commit     = true
   allow_squash_merge     = true
   allow_rebase_merge     = false
-  allow_auto_merge       = true # orchestration/agent_job/worker.py enables auto-merge on every ready pull request (E31); slice 3 of E18 decides whether it enqueues
+  allow_auto_merge       = true # claude_publish.yml enables auto-merge on every agent pull request (decision 0066)
 
   delete_branch_on_merge = true
 
@@ -73,7 +73,8 @@ resource "github_repository_ruleset" "main" {
 
 locals {
   labels = {
-    "agent:work" = { color = "0e8a16", description = "Starts an agent job for this issue (added by a trusted account)" }
+    "agent:work" = { color = "0e8a16", description = "Starts an agent job for this issue (claude.yml; added by an account with write access)" }
+    "agent:db"   = { color = "1d76db", description = "With agent:work: the agent job reads the development database (claude_db.yml)" }
     "reserved"   = { color = "d93f0b", description = "The reviewer's doubt: the pull request waits for the project lead" }
   }
 

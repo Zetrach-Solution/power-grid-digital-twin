@@ -1,0 +1,136 @@
+# An agent job that reads the development database (decision 0066; RUNBOOK.md, "Agent jobs"): anthropics/claude-code-action on a runner
+# labelled esi-db, for an issue labelled both `agent:work` and `agent:db`. claude.yml dispatches it on main: an issue event may start no
+# self-hosted job (governance/runner_labels.py, fork_findings). By hand: `python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`.
+#
+# The database is the role pgdt_ci_ro, PostgreSQL's own guard: it selects, writes nothing (default_transaction_read_only) and has no grant on
+# `proprietary` (db/migrate_072_ci_ro_role.sql). The scaler starts an esi-db runner for the job `work` only by its name
+# (orchestration/runners/scaler.py, AGENT_WORKFLOW and AGENT_WORK_JOB_PREFIX) and mounts the role's DSN file; the job's first step stops it
+# unless the session is that role. As in claude.yml ("safe outputs"), `work` holds the job's read-only token and no other secret but the
+# model's own; after the model only the bundle and its upload run there. The job `publish` (claude_publish.yml) is GitHub-hosted: it needs no
+# database.
+#
+# Egress: the job runs inside the ESI runners' allowlist (.devcontainer/egress-allowlist.sh), so it needs no Harden-Runner; claude_args deny by
+# default as in claude.yml.
+
+name: claude (database)
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: the issue's number
+        required: true
+        type: number
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Admitted on GitHub's own record, not on who dispatched: the last account that added agent:work, and the issue's author (claude_admit.yml).
+  admit:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: ./.github/workflows/claude_admit.yml
+    with:
+      number: ${{ inputs.issue }}
+
+  work:
+    needs: admit
+    name: "agent job: the model's work on issue #${{ inputs.issue }}"
+    if: ${{ (github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi-db]
+    timeout-minutes: 60
+    concurrency:
+      group: claude-${{ inputs.issue }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    env:
+      DT_DB_ROLE: pgdt_ci_ro
+      ISSUE: ${{ inputs.issue }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pgdt
+      - name: the session is pgdt_ci_ro, read only and blind to proprietary; the task, the branch and the image's Claude Code
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF: >-
+            SELECT current_user = 'pgdt_ci_ro' AND current_setting('default_transaction_read_only') = 'on' AND NOT EXISTS
+            (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary' AND has_schema_privilege(oid, 'USAGE'))
+        run: |
+          set -euo pipefail
+          ok="$(.venv/bin/python -c 'import os; from dt.db import client; print(client.text(os.environ["PROOF"]))')"
+          [ "$ok" = "t" ] || { echo "::error::the database session is not pgdt_ci_ro, read only and without proprietary: the job stops"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/agent" "$RUNNER_TEMP/out"
+          . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"   # the image has curl and jq, not gh
+          rest_get "issues/${ISSUE}" | jq -r '"# " + .title + "\n\n" + (.body // "")' > "$RUNNER_TEMP/agent/task.md"
+          git config user.name "pgdt-agents[bot]"
+          git config user.email "328700928+pgdt-agents[bot]@users.noreply.github.com"
+          git switch -q -c "claude/issue-${ISSUE}-${GITHUB_RUN_ID}"
+          { echo "base=$(git rev-parse HEAD)"; echo "claude=$(command -v claude)"; } >> "$GITHUB_OUTPUT"
+      - name: Claude Code, with the job's read-only token
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f   # v1.0.296
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}   # read only: a push or a comment by the action fails harmlessly
+          bot_name: pgdt-agents[bot]
+          bot_id: "328700928"
+          allowed_bots: github-actions[bot],pgdt-agents[bot]   # who dispatches this run; `admit` decided who asked
+          path_to_claude_code_executable: ${{ steps.prep.outputs.claude }}   # the image's own: the egress allowlist holds no installer host
+          path_to_bun_executable: /usr/local/bin/bun                         # the image's Bun and its warm cache (.devcontainer/Dockerfile)
+          prompt: >-
+            Read CLAUDE.md and .github/onloop/agent_job.prompt.md first and follow them. Your task is issue #${{ inputs.issue }}, in
+            ${{ runner.temp }}/agent/task.md. Commit on the branch that is checked out and run the unit tests of what you touched; never push.
+            When you are done, write the pull request text to ${{ runner.temp }}/agent/pr.md.
+          # Deny by default (dontAsk: only the allow list runs; the user's --permission-mode comes after the action's own and wins), no project or
+          # local settings (a branch's .claude/ settings and hooks never load), no MCP server but the action's own --mcp-config. The Edit denials
+          # (they bind Write too) mirror the publish refusals; the firewall_widening paths are guarded_paths.yaml's (a test holds them equal).
+          claude_args: >-
+            --model claude-opus-5-5
+            --max-turns 300
+            --permission-mode dontAsk
+            --setting-sources user
+            --strict-mcp-config
+            --add-dir ${{ runner.temp }}/agent
+            --allowedTools "Read,Grep,Glob,TodoWrite,Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**),Edit(/${{ github.workspace }}/governance/firewall_scope.py),Edit(/${{ github.workspace }}/governance/firewall_scope_selftest.py),Edit(/${{ github.workspace }}/dbt/firewall_check.py),Edit(/${{ github.workspace }}/dbt/grants.yml),Edit(/${{ github.workspace }}/docs/HOLDOUT_CONTRACT.md)"
+      - name: the commits as a git bundle, and the pull request's text (no secret in this step)
+        if: ${{ !cancelled() }}
+        env:
+          BASE_SHA: ${{ steps.prep.outputs.base }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"; f="$RUNNER_TEMP/agent/pr.md"
+          if [ "$(git rev-list --count "${BASE_SHA}..HEAD")" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
+          title="$(head -n 1 "$f" 2>/dev/null || true)"; body="$(tail -n +3 "$f" 2>/dev/null || true)"
+          jq -n --argjson n "$ISSUE" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}' > "$out/result.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: agent-${{ github.run_id }}
+          path: ${{ runner.temp }}/out/
+          if-no-files-found: warn
+          retention-days: 7
+
+  publish:
+    needs: [admit, work]
+    if: ${{ needs.work.result == 'success' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/claude_publish.yml
+    with:
+      number: ${{ inputs.issue }}
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds its value
