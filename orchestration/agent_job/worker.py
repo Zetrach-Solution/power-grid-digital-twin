@@ -4,6 +4,8 @@
     python -m orchestration.agent_job prompt        # job `work`: the fixed brief (.github/onloop/agent_job.prompt.md) and the issue, on stdout
     python -m orchestration.agent_job claude-args   # job `work`: the CLI's flags and tool rules, one per line
     python -m orchestration.agent_job db-env        # job `work`, before the model: NAME=value lines for its shell when the read-only database file is there
+    python -m orchestration.agent_job stop-hook     # the model's Claude Code Stop hook (claude-args passes it by --settings): governance/fast_checks.py
+                                                    # must pass before the session ends; at most MAX_STOP_BLOCKS stops are blocked
     python -m orchestration.agent_job pack          # job `work`, after the model: the model's commits as a git bundle, the run's record, and
                                                     # lead.patch, the model's proposed protected files ($OUT/proposed/) as one diff for the Lead
     python -m orchestration.agent_job publish       # job `publish`, a new container: check the bundle, push it as the agents App, open the PR
@@ -37,8 +39,9 @@ none of these holds now: a required check (gates.yml, guard_diff.yml, e2e.yml) r
 .github/CODEOWNERS, or the reviewer App) that asks for changes after the head commit; a conflict with main; the label `agent:revise` added by
 a code owner or the agents App. The brief is the issue (its section "Revision notes" is the project lead's), the names of the failed jobs
 with the last 200 lines of each failed step's log, and the reviews and inline comments of trusted reviewers after the head commit; every
-other comment is ignored, and the log says how many. For a conflict the job begins `git merge --no-commit --no-ff origin/main` and the model
-resolves it: a rebase would not be a fast-forward. The model works on that head; `publish` pushes its new commits to the same branch only as a
+other comment is ignored, and the log says how many. Every revision starts by taking in main when main has moved since the head's merge base
+(`merge_main` in the record): the job runs `git merge --no-commit --no-ff origin/main`, commits it when it is clean, and for a conflict leaves
+it for the model to resolve: a rebase would not be a fast-forward. The summary says whether main was taken in and from which sha. The model works on that head; `publish` pushes its new commits to the same branch only as a
 fast-forward of the head the job started from (a merge commit passes when its other parents are on main), never forces, never opens a second
 pull request, comments on the pull request, and adds the label `revision/<n>`. At most MAX_ROUNDS rounds: when the label `revision/3` is on
 the pull request and a trigger holds, the model does not run; `publish` adds `state/waiting-human` and one comment that names what is
@@ -60,6 +63,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -68,6 +72,8 @@ import urllib.parse
 import urllib.request
 
 import yaml
+
+from orchestration.agent_job import failure_class
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 _AS_APP_SPEC = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
@@ -495,9 +501,26 @@ def step_excerpt(log, started, completed, tail=LOG_TAIL_LINES):
     return "\n".join(ln[:MAX_LOG_LINE_CHARS] for ln in picked[-tail:])
 
 
-def ci_failures(api, runs):
-    """[{workflow, job, step, excerpt}] for every failed job of the red required runs: each failed step of it with the end of its log, or the
-    job's own tail when it failed with no failed step. At most MAX_LOG_JOBS jobs; a log GitHub no longer holds says so."""
+def red_on_main(api, runs, branch="main"):
+    """{(workflow file, job name)} red in the latest completed run of each failed workflow file on main: the drift test. Unreadable is empty."""
+    out = set()
+    for run in failed_runs(runs):
+        name = pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name
+        try:
+            got = (api.get(f"/actions/workflows/{name}/runs?branch={urllib.parse.quote(branch, safe='')}&status=completed&per_page=1") or {})
+            latest = (got.get("workflow_runs") or [None])[0]
+            if latest:
+                jobs = (api.get(f"/actions/runs/{int(latest['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
+                out |= {(name, j.get("name")) for j in jobs if j.get("conclusion") in FAILED}
+        except (as_app.AppError, OSError, ValueError):
+            continue
+    return out
+
+
+def ci_failures(api, runs, on_main=frozenset()):
+    """[{workflow, job, step, excerpt, run_id, cause, evidence}] for every failed job of the red required runs: each failed step of it with
+    the end of its log, or the job's own tail when it failed with no failed step. At most MAX_LOG_JOBS jobs; a log GitHub no longer holds
+    says so. `cause` is the class of failure_class.py, read from the job's conclusion and the log."""
     out, jobs_seen = [], 0
     for run in failed_runs(runs):
         jobs = (api.get(f"/actions/runs/{int(run['id'])}/jobs?filter=latest&per_page=100") or {}).get("jobs") or []
@@ -512,14 +535,28 @@ def ci_failures(api, runs):
             steps = [s for s in job.get("steps") or [] if s.get("conclusion") in FAILED] or [{}]
             for step in steps:
                 text = "(the log is no longer available)" if log is None else step_excerpt(log, step.get("started_at"), step.get("completed_at"))
-                out.append({"workflow": pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name, "job": job.get("name"),
-                            "step": step.get("name"), "excerpt": text})
+                workflow = pathlib.PurePosixPath(str(run.get("path") or "").split("@", 1)[0]).name
+                cause, evidence = failure_class.classify({"workflow": workflow, "job": job.get("name")}, job.get("conclusion"),
+                                                         "" if log is None else text, on_main)
+                out.append({"workflow": workflow, "job": job.get("name"), "step": step.get("name"), "excerpt": text,
+                            "run_id": int(run["id"]), "attempt": int(run.get("run_attempt") or 1), "cause": cause, "evidence": evidence})
     return out
 
 
 def ci_text(failures):
     parts = [f"[{f['workflow']}: job {f['job']!r}" + (f", step {f['step']!r}" if f.get("step") else "") + f"]\n{f['excerpt']}" for f in failures]
     return "\n\n".join(parts)[:MAX_CI_CHARS]
+
+
+def main_state(head_sha, base_branch="main", git=None):
+    """(main's sha, whether a revision must take main in): main has moved since the head's merge base, that is, main's head is not an
+    ancestor of the head the revision starts from. When git cannot say (no such ref), (None, True): the merge is tried and says for itself."""
+    git = git or _git
+    try:
+        main = git(["rev-parse", "--verify", f"refs/remotes/origin/{base_branch}^{{commit}}"]).strip()
+    except Refused:
+        return None, True
+    return main, not _git_ok(["merge-base", "--is-ancestor", main, str(head_sha)])
 
 
 def trigger_names(failures, wanted_by, conflict, labelled, runs=()):
@@ -587,11 +624,90 @@ def edit_denials(rules, checkout):
     return out
 
 
-def claude_args(rules, checkout, max_turns=MAX_TURNS, add_dir=None):
+# ── the Stop hook: the PR gate's fast checks, before the session may end ─────────────────────────────────────────────────────────────────────
+#
+# Claude Code runs the hook each time the model tries to stop. It runs governance/fast_checks.py (the one list of the T1 checks). Red, and fewer
+# than MAX_STOP_BLOCKS stops blocked so far: the hook blocks the stop and the report goes back to the model. Red at the cap: the session ends,
+# and the failures go to the pull request's description. The counter lives in a file of $OUT, since each call of the hook is a new process.
+
+STOP_STATE = "stop_hook.json"
+MAX_STOP_BLOCKS = 3                                          # blocked stops at most; the next one ends the session
+STOP_HOOK_TIMEOUT_S = 1200                                   # the hook's own limit in the CLI's settings: fast_checks has 900 s per check
+MAX_FAST_REPORT_CHARS = 3000                                 # of the report kept in the record and the pull request's description
+SETTINGS_FILE = "claude_settings.json"
+
+
+def stop_hook_settings(command, timeout=STOP_HOOK_TIMEOUT_S):
+    """The CLI settings (`--settings`) that register `command` as the Stop hook. It is passed by flag because `--setting-sources user` leaves
+    out the checkout's own settings files."""
+    return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command, "timeout": timeout}]}]}}
+
+
+def stop_hook_command(python=None):
+    return f"{shlex.quote(python or sys.executable)} -m orchestration.agent_job stop-hook"
+
+
+def stop_decision(state, ok, report, cap=MAX_STOP_BLOCKS):
+    """(the hook's answer or None, the new state). None lets the session end; a dict blocks the stop and gives the model `report`."""
+    blocked = int((state or {}).get("blocked") or 0)
+    if ok:
+        return None, {"blocked": blocked, "passed": True, "report": ""}
+    if blocked < cap:
+        reason = (f"The PR gate's fast checks are red (stop blocked {blocked + 1} of at most {cap}). Fix what fails, commit, and finish again.\n\n"
+                  + report)
+        return {"decision": "block", "reason": reason[:MAX_CI_CHARS]}, {"blocked": blocked + 1, "passed": False, "report": report}
+    return None, {"blocked": blocked, "passed": False, "report": report}
+
+
+def step_fast_checks(argv):
+    """The one list of the T1 checks (governance/fast_checks.py), started from here so that the file is a module, not one more entry point."""
+    spec = importlib.util.spec_from_file_location("pgdt_fast_checks", ROOT / "governance" / "fast_checks.py")
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod                              # its dataclasses need the module registered
+    spec.loader.exec_module(mod)
+    return mod.main(argv)
+
+
+def _run_fast_checks(env):
+    base = f"origin/{env.get('DEFAULT_BRANCH') or 'main'}"
+    try:
+        done = subprocess.run([sys.executable, "-m", "orchestration.agent_job", "fast-checks", "--base", base], cwd=ROOT, capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", timeout=3000, stdin=subprocess.DEVNULL)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        return False, f"fast_checks did not finish: {type(e).__name__}"
+    return done.returncode == 0, (done.stdout + done.stderr).strip()
+
+
+def step_stop_hook(env, run=None, stdout=None):
+    """The Stop hook. Always exits 0: a block is the JSON answer on stdout, never an error exit."""
+    path = _out(env) / STOP_STATE
+    state = _read_json(path)
+    ok, report = (run or _run_fast_checks)(env)
+    answer, state = stop_decision(state if isinstance(state, dict) else {}, ok, report)
+    _write_json(path, state)
+    if answer:
+        print(json.dumps(answer), file=stdout or sys.stdout)
+    return 0
+
+
+def fast_check_record(out):
+    """What the hook left: {passed: True/False/None (None: it never ran), blocked, report}."""
+    state = _read_json(pathlib.Path(out) / STOP_STATE)
+    if not isinstance(state, dict):
+        return {"passed": None, "blocked": 0, "report": ""}
+    return {"passed": state.get("passed"), "blocked": int(state.get("blocked") or 0), "report": str(state.get("report") or "")[-MAX_FAST_REPORT_CHARS:]}
+
+
+def fast_check_line(rec):
+    state = {True: "passed", False: "FAILED", None: "did not run"}[rec.get("passed")]
+    return f"T1 fast checks at the end of the session: {state}; stops blocked: {rec.get('blocked', 0)} of at most {MAX_STOP_BLOCKS}"
+
+
+def claude_args(rules, checkout, max_turns=MAX_TURNS, add_dir=None, settings=None):
     """The flags of `claude -p`, in the form onloop's governed command gives the reviewer (.github/onloop/reviewer.*.yaml): the built-in tools
     limited to TOOLS, anything not allowed denied without asking, no settings from the checkout, no MCP server, no saved session, JSON out.
     `add_dir` is the one folder outside the checkout the file tools may write: where the model proposes protected files (PROPOSED_DIR)."""
-    return [*(["--add-dir", add_dir] if add_dir else []),
+    return [*(["--add-dir", add_dir] if add_dir else []), *(["--settings", settings] if settings else []),
             "--permission-mode", "dontAsk", "--setting-sources", "user", "--strict-mcp-config", "--no-session-persistence",
             "--max-turns", str(max_turns), "--output-format", "json",
             "--tools", ",".join(TOOLS),
@@ -620,6 +736,11 @@ def build_prompt(brief, issue, revision=None, proposed=None):
                      "origin/main` for you: look at `git status`, resolve every conflict marker, keep what main now holds and what this "
                      "pull request adds, `git add` the files and finish with one `git commit` (it records the merge). Do not run any "
                      "other merge command.\n")
+        elif revision.get("merge_main"):
+            text += ("\n### Main has moved\n\nEvery revision starts from the current main. The job merged `origin/main` into the branch "
+                     "before you started, and the merge commit is already recorded (if `git status` shows a merge still in progress "
+                     "instead, resolve it as for a conflict and finish with one `git commit`). Your commits follow it. Do not run any "
+                     "other merge command and do not rebase.\n")
         if revision.get("ci"):
             text += ("\n### The failed required checks\n\nThe names of the failed jobs, and the last lines of each failed step's log, "
                      f"as GitHub holds them.\n\n----- failed checks -----\n{revision['ci']}\n----- end of failed checks -----\n")
@@ -684,6 +805,20 @@ def patch_comment(patch, run_url, secrets=()):
     return body
 
 
+def fast_check_text(rec, secrets=()):
+    """The paragraph of the pull request's description about the T1 fast checks: one line, and the failures when the session ended red."""
+    if not isinstance(rec, dict) or rec.get("passed") is None:
+        return ""
+    text = fast_check_line(rec) + ".\n\n"
+    if rec.get("passed") is False and rec.get("report"):
+        report = str(rec["report"]).replace("```", "'''").replace("@", "@​")
+        for secret in secrets:
+            if secret and len(secret) >= 8:
+                report = report.replace(secret, "[a secret's value, removed]")
+        text += f"The failures it ended with:\n\n```\n{report}\n```\n\n"
+    return text
+
+
 def pr_body(issue, record, model, run_url, labeled, secrets=()):
     """The pull request's description: what the job did, the model's last message (closing_message) and the measurement marker."""
     quoted = closing_message(model, MAX_REPORT_CHARS, secrets)
@@ -695,6 +830,7 @@ def pr_body(issue, record, model, run_url, labeled, secrets=()):
             f"An agent job wrote this change for issue #{issue['number']} (RUNBOOK.md, \"Agent jobs on ESI\"; run {run_url}). The job ran the "
             "model with no database and no write credential; this pull request's own gates are the checks that count. The job's checks "
             "before the push: no protected path, the bot's identity on every commit, a linear branch on main, no secret in the diff.\n\n"
+            f"{fast_check_text(record.get('fast_checks'), secrets)}"
             f"The model's closing message:\n\n{quoted}\n\n"
             f"<!-- pgdt-agent-job {json.dumps(marker, separators=(',', ':'))} -->\n")
 
@@ -832,16 +968,33 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
         conflict = in_conflict(pr)
         labelled = REVISION_LABEL in {lb.get("name") for lb in pr.get("labels") or []} and \
             revise_label_actor_trusted(api.pages(f"/issues/{int(revision)}/events"), owners, bot)
-        runs = real_failed_runs(api, runs)           # a run red on a connection refusal alone is capacity, not code
+        # A run red on a connection refusal alone is capacity, not code: failure_class.py calls it cause/infra, so it is rerun once below
+        # without a round (the work of real_failed_runs, which this replaces); a second failure on the same head is revised, labelled infra.
+        runs = failed_runs(runs)
         if not (runs or wanted_by or conflict or labelled):
             raise Refused(f"pull request #{revision} has nothing to revise: no required check is red on its head, no trusted review asks for "
                           f"changes after it, it does not conflict with main, and it has no {REVISION_LABEL} label added by a code owner or "
                           "the agents App")
-        failures = ci_failures(api, runs)
-        names = trigger_names(failures, wanted_by, conflict, labelled, runs)
+        failures = ci_failures(api, runs, red_on_main(api, runs) if failed_runs(runs) else frozenset())
+        names = trigger_names(failures, wanted_by, conflict, labelled, failed_runs(runs))
         done = rounds_done(pr.get("labels"))
+        cause = failure_class.overall([f["cause"] for f in failures])
+        evidence = next((f["evidence"] for f in failures if f["cause"] == cause), None)
+        main_sha, moved = main_state(head_sha, env.get("DEFAULT_BRANCH") or "main")
         extra = {"revision": revision, "head_sha": head_sha, "feedback": feedback_text(kept), "ci": ci_text(failures), "conflict": conflict,
-                 "why": names, "round": done + 1}
+                 "why": names, "round": done + 1, "cause": cause, "evidence": evidence,
+                 "main_sha": main_sha, "merge_main": bool(moved or conflict)}
+        only_red = bool(failed_runs(runs)) and not (wanted_by or conflict or labelled)
+        if only_red and cause == "infra" and all(f["attempt"] < 2 for f in failures):
+            # An infrastructure failure on a first attempt: the failed jobs are rerun once (`publish` does it: this job holds no write token)
+            # and the model does not run. No round is used: revision/N does not advance. A second failure on the same head comes back here
+            # with attempt 2 and goes to the revision path below, labelled cause/infra.
+            ids = sorted({f["run_id"] for f in failures})
+            _write_json(_out(env) / WORK_RECORD, {"issue": number, "branch": branch_for(number), "run_id": run_id, "admitted_at": utc_now(),
+                                                  **extra, "limit": True, "rerun": ids})
+            print(f"pull request #{revision}: class cause/infra ({evidence}); action: rerun the failed jobs of run(s) "
+                  f"{', '.join(map(str, ids))}; no revision round is used")
+            return 0
         if done >= MAX_ROUNDS:
             # No fourth round: `publish` marks the pull request for the project lead and says what is still wrong; the model does not run.
             extra.update({"limit": True, "waiting": WAITING_LABEL in {lb.get("name") for lb in pr.get("labels") or []}})
@@ -874,7 +1027,9 @@ def step_admit(env, api, clock=time.time, sleep=time.sleep, trusted=None, bot=No
     _write_json(_out(env) / WORK_RECORD, {
         "issue": number, "title": issue.get("title"), "body": issue.get("body"), "branch": branch_for(number), "run_id": run_id,
         "labeled_by": labeled[0], "labeled_at": labeled[1], "admitted_at": utc_now(), **extra})
-    what = f"pull request #{revision} (round {extra['round']} of {MAX_ROUNDS}: {', '.join(extra['why'])})" if revision else f"issue #{number}"
+    what = f"pull request #{revision} (round {extra['round']} of {MAX_ROUNDS}: {', '.join(extra['why'])}" if revision else f"issue #{number}"
+    if revision:
+        what += (f"; class cause/{extra['cause']}, {extra['evidence']}" if extra.get("cause") else "") + "; action: revision)"
     print(f"admitted: {what}, labelled by {labeled[0]} at {labeled[1]}; {ahead} other agent jobs running, the cap is {cap}")
     return 0
 
@@ -884,7 +1039,8 @@ def step_prompt(env, brief=BRIEF):
     if not record:
         raise Refused("no admission record: the admit step did not run")
     revision = {"pr": record["revision"], "head_sha": record.get("head_sha"), "feedback": record.get("feedback"), "ci": record.get("ci"),
-                "conflict": record.get("conflict"), "why": record.get("why")} if record.get("revision") else None
+                "conflict": record.get("conflict"), "merge_main": record.get("merge_main"), "why": record.get("why")} \
+        if record.get("revision") else None
     sys.stdout.write(build_prompt(pathlib.Path(brief).read_text(encoding="utf-8"),
                                   {"number": record["issue"], "title": record.get("title"), "body": record.get("body")}, revision,
                                   proposed=str(_out(env) / PROPOSED_DIR)))
@@ -896,8 +1052,12 @@ def step_claude_args():
     folder = pathlib.Path(out) / PROPOSED_DIR if out else None
     if folder:
         folder.mkdir(parents=True, exist_ok=True)             # an empty folder gives no patch
+    settings = None
+    if out:                                                   # the Stop hook needs $OUT for its counter
+        settings = str(pathlib.Path(out) / SETTINGS_FILE)
+        _write_json(settings, stop_hook_settings(stop_hook_command()))
     checkout = pathlib.Path(os.environ.get("GITHUB_WORKSPACE") or os.getcwd()).resolve()   # the step runs in the checkout
-    print("\n".join(claude_args(protected_rules(), checkout, add_dir=str(folder) if folder else None)))
+    print("\n".join(claude_args(protected_rules(), checkout, add_dir=str(folder) if folder else None, settings=settings)))
     return 0
 
 
@@ -1000,6 +1160,12 @@ def step_pack(env):
                    "model_exit": int(env.get("MODEL_EXIT") or -1)})
     count = int(_git(["rev-list", "--count", f"{record['base']}..refs/heads/{record['branch']}"]).strip() or 0)   # the branch, wherever HEAD is
     record["commits"] = count
+    record["fast_checks"] = fast_check_record(out)
+    line = fast_check_line(record["fast_checks"])
+    print(line)
+    if env.get("GITHUB_STEP_SUMMARY"):                                   # the job summary: whether the T1 checks passed, and how many stops were blocked
+        with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
+            f.write(f"{line}\n")
     if count:
         _git(["bundle", "create", str(out / BUNDLE), f"refs/heads/{record['branch']}", f"^{record['base']}"])
     _write_json(out / WORK_RECORD, record)
@@ -1074,7 +1240,7 @@ def _round_limit(app, pr_now, record, revision, run_url, summary, out):
     waiting = WAITING_LABEL in {lb.get("name") for lb in pr_now.get("labels") or []}
     summary.update({"outcome": "round_limit", "pr": revision, "finished_at": utc_now(), "waiting_already": waiting})
     if not waiting:
-        app.request("POST", f"/issues/{revision}/labels", {"labels": [WAITING_LABEL]})
+        app.request("POST", f"/issues/{revision}/labels", {"labels": [WAITING_LABEL, failure_class.label_for("policy")]})   # routed to a person
         still = "\n".join(f"- {' '.join(str(n).split())[:200]}".replace("@", "@​") for n in record.get("why") or []) or "- (nothing named)"
         app.request("POST", f"/issues/{revision}/comments", {"body": (
             f"Agent job {run_url}: this pull request has had {MAX_ROUNDS} revision rounds, the most; no fourth is started. "
@@ -1085,6 +1251,34 @@ def _round_limit(app, pr_now, record, revision, run_url, summary, out):
         pass
     _summary(out, summary)
     print(f"pull request #{revision}: the revision rounds are used up; " + ("already waiting for the project lead" if waiting else "marked waiting"))
+    return 0
+
+
+def _add_cause_label(app, number, cause):
+    """The class of the red check that led to this job, as a label (cause/infra, cause/drift, cause/code); a failure to label is a warning."""
+    if cause not in failure_class.CLASSES:
+        return
+    try:
+        app.request("POST", f"/issues/{number}/labels", {"labels": [failure_class.label_for(cause)]})
+    except (as_app.AppError, OSError, ValueError):
+        print(f"::warning::the label {failure_class.label_for(cause)} was not added to pull request #{number}")
+
+
+def _rerun_infra(app, record, revision, run_url, summary, out):
+    """A red check that failed for an infrastructure reason: rerun its failed jobs once, label the pull request cause/infra, use no round."""
+    done, failed = [], []
+    for run_id in record.get("rerun") or []:
+        try:
+            app.request("POST", f"/actions/runs/{int(run_id)}/rerun-failed-jobs")
+            done.append(int(run_id))
+        except (as_app.AppError, OSError, ValueError):
+            failed.append(int(run_id))
+    summary.update({"outcome": "rerun" if done else "rerun_failed", "pr": revision, "finished_at": utc_now(), "cause": "infra",
+                    "evidence": record.get("evidence"), "action": "rerun failed jobs", "rerun": done, "rerun_refused": failed})
+    _add_cause_label(app, revision, "infra")
+    _summary(out, summary)
+    print(f"pull request #{revision}: class cause/infra, {record.get('evidence')}; action: rerun of run(s) {done}"
+          + (f", refused for {failed}" if failed else "") + "; no revision round used")
     return 0
 
 
@@ -1110,7 +1304,9 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
     record, model = (record if isinstance(record, dict) else {}), (model if isinstance(model, dict) else {})
     summary = {"issue": number, "run_id": env.get("GITHUB_RUN_ID"), "model_exit": record.get("model_exit"), "commits": record.get("commits"),
                "admitted_at": record.get("admitted_at"), "model_started_at": record.get("model_started_at"),
-               "model_ended_at": record.get("model_ended_at"), "turns": model.get("num_turns"), "outcome": None}
+               "model_ended_at": record.get("model_ended_at"), "turns": model.get("num_turns"), "outcome": None,
+               "fast_checks_passed": (record.get("fast_checks") or {}).get("passed"),
+               "stops_blocked": (record.get("fast_checks") or {}).get("blocked")}
     trusted = load_trusted() if trusted is None else trusted
     issue, events = read_issue(api, number)
     labeled = last_labeled(events, label)
@@ -1145,6 +1341,8 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
             reasons.append("the job's record does not start from the head it admitted")
     if reasons:
         stop("refused", "nothing was pushed, because " + "; ".join(reasons) + ".")
+    if revision and record.get("rerun"):
+        return _rerun_infra(app, record, revision, run_url, summary, out)
     if revision and record.get("limit"):
         return _round_limit(app, pr_now, record, revision, run_url, summary, out)
     bundle = art / BUNDLE
@@ -1187,6 +1385,9 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
             parents = [x for x in parents if not _git_ok(["merge-base", "--is-ancestor", x, mainref])]
         commits.append((a, c, len(parents)))
     span = f"{mainref}...{head}" if merged_main else f"{main}...{head}"        # after a merge of main: the pull request's whole change
+    if revision:
+        taken = bool(record.get("merge_main") and record.get("main_sha") and _git_ok(["merge-base", "--is-ancestor", record["main_sha"], head]))
+        summary.update({"main_taken_in": taken, "main_sha": record.get("main_sha")})
     changed = [p for p in _git(["-c", "core.quotepath=false", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only",
                                 span]).splitlines() if p]
     diff = _git(["diff", "--no-ext-diff", "--no-textconv", span])
@@ -1205,11 +1406,17 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
         ready = record.get("model_exit") == 0 and not model.get("is_error")
         summary.update({"outcome": "revised", "pr": revision, "finished_at": utc_now(), "commits_pushed": len(commits)})
         note = "" if ready else " The model did not finish cleanly; read its message before approving."
+        main_note = (f"Main was taken in, from {str(summary['main_sha'])[:12]}. " if summary["main_taken_in"] else
+                     "Main was not taken in: it had not moved since the head's merge base. " if not record.get("merge_main") else
+                     "Main was not taken in (its merge was not completed). ")
         app.request("POST", f"/issues/{revision}/comments", {"body": (
             f"Agent job {run_url}: pushed {len(commits)} new commit(s) to {branch} (head {head[:12]}), answering the code owners' review. "
+            f"{main_note}"
             f"The earlier approval is stale; the gates run again.{note} The model's closing message:\n\n"
             f"{closing_message(model, MAX_COMMENT_CHARS, secrets)}")})
         summary["round"] = rounds_done(pr_now.get("labels")) + 1
+        summary.update({"cause": record.get("cause"), "evidence": record.get("evidence"), "action": "revision"})
+        _add_cause_label(app, revision, record.get("cause"))
         try:
             app.request("POST", f"/issues/{revision}/labels", {"labels": [f"revision/{summary['round']}"]})   # the round counter: the limit reads it
         except (as_app.AppError, OSError, ValueError):
@@ -1248,10 +1455,12 @@ def step_publish(env, api, mint=None, push=None, trusted=None, bot=None):
 
 def main(argv=None, env=None):
     ap = argparse.ArgumentParser(prog="python -m orchestration.agent_job", description=__doc__.splitlines()[0])
-    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "db-env", "pack", "publish"])
-    args = ap.parse_args(argv)
+    ap.add_argument("step", choices=["admit", "prompt", "claude-args", "db-env", "stop-hook", "fast-checks", "pack", "publish"])
+    args, rest = ap.parse_known_args(argv)                     # `fast-checks` takes governance/fast_checks.py's own flags
     env = dict(os.environ if env is None else env)
     try:
+        if args.step == "fast-checks":
+            return step_fast_checks(rest)
         if args.step == "admit":
             return step_admit(env, Api(_env("GH_TOKEN", env), _env("GITHUB_REPOSITORY", env)))
         if args.step == "prompt":
@@ -1260,6 +1469,8 @@ def main(argv=None, env=None):
             return step_claude_args()
         if args.step == "db-env":
             return step_db_env(env)
+        if args.step == "stop-hook":
+            return step_stop_hook(env)
         if args.step == "pack":
             return step_pack(env)
         return step_publish(env, Api(_env("GH_TOKEN", env), _env("GITHUB_REPOSITORY", env)))

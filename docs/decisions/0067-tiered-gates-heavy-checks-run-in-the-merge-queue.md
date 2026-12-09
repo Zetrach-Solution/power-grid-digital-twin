@@ -1,4 +1,4 @@
-# 0066. Tiered gates: a pull request keeps the fast checks, the heavy ones run in the merge queue
+# 0067. Tiered gates: a pull request keeps the fast checks, the heavy ones run in the merge queue
 
 - Date: 2026-12-08
 - Decided by: the project lead (approval of 2026-12-08, issue #610); recorded by an agent job

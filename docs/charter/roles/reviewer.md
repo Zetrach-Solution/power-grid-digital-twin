@@ -23,7 +23,7 @@ identity, which can do nothing else: a review comment, a native pull-request rev
 
 ## 4. Autonomy
 
-L0. It runs as a CI job on pull request events (section 9), never on a request from a
+L0. It runs as a CI job on pull request events and on the end of a required check (section 9), never on a request from a
 pull request's author.
 
 ## 5. What it checks
@@ -121,22 +121,31 @@ kept apart from the authors' by tooling and by the audit, not by the operating s
 ## 9. How it runs
 
 A review lens (project charter §4), with no standing session. It runs as the CI job in
-`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App,
-when the required checks complete; its prompt and schema are under `.github/onloop/`. The
+`.github/workflows/reviewer.yml` on the ESI runners, for pull requests of the agents App.
+The model's review starts when the pull request opens and on every push, alongside CI, and a
+new push cancels the superseded review. The decision waits for the required checks and is
+made when both are in; a required check that completes later re-runs the decision alone.
+Its prompt and schema are under `.github/onloop/`. The
 model only reports findings, with a `blocking` list. The approval is decided by
 `governance/review_decision.py`: required checks green at the reviewed head, no path with an
-owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. Paths
-with an owner still wait for the project lead.
+owner in `.github/CODEOWNERS`, no blocking finding, no label `state/waiting-human`. A pull
+request that changes a path with an owner is never approved by the policy: its last step is the
+code owner's own review, which GitHub requests.
 
-**Routing (to-do row E40): the agent first, a person by exception.**
+**Routing (to-do rows E40 and item 11): the agent first, a person once, at the end.**
 - **Pending checks.** The review waits, with a bounded poll, until every required check has
   completed, and never decides on `queued` or `in_progress`. Nothing is posted and no label is set.
 - **Red checks alone** set no label. The agent revision loop starts from the red check.
 - **Blocking findings** go to the agent as a review with changes requested, within the loop's
-  three rounds (labels `revision/1` to `revision/3`). The label `state/waiting-human` is set only
-  at the cap, or when a finding concerns what only a person may approve: a CODEOWNERS path, a
-  workflow or action changed by an agent job, a `firewall_widening` path, or the firewall and
-  disclosure rules. The comment says which of the two it is.
+  three rounds (labels `revision/1` to `revision/3`), whatever paths changed: a CODEOWNERS path
+  or the label `state/waiting-human` does not send them to a person first.
+- **Final approval.** When no blocking finding remains, the required checks are green and a
+  changed path has an owner, the action is `human` and no label is set: CODEOWNERS has already
+  requested the owner's review, and the comment says the change is ready for the code owner.
+- **The label `state/waiting-human`** is set only when the agent cannot go on: the cap is
+  reached, a finding names the firewall, the disclosure rules or proprietary data, a changed
+  path is a workflow, an action or a `firewall_widening` path, or the findings cannot be read.
+  The comment says which.
 - **The label is derived state.** A label the policy set (read from the actor of the issue
   events) is removed by the policy at a later review when its cause no longer holds, and the
   review then decides on current facts. A label a person set stays.
