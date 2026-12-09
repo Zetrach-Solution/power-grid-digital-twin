@@ -135,11 +135,12 @@ that the licensor can license the whole code base on other terms. That agreement
 a draft for the project lead's review and not yet in force; until it is approved,
 outside contributions are not accepted.
 
-GitHub's dependency review (`.github/workflows/supply_chain.yml`) judges every
-package a pull request adds or changes in `requirements_lock.txt`, `dbt/uv.lock` and
-`web/package-lock.json`: a licence outside its allow list fails it unless the
-workflow names the package as a reviewed exception, and so does a known vulnerability
-of high severity or above.
+The three lock files are `requirements_lock.txt`, `dbt/uv.lock` and
+`web/package-lock.json`. GitHub's dependency graph lists the three lock files as
+manifests (checked 2026-12-09), so dependency review judges the packages a pull
+request adds or changes in them. A licence outside its allow list fails a pull
+request unless the workflow (`.github/workflows/supply_chain.yml`) names the package
+as a reviewed exception, and so does a known vulnerability of high severity or above.
 
 ## History
 

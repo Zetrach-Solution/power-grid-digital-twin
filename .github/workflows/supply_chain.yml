@@ -7,9 +7,9 @@
 # dependency review is available to it and secret scanning with push protection is on.
 #
 # GitHub's dependency review compares the dependency graph of the pull request's head with its base and fails when an added or changed
-# package carries a licence outside the allow list below, or a known vulnerability of high severity or above. The graph is GitHub's; it
-# should hold the three locks, requirements_lock.txt, dbt/uv.lock and web/package-lock.json, development packages and every platform's
-# pins included. That it reads all three is not yet confirmed: the repository's Insights > Dependency graph lists the manifests it reads.
+# package carries a licence outside the allow list below, or a known vulnerability of high severity or above. The three lock files are
+# requirements_lock.txt, dbt/uv.lock and web/package-lock.json. GitHub's dependency graph lists the three lock files as manifests (checked
+# 2026-12-09), so dependency review judges the packages a pull request adds or changes in them.
 # The rest of the supply chain is the repository's settings, not a workflow: secret scanning with push protection (a secret is refused at
 # push time), Dependabot alerts (an advisory published after a package was merged) and Dependabot updates (.github/dependabot.yml).
 #
