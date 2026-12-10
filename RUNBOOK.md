@@ -2444,7 +2444,7 @@ rehearsal"), and only a clean rehearsal leads to the record.
 
 | what | where |
 |---|---|
-| image | `db/pgbackrest/Dockerfile` on `pgdt-postgis-h3:16-3.4-h3.4.2.2`; tag `pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2`; configuration `db/pgbackrest/pgbackrest.conf` (no secret) |
+| image | `db/pgbackrest/Dockerfile` on `pgdt-postgis-h3:16-3.4-h3.4.2.2`; tag `pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1`; configuration `db/pgbackrest/pgbackrest.conf` (no secret) |
 | container swap | `~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check \| --undo]` (`db/dev_database.py`) |
 | timers, written disabled | `pgdt-warehouse-pitr-full` Saturday 20:00, `-diff` Sunday to Friday 00:30, `-incr` 08:30, 14:30 and 20:30 (not Saturday 20:30), `-check` hourly at :20, Tokyo time |
 | judge | `governance/check_backup_fresh.py --pgbackrest pgdt-db` (or the host setting `PGDT_PITR_CONTAINER`): fails when the stanza is missing or its status is not 0, there is no backup, the newest backup of any type is over 26 hours old or the newest full over 8 days, the repository is not encrypted, the last archive attempt failed after the last success, or `archive_mode` is not `on` |
@@ -2457,7 +2457,7 @@ the record; every object is a throwaway (`pgdt.throwaway=true`, `--network none`
 
 ```bash
 export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
-IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2
+IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1
 DB="$(.venv/bin/python -c 'from dt.db.client import DEFAULT_DB; print(DEFAULT_DB)')"       # the warehouse's database name, which the drill checks by
 docker build -t "$IMAGE" -f db/pgbackrest/Dockerfile db/pgbackrest/        # the base image pgdt-postgis-h3:16-3.4-h3.4.2.2 must exist (db/Dockerfile)
 docker volume create --label pgdt.throwaway=true pgdt-pitr-rehearsal-repo
@@ -2516,7 +2516,7 @@ their connections for the length of a stop and a start).
 
 ```bash
 ~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>
-docker build -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f ~/pgdt/repo/db/pgbackrest/Dockerfile ~/pgdt/repo/db/pgbackrest/
+docker build -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1 -f ~/pgdt/repo/db/pgbackrest/Dockerfile ~/pgdt/repo/db/pgbackrest/
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade --check      # reports only; exit 1 on anything that blocks
 ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade
 ```
@@ -2567,7 +2567,7 @@ Never over the record's data volume. Restore into a new volume, look at it, and 
 . ~/pgdt/repo/conf/deploy/host_env.sh; env_file="$(pgdt_setting PGDT_BACKUP_ENV_FILE)"
 DB="$(~/pgdt/repo/.venv/bin/python -c 'from dt.db.client import DEFAULT_DB; print(DEFAULT_DB)')"      # the warehouse's database name
 export PGBACKREST_REPO1_CIPHER_PASS="$(sed -n 's/^BACKUP_ENCRYPT_PASSWORD=//p' "$env_file")"      # never printed
-IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2
+IMAGE=pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1
 docker volume create pgdt-db-restore-<stamp>
 docker run -d --name pgdt_restore_by_hand --network none --shm-size=1g -e PGBACKREST_REPO1_CIPHER_PASS -e PGBACKREST_PG1_PATH=/var/lib/postgresql/data \
   --volume pgdt-db-pgbackrest:/var/lib/pgbackrest:ro --volume pgdt-db-restore-<stamp>:/var/lib/postgresql/data --entrypoint sleep "$IMAGE" infinity

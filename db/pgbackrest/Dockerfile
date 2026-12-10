@@ -5,9 +5,9 @@ FROM pgdt-postgis-h3:16-3.4-h3.4.2.2
 # tag of pgdt_pub and pgdt_airflow_db do not change.
 #
 # Build (after pgdt-postgis-h3:16-3.4-h3.4.2.2 exists):
-#   docker build --no-cache -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2 -f db/pgbackrest/Dockerfile db/pgbackrest/
+#   docker build --no-cache -t pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1 -f db/pgbackrest/Dockerfile db/pgbackrest/
 #
-# Pinned version: pgbackrest 2.54.2-1.pgdg110+1, from http://apt-archive.postgresql.org/pub/repos/apt/ (the PGDG archive; the same
+# Pinned version: pgbackrest 2.59.1-1.pgdg11+1, from http://apt-archive.postgresql.org/pub/repos/apt/ (the PGDG archive; the same
 # source rewrite as db/Dockerfile, for the same reason: apt.postgresql.org dropped bullseye-pgdg). A pin that does not resolve fails the
 # build loudly; it never installs another version. A new pin is a change to this file and to the tag above, and the tag is named in
 # db/dev_database.py (PITR_IMAGE).
@@ -19,7 +19,7 @@ FROM pgdt-postgis-h3:16-3.4-h3.4.2.2
 RUN sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgresql.org/pub/repos/apt/#' /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       pgbackrest=2.54.2-1.pgdg110+1 \
+       pgbackrest=2.59.1-1.pgdg11+1 \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest
 
