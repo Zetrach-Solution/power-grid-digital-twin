@@ -113,6 +113,13 @@ class _Bash(_Op):
     """The stand-in for BashOperator."""
 
 
+class _Asset:
+    """The stand-in for airflow.sdk.Asset."""
+
+    def __init__(self, name, uri):
+        self.name, self.uri = name, uri
+
+
 class _Trigger(_Op):
     """The stand-in for TriggerDagRunOperator: it runs no command and has no environment of its own."""
 
@@ -123,7 +130,7 @@ def _load_dag_files(monkeypatch):
         "airflow": {}, "airflow.providers": {}, "airflow.providers.standard": {}, "airflow.providers.standard.operators": {},
         "airflow.providers.standard.operators.bash": {"BashOperator": _Bash},
         "airflow.providers.standard.operators.trigger_dagrun": {"TriggerDagRunOperator": _Trigger},
-        "airflow.sdk": {"DAG": _Dag, "Param": lambda *a, **k: None},
+        "airflow.sdk": {"DAG": _Dag, "Param": lambda *a, **k: None, "Asset": _Asset, "AssetAny": lambda *a: a},
         "pendulum": {"datetime": lambda *a, **k: None},
     }
     for name, attrs in stubs.items():
@@ -137,6 +144,7 @@ def _load_dag_files(monkeypatch):
                         ("PGDT_PUB_DSN_RO_FILE", "/srv/secrets/pub_dsn.txt")):       # stand-ins no host has: every task builds its real command
         monkeypatch.setenv(name, value)
     monkeypatch.delitem(sys.modules, "pgdt_pins", raising=False)    # the pins are read from the environment at import
+    monkeypatch.delitem(sys.modules, "pgdt_loaders", raising=False)  # and the loaders' tasks are built from them
     monkeypatch.syspath_prepend(str(ORCH))
     import pgdt_pins
     tasks = {}
@@ -179,7 +187,7 @@ def _gaps(t, pins):
 KNOWN_GAPS = {
     **{f"pgdt_verify.{t}": ("runs a script path",) for t in ("check_contracts", "golden_check", "verify", "ping_alive")},
     **{f"pgdt_check_results.{t}": ("runs a script path",) for t in ("freshness", "restore_check", "ping_alive")},
-    **{f"pgdt_dbt.{t}": ("runs a script path",) for t in ("due", "confirm_fresh")},
+    "pgdt_dbt.confirm_fresh": ("runs a script path",),
     **{f"pgdt_pipeline.{t}": ("runs a script path",) for t in ("estimate", "sync_canonical", "publish_capture", "monthly_blend", "key_numbers",
                                                                 "claims_accounts", "check_contracts")},
     # built before `with DAG`, so not attached and never run; attaching it starts weekly Linear posts (Lead backlog row 58)

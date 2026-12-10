@@ -6,6 +6,19 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Added
+- **The public-data loaders run as Airflow asset DAGs** (issue #743, data-platform plan P1; decision 0049, slice 7). One DAG per source
+  family, `pgdt_load_<family>`, declared in `orchestration/pgdt_loaders.py`: each loader task runs only while the database lock is FREE, in
+  the one-slot pool `pgdt_warehouse_write`, and declares the tables it writes as asset outlets. Each DAG looks daily and loads on the days
+  the publication cadence names; the cadence is read from `metadata.table_catalog.update_freq` by `dt/ingest/cadence.py`, and
+  `db/migrate_076_loader_cadence.sql` writes it for the loaders' tables. The writers left out, and why, are listed in the module and in
+  `docs/runbook/airflow_wsl.md`, "The loader DAGs".
+
+### Changed
+- **`pgdt_dbt` is scheduled on the loaders' assets**, not every 15 minutes: an update of `public_data.flow_measured` or of the census or
+  climate mesh table starts a build of what reads them. The gate task `due` is gone; `dbt_build` refuses while the lock is held and runs in
+  the loaders' pool. A load run by hand, outside Airflow, needs a manual run of `pgdt_dbt`.
+
 ## [data-platform-0.4.0] - 2026-12-10
 
 PGDT holds open data only from this release. The frozen Paper A baseline and the NDA smart-meter schema `proprietary` leave the system,

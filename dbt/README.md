@@ -54,11 +54,11 @@ dbt deps                                                                   # the
 dbt build                                                                  # models + their tests, into dbt_dev (the default target)
 ```
 
-The Airflow DAG `pgdt_dbt` runs the same steps with `--target prod`. A manual run builds the whole project. Every 15 minutes a scheduled run
-checks, read only, whether a flow load is newer than `public_data.input_coverage` (`dt/ingest/coverage_refresh.py --check`) and,
-when it is and the database lock is free, builds only what reads the flow input (`--select source:public_data.flow_estimation_input+`,
-today `input_coverage`); otherwise it is skipped. The flow loaders call nothing. `station_features` does not read the flow
-input, so only a manual run refreshes it: trigger one after each persist of the estimate and its projection (RUNBOOK.md, steps 1 and 2). `substation_mesh` reads the register
+The Airflow DAG `pgdt_dbt` runs the same steps with `--target prod`. A manual run builds the whole project. A loader DAG that
+updates a table a dbt source reads (`DBT_FEEDS` of `orchestration/pgdt_loaders.py`: the flow records, the census and the climate
+mesh tables) starts a run, which builds only what reads those sources (`--select source:<name>+` for each, the flow input's
+`input_coverage` among them) while the database lock is free. A load run by hand, outside Airflow, starts nothing: trigger a manual
+run after it. `station_features` does not read the loaded sources, so only a manual run refreshes it: trigger one after each persist of the estimate and its projection (RUNBOOK.md, steps 1 and 2). `substation_mesh` reads the register
 alone: trigger one after each write to `lab_data.substation_master`.
 The tests of the decision layer read neither the flow input nor anything it feeds, so only a manual run runs them too.
 

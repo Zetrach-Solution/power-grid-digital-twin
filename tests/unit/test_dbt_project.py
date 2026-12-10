@@ -135,7 +135,7 @@ def test_no_strangler_proof_is_left_and_the_build_runs_every_test():
     cmd = dag["dbt_build"].kw["bash_command"]
     assert cmd.endswith('"$@" --target prod')                                                                     # either kind of run builds the prod target
     assert "set -- build;" in cmd                                                                                 # a manual run: the whole project
-    assert "set -- build --select source:public_data.flow_estimation_input+;" in cmd
+    assert f"set -- build --select {AFTER_LOAD};" in cmd                                                             # a run a load started: what reads the loaded sources
     assert "tag:strangler" not in cmd and "strangler" not in (REPO / "orchestration" / "dags" / "pgdt_dbt.py").read_text(encoding="utf-8")
 
 
@@ -164,6 +164,16 @@ class _Task:
         return other
 
 
+class _Asset:
+    def __init__(self, name, uri):
+        self.name, self.uri = name, uri
+
+
+class _AssetAny:
+    def __init__(self, *assets):
+        self.assets = assets
+
+
 class _Dag:
     last = None
 
@@ -182,7 +192,7 @@ def _load_dag(monkeypatch=None):
         "airflow": {}, "airflow.providers": {}, "airflow.providers.standard": {},
         "airflow.providers.standard.operators": {},
         "airflow.providers.standard.operators.bash": {"BashOperator": _Task},
-        "airflow.sdk": {"DAG": _Dag},
+        "airflow.sdk": {"DAG": _Dag, "Asset": _Asset, "AssetAny": _AssetAny},
         "pendulum": {"datetime": lambda *a, **k: None},
     }
     saved = {n: sys.modules.get(n) for n in stubs}
@@ -207,16 +217,23 @@ def _load_dag(monkeypatch=None):
 
 
 DBT_TASKS = ("dbt_build",)
-ENGINE_TASKS = ("due", "confirm_fresh")
+ENGINE_TASKS = ("confirm_fresh",)
+# What a run a load started builds (orchestration/pgdt_loaders.py DBT_FEEDS): what reads each dbt source a loader feeds.
+AFTER_LOAD = ("source:public_data.flow_estimation_input+ source:public_data_fit_census.census_mesh_1km+ "
+              "source:public_data_climate.climate_mesh_1km+")
 
 
-def test_the_dag_runs_by_hand_and_every_15_minutes_and_is_ordered():
-    """migrate_058: the flow loaders run outside Airflow, so the build that follows a load is scheduled, and gated by `due`; one DAG, one file."""
+def test_the_dag_runs_by_hand_and_on_the_loaders_assets_and_is_ordered():
+    """Issue #743: the loaders run in Airflow and declare their tables as assets, so a load starts the build (no clock, no gate); one DAG, one file."""
     tasks = _load_dag()
-    assert _Dag.last["schedule"] == "*/15 * * * *" and _Dag.last["catchup"] is False
+    schedule = _Dag.last["schedule"]
+    assert isinstance(schedule, _AssetAny) and _Dag.last["catchup"] is False
+    assert sorted(a.name for a in schedule.assets) == ["public_data.census_mesh_1km", "public_data.climate_mesh_1km", "public_data.flow_measured"]
+    assert all(a.uri == f"postgres://pgdt-db:5432/pgdt_db/{a.name.replace('.', '/')}" for a in schedule.assets)
     assert _Dag.last["max_active_runs"] == 1
     assert set(tasks) == set(DBT_TASKS + ENGINE_TASKS)
-    assert _Task.edges == [("due", "dbt_build"), ("dbt_build", "confirm_fresh")]
+    assert _Task.edges == [("dbt_build", "confirm_fresh")]
+    assert tasks["dbt_build"].kw["pool"] == "pgdt_warehouse_write" and "pool" not in tasks["confirm_fresh"].kw   # one at a time with the loaders
     assert '/dbt/.venv/bin/dbt" deps && ' in tasks["dbt_build"].kw["bash_command"]                    # the locked packages before the build needs them
     assert "manual" not in _Dag.last["tags"]
 
@@ -245,7 +262,7 @@ def test_the_dag_pins_the_environment_and_calls_the_dbt_venv_only():
         assert env["DBT_PORT"] == RECORD_PORT and env["DBT_USER"] == "dbt_runner" and env["DBT_DBNAME"] == "lab_database"
     for name in DBT_TASKS:
         assert tasks[name].kw["skip_on_exit_code"] is None and "/dbt/.venv/bin/dbt" in tasks[name].kw["bash_command"]
-    assert tasks["due"].kw["skip_on_exit_code"] == 99 and tasks["confirm_fresh"].kw["skip_on_exit_code"] is None    # only due may skip the run
+    assert tasks["confirm_fresh"].kw["skip_on_exit_code"] is None                                       # no task skips the run
     for name in ENGINE_TASKS:
         cmd = tasks[name].kw["bash_command"]
         assert "/.venv/bin/python" in cmd and _load_dag.module.COVERAGE_CHECK in cmd and "/dbt/.venv/bin/dbt" not in cmd    # the check C15 reads
@@ -881,44 +898,31 @@ def test_a_free_lock_lets_the_task_start(tmp_path, monkeypatch):
     assert "dt.db.lock" in tasks["dbt_build"].kw["bash_command"]
 
 
-# --- after a flow load: the gate `due`, the run's kind and the check after the build (migrate_058) ------------------
+# --- after a load: the run's kind and the check after the build (migrate_058, issue #743) ------------------
 
 def _fake_python(tmp_path, lock, coverage):
-    """The engine's Python as the gate sees it: `-m dt.db.lock --status` exits `lock`, `coverage_refresh.py --check` exits `coverage` and leaves a mark."""
+    """The engine's Python as the tasks see it: `-m dt.db.lock --status` exits `lock`, `coverage_refresh.py --check` exits `coverage` and leaves a mark."""
     py = tmp_path / ".venv" / "bin" / "python"
     py.write_bytes((f'#!/bin/bash\ncase "$*" in *dt.db.lock*) exit {lock} ;; *coverage_refresh.py*) echo checked >> "$FAKE_SEEN.check"; exit {coverage} ;; esac\n'
                     'exit 0\n').encode())
     py.chmod(0o755)
 
 
-@pytest.mark.parametrize("run_id, lock, coverage, code, checked", [
-    ("scheduled__2026-11-28T00:15:00+00:00", 0, 0, 99, True),     # fresh: nothing to build
-    ("scheduled__2026-11-28T00:15:00+00:00", 0, 1, 0, True),      # a load is newer: build
-    ("scheduled__2026-11-28T00:15:00+00:00", 0, 2, 1, True),      # cannot be judged: red, a build would not repair it
-    ("scheduled__2026-11-28T00:15:00+00:00", 1, 1, 99, False),    # a load holds the lock: the next run looks again
-    ("scheduled__2026-11-28T00:15:00+00:00", 2, 1, 1, False),     # a stale lock: red
-    ("", 0, 0, 99, True),                                         # an unknown run id is a scheduled run, never a whole-project build
-    ("manual__2026-11-28T00:20:00+00:00", 0, 0, 0, False),        # a manual run always builds, fresh or not
-    ("manual__2026-11-28T00:20:00+00:00", 1, 0, 1, False),        # but not while the lock is held
-])
-def test_due_builds_only_after_a_newer_load_or_by_hand_and_waits_for_the_lock(tmp_path, monkeypatch, run_id, lock, coverage, code, checked):
-    bash = _bash_for(tmp_path)
-    _fake_repo(tmp_path)
-    _fake_python(tmp_path, lock, coverage)
-    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
-    task = _load_dag()["due"]
-    r = _run(task, tmp_path, bash, extra={"AIRFLOW_CTX_DAG_RUN_ID": run_id} if run_id else None)
-    assert r.returncode == code, (r.stdout, r.stderr)
-    assert (tmp_path / "seen.check").exists() is checked
-    assert not (tmp_path / "seen").exists()                                        # dbt is never started by the gate
+def test_every_selected_source_is_a_declared_dbt_source():
+    declared = set()
+    for name in ("sources.yml", "sources_inputs.yml"):
+        for src in yaml.safe_load(_text(f"models/{name}"))["sources"]:
+            declared |= {f"source:{src['name']}.{t['name']}+" for t in src["tables"]}
+    assert set(AFTER_LOAD.split()) <= declared
 
 
 @pytest.mark.parametrize("run_id, selected", [
     ("manual__2026-11-28T00:20:00+00:00", "build"),
-    ("scheduled__2026-11-28T00:15:00+00:00", "build --select source:public_data.flow_estimation_input+"),
-    ("", "build --select source:public_data.flow_estimation_input+"),
+    ("asset_triggered__2026-12-11T06:30:00+00:00", f"build --select {AFTER_LOAD}"),
+    ("scheduled__2026-11-28T00:15:00+00:00", f"build --select {AFTER_LOAD}"),
+    ("", f"build --select {AFTER_LOAD}"),
 ])
-def test_a_scheduled_build_selects_what_reads_the_flow_input_and_a_manual_one_the_whole_project(tmp_path, monkeypatch, run_id, selected):
+def test_a_build_a_load_started_selects_what_reads_the_loaded_sources_and_a_manual_one_the_whole_project(tmp_path, monkeypatch, run_id, selected):
     bash = _bash_for(tmp_path)
     _fake_repo(tmp_path)
     pw = tmp_path / "pw.txt"
