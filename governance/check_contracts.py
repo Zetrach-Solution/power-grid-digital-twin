@@ -599,7 +599,6 @@ sys.path.insert(0, str(_root))
 from dt.core.disclosure_rules import decide as _dec  # noqa: E402
 
 _probe = [
-
     ("an unknown grain",     _dec("public", "station_15min"), False),
     ("simulated values without a label are refused", _dec("partner", "area_hourly", evidence_class="simulated", labelled=False), False),
     ("simulated values with a label are allowed", _dec("partner", "area_hourly", evidence_class="simulated", labelled=True), True),

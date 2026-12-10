@@ -26,6 +26,19 @@ def test_a_failed_or_unfinished_stop_exits_before_step_1_kills_docker():
     assert block.index("exit 1") < len(block)           # inside the span before step 1
 
 
+def test_every_other_running_container_is_stopped_with_its_grace_before_step_1():
+    """No database on the host is hard-killed by step 1, named here or not: after the warehouse, every container `docker ps -q` lists is
+    stopped with `docker stop --time`, and a stop that failed, or containers still running after it, exit before step 1."""
+    f = SRC[SRC.index("function Stop-RunningContainers"):SRC.index("function Test-DatabaseNames")]
+    assert "@('ps', '-q')" in f and "'stop', '--time', \"$GraceSec\"" in f and "GraceSec = 60" in f
+    assert "if (-not $r.Ok)" in f and "if (-not ($after.Ok -and -not $after.Out))" in f
+    i = SRC.index("$stop = Stop-DatabasesCleanly")
+    j = SRC.index("=== 1. stop every Docker process")
+    block = SRC[i:j]
+    call = block.index("$others = Stop-RunningContainers $DockerExe")
+    assert "if (-not $others.Ok)" in block[call:] and re.search(r"exit\s+1", block[call:])
+
+
 def test_the_function_reads_every_result_it_depends_on():
     f = SRC[SRC.index("function Stop-DatabasesCleanly"):SRC.index("function Get-Health")]
     assert "if (-not $c.Ok)" in f                       # a failed CHECKPOINT stops it

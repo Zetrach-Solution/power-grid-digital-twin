@@ -160,7 +160,6 @@ examples only (`<profile>` is that account's user profile folder, `<user>` its n
 | `PGDT_RUNNER_DIR` | only when `governance/elevated_tasks.ps1` part 4 is run | |
 | `PGDT_DB_CONTAINER_NAME` | the warehouse container's name on this host | the same name |
 | `PGDT_DB_VOLUME_NAME` | the warehouse volume's name on this host | |
-
 | `PGDT_LEGACY_TASK_PREFIX` | the prefix of the database stack's own two scheduled tasks | |
 | `PGDT_SESSION_RUNNER_2` | the name of the runner of the logged-on session (deploy-staging) | |
 | `PGDT_MEMBERS_SITE_ADDRESS` | the members' site address: the host's one address on the IIS network | the same address, when this account runs `release_up.sh lan` |
@@ -176,7 +175,6 @@ runs PGDT code against the warehouse, the WSL account that runs Airflow included
 ```
 PGDT_DB_CONTAINER_NAME=<the warehouse container's name, as docker ps shows it>
 PGDT_DB_VOLUME_NAME=<the warehouse volume's name, as docker volume ls shows it>
-
 PGDT_LEGACY_TASK_PREFIX=<the prefix the database stack's own backup and start tasks share>
 PGDT_SESSION_RUNNER_2=<the session runner's name (deploy-staging), as GitHub lists it>
 ```
@@ -494,7 +492,8 @@ reh_cp "$STAGE"/lab_database_*.dump pgdt_drill_lab:/tmp/r.dump
 reh_cp "$STAGE"/lab_database_*.globals.sql pgdt_drill_lab:/tmp/r.globals.sql
 # 3. the roles first: without them pg_restore fails every GRANT, owner change and policy that names a role (#357)
 reh_exec pgdt_drill_lab psql -U postgres -d postgres -X -f /tmp/r.globals.sql    # one error is expected: role "postgres" already exists
-# 4. then the restore; the owners come back with the roles, so there is no --no-owner
+# 4. then the restore; the owners come back with the roles, so there is no --no-owner. An archive made before 2026-12-10 still holds
+#    the schema proprietary: add --exclude-schema=proprietary ("Off-site copy (OneDrive)")
 reh_exec pgdt_drill_lab pg_restore -U postgres -d lab_database -j 4 /tmp/r.dump
 # 5. the roles carried the policies: 14 on the two tables, and no restore error says a role does not exist
 #    select count(*) from pg_policies where schemaname = 'lab_data' and tablename in ('substation_master', 'estimation_run');   -- 14
@@ -647,7 +646,9 @@ tried; a restore is a separate, reviewed step.
 
 **The ruling (the project lead, 2026-12-01, gap S4; decision 0054).** The off-site copy of the backups goes to the project lead's
 OneDrive (a personal Microsoft account), **encrypted archives only**; it has about 1 TB for backups. No plain file, no extract, no
-other service.
+other service. Warehouse archives made before 2026-12-10, on OneDrive and in the sealed folder, still hold the NDA schema
+`proprietary` until retention removes them (#728); a restore of one brings the schema back, so it runs `pg_restore` with
+`--exclude-schema=proprietary`.
 
 **What runs.** Two timers run `db/archive_warehouse.py offsite` (the code is `db/archive_offsite.py`; the backups' entry point
 takes it, so it adds no runnable script) at 04:00, each for the kinds its host holds, named by `PGDT_OFFSITE_KINDS` in that host's
@@ -923,7 +924,6 @@ A published port is a door on every address of the host unless it names one. Doc
 | Container | Port today | Intended bind | Firewall rule (inbound, enabled) | Defined in |
 |---|---|---|---|---|
 | `pgdt-db` | 5432 | `127.0.0.1:5432` | allow from the IIS network range (`PGDT_MEMBERS_SITE_RANGE`) and from the tailnet (100.64.0.0/10) | `docker-compose.yml` |
-
 | the pgAdmin container | 5050 | `127.0.0.1:5050` | allow from the IIS network range and the tailnet | not in the repository |
 | the Grafana container | 4000 | `127.0.0.1:4000` | allow from the IIS network range and the tailnet | not in the repository |
 | the Metabase container | 3000 | `127.0.0.1:3000` | allow from the IIS network range and the tailnet | not in the repository |

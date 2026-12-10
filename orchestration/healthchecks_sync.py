@@ -76,7 +76,6 @@ CHECKS = {
                                                "ping naming each kind and step that failed (a plain archive, no room, the upload, the "
                                                "verification); the reason is in archive_offsite.log"),
     "retention": ("pgdt-retention", "PGDT_Retention, 03:40 daily"),
-
     "verify": ("pgdt-verify", "Airflow DAG pgdt_verify (Ubuntu), 05:00 JST daily, about 35 minutes: its last task ping_alive pings only "
                             "when sync_clone, check_contracts, golden_check and verify.py all passed. Silence means a red night, or a night "
                             "the DAG did not run (Airflow or WSL down); the task logs in the Airflow UI say which"),

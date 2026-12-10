@@ -11,7 +11,8 @@
 # It changes nothing when the engine and the warehouse already answer. When the
 # engine answers but the warehouse does not, the socket defect is not the problem, so
 # it stops and says what to do rather than killing a working engine. -Force runs
-# the four steps anyway, after stopping the warehouse container cleanly. Before any of
+# the four steps anyway, after stopping the warehouse container cleanly and then every
+# other running container with its grace, so no database on the host is hard-killed. Before any of
 # that it needs the container's name from the host settings and refuses (exit 3) without
 # it, or when the engine answers and does not know the container it names.
 #
@@ -112,6 +113,22 @@ function Stop-DatabasesCleanly([string[]]$Names, [string]$Docker, [int]$GraceSec
   [pscustomobject]@{ Ok = $true; Why = "stopped cleanly: $($running -join ', ')" }
 }
 
+# Then every other container still running, whatever it is: a database this script does not name (another project's on the same
+# engine) is stopped with its grace too, never hard-killed by step 1. One `docker stop --time <grace>` of what `docker ps -q` lists;
+# Ok = $false, with the reason, unless the stop completed and `docker ps -q` then lists nothing.
+function Stop-RunningContainers([string]$Docker, [int]$GraceSec = 60, [int]$BoundSec = 300) {
+  $ps = Invoke-Bounded $Docker @('ps', '-q') 30
+  if (-not $ps.Ok) { return [pscustomobject]@{ Ok = $false; Why = "docker ps did not answer: $($ps.Err)" } }
+  $ids = @($ps.Out -split '\s+' | Where-Object { $_ })
+  if ($ids.Count -eq 0) { return [pscustomobject]@{ Ok = $true; Why = 'no other container is running' } }
+  $r = Invoke-Bounded $Docker (@('stop', '--time', "$GraceSec") + $ids) $BoundSec
+  Write-Host "  docker stop (every other container): $($r.Out) $($r.Err)".TrimEnd()
+  if (-not $r.Ok) { return [pscustomobject]@{ Ok = $false; Why = "docker stop of the other containers did not complete: $($r.Err)" } }
+  $after = Invoke-Bounded $Docker @('ps', '-q') 30
+  if (-not ($after.Ok -and -not $after.Out)) { return [pscustomobject]@{ Ok = $false; Why = "containers are still running (or docker ps did not answer): $($after.Out) $($after.Err)".TrimEnd() } }
+  [pscustomobject]@{ Ok = $true; Why = "stopped $($ids.Count) other container(s) cleanly" }
+}
+
 # Before any stop: every setting in $Settings resolves, and, when the engine answers, docker knows the container each one names.
 # Ok = $false names the setting. With the engine down the containers cannot be asked for; the settings must still resolve.
 function Test-DatabaseNames($Settings, [string]$Docker, [bool]$EngineUp) {
@@ -190,6 +207,13 @@ if ($h.Engine.Ok -and $h.Engine.Out) {
     exit 1
   }
   Write-Host "  $($stop.Why)"
+  $others = Stop-RunningContainers $DockerExe
+  if (-not $others.Ok) {
+    Write-Host "`nNOT going on: $($others.Why)" -ForegroundColor Red
+    Write-Host "Killing Docker now would hard-kill what is still running. Look at 'docker ps', stop it, and ask."
+    exit 1
+  }
+  Write-Host "  $($others.Why)"
 }
 
 Write-Host "`n=== 1. stop every Docker process ===" -ForegroundColor Cyan

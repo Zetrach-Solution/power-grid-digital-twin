@@ -117,8 +117,8 @@ def score_one(name, entry, tracking_uri):
         raise CandidateFailure(f"{name}: file not found: {path}") from err
     except svc.ScoringError as e:
         # scoring_service's own errors are hand-written by this codebase, never a
-        # library's — safe to pass through verbatim (a refused frozen container, a
-        # malformed export, or a dirty scorer commit; none of these can quote truth).
+        # library's — safe to pass through verbatim (a malformed export or a dirty
+        # scorer commit; neither can quote truth).
         raise CandidateFailure(f"{name}: {e}") from e
     except Exception as e:
         raise CandidateFailure(f"{name}: scoring failed ({type(e).__name__}); "
@@ -134,7 +134,7 @@ def render_summary(baseline_name, rows, failures, generated_at):
     scorer itself changes underneath the same "v6.5" label — the run id pins which
     scoring of it this table used. That claim needs both halves of the scorer named
     (IWA-155): `dt/validate`'s commit alone missed a change in the scoring service
-    itself (its DSN parsing, its frozen-database guard, its summary), so the provenance
+    itself (its summary, for one), so the provenance
     line below also states `orchestration/scoring_service.py`'s own commit."""
     lines = [f"### Weekly research-lane comparison — {generated_at}", ""]
     base = next((s for n, r, s, _ in rows if n == baseline_name), None)
