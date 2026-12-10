@@ -23,4 +23,8 @@ RUN sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgr
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest
 
-COPY pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
+# The mode is set here, not taken from the checkout: on ESI the accounts' umask is 0007, so a checkout's file is 0660 and the postgres
+# user could not read a root-owned copy (pgBackRest error 041, rehearsal of 2026-12-10). The file holds no secret. The folder is made
+# first: COPY --chmod would give a folder it creates the file's mode (0644, not searchable).
+RUN install -d -m 0755 /etc/pgbackrest
+COPY --chmod=0644 pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
