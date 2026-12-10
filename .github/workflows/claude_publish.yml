@@ -1,52 +1,83 @@
-# The publish half of an agent job (decision 0066; RUNBOOK.md, "Agent jobs"), called by claude.yml and claude_db.yml after the model's job.
-# The "safe outputs" pattern of GitHub Agentic Workflows: the model's job holds no write credential and hands over its commits as a git bundle;
-# this job, on a fresh GitHub-hosted runner, reads them as data (a bundle is fetched, never checked out or run), refuses them on any rule below,
-# and only then mints the agents App's token, pushes, opens the pull request and turns auto-merge on. A private key block and the value of
-# CLAUDE_CODE_OAUTH_TOKEN are refused here; any other secret is left to GitHub's push protection, which is on for this repository.
+# The publish half of an agent job (decision 0066; RUNBOOK.md, "Agent jobs"): a workflow of its own, started by `workflow_run` when a run of
+# claude.yml or claude_db.yml completes, so GitHub runs main's copy of it by construction. GitHub's security research pattern for an unprivileged
+# job followed by a privileged one, and the "safe outputs" pattern of GitHub Agentic Workflows: the model's job holds no write credential and
+# hands over its commits as a git bundle in the artifact agent-<run id>; this job, on a fresh GitHub-hosted runner, downloads it from the
+# triggering run, reads it as data (a bundle is fetched, never checked out or run), refuses it on any rule below, and only then mints the agents
+# App's token, pushes, opens the pull request and turns auto-merge on. Of result.json, only `number` (an integer) and `revision` (true or
+# false) steer the job, each validated as data; its title and body are the pull request's text. A private key block and the value of
+# CLAUDE_CODE_OAUTH_TOKEN are refused here; any other secret is left to GitHub's push protection, which is on for this repository. A reusable
+# workflow called from those runs did not receive the environment's secret (#729); a top-level job does.
 
 name: claude publish
 
 on:
-  workflow_call:
-    inputs:
-      number:
-        description: the issue a new branch closes, or the agent pull request a revision updates
-        required: true
-        type: number
-      revision:
-        required: false
-        type: boolean
-        default: false
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN:
-        description: the model's subscription token, given to the check step only, to refuse a diff that holds its value
-        required: true
+  workflow_run:
+    workflows: [claude, "claude (database)"]   # the `name:` of claude.yml and of claude_db.yml
+    types: [completed]
 
 permissions: {}
 
 jobs:
   publish:
+    # Only after a run that succeeded, of this repository's main: the environment's deployment branches are main only, and this run's own ref
+    # is always main, so the clause keeps out a run of a branch's edited copy of either workflow.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_branch == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: agent-job   # PGDT_AGENTS_KEY_PEM; deployment branches main only
     permissions:
+      actions: read          # the triggering run's artifact
       contents: read
       pull-requests: read
+    env:
+      RUN: ${{ github.event.workflow_run.id }}
     steps:
+      - name: the triggering run's artifact, if it made one (none when no agent job ran, as for claude.yml's dispatch to claude_db.yml)
+        id: artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN}/artifacts?name=agent-${RUN}" --jq '[.artifacts[] | select(.expired | not)] | length')"
+          if [ "$n" -gt 0 ]; then echo "found=true" >> "$GITHUB_OUTPUT"
+          else echo "run ${RUN} made no artifact agent-${RUN}: nothing to publish"; echo "found=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        if: steps.artifact.outputs.found == 'true'
         with:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        if: steps.artifact.outputs.found == 'true'
         with:
-          name: agent-${{ github.run_id }}
+          name: agent-${{ github.event.workflow_run.id }}
           path: ${{ runner.temp }}/agent
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: the issue's number and the revision flag, the only fields of result.json that steer this job, validated as data
+        id: result
+        if: steps.artifact.outputs.found == 'true'
+        env:
+          A: ${{ runner.temp }}/agent
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::refused, nothing pushed: $*"; exit 1; }
+          f="$A/result.json"
+          jq -e '(.number | type == "number" and . == floor and . >= 1 and . < 1000000000) and (.revision | type == "boolean")' "$f" > /dev/null \
+            || fail "result.json does not hold an integer number and a boolean revision"
+          n="$(jq -r '.number' "$f")"; r="$(jq -r '.revision' "$f")"
+          [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]] || fail "'${n}' is not an issue number"
+          [[ "$r" =~ ^(true|false)$ ]] || fail "'${r}' is neither true nor false"
+          { echo "number=${n}"; echo "revision=${r}"; } >> "$GITHUB_OUTPUT"
       - name: the commits as data, and the refusals (the old worker's publish_refusals)
         id: check
+        if: steps.artifact.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          N: ${{ inputs.number }}
-          REVISION: ${{ inputs.revision }}
+          N: ${{ steps.result.outputs.number }}
+          REVISION: ${{ steps.result.outputs.revision }}
           BASE: ${{ github.event.repository.default_branch }}
           A: ${{ runner.temp }}/agent
           TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -57,7 +88,7 @@ jobs:
           if [ "$REVISION" = "true" ]; then
             branch="$(gh pr view "$N" --repo "$GITHUB_REPOSITORY" --json headRefName,isCrossRepository,state --jq 'select((.isCrossRepository | not) and .state == "OPEN") | .headRefName')"
             git fetch -q origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"; base="origin/${branch}"
-          else branch="claude/issue-${N}-${GITHUB_RUN_ID}"; base="origin/${BASE}"; fi
+          else branch="claude/issue-${N}-${RUN}"; base="origin/${BASE}"; fi
           [[ "$branch" =~ ^claude/[A-Za-z0-9._/-]+$ ]] || fail "'${branch}' is not an agent branch"
           [ -s "$A/work.bundle" ] || fail "the model made no commit"
           git fetch -q "$A/work.bundle" HEAD
@@ -91,6 +122,7 @@ jobs:
           { echo "branch=${branch}"; echo "head=${head}"; } >> "$GITHUB_OUTPUT"
       - name: a token for the agents App, only now (the key is an input, never written to disk)
         id: app
+        if: steps.artifact.outputs.found == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc   # v3.4.0
         with:
           app-id: "4929812"
@@ -98,10 +130,11 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
       - name: push (fast-forward only), open the pull request, turn auto-merge on
+        if: steps.artifact.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          N: ${{ inputs.number }}
-          REVISION: ${{ inputs.revision }}
+          N: ${{ steps.result.outputs.number }}
+          REVISION: ${{ steps.result.outputs.revision }}
           BASE: ${{ github.event.repository.default_branch }}
           BRANCH: ${{ steps.check.outputs.branch }}
           HEAD_SHA: ${{ steps.check.outputs.head }}

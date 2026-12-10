@@ -76,3 +76,38 @@ def test_publish_refuses_the_token_s_value_and_only_its_check_step_holds_the_sec
     # The model's job holds no App token: only publish mints one.
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         assert "create-github-app-token" not in str(_load(name)["jobs"][job]), name
+
+
+def test_publish_is_a_workflow_run_workflow_of_both_agent_workflows_and_neither_calls_it():
+    doc = _load("claude_publish.yml")
+    on = doc.get("on", doc.get(True))
+    assert set(on) == {"workflow_run"}                                       # no workflow_call: main's copy, by construction
+    assert sorted(on["workflow_run"]["workflows"]) == sorted(_load(n)["name"] for n in ("claude.yml", "claude_db.yml"))
+    assert on["workflow_run"]["types"] == ["completed"]
+    job = doc["jobs"]["publish"]
+    cond = " ".join(job["if"].split())
+    assert "github.event.workflow_run.conclusion == 'success'" in cond and " || " not in cond
+    assert job["environment"] == "agent-job" and job["runs-on"] == "ubuntu-latest"
+    assert job["permissions"] == {"actions": "read", "contents": "read", "pull-requests": "read"}
+    get = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@"))["with"]
+    assert get["run-id"] == "${{ github.event.workflow_run.id }}" and get["github-token"] == "${{ github.token }}"
+    # Every step after the artifact's lookup runs only when the triggering run made one: a run with no agent job ends green.
+    assert job["steps"][0]["id"] == "artifact" and all(s["if"] == "steps.artifact.outputs.found == 'true'" for s in job["steps"][1:])
+    for name in ("claude.yml", "claude_db.yml"):
+        text = (WF / name).read_text(encoding="utf-8")
+        assert "publish" not in _load(name)["jobs"] and "claude_publish.yml" not in str(_load(name)["jobs"]), name
+        assert "secrets:" not in text, name                                  # the token's value no longer passes to a called workflow
+
+
+def test_result_json_carries_the_revision_flag_and_publish_trusts_only_number_and_revision_from_it():
+    for name, job, revision in (("claude.yml", "agent", '--argjson r "$ON_PR"'), ("claude_db.yml", "work", "revision: false")):
+        bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))["run"]
+        assert revision in bundle and "{number: $n, revision: " in bundle, name
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    run = next(s for s in steps if s.get("id") == "result")["run"]
+    assert '(.number | type == "number" and . == floor' in run and '(.revision | type == "boolean")' in run
+    readers = [s for s in steps if "N" in (s.get("env") or {})]
+    assert [s.get("id") for s in readers] == ["check", None]                  # the check step, then the push step
+    for s in readers:
+        assert s["env"]["N"] == "${{ steps.result.outputs.number }}" and s["env"]["REVISION"] == "${{ steps.result.outputs.revision }}"
+    assert "inputs." not in str(_load("claude_publish.yml"))
