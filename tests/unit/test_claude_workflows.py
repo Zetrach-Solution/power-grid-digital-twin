@@ -1,5 +1,6 @@
 """The agent job's workflows (decision 0066; RUNBOOK.md, "Agent jobs"): who may start one, and what publish refuses. Read as YAML; nothing runs."""
 import pathlib
+import re
 
 import yaml
 
@@ -121,9 +122,10 @@ def test_admit_records_the_number_and_the_revision_flag_from_the_event_before_th
 
 def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_from_result_json():
     steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
-    gets = {s["with"]["name"]: s["with"]["path"] for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")}
-    assert gets == {"agent-${{ github.event.workflow_run.id }}": "${{ runner.temp }}/agent",
-                    "admit-${{ github.event.workflow_run.id }}": "${{ runner.temp }}/admit"}      # two folders: the model's cannot stand in for admit's
+    gets = [s["with"] for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+    assert [(g.get("name"), g.get("artifact-ids"), g["path"]) for g in gets] == [
+        ("agent-${{ github.event.workflow_run.id }}", None, "${{ runner.temp }}/agent"),
+        (None, "${{ steps.admit.outputs.id }}", "${{ runner.temp }}/admit")]               # two folders: the model's cannot stand in for admit's
     result = next(s for s in steps if s.get("id") == "result")
     assert result["env"]["ADMIT"] == "${{ runner.temp }}/admit/admit.json"
     run = result["run"]
@@ -138,3 +140,25 @@ def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_fro
     push = readers[-1]["run"]
     assert ".number" not in push and ".revision" not in push                  # the push step takes only the title and body from result.json
     assert "inputs." not in str(_load("claude_publish.yml"))
+
+
+def test_publish_dates_admit_s_record_before_the_model_s_job_and_downloads_it_by_that_id_before_reading_it():
+    """The model's job may hold the run's artifact token: a replaced admit-<run id> has a new id and a later created_at, and is refused."""
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    at = {s.get("id"): i for i, s in enumerate(steps)}
+    download = next(i for i, s in enumerate(steps) if "artifact-ids" in (s.get("with") or {}))
+    assert at["admit"] < download < at["result"]                              # dated, then downloaded by id, then read
+    check = steps[at["admit"]]
+    run = check["run"]
+    assert 'artifacts?name=${name}' in run and "-eq 1 ] || fail" in run and ".expired | not" in run           # exactly one, not expired
+    assert "actions/runs/${RUN}/jobs" in run and '[ "$c" -lt "$s" ] || fail' in run                           # created strictly before the job started
+    assert 'echo "id=${id}" >> "$GITHUB_OUTPUT"' in run and "refused, nothing pushed" in run
+    # The model's job of each workflow, by its name: claude.yml's `agent`, and claude_db.yml's `work` as the scaler knows it.
+    scaler = (ROOT / "orchestration" / "runners" / "scaler.py").read_text(encoding="utf-8")
+    prefix = re.search(r'^AGENT_WORK_JOB_PREFIX = "(.+)"$', scaler, re.M).group(1)
+    assert check["env"]["AGENT_JOB"] == "agent" and "name" not in _load("claude.yml")["jobs"]["agent"]
+    assert check["env"]["DB_JOB_PREFIX"] == prefix
+    assert _load("claude_db.yml")["jobs"]["work"]["name"] == prefix + "${{ inputs.issue }}"
+    assert ".github/workflows/claude.yml)" in run and ".github/workflows/claude_db.yml)" in run
+    # Nothing before the dating step reads admit's record.
+    assert all("admit.json" not in str(s) and "admit-" not in str(s.get("with", "")) for s in steps[: at["admit"]])
