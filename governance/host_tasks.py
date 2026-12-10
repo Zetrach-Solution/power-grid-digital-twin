@@ -205,11 +205,35 @@ DERIVED = (":(exclude,glob)**/__pycache__/**",)
 
 # The ops checkout (`checkout --target ops`): a clone of the private repository pgdt-ops, run in the jobs checkout's venv.
 OPS_SETTING = "PGDT_OPS_CHECKOUT"
-_AS_APP_SPEC = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
-_as_app = importlib.util.module_from_spec(_AS_APP_SPEC)
-_AS_APP_SPEC.loader.exec_module(_as_app)
-OPS_ORIGIN_NAME = _as_app.full_name(_as_app.OPS_REPOSITORY)          # owner/name, written once in governance/as_app.py
-OPS_ORIGIN = re.compile(r"github\.com[:/]" + re.escape(OPS_ORIGIN_NAME) + r"(\.git)?/?$", re.I)
+
+
+def _origins() -> dict:
+    """The origins of the two checkouts, from governance/as_app.py, loaded on first use and not at import: the API image loads this module
+    as the reader of the declared units (dt/publish/check_result.py) and carries no GitHub tool (2026-12-10, staging's API stopped at its start)."""
+    if not _ORIGINS:
+        spec = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
+        as_app = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(as_app)
+        ops, clone = as_app.full_name(as_app.OPS_REPOSITORY), as_app.full_name(as_app.REPOSITORY)  # owner/name, written once there
+        _ORIGINS.update(
+            OPS_ORIGIN_NAME=ops,
+            OPS_ORIGIN=re.compile(r"github\.com[:/]" + re.escape(ops) + r"(\.git)?/?$", re.I),
+            CLONE_ORIGIN_NAME=clone,
+            CLONE_ORIGIN=re.compile(r"^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)" + re.escape(clone) + r"(\.git)?/?$", re.I),
+        )
+    return _ORIGINS
+
+
+_ORIGINS: dict = {}
+
+
+def __getattr__(name: str):
+    """OPS_ORIGIN_NAME, OPS_ORIGIN, CLONE_ORIGIN_NAME and CLONE_ORIGIN as module attributes, computed on first access."""
+    if name in ("OPS_ORIGIN_NAME", "OPS_ORIGIN", "CLONE_ORIGIN_NAME", "CLONE_ORIGIN"):
+        return _origins()[name]
+    raise AttributeError(name)
+
+
 OPS_RECORD_PARTS = ("operator", "ops_checkout.jsonl")
 # The scripts PGDT_Retention's ping wrapper (pw_retention.cmd, given the ops checkout by the declared action) runs from the ops checkout;
 # each must be there. Retires with the wrapper (review B3): once the action runs retention.py itself, the declared file names it.
@@ -227,8 +251,6 @@ print("smoke import: %d scripts of pgdt-ops" % (len(sys.argv) - 1))
 
 # The clone of an ESI account (`checkout --target clone`): ~/pgdt/repo, moved to a release tag of GitHub's origin, with its record in
 # ~/pgdt/logs (the account's own, not the state folder: those accounts have none). orchestration/wsl/sync_clone.sh reads the record.
-CLONE_ORIGIN_NAME = _as_app.full_name(_as_app.REPOSITORY)             # owner/name, written once in governance/as_app.py
-CLONE_ORIGIN = re.compile(r"^(https://github\.com/|git@github\.com:|ssh://git@github\.com/)" + re.escape(CLONE_ORIGIN_NAME) + r"(\.git)?/?$", re.I)
 CLONE_PARTS = ("pgdt", "repo")
 CLONE_RECORD_PARTS = ("pgdt", "logs", "clone_checkout.jsonl")
 
@@ -1119,8 +1141,8 @@ def move_ops(source, target, runner, ref, record_file, prepare=None, run=_run, n
     if rc != 0 or not _same_path(toplevel, target):
         raise Refused(f"{target} exists and is not a checkout of its own: move it aside or name another folder")
     rc, url = _git(target, "remote", "get-url", "origin", run=run)
-    if rc != 0 or not OPS_ORIGIN.search(url.strip()):
-        raise Refused(f"{target} is not a clone of pgdt-ops: its origin is not github.com/{OPS_ORIGIN_NAME}")
+    if rc != 0 or not _origins()["OPS_ORIGIN"].search(url.strip()):
+        raise Refused(f"{target} is not a clone of pgdt-ops: its origin is not github.com/{_origins()['OPS_ORIGIN_NAME']}")
     if not venv_python(runner).is_file():
         raise Refused(f"the jobs checkout {runner} has no venv, and the ops checkout runs in it: move the jobs checkout first")
     sha = _on_main(target, ref, run, "fetch the ops checkout through governance/as_app.py with PGDT_APP_REPO=pgdt-ops")
@@ -1183,9 +1205,10 @@ def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run,
     if rc != 0 or not _same_path(toplevel, target):
         raise Refused(f"{target} is not a git clone of its own")
     rc, url = _git(target, "remote", "get-url", "origin", run=run)
-    if rc != 0 or not CLONE_ORIGIN.search(url.strip()):
-        raise Refused(f"the origin of {target} is not github.com/{CLONE_ORIGIN_NAME}; re-point it first: "
-                      f"git -C {target} remote set-url origin git@github.com:{CLONE_ORIGIN_NAME}.git")
+    if rc != 0 or not _origins()["CLONE_ORIGIN"].search(url.strip()):
+        name = _origins()["CLONE_ORIGIN_NAME"]
+        raise Refused(f"the origin of {target} is not github.com/{name}; re-point it first: "
+                      f"git -C {target} remote set-url origin git@github.com:{name}.git")
     if tag and not _promote().TAG.fullmatch(ref or ""):
         raise Refused(f"{ref!r} is not a release tag name (conf/deploy/promote.py TAG: grid-X.Y.Z or data-platform-X.Y.Z)")
     sha = _on_main(target, f"refs/tags/{ref}" if tag else ref, run,
