@@ -157,3 +157,28 @@ def test_publish_dates_admit_s_record_before_the_model_s_job_and_downloads_it_by
     assert ".github/workflows/claude.yml)" in run and ".github/workflows/claude_db.yml)" in run
     # Nothing before the dating step reads admit's record.
     assert all("admit.json" not in str(s) and "admit-" not in str(s.get("with", "")) for s in steps[: at["admit"]])
+
+
+def test_publish_rebases_onto_main_when_main_moved_and_checks_what_it_pushes():
+    """Issue #749: main moving during a run no longer loses the work; every refusal runs on the commits that are pushed."""
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    run = next(s for s in steps if s.get("id") == "check")["run"]
+    assert "do not start from" not in run and "merge-base --is-ancestor" not in run
+    assert run.startswith("set -euo pipefail\n") and "${{" not in run
+    rebase = run.index("import publish_rebase; sys.exit(publish_rebase.main())' --base \"$base\" --head \"$head\"")
+    first, second = run.index('commits_refused "${fork}..${head}"'), run.index('commits_refused "${from}..${head}"')
+    assert first < rebase < second < run.index('diff="$(git diff "${from}...${head}")"')         # the diff checks compare with the new base
+    for refusal in ("a merge commit", "is authored or committed by", "protected paths:", "the diff is larger than 5 MB", "PRIVATE KEY-----"):
+        assert refusal in run, refusal
+    assert 'conflict) if [ "$REVISION" = "true" ]; then fail' in run                       # a revision's branch takes a fast-forward only
+    assert 'echo "state=${state}"; echo "onto=${onto}"; echo "fork=${fork}"' in run
+    push = next(s for s in steps if "git push origin" in str(s.get("run", "")))
+    assert {k: push["env"][k] for k in ("STATE", "ONTO", "FORK")} == {
+        "STATE": "${{ steps.check.outputs.state }}", "ONTO": "${{ steps.check.outputs.onto }}", "FORK": "${{ steps.check.outputs.fork }}"}
+    body = push["run"]
+    assert "Rebased onto `%s` (main moved during the run)." in body
+    assert "conflicts with main" in body and "`@claude`" in body and "the merge queue keeps it out" in body
+    assert '[ "$STATE" = "conflict" ] || exit 1' in body                                   # only a conflicting one may go without auto-merge
+    # The rebase runs no hook and commits as the bot (governance/publish_rebase.py, tested on a temporary repository in test_publish_rebase.py).
+    src = (ROOT / "governance" / "publish_rebase.py").read_text(encoding="utf-8")
+    assert '"core.hooksPath=/dev/null"' in src and "328700928+pgdt-agents[bot]@users.noreply.github.com" in src
