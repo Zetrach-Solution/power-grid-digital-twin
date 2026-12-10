@@ -323,7 +323,7 @@ when triggered. Four tasks, in order; a red task skips the ones after it, and so
    `dt/ingest/coverage_refresh.py --check`. It skips the run (exit 99) when `public_data.input_coverage` is fresh, or while
    the lock is held (a load or a migration is running; the next run looks again). It is red when the lock is stale or
    unusable, when the coverage cannot be read, and when a manual run finds the lock held;
-2. `firewall_check`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), `dbt parse --target prod`, then `dbt/firewall_check.py` over the manifest it wrote; it connects to no database;
+2. `firewall_check`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), `dbt parse --target prod`, then `dbt/firewall_check.py` (no name of the NDA schema) over the manifest it wrote; it connects to no database;
 3. `dbt_build`: `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
 4. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
 
@@ -455,7 +455,7 @@ so. To retry a task, clear it: Airflow clears its setup and teardown with it, so
 Tasks 2, 3 and 4 write the development database, and each reads its lock first (`dt.db.lock --status`): one held by a gate, a
 loader or a migration makes the task red, and the run does not wait. Every task's environment is the one `pgdt_verify` pins,
 with `DT_PUB_CONTAINER` pinned to `pgdt_pub`; `ALLOW_DB_WRITE=1` is on the estimate's command line and on the check-result
-loader's in `hand_back`, and nowhere else. The firewall is unchanged: these are the runbook's scripts.
+loader's in `hand_back`, and nowhere else.
 
 **The publication database's DSN.** `key_numbers` needs `pub_api_ro`'s DSN, and reads it at run time from the file that the host
 setting `PGDT_PUB_DSN_RO_FILE` names in `~/.config/pgdt/host.env`: one line, the DSN, in a file outside every git repository with

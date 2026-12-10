@@ -2,7 +2,7 @@
 
 - Date: 2026-10-06
 - Decided by: project lead
-- Status: accepted
+- Status: accepted, amended by 0069 (the list `FORBIDDEN` and its contract C31 are gone; the `usage` column stays)
 
 ## Context
 

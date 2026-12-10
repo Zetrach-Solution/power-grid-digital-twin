@@ -247,9 +247,9 @@
 <text x="1292.0" y="511.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">Not shown here: staging, which runs the Gateway,</text>
 <text x="1292.0" y="525.4" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">Keycloak and the API at each merge&#x27;s digests</text>
 <text x="1292.0" y="539.2" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">(environments view); hosts, ports and binds</text>
-<text x="1292.0" y="552.9" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">(deployment view); data classes and the validation</text>
-<text x="1292.0" y="566.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">firewall (data flow view); CI runners and GitHub (context</text>
-<text x="1292.0" y="580.4" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">view).</text>
+<text x="1292.0" y="552.9" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">(deployment view); data classes and the published</text>
+<text x="1292.0" y="566.7" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">model&#x27;s inputs (data flow view); CI runners and GitHub</text>
+<text x="1292.0" y="580.4" font-size="11" fill="#4A6380" text-anchor="start" font-style="italic">(context view).</text>
 <text x="42.0" y="808.2" font-size="12" fill="#16304F" text-anchor="start" font-weight="bold">Key</text>
 <text x="86.0" y="830.8" font-size="11" fill="#16304F" text-anchor="start">Person</text>
 <text x="86.0" y="852.8" font-size="11" fill="#16304F" text-anchor="start">Container [Container: technology]</text>

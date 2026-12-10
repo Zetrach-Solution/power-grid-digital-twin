@@ -259,7 +259,6 @@ around the metrics.
 | 検証区分 | validation tier | Which of the three strengths a substation's validation has (compared with measurements, checked against the area total, not yet validated). A register station with none assigned is said to have "no validation tier yet" (`tiers.register.*.none`) |
 | 検証区分はまだありません | no validation tier yet | How a page says that a register substation has no validation tier assigned (`tiers.register.*.none`). It is not "not yet validated", which is a tier |
 | 盲検 | blind | The estimate is built without the truth, which is used only for comparison |
-| 情報遮断 / 防火壁 | firewall | Contract C17 enforces it |
 | 純化 | purification | Removing out-of-scope stations before comparison |
 | 名寄せ | name normalisation | `norm2`. Ten utilities each write station names differently |
 | キー衝突 | key collision | Several stations reduced by `norm2` to the same key. On a page, a collided station's series is labelled 「他の配変と系列を共有」 / "Series shared with another substation", or shown as 「系列なし」 / "Series not available"; never as its own |
@@ -376,8 +375,6 @@ around the metrics.
 | スーパーユーザ | superuser | A PostgreSQL role with the SUPERUSER attribute. It skips every permission check, grants and row-level security alike. Here that is `postgres`, which today runs everything (`docs/ARCHITECTURE.md` §7). Not a person |
 | ドリフト | drift | A difference between two copies of a value that should be equal. Zero drift means they agree row by row |
 | 手打ち | typed by hand | A number written into a document or page by a person or an agent instead of being generated from `docs/key_numbers.json`. Forbidden for published figures |
-| 到達集合 | reachable set | The modules and dbt models the estimating side can reach: the import closure from the entry points, union the producers of the engine's required inputs (files and database tables), followed to a fixed point with each producer's own imports, and, for a producer that is a dbt model (`dbt:<model>`), with the models it refs and the relations its sources, views and macros name. What contract C17 checks |
-| 許可表 | permission table | The frozen list in `governance/firewall_scope.py` of the modules in the reachable set allowed to read named validation-only sources, each with its tables and its reason. Any other read of a validation-only source by a reachable module fails |
 | 来歴 | provenance | Which code and which data produced a published figure |
 | 台帳(負債) | ledger | Here "ledger" *is* right: `db_migration_debt.txt` and friends record debts, and a debt list is a ledger |
 | 本番 | production | |
@@ -474,13 +471,13 @@ that is worth knowing before claiming novelty.
 
 | this project | what the industry calls it | note |
 |---|---|---|
-| validation firewall (C17) | leakage prevention; target leakage; strict out-of-sample | **Not** "look-ahead bias", though the two are often conflated. Both are machine-enforced information boundaries, but the axis differs: look-ahead bias is temporal (a computation about time T may not use information that did not exist at T), while C17 is categorical (outside the calibration area, ground truth and examiner statistics may not enter the estimate at all, at any time). Claiming they are the same overstates what C17 does |
+| the model card and its evaluation set (decision 0069) | data-leakage control in the model lifecycle; model card; data lineage | Which data a model learnt from and which it is scored on is declared with the model: its model card (`docs/MODEL_CARD.md`) names the training inputs, its evaluation set is registered with it, and lineage (OpenLineage) shows what a run read. It is a property of each model, not a platform-wide rule. **Not** "look-ahead bias", which is temporal (a computation about time T may not use information that did not exist at T) |
 | source vintage — **not built** | point-in-time correctness; as-of / bitemporal data | The temporal half, and this project does not have it. `canonical.source_catalog` records each source's `doc_date` but not when it was retrieved, its checksum, or which vintage a given run consumed. See the roadmap item |
 | golden reference, `TOLERANCE = 0` | golden-master testing; snapshot testing; characterization testing | A stored output that a new run must reproduce, so any change in the result fails the test. Bit-exact rather than tolerance-based, which is stricter than common practice. **Not** a champion model: champion/challenger compares the live model with a candidate, while a golden reference compares a run with a frozen copy of an earlier one |
 | contracts, `governance/check_contracts.py` | data contracts; automated controls; policy as code | |
-| a checker's self-test (C17c) | control effectiveness testing | Proving the check still bites. Rarer in practice than it should be |
+| a checker's self-test | control effectiveness testing | Proving the check still bites. Rarer in practice than it should be |
 | the sealed set of truth stations | sealed holdout set, lockbox test set | Truth stations never used to choose between methods, consulted once to confirm an adoption. Owned by the validator and withheld from the estimation role (decision 0003). Not yet ruled on |
-| the forking-paths risk | overfitting to the validation set; the garden of forking paths | Comparing many variants against the same truth and keeping the best partly selects noise. The firewall keeps truth out of the formula, not out of the choice of formula |
+| the forking-paths risk | overfitting to the validation set; the garden of forking paths | Comparing many variants against the same truth and keeping the best partly selects noise. Keeping truth out of the formula does not keep it out of the choice of formula |
 | the station-count ladder | population reconciliation | Which denominator a figure was computed on |
 | error tables split by utility, voltage and tier | stratified backtesting; error decomposition | Not "performance attribution" — in finance that means decomposing portfolio returns, and borrowing it here would mislead |
 | `metadata.table_catalog.sensitivity` (C13, C28) | data classification | |

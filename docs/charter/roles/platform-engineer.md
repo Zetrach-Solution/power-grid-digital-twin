@@ -73,7 +73,6 @@ estimation scientist or as items of `docs/ROADMAP.md`.
 The hard stops in section 8 of the project charter, and also:
 
 - a dataset whose classification (observation or truth) is not obvious;
-- any change to `governance/firewall_scope.py`;
 - **any change to the `lab_database` repository.** The project lead has a standing
   rule that agents only read or copy outside this repository. Until the project lead
   lifts it, each change there needs explicit approval, even though the platform

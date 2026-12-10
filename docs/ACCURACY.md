@@ -132,8 +132,8 @@ station-level accuracy in another area needs that caveat stated beside it.
 
 `valid_tier` reveals which stations have truth. It is fine in a document, and the
 map already shows it. **It must never become an input on the estimating side**,
-for example as a filter when choosing stations for an experiment. That is the same
-reason `firewall_scope.py` forbids `validation.truth_completeness`.
+for example as a filter when choosing stations for an experiment (the research rule,
+decision 0069).
 
 ### 1.3 Station-level accuracy
 
@@ -321,7 +321,7 @@ The fix added covariates for them (`engine.py:287-297`) but, it appears, not a
 level. **That the two sets are identical is not yet verified.**
 
 `lf_adj` itself has no generator in the repository
-(`governance/firewall_scope.py:99`). This is hypothesis H1.
+(`docs/MODEL_CARD.md`, Provenance gaps). This is hypothesis H1.
 
 **S2. z2 level scatter is not explained by public covariates. verified as a
 decision** (`docs/REJECTED.md`, triple null). The size of the scatter (a station
@@ -380,7 +380,7 @@ station, by layer and by area (§1.3, §1.4, §1.6). The scores in the table bel
 are still the judgement of 2026-09-11, made before H0. The next step, before H1
 opens, is to re-score them against `strata.csv` and `station_scores.csv`.
 
-| rank | id | claim | error component | gain | prob. | cost | score | firewall | status |
+| rank | id | claim | error component | gain | prob. | cost | score | data | status |
 |---:|---|---|---|:-:|:-:|:-:|---:|---|---|
 | 1 | H1 | Put the 406 fallback stations on the main level path, cap × LF_REAL × (lf_adj_area / lf_adj_TEPCO) × PLOAD_SCALE × P(load), as `p0_phantom_lf.py:162,194` builds it for everyone else | level, S1 | 2 | 2 | 1 | 4.0 | public capacity and the TEPCO-calibrated classifier only. No new truth. Candidates are chosen by the fallback condition, **never by `valid_tier`** | ready to write up: H0 has landed. TEPCO has 56 of the 406, so it can be scored. **Open design question:** these stations have no coordinates, so the ticket must name which public features the classifier can use without a location. P(load) stays an expected value, never a per-station call (`docs/REJECTED.md`, phantom classifier) |
 | 2 | H2 | Use the utility-published available capacity (`public_data.grid_capacity_norm`, all ten areas) as a per-station observation of where large PV connects, in place of mesh-level PV density, to cut the midday over-subtraction. This is not the project's own hosting capacity (`hc.def`), which is derived from our demand profile | PV split, S4 | 2 | 1 | 2 | 1.0 | utility filings are public observation, not examiner statistics. **Confirm before running** | the notes reject a single-parameter γ damping (corr 0.702 → 0.660, `project_stage2_accuracy.md:82`). What is new is a per-station observation rather than a tuned exponent |

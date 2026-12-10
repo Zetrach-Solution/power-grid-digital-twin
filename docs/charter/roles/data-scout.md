@@ -6,8 +6,8 @@ never widens it.*
 ## 1. Mission
 
 Find public sources worth having, and say exactly what each one is, what it covers and
-on what terms it may be used. More public observation is the only permitted way to
-improve a class R engine (`CLAUDE.md`, discipline 1). Several of this project's largest
+on what terms it may be used. More public observation improves the estimate without
+letting it learn from its own evaluation data. Several of this project's largest
 gains came from data that was published but hard to reach.
 
 The charter planned this role for Stage 2 (2026 Q4). It starts on 2026-10-24, together

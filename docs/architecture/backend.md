@@ -44,7 +44,7 @@ written before the convention are each test's `KNOWN_GAPS`, which may only shrin
 
 ## Ingest, the engine and the publication pipeline
 
-Warehouse to publication, in one direction. The publish planners select what may be published and write files; only the loaders in `db/pub/` write to `pgdt_pub`, a run at a time, and a run is served only once it is sealed. The validator reads truth to score and is never imported by the engine (contract C17).
+Warehouse to publication, in one direction. The publish planners select what may be published and write files; only the loaders in `db/pub/` write to `pgdt_pub`, a run at a time, and a run is served only once it is sealed. The validator reads truth to score and is never imported by the engine.
 
 | Component | Files | What it does |
 |---|---|---|
@@ -53,7 +53,7 @@ Warehouse to publication, in one direction. The publish planners select what may
 | **Engine** | `dt/engine`: `registry.py`, `interface.py`, `estimate/national_estimate.py`, `v6_5/engine.py`; `conf/model/engines/*.yaml` | Reads inputs from `pgdt-db`; hourly estimates, one area at a time |
 | **Persist** | `pipelines/persist_stage2_fy2024.py` | Writes `estimated_demand`, one run per area; registers each run first |
 | **Run registry** | `dt/registry/runs.py` | `run_registration`; the champion by promote |
-| **Validator** | `dt/validate` | Reads estimates and truth to score; never imported by the engine (C17) |
+| **Validator** | `dt/validate` | Reads estimates and truth to score; never imported by the engine |
 | **Publish planners** | `dt/publish`: `hourly_export`, `station_roster`, `station_series`, `headroom`, `lens`, `findings`, `product_text`, `gen_key_numbers` | Read the champion run; select what may be published; write the export folder (`.f16` series) and `docs/key_numbers.json`; no database writes |
 | **Publication loaders** | `db/pub/load_*.py`, `apply_pub.py` | Read the export folder; insert a run into `pgdt_pub`, run-keyed, with `ALLOW_DB_WRITE` |
 | **Seal and snapshot** | `db/pub/seal_run.py`, `make_snapshot.py` | Seal the run and read it back; make the snapshot |

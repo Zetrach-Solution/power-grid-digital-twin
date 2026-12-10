@@ -188,7 +188,7 @@ JA UI copy, the account (Markdown, rendered as the English is):
 
 Not shown on any page. The sources of the statements above, for reviewers:
 
-- The validation firewall that keeps measurements and examiner statistics out of the estimate: contract C17.
+- What the estimate learns from (no measurement or examiner statistic outside TEPCO): the model card, `docs/MODEL_CARD.md`.
 - The curtailment exception: decision 0006. No hourly or daily accuracy figure: decision 0004.
 - The industry and household adjustment's lost inputs: IWA-119. The closure factor is `PLOAD_SCALE`; its possible
   double count: IWA-68.

@@ -2,7 +2,7 @@
 
 - Date: 2026-10-23
 - Decided by: project lead
-- Status: accepted, amended by 0050 (point 5 and point 7, for the research lane: it reads every dataset, `proprietary`
+- Status: superseded by 0069; earlier amended by 0050 (point 5 and point 7, for the research lane: it reads every dataset, `proprietary`
   included, with no sealed hold-out; the production side keeps both points)
 - Amends:
   - 0034's "Unchanged" list, for the validation firewall (C17): it is re-scoped here, not removed;

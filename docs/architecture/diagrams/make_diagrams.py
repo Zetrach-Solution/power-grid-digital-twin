@@ -1030,8 +1030,8 @@ def containers(to_be):
         Rl(d, "watchdog_pings", [(885, 230), (885, 130), (750, 130)], at=(885, 185), maxw=110)
         d.text("scope", 1290, 500, 280, 140,
                [P("Not shown here: staging, which runs the Gateway, Keycloak and the API at each merge's digests "
-                  "(environments view); hosts, ports and binds (deployment view); data classes and the validation "
-                  "firewall (data flow view); CI runners and GitHub (context view).", 11, False, SLATE,
+                  "(environments view); hosts, ports and binds (deployment view); data classes and the published "
+                  "model's inputs (data flow view); CI runners and GitHub (context view).", 11, False, SLATE,
                   italic=True)], align="left", valign="top", solid=False)
     else:
         Rl(d, "dbt_run_results", [(210, 585), (310, 585)], at=(260, 585), maxw=88)
@@ -1217,8 +1217,8 @@ def egress(d, cx, cy, n):
 def data_flow_and_classification():
     d = Diagram("data_flow_and_classification",
                 "Outside the calibration area, nothing on the validation side enters the estimate",
-                "Data lineage in medallion layers, coloured by data class; the engine fence (C17) as a trust "
-                "boundary; truth reaches members only through the sealed release (0039) · as of " + asof("data_flow_and_classification"))
+                "Data lineage in medallion layers, coloured by data class; the published model's inputs (its model "
+                "card) as a boundary; truth reaches members only through the sealed release (0039) · as of " + asof("data_flow_and_classification"))
     for sid, x, w, name, hf, hc in [("m_src", 30, 170, "SOURCES", "#EEF2F7", NAVY),
                                     ("m_br", 220, 220, "BRONZE · raw", "#EBD9C3", "#6E4A22"),
                                     ("m_si", 470, 230, "SILVER · conformed", "#E3E6EA", "#4E5862"),
@@ -1251,9 +1251,9 @@ def data_flow_and_classification():
     egress(d, 1255, 180, 3)
     egress(d, 1255, 310, 1)
     egress(d, 1260, 445, 2)
-    # the engine fence
+    # the published model's inputs
     d.box("fence", 220, 390, 780, 30,
-          [P("ENGINE FENCE (C17)  ·  trust boundary: outside TEPCO, nothing below enters the estimate", 11, True,
+          [P("MODEL INPUTS (model card)  ·  outside TEPCO, the published model reads nothing below", 11, True,
              WHITE)],
           fill=NAVY, stroke=NAVY, rounded=False, pad=6, align="left", solid=False)
     d.text("valside", 230, 428, 460, 34,
@@ -1290,7 +1290,7 @@ def data_flow_and_classification():
             ("cyl", WHITE, NAVY, "Dataset: schema, table or file"),
             ("box", WHITE, NODE, "Process"),
             ("line", None, C4_EDGE, "Lineage: job [code]"),
-            ("box", NAVY, NAVY, "Trust boundary: the engine fence"),
+            ("box", NAVY, NAVY, "Boundary: the published model's inputs"),
             ("chip", "E1", NAVY, "Egress point")], cols=3)
     title_block(d, "PGDT data lineage and classes", "Data flow view, medallion layers")
     return d

@@ -2,7 +2,7 @@
 
 - Date: 2026-09-11
 - Decided by: project lead
-- Status: accepted
+- Status: accepted, amended by 0069 (point 2: C17 and the permission table are gone; point 3: the ban on leave-one-out is a research rule)
 
 ## Context
 

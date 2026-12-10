@@ -31,7 +31,7 @@ pull request's author.
 | Check | Why |
 |---|---|
 | Does the author's role own every path it changed? | One writer per artefact |
-| Does anything new read `validation`, or change `governance/firewall_scope.py`? | The answer key |
+| Does the production model read anything its model card does not name? | Data leakage (decision 0069) |
 | Does the golden reference change, and does the commit say why? | Numbers do not move by accident |
 | Is any published figure typed by hand rather than drawn from `docs/key_numbers.json`? | The slides once disagreed with the map in public |
 | Does it re-propose something in `docs/REJECTED.md` without new evidence? | Settled questions stay settled |
@@ -71,15 +71,13 @@ machine-readable form of the verdict; the prose above it is for people.
 - **`must_fix` non-empty means the verdict is `do_not_merge`.** `merge_after_notes`
   carries should-fixes only, and is mergeable.
 - **`reserved` is true** when the change falls in a reserved class of decision 0010
-  §2. `reserved_class` then names it: `claims`, `firewall_widening` or
+  §2. `reserved_class` then names it: `claims` or
   `lead_assistant_pr`, or `project_lead_approval` for a path the charter itself
   reserves, such as `docs/DATA_CONTRACT.md` (charter §5). The names match
   `governance/policies/roles.yaml`. When unsure, the reviewer says true.
-- **Every reserved class is the reviewer's to approve** (decision 0047): claims and
-  `firewall_widening` included, with the Validator's READY at the head where the route
-  asks for one. The project lead owns no path. A change the contracts job refuses (a C17
-  widening, the firewall class's own code) is recorded as `reserved` true with its class,
-  never as a must-fix, and stays the project lead's.
+- **Every reserved class is the reviewer's to approve** (decision 0047): claims
+  included, with the Validator's READY at the head where the route asks for one. The
+  project lead owns no path.
 - **The reviewer posts the block itself,** through the reviewer identity. A review counts
   only from that identity or from the project lead (decision 0019 §4); an agent job is started
   only by the project lead or the agents App (`.github/workflows/claude_admit.yml`). The ruleset on `main`
@@ -99,7 +97,7 @@ GitHub pull-request review on the exact head, through the reviewer identity:
   comment-only review is not an approval.
 - **The `reserved` label** carries the reviewer's own reservation. The reviewer applies it,
   with the reason in a comment, whenever a change falls in a reserved class that the policy
-  cannot compute, such as a conditional path that might widen the firewall or move an
+  cannot compute, such as a conditional path that might move an
   estimate, and whenever it is unsure. It removes the label only when that doubt is settled,
   and never on a pull request whose authoring role is `lead`, which the policy reserves
   anyway. Only the reviewer identity's own removal ends a reservation.
@@ -133,7 +131,7 @@ builds no environment, runs no code and waits for no check. One pass of the stro
 (`claude-opus-5-5`, no tools) writes the review, a few hundred words, with a `blocking` list;
 a push cancels the superseded review, and one head is reviewed once. Its prompt and schema
 are under `.github/onloop/`. The model only reports findings. The approval is decided by
-`governance/review_decision.py`: no blocking finding and no changed `firewall_widening` path
+`governance/review_decision.py`: no blocking finding
 is an approval of the reviewer App; otherwise the review asks for changes once, listing the
 blocking items, and the agent revises (at most three rounds). The ruleset still requires the
 checks and the code owners, so the approval does not wait for them.

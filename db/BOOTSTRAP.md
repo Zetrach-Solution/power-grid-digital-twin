@@ -85,7 +85,7 @@ uv pip install -p .venv/Scripts/python.exe -e . --no-deps --no-build-isolation
 DT_DB_CONTAINER=pgdt-db python governance/verify.py --handover
 ```
 
-`verify.py` runs the environment checks, every contract (the station-count ladder, the NDA firewall, the validation firewall, single-source agreement,
+`verify.py` runs the environment checks, every contract (the station-count ladder, the NDA firewall, single-source agreement,
 self-containment and the rest), the published figures against `docs/key_numbers.json`, and a live engine run; `--handover` adds the materials, the memory,
 `.env`, the raw data, the database's size and the branches. **When it ends green, the new host is in the same state as the current one.**
 

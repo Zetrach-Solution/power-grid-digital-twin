@@ -2,7 +2,7 @@
 
 - Date: 2026-11-22
 - Decided by: project lead (in the Lead session, 2026-11-22; paraphrased: the `owners` check does not need to be a required check for now, and changes to my five remaining paths may be approved and merged by the agents themselves)
-- Status: accepted
+- Status: accepted, amended by 0069 (the class `firewall_widening` is gone)
 - Amends: 0024 §2 (claims and firewall widening go to the reviewer); 0046 §1 (`owners` is not a required check) and its Consequences (a pull request that changes an estimate value in the repository is no longer the project lead's); charter §9 (standing authority without the project lead's provenance check).
 
 ## Context

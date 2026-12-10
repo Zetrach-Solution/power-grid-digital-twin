@@ -57,7 +57,7 @@ Where each box of the container and deployment views is drawn from:
 
 Three rules shape everything:
 
-1. **Validation data is the answer key.** Outside the calibration area, ground truth and examiner statistics never enter the estimate. The code is arranged so this is structural: `dt/validate` is never imported by `dt/engine`, and contract C17 checks the estimating side's reachable set through files as well as imports (see `dt/README.md`).
+1. **Each model declares its own data.** Its model card (`docs/MODEL_CARD.md`) names the inputs it learns from, its evaluation set is registered with it, and lineage (OpenLineage) shows what a run read (decision 0069). `dt/validate` is never imported by `dt/engine`: the scorer reads the estimate, never the reverse (see `dt/README.md`).
 2. **Published figures come only from `docs/key_numbers.json`.** No number is typed into a document, a slide or the map.
 3. **`proprietary` (paid NDA smart-meter data) goes to no third party, no production system and no delivered artifact.** Contracts C12 and C13 check the database; `dt/disclosure` checks exports; the publication database contains no such schema.
 
@@ -85,7 +85,7 @@ How a change travels from a developer's worktree to the members: one image per m
 
 ### 1.5 Data lineage and classes
 
-Where each dataset comes from, in medallion layers, coloured by data class. The engine fence (contract C17) is drawn as a trust boundary: outside the calibration area (TEPCO), nothing on the validation side enters the estimate. Measured flows reach members only through the sealed release (decision 0039); the answer key and `proprietary` never leave.
+Where each dataset comes from, in medallion layers, coloured by data class. The published model's inputs (its model card) are drawn as a boundary: outside the calibration area (TEPCO), the published model reads nothing on the validation side. Measured flows reach members only through the sealed release (decision 0039); the answer key and `proprietary` never leave.
 
 ![PGDT data lineage and classes](architecture/diagrams/data_flow_and_classification.svg)
 
@@ -101,7 +101,7 @@ PGDT against the six pillars of the AWS Well-Architected Framework, with the ord
 |---|---|---|
 | `dt/` | the computation kernel: `core`, `db`, `ingest`, `foundation`, `calib`, `engine`, `validate`, `publish`, `disclosure`, `registry`, `grid`, `api` | The only package meant to be imported (`dt/README.md` has the import rules) |
 | `pipelines/` | two entry-point scripts (`sync_canonical.py`, `persist_stage2_fy2024.py`) | Call into `dt/`; nothing in `dt/` calls back |
-| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py`, the firewall scope and the policies | What stops the project from breaking its own rules |
+| `governance/` | the contracts (`check_contracts.py`), `verify.py`, `golden.py`, `engine_equivalence.py` and the policies | What stops the project from breaking its own rules |
 | `db/` | numbered migrations for `lab_database` (`migrate_NNN_*.sql`, applied by `apply_migrations.py`), `init/`, `tuning.py`, and `db/pub/` (the publication database's migrations, grants and loaders) | Schema as code |
 | `conf/` | run parameters (`run/fy2024.yaml`), model settings (`model/`), deployment (`deploy/`), and `gateway/` (Caddyfile, the Keycloak realm file, compose, invitation and preflight scripts) | Configuration only; no derived number is ever configured |
 | `web/` | the product front end, with its own tests (vitest, Playwright) | Reads data through one interface; talks to the API |

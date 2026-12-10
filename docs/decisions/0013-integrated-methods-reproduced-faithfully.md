@@ -2,7 +2,7 @@
 
 - Date: 2026-09-13
 - Decided by: project lead
-- Status: accepted; amended 2026-10-08 (point 3: the fitted outputs are fenced pre-emptively);
+- Status: accepted; amended 2026-10-08 (point 3: the fitted outputs are fenced pre-emptively), and by 0069 (point 3: the fence is gone);
   that amendment's account of who decided D32 is corrected by 0028 point 3
 
 ## Context
