@@ -242,7 +242,7 @@ def test_the_apply_tool_serves_only_a_container_named_pgdt_pub_and_orders_the_ve
             apply_pub.container()
     monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_rehearsal")
     assert apply_pub.container() == "pgdt_pub_rehearsal"
-    assert [apply_pub.version_of(p) for p in apply_pub.files()] == ["pub_001", "pub_002", "pub_003", "pub_004", "pub_005", "pub_006", "pub_007", "pub_008", "pub_009", "pub_010", "pub_011"]
+    assert [apply_pub.version_of(p) for p in apply_pub.files()] == ["pub_001", "pub_002", "pub_003", "pub_004", "pub_005", "pub_006", "pub_007", "pub_008", "pub_009", "pub_010", "pub_011", "pub_012"]
 
 
 def test_apply_refuses_without_the_opt_in_before_it_reaches_the_container(monkeypatch):
