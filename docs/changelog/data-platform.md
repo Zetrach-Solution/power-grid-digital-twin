@@ -11,7 +11,7 @@ carries a version in its name.
 The warehouse of record moved to the ESI server at T0 (2026-12-04). This release ships what it needs for point-in-time recovery: pgBackRest
 inside its container, the backup timers and a restore drill that measures the RTO and the RPO. The timers and the monthly drills are written
 disabled; they are enabled on the host after the first full backup and a clean drill by hand (RUNBOOK, "The record upgrade, as `pgdt-svc`").
-The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule (#1240) is not yet applied.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
 
 ### Added
 - **Point-in-time recovery of the warehouse of record (pgBackRest)** (decision 0062, to-do E13t). The image `db/pgbackrest/Dockerfile` adds
