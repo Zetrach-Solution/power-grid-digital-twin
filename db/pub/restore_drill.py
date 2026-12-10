@@ -43,10 +43,10 @@ The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; th
      there; pgBackRest refuses --target-action without a target); then
      start the server with shared_buffers=2GB and wait for the promotion; archive_mode stays off in the copy, so the drill can never write WAL into the live
      stanza. Should a psql call in the copy fail, the tail of its server log is printed first, so the failure names its cause;
-  4. verify: the last replayed transaction is not later than the drill's start; no schema proprietary; the 14 row-security policies of substation_master and
+  4. verify: the last replayed transaction is not later than the copy's promotion (one archived during the drill is a note); no schema proprietary; the 14 row-security policies of substation_master and
      estimation_run; the register's row count equal on both sides; the row count of every table on both sides, the running side in read-only sessions: a missing
      table or more rows in the copy fails, fewer rows is information (writes not yet archived, or made during the drill);
-  5. print the measured RTO (restore, recovery, checks, total) and the RPO (the drill's start minus the copy's last replayed transaction).
+  5. print the measured RTO (restore, recovery, checks, total) and the RPO (the drill's start minus the copy's last replayed transaction, never below 0).
 Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill, pgdt_wh_drill), by its own name, and only when it carries the label
 pgdt.throwaway=true that db/rehearsal/lib.sh gives every throwaway: an unlabelled container of that name is left alone and the drill stops. `docker rm -v` removes
 its anonymous data volume with it. The staging folder is deleted at the end; an archive is never moved or deleted. The running databases are only read, in read-only
@@ -677,10 +677,11 @@ def server_options():
     return f"-c {WH_SHARED_BUFFERS} -c {WH_CONNECTIONS} -c archive_mode=off"
 
 
-def judge_warehouse(copy, live, start, restored, live_tables):
-    """(failures, notes) of the restored copy against the running warehouse. `copy` and `live` are WH_FACTS_SQL's pairs, `start` is the drill's start as
-    epoch seconds, `restored` and `live_tables` are {table: rows}. A transaction replayed later than the start cannot come from the archive the drill read, so
-    it fails. A missing table or more rows in the copy fails; fewer rows is information (writes not yet archived, or made during the drill)."""
+def judge_warehouse(copy, live, start, promoted, restored, live_tables):
+    """(failures, notes) of the restored copy against the running warehouse. `copy` and `live` are WH_FACTS_SQL's pairs, `start` and `promoted` are the
+    drill's start and the copy's promotion as epoch seconds, `restored` and `live_tables` are {table: rows}. Recovery to the end of the archive keeps reading
+    the live repository, so a transaction the warehouse archived during the drill may be replayed: later than the start is a note, later than the promotion
+    cannot be and fails. A missing table or more rows in the copy fails; fewer rows is information (writes not yet archived, or made during the drill)."""
     failures, notes = [], []
     if copy.get("proprietary") != "0":
         failures.append("the schema proprietary exists in the copy")
@@ -688,8 +689,10 @@ def judge_warehouse(copy, live, start, restored, live_tables):
         failures.append(f"{copy.get('policies')} row-security policies on substation_master and estimation_run in the copy, not {WH_POLICIES}")
     if not copy.get("replay"):
         notes.append("no transaction was replayed after the backup: the copy is the backup's own state")
+    elif float(copy["replay"]) > promoted:
+        failures.append("the copy's last replayed transaction is later than its promotion")
     elif float(copy["replay"]) > start:
-        failures.append("the copy's last replayed transaction is later than the drill's start")
+        notes.append("the copy replayed a transaction the warehouse archived during the drill")
     if copy.get("registers") != "1" or live.get("registers") != "1":
         failures.append(f"the register substation_master is {copy.get('registers')} table(s) in the copy and {live.get('registers')} in the running warehouse, not one each")
     elif copy.get("register_rows") != live.get("register_rows"):
@@ -746,11 +749,12 @@ def warehouse_drill(a, step):
                 sys.exit(f"the copy was still in recovery after {WH_TIMEOUT['recovery']} s")
             time.sleep(10)
         recovery_s = time.monotonic() - t
+        promoted = time.time()
         t = step("server started, recovered to the end of the archive and promoted", t)
         copy, live = wh_pairs(wh_sql(WH_DRILL, WH_FACTS_SQL)), wh_pairs(wh_sql(live_name, WH_FACTS_SQL))
         restored, live_tables = wh_pairs(wh_sql(WH_DRILL, WH_TABLES_SQL)), wh_pairs(wh_sql(live_name, WH_TABLES_SQL))
         restored, live_tables = ({k: int(v) for k, v in d.items()} for d in (restored, live_tables))
-        failures, notes = judge_warehouse(copy, live, start.timestamp(), restored, live_tables)
+        failures, notes = judge_warehouse(copy, live, start.timestamp(), promoted, restored, live_tables)
         checks_s = time.monotonic() - t
         step(f"counted {len(restored)} restored tables against {len(live_tables)} in {live_name}, read-only on the running side", t)
         for n in notes:
@@ -759,7 +763,7 @@ def warehouse_drill(a, step):
             print("   FAIL: " + f)
         total = time.monotonic() - t0
         replay = float(copy["replay"]) if copy.get("replay") else None
-        rpo = f"{(start.timestamp() - replay) / 60:.1f} min" if replay is not None else "not measured (no transaction replayed)"
+        rpo = f"{max(0.0, start.timestamp() - replay) / 60:.1f} min" if replay is not None else "not measured (no transaction replayed)"
         print(f"RTO: restore {restore_s:.0f} s, recovery {recovery_s:.0f} s, checks {checks_s:.0f} s, total {total:.0f} s ({total / 60:.1f} min); "
               f"RPO: {rpo} (the drill's start minus the copy's last replayed transaction; on a quiet warehouse, the time since its last write)")
         print(f"warehouse restore drill of {stanza} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables")
