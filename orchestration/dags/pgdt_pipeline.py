@@ -57,7 +57,7 @@ not wait. persist_stage2_fy2024.py then takes the lock itself while it writes.
 
 **Which writes are unlocked.** Every task's environment is pgdt_pins.ENV: `pgdt-db`, DT_DSN, ALLOW_DB_WRITE, DT_DB_SUPERUSER and BASH_ENV empty,
 PGDT_STATE_DIR pinned; and PGDT_PUB_DSN_RO empty. ALLOW_DB_WRITE=1 is set on the command line of persist_stage2_fy2024.py alone, as the
-runbook runs it; every other script runs as it runs by hand. The firewall is unchanged: the DAG runs the same scripts, and contract C17 audits them, not this file.
+runbook runs it; every other script runs as it runs by hand.
 
 **The publication database's DSN** is read by the key_numbers task itself, at run time, from a file by path: the host setting
 `PGDT_PUB_DSN_RO_FILE` of dt/paths.py, from the environment or the host env file, a file outside the repository with mode 600 whose first

@@ -166,7 +166,7 @@ def collect(rule=DEFAULT_RULE):
     snap["tiers"] = {r[0]: int(r[1]) for r in rows}
 
     # Annual capture against EGC distribution demand. EGC is an examiner statistic
-    # read for reporting only; it never enters the estimate (contract C17).
+    # read for reporting only; it never enters the estimate.
     rows = q("""SELECT utility, round((sum(demand_gwh)*1000/8760.0)::numeric,1)
                 FROM public_data.area_demand_by_voltage
                 WHERE voltage_class IN ('high','low')

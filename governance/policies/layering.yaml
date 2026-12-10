@@ -42,7 +42,7 @@ schemas:
           Issue #339. Writes t2_capture_pct, the published capture percentage, on the champion run and the
           v5r_reconciled_fy2024_% runs of each area, from coverage_reconcile (EGC sales, an examiner statistic).
           It moved here from pipelines/sync_canonical.py so that the estimating side no longer reaches the
-          examiner statistics (contract C17). That one column only, by the module's own statement; C23 checks
+          examiner statistics. That one column only, by the module's own statement; C23 checks
           module and table, and this file cannot pin a column.
       - who: dt.validate.apply_h0_registry
         writes: lab_data.estimation_run

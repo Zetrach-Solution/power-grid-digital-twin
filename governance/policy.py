@@ -28,8 +28,8 @@ CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
 
 
 def load(path=POLICY, guarded=None):
-    """The role policy with the guarded paths merged in: governance/policies/guarded_paths.yaml (beside the policy file, or `guarded`) gives the classes `claims`
-    and `firewall_widening`, their approver and the paths that carry them, so every reader of the policy sees one dict."""
+    """The role policy with the guarded paths merged in: governance/policies/guarded_paths.yaml (beside the policy file, or `guarded`) gives the class `claims`,
+    its approver and the paths that carry it, so every reader of the policy sees one dict."""
     path = pathlib.Path(path)
     pol = yaml.safe_load(path.read_text(encoding="utf-8"))
     gpath = pathlib.Path(guarded) if guarded else path.with_name("guarded_paths.yaml")
@@ -159,7 +159,7 @@ def codeowners(policy=None):
         if lead_class or e.get("owner") == "project_lead":
             lines.append(f"/{rule} {who}")
     for path in sorted(set(policy.get("code_owner_review") or []) - {r for r in policy["paths"] if f"/{r} {who}" in lines}):
-        lines.append(f"{'' if unanchored(path) else '/'}{path} {who}")      # A-narrow (decision 0048): the gate files and the firewall code, named for the project lead's review
+        lines.append(f"{'' if unanchored(path) else '/'}{path} {who}")      # A-narrow (decision 0048): the gate files and the engine registry, named for the project lead's review
     return "\n".join(lines) + "\n"
 
 

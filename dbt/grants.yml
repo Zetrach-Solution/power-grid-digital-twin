@@ -1,4 +1,4 @@
-# What the dbt database role may read and write (rung 1 of the validation firewall, IWA-123).
+# What the dbt database role may read and write (IWA-123).
 # Platform's dbt_dev migration turns this file into GRANT statements; tests/unit/test_dbt_project.py
 # keeps it equal to the sources declared in models/sources.yml, so a source added without a grant
 # line (or a grant without a source) fails CI. See dbt/README.md for the role and why.
@@ -23,7 +23,6 @@ select:
 
 # Grants that ride a LATER migration, keyed by its number. Migration 030 reads `usage` and `select` above and nothing else, so
 # these do not change it. Grid tables built by 031 to 033 cannot be granted in 030 (they do not exist yet when it runs).
-# Never here: grid.pv_station_weight, grid.pv_weight_report, grid.v_pv_generation_station, lab_data.pv1_* (FORBIDDEN).
 usage_by_migration:
   "034":
     - grid

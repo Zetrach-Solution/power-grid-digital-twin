@@ -3,13 +3,13 @@
     fails on every database the migration has not reached yet (a fresh copy, a rehearsal) where the contract passes.
 
     The contract asks metadata.schema_migrations; a dbt test cannot, because dbt_runner (the dev and prod targets) has no grant on metadata, and a read
-    outside source() is a read the firewall check and the lineage do not see. So the gate asks the catalogue instead, through dbt's own
+    outside source() is a read the source check and the lineage do not see. So the gate asks the catalogue instead, through dbt's own
     adapter.get_relation, which needs no grant on the table: are the relations the migration created there?
       * every one is there: the test runs (the body of the call block);
       * none is there: the migration is not applied, so the test returns no row and passes, and the log says PENDING;
       * some are there and others are not: a broken half state, not a pending one. The test returns one row per missing relation, so it fails and
         names each, as the contract fails when its migration is recorded and a relation it reads is gone.
-    When dbt parses (execute is false) the body is rendered as it is, so every source() it names is in the test's depends_on, and the firewall check
+    When dbt parses (execute is false) the body is rendered as it is, so every source() it names is in the test's depends_on, and the source check
     and `--select source:...` see it.
 
     A contract can also wait for a load, not only for a migration (C36: migrate_032 makes the tables empty, and the loader fills them in a window). The optional third

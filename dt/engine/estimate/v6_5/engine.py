@@ -23,7 +23,7 @@ The model:
                                       -> D_net := level_n x R_n(t) / mean(R_n), the measured shape
     'z2'  : otherwise                 -> the model above
 
-Validation firewall (never used by the estimate): EGC, METI, OCCTO, LT ground truth.
+Not read by the estimate: EGC, METI, OCCTO, LT ground truth.
   Sources used: published flow (flow_estimation_input, LT ground truth masked), nameplate
   capacity (haihen_roster), census and economic-census 1 km mesh, FIT-derived PV capacity
   per substation, regional PV from weather (lab_data.pv_regional_gen), and curtailment

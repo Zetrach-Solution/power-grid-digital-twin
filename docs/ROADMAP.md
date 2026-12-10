@@ -87,7 +87,7 @@ staging may live on commercial cloud. Their latency is not ours to control, so
 asking them late puts somebody else's response time on our critical path.
 
 One of them is an accuracy question and should be asked first: **calibrating
-prediction intervals against the validation firewall**. It decides whether an
+prediction intervals without learning from the evaluation data**. It decides whether an
 estimate can carry an interval, and an interval is the step from a number to
 something a company can make a decision against.
 
@@ -652,7 +652,7 @@ Blocked on decisions recorded in `docs/BACKLOG.md`, and on the phases above.
       present from observation and projecting a consequence from an assumption are
       different kinds of claim with different confidence stories.
 - [ ] Prediction intervals — **needs a methodology ruling first**: calibrating with
-      out-of-area validation residuals touches the validation firewall.
+      out-of-area validation residuals touches the research rule on evaluation data (decision 0069).
 - [ ] EV siting, DER opportunity map, congestion and curtailment risk. The first
       and third are blocked on `canonical.hosting_capacity` and
       `public_data.pv_curtailment_fy2024`, neither of which has a generator or DDL
@@ -671,7 +671,7 @@ Not blocked work — work that cannot start until an answer arrives.
 | May the non-NDA half be released as open source? | the professor / ESI | nothing today, but the answer shapes how the repository is written from here — a repository that will be public is written differently from one that will not, and retrofitting that is expensive |
 | Regenerate the ten published v5R runs? | the professor | provenance debt |
 | Unify the two `norm2` implementations? | the professor | a caliber change |
-| Prediction-interval calibration versus the firewall | the professor | Phase 5 |
+| Prediction-interval calibration versus the evaluation data | the professor | Phase 5 |
 | Keep a sealed set of truth stations that is never used to choose between methods, and confirm each adoption on it once? | the professor | the experiment protocol (`docs/charter/roles/estimation-scientist.md` §6). Without it, repeated experiments against the same truth partly select noise. More pressing since decision 0003 put truth in the estimation scientist's view |
 | May a model trained with truth as its label be adopted outside the calibration area, and on what held-out design? | the professor | adopting any such model outside TEPCO (decision 0003). Training on TEPCO truth and scoring elsewhere is not blocked |
 

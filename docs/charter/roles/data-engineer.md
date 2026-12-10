@@ -15,7 +15,7 @@ reasoning, paraphrased:
 - a dedicated role should collect it and load it through ETL, enriching the data platform.
 
 Ingestion was the platform engineer's. The platform engineer also carries the publication
-database, the engine seam and the hold-out contract, so multi-year backfill would queue
+database and the engine seam, so multi-year backfill would queue
 behind the sales demo. This role takes ingestion over. The platform engineer keeps
 the database itself, its migrations and grants, the publication side and governance.
 
@@ -79,15 +79,12 @@ reads, writes or lists `<profile>\Workspace\ESI_ClientPanel`.
 
 **Reads from `validation` are self-checks only.** It reads from `validation` only what a load
 needs to verify itself: row counts and the hash of the rows it wrote. That read lives in
-code that no estimating path imports, so `dt/ingest/` never becomes a path C17 has to
-allow.
+code that no estimating path imports, so `dt/ingest/` never becomes an input of the
+estimate.
 
 **What it must not do:**
 - decide on its own whether a dataset is observation (an input) or truth (an answer key).
-  Measured flows outside the calibration area are truth for class R engines and fall
-  under contract C17. For classes S, F and W they fall under the registered hold-out of
-  decision 0036, once its contract has merged. When unsure, it asks the validator and
-  the lead assistant;
+  When unsure, it asks the validator and the lead assistant;
 - commit raw data, credentials or any per-substation estimate. Raw files stay untracked
   under `data/`, pinned in the manifest (the 6.1 GB that almost entered git history is the
   reason);
@@ -133,7 +130,7 @@ A source is done when all of these hold:
    unit tests on a small committed fixture that holds no real per-substation value.
 4. Row counts and coverage are reported per area and per year, against the source's own
    totals where it publishes them. The denominator comes first.
-5. The contracts pass, C17 included.
+5. The contracts pass.
 6. Every consumer of a shared table it wrote to filters on the new year, run or season
    (section 3).
 7. `governance/golden.py --check` is unchanged. A change meant to move golden says so in
@@ -160,6 +157,6 @@ subagent or, for a load too long for one, as a session of its own titled
 state outside the repository, the manifest and the board. Its prompt:
 
 > You are PGDT's data engineer. Read `CLAUDE.md`, `docs/charter/PROJECT_CHARTER.md` and
-> `docs/charter/roles/data-engineer.md`, then `docs/DATA_CONTRACT.md` and decision 0036.
+> `docs/charter/roles/data-engineer.md`, then `docs/DATA_CONTRACT.md`.
 > Set up your worktree's `.venv` as `CLAUDE.md` says, and run `governance/verify.py` through
 > the operator's slot rules before you start. Do the task you were given, and end with a checkpoint.

@@ -131,7 +131,7 @@ def _pyrun(argv, **kw):
     `returncode=0`.
 
     Read that again: the checker's own subprocess layer hands back "success, no
-    output". C17c only crashed because it concatenated stdout and stderr; had it
+    output". One contract only crashed because it concatenated stdout and stderr; had it
     been written defensively, it would have reported PASS while reading nothing.
     That is the third time a check in this repository has quietly stopped looking.
 
@@ -191,11 +191,12 @@ def check(name, ok, detail=""):
 
 print("=== System contracts ===")
 
-# Read by C31, C32 and C33 (decision 0020). Here, not in C30, so a run that cuts C30 still has them.
-_m028 = False if _NO_DB else q("SELECT count(*) FROM metadata.schema_migrations WHERE version = '028'")[0][0] == "1"      # read only by C31-C33, which the no-database tier cuts
+# Read by C32 and C33 (decision 0020). Here, not in C30, so a run that cuts C30 still has them.
+_m028 = False if _NO_DB else q("SELECT count(*) FROM metadata.schema_migrations WHERE version = '028'")[0][0] == "1"      # read only by C32-C33, which the no-database tier cuts
 _PENDING = "migrate_028 is not applied yet: PENDING, this contract bites from the window (decision 0020)"
 
-# C1 ★Firewall: not one row of LT ground truth in the estimation input (the most important contract: a leak is fatal)
+# C1 The estimation input view holds what it is defined to hold: no device of the registered evaluation set and no undeclared or held year.
+#   This is the production model's own input definition (its model card names the training inputs), not a platform-wide rule (decision 0069).
 # ★Decision 0020 (migrate_028): once the answer key is designated by the ledger (validation.flow_truth_membership) instead of a flag,
 #   the estimation input is checked **against the ledger** (in the view the flag is a constant, so it can no longer catch a leak).
 #   Until the ledger exists (before migrate_028 is applied) the check reads the flag, as before.
@@ -269,12 +270,12 @@ if _m041:
 if _has_member:
     r = [[str(_input_n["member"])]]
     _c1_years = _fy.bad(_year_problems, _fy.C1_NAMES) if _m041 else []
-    check("C1 firewall: no LT ground truth in the estimation input", r[0][0] == "0" and not _c1_years,
+    check("C1 the estimation input holds no evaluation-set device and no undeclared or held year", r[0][0] == "0" and not _c1_years,
           f"{r[0][0]} answer-key equipment in the input (checked against the ledger); years: "
           + (_fy.describe(_year_problems, _fy.C1_NAMES) if _m041 else _PENDING_041))
 else:
     r = q("SELECT count(*) FROM public_data.flow_estimation_input WHERE is_lt_truth")
-    check("C1 firewall: no LT ground truth in the estimation input", r[0][0] == "0", f"{r[0][0]} ground-truth rows in the input")
+    check("C1 the estimation input holds no evaluation-set device and no undeclared or held year", r[0][0] == "0", f"{r[0][0]} ground-truth rows in the input")
 
 # C2 The fill rate of the FY2024 power flows (rows / (equipment x hours)) is at least 99.5% in all ten areas
 #   Per area, from C1's one read of the estimation input (_input_read): rows over FY2024 devices x FY2024 hours, lowest first.
@@ -416,7 +417,7 @@ _root = _pl.Path(__file__).resolve().parent.parent
 _FORBID = re.compile("202606_" + "TEPCO_LT" + r"|[A-Za-z]:[/\\]{1,2}Users")
 _bad_lit = []
 # ★The scanned folders follow every move, here. Forget to widen them and the check goes blind the moment code moves:
-#   C17 did exactly that (reach 8 -> 3 files) and still reported zero violations.
+#   a reach check once did exactly that (8 -> 3 files) and still reported zero violations.
 #   History: Phase 4b to dt/ and pipelines/, Phase 9 scripts/ to governance/.
 #         2026-09-13 (IWA-120): orchestration/, the Airflow DAGs. A new code directory is
 #         scanned from the day it appears. 2026-12-02: legacy/ and experiments/ left main
@@ -472,65 +473,6 @@ _imp = _pyrun([sys.executable, "-c",
                "from dt.engine.estimate.v6_5 import compute_region"])
 check("C16c self-contained: the estimation engine imports", _imp.returncode == 0,
       (_imp.stdout + _imp.stderr).strip().splitlines()[-1][:160] if _imp.returncode else "OK")
-
-# C17 ★The validation firewall, by machine: the estimating side reads no validation-only source (EGC, METI, OCCTO, LT ground truth)
-#   Why: discipline 1, "validation data is the answer key", is enforced for LT ground truth by an access layer,
-#   public_data.flow_estimation_input, and C1 checks at every run that nothing leaks into it. EGC, METI and OCCTO had no such
-#   layer: **the ban was prose only**. It was broken once (the old pipeline's engine.py calibrated the CHUBU and KYUSHU levels with
-#   meti_knn on validation-only METI data, a near-circular step), and a person caught it, not a machine. This is that machine.
-#   The reachability analysis and the allow table live in governance/firewall_scope.py.
-#
-#   ★The reachable set is not the import closure alone. Measured, the closure holds only two files and leaves out p0_phantom_lf,
-#     which does the calibration: the engine receives the calibration's result as a **file** (out/station_levels_v6.csv). A checker
-#     that looks only at imports walks past the path validation data actually takes.
-#   ★Only code under analysis is checked. This file and firewall_scope.py carry table names as literals but are not in the closure,
-#     so they do not find themselves (a design drawn from the same trap in C16a).
-sys.path.insert(0, str(_pl.Path(__file__).resolve().parent))
-import firewall_scope as _fw
-
-_viol, _allowed, _closure, _undecl = _fw.audit()
-_wanted = _fw.scope()[1]
-_orphan = [r for r, (g, _) in _wanted.items() if g is None]
-_n_tables = sum(1 for r in _wanted if not r.startswith(("artifacts/", "analysis/")))
-check("C17a ★validation firewall: the estimating side reads no validation-only source (outside the allow table)", not _viol,
-      f"{len(_viol)} violations: {_viol[:4]}" if _viol
-      else f"{len(_closure)} files reached / {len(_allowed)} documented contacts")
-# ★2026-09-11 (IWA-83): C17b also covers the database tables the closure reads,
-#   not only files. Each table's producer joins the closure, so C17a sees it too.
-check("C17b validation firewall: every required input of the engine declares its provenance", not _undecl,
-      f"{len(_undecl)} undeclared: {_undecl[:3]}" if _undecl
-      else f"declared: {len(_wanted) - _n_tables} files and {_n_tables} tables; "
-           f"{len(_orphan)} with no generator anywhere, all on governance/input_provenance_debt.txt")
-
-# C17c ★Prove at every run that the firewall bites (2026-08-01, after it went blind a second time)
-#   The self-test sat in a file of its own, to be run "when needed", and ★the assistant did not run it in Phases 7 and 8. Meanwhile
-#   the firewall was blind: when the products moved to artifacts/, the declared keys were fixed but the search regex was not, the
-#   reach fell from 11 files to 6, and C17a/b kept returning PASS with the five calibration files gone from the closure.
-#   A check that can be forgotten is no check. Inside a contract it cannot be.
-#   ★Added 2026-08-05: this contract itself was one step from shrinking without a word. The child was given PYTHONUTF8 while the
-#   parent read with the locale (cp932); when subprocess's reader thread dies, it returns stdout=None and returncode=0, so it could
-#   **pass having read nothing**. The exit code alone is no longer trusted: the self-test's bites are counted and its verdict line
-#   must be there. If the output disappears, this fails; disappearing and passing is the accident that happened here three times.
-_st = _pyrun([sys.executable, str(_root/"governance"/"firewall_scope_selftest.py")], cwd=_root)
-_st_out = (_st.stdout or "") + (_st.stderr or "")
-_st_lines = [l for l in _st_out.splitlines() if l.strip()]
-_st_bit = sum(1 for l in _st_lines if "bites (as expected)" in l)
-# ★2026-09-11: tests 5-7 (table provenance and its debt ledger, IWA-83) raise the
-#   minimum from 5 to 8.
-# ★2026-09-12: test 8 (`from pkg import mod` and relative imports, IWA-97) raises it to 9,
-#   test 9 (the monthly validation aggregate stays out of the estimate, IWA-79) to 10,
-#   tests 10-11 (paths built from parts, IWA-108) to 12, and tests 12-14 (names resolved at
-#   their uses, forbidden families named as directories, IWA-108) to 15.
-# ★2026-09-13: tests 15-16 (a listing of a bare root; `or` resolved like an IfExp), from the
-#   review of Zetrach-Solution/power-grid-dt-history#53, raise it to 17.
-# 2026-10-24: tests 17a-e (the entry set follows the engine registry, #235) raise it to 22.
-# 2026-10-27: test 17f (a challenger's adapter and package are both seeded; the Validator's two surviving mutants on Zetrach-Solution/power-grid-dt-history#872) raises it to 23.
-# 2026-11-28: tests 20a-o (a dbt model named as a producer is followed through its sources, refs, views, macros and every schema.table it names,
-#   and each fail-closed branch of that following is undeclared) raise it to 38.
-_st_ok = (_st.returncode == 0 and "verdict: C17 bites" in _st_out and _st_bit >= 38)
-check("C17c the firewall's self-test passes (and has not passed by shrinking)", _st_ok,
-      f"{_st_bit} tests bit (at least 38) / " +
-      (_st_lines[-1][:100] if _st_lines else "★no output: nothing was read"))
 
 # C19 ★The pure functions at the core have unit tests, and they pass (Phase 2, 2026-08-01)
 #   Why: 21,158 lines had not one test. The accidents came mostly from short pure functions (norm2, the purification rules, key
@@ -879,38 +821,10 @@ check(_C30, _c30_bites and _c30_bad == 0 and _c30_seen >= 100,
        else f"only {_c30_seen} devices carry a secondary voltage: the contract is looking at (almost) nothing" if _c30_seen < 100
        else f"self-test bites; {_c30_seen} devices carry a secondary voltage, none is typed as anything but a transformer"))
 
-# C31-C33 ★Decision 0020: the usage of each relation, and the ledger of answer-key equipment (migrate_028)
-#   Why: the list of "tables the estimating side must not read" existed only as a hand-written Python list, with nothing to keep it
-#   equal to the database. The answer key was a flag on 60 million rows, and the only check was "zero leaked" (a member left
-#   unflagged could not be seen).
-#   ★Until migrate_028 is applied these three pass **and say so** (never silently: the detail reads pending). Once applied they bite,
+# C32-C33 ★Decision 0020: the usage of each relation, and the ledger of answer-key equipment (migrate_028)
+#   Why: the answer key was a flag on 60 million rows, and the only check was "zero leaked" (a member left unflagged could not be seen).
+#   ★Until migrate_028 is applied these two pass **and say so** (never silently: the detail reads pending). Once applied they bite,
 #   which a mutation test on a throwaway database confirms (IWA-W1).
-
-# C31 FORBIDDEN (the firewall's list) equals the catalog's evaluation_only + source
-if _m028:
-    _cat = {r[0] for r in q("SELECT schema_name || '.' || table_name FROM metadata.table_catalog "
-                            "WHERE usage IN ('evaluation_only', 'source')")}
-    # An entry created by a later migration is pending on THAT MIGRATION (governance/firewall_scope.py
-    # PENDING_MIGRATION / PENDING_CATALOG), never on the table's absence: a typo in an entry must fail at once.
-    _applied = {r[0] for r in q("SELECT version FROM metadata.schema_migrations")}
-    # Existence is read from the catalog, not with to_regclass(): to_regclass needs USAGE on the table's schema, and the read-only CI role (pgdt_ci_ro, migrate_072) has none
-    # on raw_data, archive, proprietary and the other schemas of the firewall list. pg_class and pg_namespace are readable by every role.
-    def _relations_present(names):
-        return {r[0] for r in q("SELECT n FROM unnest(ARRAY[" + ",".join("'" + t + "'" for t in sorted(names)) + "]) AS n WHERE EXISTS "
-                                "(SELECT 1 FROM pg_class c JOIN pg_namespace ns ON ns.oid = c.relnamespace WHERE ns.nspname || '.' || c.relname = n)")}
-    _exists = _relations_present(_fw.FORBIDDEN)
-    # The probe must bite, under whatever role runs the contracts: of one relation that exists and one that does not, it returns exactly the one that exists.
-    _probe_ok = _relations_present({"lab_data.substation_master", "validation.no_such_relation_c31_probe"}) == {"lab_data.substation_master"}
-    _list, _pend, _fw_problems = _fw.pending_split(_applied, _exists)
-    _cat_cmp = _cat - {n for n, _v in _pend}
-    check("C31 the firewall list equals the catalog's evaluation_only + source (decision 0020)",
-          _cat_cmp == _list and not _fw_problems and _probe_ok,
-          (f"only in FORBIDDEN {sorted(_list - _cat_cmp)}; only in the catalog {sorted(_cat_cmp - _list)}; "
-           f"{'; '.join(_fw_problems) or 'no entry problems'}{'' if _probe_ok else '; the existence probe does not bite'}") if (_cat_cmp != _list or _fw_problems or not _probe_ok)
-          else f"{len(_list)} tables, the same in both; {len(_pend)} entries pending on a migration not applied yet: "
-               f"{sorted(set(v for _n, v in _pend)) or 'none'}")
-else:
-    check("C31 the firewall list equals the catalog's evaluation_only + source (decision 0020)", True, _PENDING)
 
 # C32 What an evaluation-only relation is built from is evaluation-only or source, and every validation relation has a usage
 if _m028:
@@ -1014,8 +928,7 @@ else:
     check(_C34, True, "migrate_029 is not applied yet: PENDING, this contract bites from the window (decision 0020)")
 
 # C37 The factorised PV store (migrate_033, IWA-154 step b1, decision 0013): both share bases sum to 1 in every area,
-#     the view reproduces the owner's series where it is sampled, every row carries the uniform-shape caveat, and
-#     the marked objects are not readable by the estimating role. The comparison numbers (distance, correlation, the
+#     the view reproduces the owner's series where it is sampled, and every row carries the uniform-shape caveat. The comparison numbers (distance, correlation, the
 #     stations on one side only) are REPORTED, never bounded: they are the finding. PENDING until 033 is applied.
 _m033 = q("SELECT count(*) FROM metadata.schema_migrations WHERE version = '033'")[0][0] == "1"
 _C37 = "C37 the factorised PV store: shares sum to 1 per area, the view reproduces the owner's series, the caveat is in every row"
@@ -1039,12 +952,6 @@ if _m033:
     _gap_max, _gap_n = float(_gap[0]), int(_gap[1])
     _stored_gap = q("SELECT value FROM grid.pv_weight_report WHERE utility = 'ALL' AND item = 'max_gap_mw_pv1'")
     _stored_ok = bool(_stored_gap) and float(_stored_gap[0][0]) <= 1e-6
-    # Decision 0003 and check_role_grants: the estimation role reads the whole grid and lab_data schemas, so the owner's
-    # output is readable by that role today. The fence is C17's (code). A role-level one is the project lead's grant
-    # decision (D17(b)); here the role-readable objects are REPORTED, never failed.
-    _est_reads = q("""SELECT count(*) FROM unnest(ARRAY['grid.pv_station_weight', 'grid.pv_weight_report', 'grid.v_pv_generation_station',
-                                                          'lab_data.pv1_totalgen_regional', 'lab_data.pv1_k_monthly', 'lab_data.pv1_haihen_capacity', 'lab_data.pv1_accuracy', 'lab_data.pv_estimation_run']) t
-                       WHERE has_table_privilege('pgdt_estimation', t, 'SELECT')""")[0][0]
     _cmp = q("""SELECT utility || ' both ' || max(CASE WHEN item = 'n_both' THEN value END)::bigint
                        || ' grid-only ' || max(CASE WHEN item = 'n_grid_only' THEN value END)::bigint
                        || ' pv1-only ' || max(CASE WHEN item = 'n_pv1_only' THEN value END)::bigint
@@ -1055,7 +962,7 @@ if _m033:
           and _stored_ok,
           f"areas {len(_sums)}; areas whose shares do not sum to 1 {_sum_bad or 'none'}; weight rows without the caveat {_caveat_bad}; "
           f"view rows without it (first hour) {_view_caveat_bad}; view vs the owner's series at {_gap_n} sampled area-hours, largest gap {_gap_max:.2e} MW; "
-          f"stored all-hours gap ok {_stored_ok}; of the 8 marked objects, readable by pgdt_estimation (reported, D17(b)) {_est_reads}; "
+          f"stored all-hours gap ok {_stored_ok}; "
           f"comparison (reported, not bounded): {'; '.join(r[0] for r in _cmp)}")
 else:
     check(_C37, True, "migrate_033 is not applied yet: PENDING, this contract bites from the window")

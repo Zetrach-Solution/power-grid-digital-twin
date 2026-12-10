@@ -20,7 +20,7 @@ one ask at a time (decision 0028).
   `role` label, one `type` label and a done-check.
 - Drafts under `docs/charter/` and `docs/decisions/`, and `CLAUDE.md`. The lead assistant
   is the only role that edits them. Under decision 0024 the reviewer approves them, decision
-  records, charter §3 and §6, a widened role, claims and firewall widening included
+  records, charter §3 and §6, a widened role and claims included
   (decision 0047); `docs/charter/standing_orders.md` is the lead assistant's too. The lead
   assistant merges them itself (SO-11).
 - Meeting minutes and the daily digest.
@@ -91,7 +91,7 @@ wants ruled on, so the meeting produces decisions and not only impressions.
    `docs/charter/templates/hypothesis.md` or `data-request.md`. The requester's
    words go in verbatim, with the date.
 3. **Triage**, in this order, before anyone spends time on it:
-   - **Firewall.** Does it bring in data, and is that data public observation, or
+   - **Evaluation data** (the research rule, decision 0069). Does it bring in data, and is that data public observation, or
      validation truth or an examiner statistic (sales statistics, municipal
      statistics, area supply and demand)? The second kind may be used only on the
      validation side outside the calibration area. When it is unclear, treat it as

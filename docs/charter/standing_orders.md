@@ -13,18 +13,13 @@ withdrawn by deleting it, on the project lead's word like any other change.
 **What stays with the project lead** (project lead, 2026-11-22, in the Lead session;
 charter §3, decisions 0024 §2 and 0047). Only these:
 
-- a database write that deletes data, overwrites an estimate value or widens access to
-  ground truth (SO-11);
-- a change the contracts job refuses by machine: a widened C17 reachable set, or a change
-  to the code of class `firewall_widening` (SO-7 C). The required check stays red, so only
-  the project lead's merge, a bypass of the ruleset, lands it;
+- a database write that deletes data or overwrites an estimate value (SO-11);
 - the approver logins in `governance/policies/merge_gate.yaml` (`reviewer_login`,
   `project_lead_login`, `approval_0024`) and the repository rulesets;
 - the one-way doors of SO-7 D.
 
 The reviewer approves everything else: claims (a published figure, `docs/key_numbers.json`,
-the golden baseline), the hold-out contract and every other `firewall_widening` document,
-decision records, class `authority`, the charter and this file. `.github/CODEOWNERS` names
+the golden baseline), decision records, class `authority`, the charter and this file. `.github/CODEOWNERS` names
 the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (the list `.github/CODEOWNERS` is generated from) (decision 0048); a merge of the charter or this file is recorded in the ruleset's Rule insights and the audit log.
 
 ## SO-1 · Data engineer · collecting public files
@@ -77,18 +72,13 @@ What an engine reads is decided at the engine's input, not on the platform:
 - the platform keeps every loaded year readable. The `held` kind in
   `validation.flow_truth_year` restricts only what an engine's input and the answer key
   admit;
-- class R engines: outside the calibration area, measured flows and examiner statistics
-  never enter (CLAUDE.md discipline 1, contract C17);
-- classes S, F and W: the registered, frozen hold-out of decision 0036, through
-  `docs/HOLDOUT_CONTRACT.md` and its checks, in addition to C17 and SO-7 part D. Until the
-  contract's section 7 checks are built and green, no engine learns from measured flows or
-  examiner statistics (decision 0036 point 5);
+- each model's card names what it learns from, and the evaluation set it is scored on is
+  registered with it (decision 0069);
 - one non-held `flow_truth_year` row admits a year to both the answer key and
   `public_data.flow_estimation_input`, so it needs the project lead's yes (SO-7 part D).
   Once a migration that separates the two merges by the project lead's own merge, that
   yes covers admission to an engine's input only. The Validator then chooses the answer
-  key for each evaluation of a class R engine. For classes S, F and W, the answer key
-  stays the registered, frozen hold-out.
+  key for each evaluation.
 
 ## SO-7 · every role · the team merges its own framework; the project lead keeps a short list
 
@@ -118,48 +108,15 @@ A role new to as_app runs `--whoami` first.
   they go out under the project lead's own login.
 - The `reviewer` identity stays with the Reviewer.
 
-### C. Reserved `firewall_widening` documents
-
-This part covers documents only: Markdown files under `docs/`. Code of the class, which
-means `governance/firewall_scope.py`, its self-test and any other file that is not such a
-document, stays with the project lead: the reviewer App never approves it
-(`governance/review_decision.py`). The reason is that a checker cannot judge a change to itself: at the head it
-would compute the head's own listing.
-
-A `firewall_widening` document, `docs/HOLDOUT_CONTRACT.md` included, merges without the
-project lead, as SO-11 says, on the reviewer's approving verdict with the Validator's READY
-at its head (decision 0047), when the **base branch's** checker, run on the base tree and on
-the merged tree, shows for every engine class, registered or planned:
-
-- the reachable closure is equal;
-- `ALLOW` and `ALLOW_FILES` are equal;
-- the engine list and each engine's class are equal;
-- the required inputs are equal;
-- `FORBIDDEN` and `FORBIDDEN_FILES` are each no smaller.
-
-No CI job runs that comparison (issue #678), so such a pull request is left to the project
-lead. The Lead lists each merge of such a
-document in its hourly report, one line each, and the project lead may revert any of them
-without a reason.
-
-The following stay with the project lead:
-
-- any change to a reachable set;
-- anything that lets any engine learn from measured flows (decision 0036 point 5);
-- any choice the project lead reserved by name.
-
 ### D. What stays with the project lead
 
 Only these:
 
 - what the top of this file keeps with the project lead: the database writes it names,
-  the changes the contracts job refuses, the approver logins and the repository rulesets
-  (R2 included);
-- widening the validation or NDA firewall. On the code side that means a reachable set
-  and the class's code, which the contracts job refuses (part C). On the database
-  side it means `public_data.flow_estimation_input`, any kind or rule in
-  `validation.flow_truth_year` or `validation.flow_truth_rule` that lets a year reach the
-  estimating side, and any grant under `db/`. In the schema, one `flow_truth_year` row of
+  the approver logins and the repository rulesets (R2 included);
+- widening access to the NDA data (`proprietary`), and any grant under `db/`; a change to
+  what the production model reads: `public_data.flow_estimation_input`, and any kind or
+  rule in `validation.flow_truth_year` or `validation.flow_truth_rule` that lets a year into it. In the schema, one `flow_truth_year` row of
   any kind other than `held` both admits the year's answer-key members for scoring and
   lets the year's other devices into `flow_estimation_input`, so the two cannot be told
   apart. A `held` declaration under SO-5 therefore stays the Validator's; a declaration of
@@ -255,13 +212,13 @@ with the `agents` identity, when all four of the following hold at its full head
 
 A pull request that fails condition 3 only, with an additive or reversible write, merges
 once the Lead has read the write and given a GO by hash for it; its author merges it, and
-the write runs in a write slot. A write that deletes data, overwrites an estimate value or
-widens access to ground truth stays the project lead's: they merge it, or approve it at its
+the write runs in a write slot. A write that deletes data or overwrites an estimate value
+stays the project lead's: they merge it, or approve it at its
 full head for its author to merge.
 
-A pull request that fails condition 4, or changes the golden baseline or the hold-out
-contract, no longer needs the project lead. It merges on the reviewer's approving verdict at
+A pull request that fails condition 4, or changes the golden baseline, no longer needs the
+project lead. It merges on the reviewer's approving verdict at
 its full head, with the Validator's READY at that head where the route asks for one (project
 lead, 2026-11-22, in the Lead session; decision 0047). The Lead lists every merge that
 touches `.github/CODEOWNERS`, `docs/key_numbers.json`, `artifacts/golden/`,
-`docs/HOLDOUT_CONTRACT.md` or this file in its hourly report.
+or this file in its hourly report.

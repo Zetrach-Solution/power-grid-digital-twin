@@ -2,7 +2,7 @@
 
 - Date: 2026-09-13
 - Decided by: project lead
-- Status: accepted
+- Status: superseded by 0069
 
 ## Context
 

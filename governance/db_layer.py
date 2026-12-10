@@ -146,7 +146,7 @@ def _py_spells_superuser(tree):
 
 def su_files(root=ROOT):
     """Every file the superuser rule considers, before its suffix is looked at (the net itself, so a test can show it is
-    not empty: a rule that sees no files reports zero spellers, the way the firewall once reported zero violations)."""
+    not empty: a rule that sees no files reports zero spellers, the way a reach check once reported zero violations)."""
     root = pathlib.Path(root)
     files = [root / f for f in SU_TOP_FILES if (root / f).exists()]
     for d in SU_SCANNED:

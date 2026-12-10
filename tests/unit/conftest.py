@@ -8,15 +8,9 @@ The temp directory is redirected into pytest's tmp_path too, so whatever a test 
 (a scratch directory, a named temp file) lives and dies with the test run instead of piling up in the
 real %TEMP%: a reviewer's runs had left 52 `persist_stage2_*` directories there.
 """
-import copy
-import importlib
-import pathlib
-import sys
 import tempfile
 
 import pytest
-
-REPO = pathlib.Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
@@ -93,25 +87,3 @@ def throwaway_db():
     mp.delenv("DT_DSN", raising=False)                  # the DSN route would bypass the container
     yield name
     mp.undo()
-
-
-# ---- work several test files repeat on the repository as committed: done once per test process ------------------------------------------
-# Each test process (an xdist worker) computes these the first time a test asks for one, and every later test of that process gets the same
-# answer. Both read the repository as committed, which no test changes: a test that plants something does it in its own tmp_path and runs the
-# real function again for the planted answer.
-def _repository_module(folder, name):
-    if str(REPO / folder) not in sys.path:
-        sys.path.insert(0, str(REPO / folder))
-    return importlib.import_module(name)
-
-
-@pytest.fixture(scope="session")
-def _clean_firewall_audit():
-    return _repository_module("governance", "firewall_scope").audit()
-
-
-@pytest.fixture
-def clean_firewall_audit(_clean_firewall_audit):
-    """governance/firewall_scope.py's audit() of the repository as committed, nothing planted: (violations, allowed, closure, undeclared).
-    About 1.5 s each time, and the same answer for every test that asks before it plants, so it is made once per process; a copy per test."""
-    return copy.deepcopy(_clean_firewall_audit)

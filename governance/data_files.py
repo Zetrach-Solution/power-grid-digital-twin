@@ -64,7 +64,7 @@ REQUIRED = (
     "artifacts/fit/fit_device_regional_2024.csv", "artifacts/fit/fit_jika_kensu_2024.csv",
     "artifacts/out/tepco_edges_raw.csv",
     # stage2_monthly_blind.csv stays required although persist stopped reading it (IWA-79, Zetrach-Solution/power-grid-dt-history#27): governance/golden.py's collect() and
-    # dt/validate still read it, so it must be tracked for a clone to check and validate. It left C17's scope, not this list.
+    # dt/validate still read it, so it must be tracked for a clone to check and validate.
     "artifacts/out/stage2_monthly_blind.csv",
     "artifacts/out/national_verdict_v5.csv",
     "artifacts/out/monthly_factor_tepco.json", "artifacts/out/hourshape_factor_tepco.json",

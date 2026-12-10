@@ -46,8 +46,7 @@ from it entirely, and the checker reported zero violations, because it was looki
 at almost nothing.
 
 A checker that quietly narrows is worse than one that fails. Every checker here now
-has a self-test that proves it still bites, and the firewall also asserts its own
-scope (`docs/DATA_CONTRACT.md` §5.1).
+has a self-test that proves it still bites (`docs/DATA_CONTRACT.md` §5.1).
 
 ## A read-only question answered with a writing command
 

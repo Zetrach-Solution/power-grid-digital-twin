@@ -22,7 +22,7 @@ retired names leave the guards with them, and this module goes once nothing impo
 governance/lint_ratchet.py does not count the lines between the two markers below (the one place, besides the registry, where the
 retired names are written on purpose), and tests/unit/test_lint_ratchet.py holds each pair to the registry: every key is the target
 the registry gives the value, and every setting of HOST_NAMED is the one the registry names. It imports the standard library only
-(and dt/paths.py by its file, which uses the standard library only), so dt/db stays a leaf of dt (C17) and dt/paths.py can load it by
+(and dt/paths.py by its file, which uses the standard library only), so dt/db stays a leaf of dt and dt/paths.py can load it by
 its file.
 """
 

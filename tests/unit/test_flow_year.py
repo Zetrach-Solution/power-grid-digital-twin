@@ -133,7 +133,7 @@ def test_the_loaded_years_are_read_with_the_views_year_so_spill_rows_count():
     assert "({_KY_SPILL}) IS NOT TRUE" in block and "SELECT 'KYUSHU', 2024 WHERE EXISTS (SELECT 1 FROM public_data.flow_measured WHERE {_KY_SPILL})" in block
     assert '_KY = f"CASE WHEN {_KY_SPILL} THEN 2024 ELSE fiscal_year END"' in block        # the spill rule and the year it gives are one text
     assert "jisseki_local00_line_2024_09.csv" in block                   # the Kyushu correction is the one the views apply
-    assert "_KY =" not in CC[CC.index("# C31 "):]                        # one definition, not two that can drift
+    assert "_KY =" not in CC[CC.index("# C32 "):]                        # one definition, not two that can drift
 
 
 def test_the_pending_part_says_so_instead_of_passing_silently():
@@ -204,7 +204,7 @@ def test_years_already_decided_are_seeded_from_the_membership_and_a_split_year_s
     assert "HAVING count(DISTINCT rule) > 1" in MIG and "FROM validation.flow_truth_membership m" in MIG
 
 
-def test_the_table_is_reference_usage_so_the_firewall_list_is_unchanged_and_the_loaders_can_read_it():
+def test_the_table_is_reference_usage_and_the_loaders_can_read_it():
     cat = MIG[MIG.index("-- 6. the catalog"):MIG.index("-- 7. the view")]
     assert "'reference')" in cat and "evaluation_only" not in cat and "'source'" not in cat
 

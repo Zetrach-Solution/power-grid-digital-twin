@@ -2,8 +2,7 @@
 
 The foundation ledger (IWA-119) asks every generator in this repository to prove that
 it still reproduces the object of record. The proof is the same each time:
-- name every output by its full committed path, so the firewall's path detector (C17)
-  can resolve it;
+- name every output by its full committed path;
 - rebuild each one into a scratch directory built from the temp directory, never from
   the repository. It is removed when the process exits, normally or through an
   exception; a hard kill leaves it behind in the temp directory;

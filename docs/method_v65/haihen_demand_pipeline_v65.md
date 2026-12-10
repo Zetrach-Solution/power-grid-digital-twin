@@ -19,11 +19,11 @@ The skeleton of the method is that size (the net-flow level) and form (the hourl
 
 The relations are D_net = D_gross − PV and, on the total-demand side, R_gross = R_net + PV (the known PV moves to the left-hand side).
 
-## ⓪ The firewall
+## ⓪ The input boundary
 
 **Why this step exists.** Each substation's demand exists as a measurement inside its utility. Using it would raise accuracy, but the estimate would then be an answer written after reading the answer, and no outside third party could reproduce or check it. What this estimate sets out to show is how far one can get from outside with public data alone. So the line is drawn first.
 
-Inputs are limited to public quantities. Utility-internal records, examiner statistics and measured ground truth do not enter the estimate; they are used for validation only. The design shows the limit a third party can reach with public data alone, and it keeps the validation independent. No later step refers to an outside answer.
+Inputs are limited to public quantities. Utility-internal records, examiner statistics and measured ground truth do not enter the estimate; they are used for validation only. The design shows the limit a third party can reach with public data alone, and it keeps the validation independent. No later step refers to an outside answer. The boundary is this method's research design under decision 0069, not a rule of the platform.
 
 ## ① Purifying the register
 
@@ -290,7 +290,7 @@ estimation method built by a colleague outside PGDT, extended here to all ten
 areas; the platform integrates it as a faithful port of its owner's method, calibration
 included (decision 0013). The map's PV layer reads pv1. The estimate does not, and
 must not: pv1's monthly factor `k` is fitted against each utility's area supply-demand
-figures (their electricity forecast pages), which the validation firewall treats as an examiner statistic
+figures (their electricity forecast pages), which this method's input boundary treats as an examiner statistic
 outside the calibration area. That fit is the owner's to defend; it is recorded here
 so that no document describes pv1 as a public-data-only estimate of PGDT's own.
 
@@ -382,7 +382,7 @@ The annual bias is within ±1.7% in the 9 areas other than Okinawa, and the hour
 
 **The original method and this work.** The method itself is the original method's pipeline. How the weather is taken, the physics of generation following JIS C 8907, the monthly fit of k to area actuals, the combination rules by size band and the handling of self-consumption are all used as in the original. The weather extraction program and the time-series synthesis program (03b_pv_timeseries.R) were ported from R to Python and used after confirming, under the same conditions, that every value matches. What this work added is what nationwide coverage needs: the national capacity collection by size band and the overload-ratio correction of Step 1, repeating Step 3 for 10 areas, adding the curtailment back, and pv1's mesh allocation.
 
-**A note on the fit.** The monthly k is fitted to area actuals, so this single point is where pv1 refers to an area-level actual. The demand estimate does not read pv1, so this reference does not touch the estimate's firewall.
+**A note on the fit.** The monthly k is fitted to area actuals, so this single point is where pv1 refers to an area-level actual. The demand estimate does not read pv1, so this reference does not touch the estimate's input boundary.
 
 **A note on the basis.** Both the fit and the check are at area level, so whether each substation's generation is right cannot be checked. pv1's mesh allocation depends on the connection topology and is uncertain to that extent.
 

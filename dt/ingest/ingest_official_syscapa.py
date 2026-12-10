@@ -90,7 +90,7 @@ MANIFEST = ROOT / "data" / "MANIFEST.yaml"  # tracked; hashes every file under d
 ROW_ORDER_GUARD = "IWA-109"  # remove, with --ack-iwa-109, once Zetrach-Solution/power-grid-dt-history#51 has merged
 NULL = "<NULL>"  # how a NULL is rendered for comparison, so that NULL and '' differ
 
-# Every write spelled out per table, so contracts C23 and C17 can see it.
+# Every write spelled out per table, so contract C23 can see it.
 WRITES = {
     "chubu": (
         "DELETE FROM public_data.chubu_syscapa",

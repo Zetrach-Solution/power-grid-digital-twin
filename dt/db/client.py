@@ -79,7 +79,7 @@ import sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import IO, TYPE_CHECKING, Any, NoReturn, TypeAlias
 
-# dt/db's own leaf, which imports nothing: dt/db imports nothing more of dt (C17)
+# dt/db's own leaf, which imports nothing: dt/db imports nothing more of dt
 from dt.db import retired_names
 
 if TYPE_CHECKING:

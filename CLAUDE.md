@@ -11,7 +11,7 @@ DT_DB_CONTAINER=pgdt-db python governance/verify.py --handover   # taking over: 
 DT_DB_CONTAINER=pgdt-db python governance/verify.py              # day to day, about a minute
 ```
 
-`verify.py` covers the environment, 33 contracts, the published figures and a live engine run.
+`verify.py` covers the environment, 29 contracts, the published figures and a live engine run.
 Contract C27 checks that count against the runner: if they disagree, fix the document, not the
 contract.
 **Everything must be green before you start work**; fix a failure before taking on anything new.
@@ -45,20 +45,10 @@ were green at its merged head (charter §9); if any did not, hold and ask the le
 
 ## Disciplines that protect the result
 
-1. **Validation data is the answer key.** Outside the calibration area (TEPCO), neither ground
-   truth nor examiner statistics (sales, municipal, area supply-demand) may enter a
-   reconstruction (class R) engine, which is every engine registered today, estimate-0.6.5
-   included. Cross-validation that consumes truth (leave-one-out and similar) is forbidden
-   nationally for class R. To improve a class R engine, add public observation; never pull
-   truth into the estimating side. Until the hold-out contract's §7 checks (0036) are green,
-   **no step of the production estimate (class R or published) learns from measured flows or
-   examiner statistics outside the calibration area**; C17 enforces this where it can see (§5.1
-   of `docs/DATA_CONTRACT.md`); elsewhere it binds as a rule. Truth may be read to analyse and
-   score. Research reads every dataset, none sealed; promotion is frozen, scored forward (0050).
 2. **Published figures come only from `docs/key_numbers.json`.** Never type a number into a
    slide, a document, the paper or the map. Generate with `dt/publish/gen_key_numbers.py`.
 3. **Run the contracts after touching the data layer**: `governance/check_contracts.py`,
-   33 of them, from the station-count ladder to the firewalls and provenance.
+   29 of them, from the station-count ladder to the NDA line and provenance.
 4. **Look at it.** After changing the map or a document, open it and look.
 5. **Derived quantities are computed and recorded, never configured.** `LF_REAL` and
    `PLOAD_SCALE` come from the data on every run, never from a config file or a commit message.

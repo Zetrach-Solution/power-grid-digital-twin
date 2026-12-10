@@ -13,7 +13,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -82,15 +81,6 @@ def test_the_assertions_check_the_declared_relations_of_public_data_no_write_no_
     assert f"has_function_privilege('dbt_runner', '{REFRESH}', 'EXECUTE')" in code            # the refresh stays pgdt_platform's (migrate_055)
     assert "pg_has_role('dbt_runner', c.relowner, 'USAGE')" in code                           # and the role cannot act as the owner, whom REFRESH needs
     assert "s NOT IN ('lab_data')" in code                                                 # the schema 047 opened by name is left out of the no-USAGE check, and only that one
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
-    assert "public_data.flow_measured" in fw.FORBIDDEN and "flow_measured" not in _code(SQL)          # the base table with the answer key is never named
 
 
 def test_the_source_is_declared_once_as_an_internal_input_riding_057_and_left_the_undeclared_list():

@@ -11,7 +11,7 @@
 --     rounds to three decimals;
 --   * of two engine keys that bridge to the same station, the smaller key is kept.
 --
--- The firewall: it reads the estimate (lab_data.estimated_demand_fy2024 and its _v5r view), the register (lab_data.substation_master) and the register-key
+-- What it reads: the estimate (lab_data.estimated_demand_fy2024 and its _v5r view), the register (lab_data.substation_master) and the register-key
 -- bridge's master rows (canonical.v_station_key_master), and nothing of the answer key or the held data.
 with products as (
     select 'v5_blind' as product, 'stage2_pvaware_fy2024_' as run_prefix

@@ -62,7 +62,7 @@ number stays taken here.
 | [0009](0009-airflow-on-this-host.md) | Airflow runs on this host now, Linux-native in WSL2, in parallel with Windows (superseded by 0063) | 2026-09-13 | Project lead |
 | 0010 (pgdt-ops) | The lead assistant merges every pull request except two reserved classes | 2026-09-13 | Project lead |
 | [0011](0011-published-figures-from-key-numbers.md) | Published figures are corrected from key_numbers.json, or removed | 2026-09-13 | Project lead |
-| [0012](0012-c17-publication-reads-and-bare-roots.md) | C17 accepts one publication read, and skips a bare root only when it is joined further | 2026-09-13 | Project lead |
+| [0012](0012-c17-publication-reads-and-bare-roots.md) | C17 accepts one publication read, and skips a bare root only when it is joined further (superseded by 0069) | 2026-09-13 | Project lead |
 | [0013](0013-integrated-methods-reproduced-faithfully.md) | A method another researcher owns is reproduced faithfully, and its validity is theirs to claim | 2026-09-13 | Project lead |
 | [0014](0014-two-new-key-numbers.md) | Two new key numbers: TEPCO H0 full-year accuracy and the monthly CV under sample SD | 2026-09-13 | Project lead |
 | 0015 (pgdt-ops) | Agents act under their own identity, merges go through a program, and every framework change is measured (§4 superseded by 0068) | 2026-09-15 | Project lead |
@@ -85,7 +85,7 @@ number stays taken here.
 | [0033](0033-phase-1-starts-now.md) | Phase 1 starts now: a publication database, a read-only API and identity | 2026-10-22 | Project lead |
 | [0034](0034-the-model-is-a-component-and-work-runs-in-lanes.md) | The estimation model is a pluggable component, and the work runs in lanes that route around a blocked one | 2026-10-22 | Project lead |
 | 0035 (pgdt-ops) | New roles and decision records are approved by the reviewer, not the project lead | 2026-10-22 | Project lead |
-| [0036](0036-the-answer-key-is-a-registered-hold-out-and-engines-have-classes.md) | The answer key is a registered hold-out, and engines have classes | 2026-10-23 | Project lead |
+| [0036](0036-the-answer-key-is-a-registered-hold-out-and-engines-have-classes.md) | The answer key is a registered hold-out, and engines have classes (superseded by 0069) | 2026-10-23 | Project lead |
 | [0037](0037-an-engine-is-rebuilt-behind-the-interface-not-copied-in.md) | A new engine is rebuilt behind the engine interface, not copied in | 2026-10-24 | Project lead |
 | [0038](0038-members-see-all-content.md) | Members see all content, per-substation values included | 2026-10-27 | Project lead |
 | [0039](0039-members-see-measured-flows.md) | Members see measured flows; the data is the product | 2026-11-02 | Project lead |
@@ -117,6 +117,7 @@ number stays taken here.
 | [0066](0066-claude-code-action-for-the-agent-pipeline.md) | Evaluate anthropics/claude-code-action as the replacement for the agent dispatch, revision loop and review runner; guards move to the merge (Proposed; trial first) | 2026-12-09 | Project lead (direction); the trial awaits approval |
 | [0067](0067-tiered-gates-heavy-checks-run-in-the-merge-queue.md) | Tiered gates: a pull request keeps the fast checks, the database job and the full suite run in the merge queue, the end-to-end specs on request only (superseded by 0068) | 2026-12-08 | Project lead |
 | [0068](0068-the-pull-request-path-is-one-required-check-and-the-ruleset.md) | The pull request path is one required check and the ruleset; the admin role is the only bypass, in pull-request mode, and Rule insights record it; the homegrown main audit and the merge queue retire (supersedes 0067, and 0015 §4 and 0046 in part) | 2026-12-09 | Project lead |
+| [0069](0069-the-validation-firewall-is-a-research-rule.md) | The validation firewall is a research rule, not a rule of the system; data-leakage control lives with each model: its model card, its registered evaluation set and lineage | 2026-12-10 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,

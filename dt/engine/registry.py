@@ -8,7 +8,7 @@ An entry has:
     id            the engine's id, equal to the file name; the class attribute `engine_id` of its entry point must equal it
     entry_point   "package.module:Class", a `BaseEngine` subclass
     module        the estimation package the entry runs (what a run record stores as its engine); it must exist, and is not imported here
-    engine_class  R, S, F or W (decision 0036); the class attribute `engine_class` of the entry point must equal it
+    engine_class  R, S, F or W (decision 0036, kept by 0069); the class attribute `engine_class` of the entry point must equal it
     aliases       a list of `champion` and `challenger`
     params        the scientific parameters' version under conf/model (optional)
 

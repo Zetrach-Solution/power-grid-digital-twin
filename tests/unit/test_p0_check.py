@@ -167,7 +167,7 @@ def test_p0_is_wired_to_the_check_and_names_every_output_in_full():
     # The record function is handed to the Recorder, never called directly, so check
     # mode cannot write a constant.
     assert "_derived.record(" not in txt
-    # Each output is a full path (Zetrach-Solution/power-grid-dt-history#53: C17 cannot resolve a directory plus a list of names).
+    # Each output is a full path (Zetrach-Solution/power-grid-dt-history#53), never a directory plus a list of names.
     assert 'STATION_LEVELS = pathlib.Path(ROOT) / "artifacts" / "out" / "station_levels_v6.csv"' in txt
     assert 'NATIONAL_VERDICT = pathlib.Path(ROOT) / "artifacts" / "out" / "national_verdict_v6.csv"' in txt
     assert re.search(r"to_csv\(\s*OUT\[STATION_LEVELS\]", txt) and re.search(r"to_csv\(\s*OUT\[NATIONAL_VERDICT\]", txt)

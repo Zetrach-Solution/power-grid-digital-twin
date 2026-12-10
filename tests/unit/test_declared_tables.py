@@ -16,12 +16,11 @@ sys.path.insert(0, str(REPO / "governance"))
 import declared_tables as dtb  # noqa: E402
 
 LAB, PUB = dtb.LAB, dtb.PUB
-NONE = lambda rel: None  # noqa: E731  (a firewall that forbids nothing, for the fake catalogue)
 
 
-def row(schema, name, kind="r", partition="f", extension="f", listed="t"):
+def row(schema, name, kind="r", partition="f", extension="f", listed="t", evaluation="f"):
     """One row as CATALOGUE_SQL returns it through the runner's q(): every field a string."""
-    return [schema, name, kind, partition, extension, listed]
+    return [schema, name, kind, partition, extension, listed, evaluation]
 
 
 def manifest(sources=(), models=()):
@@ -39,7 +38,7 @@ GRANTS = {"pub_tables": ["station"]}
 
 
 def verdict(rows=CATALOGUE, mani=MANIFEST, grants=GRANTS, baseline=None, first=None, owners=("platform", "estimation")):
-    lab, _, _ = dtb.lab_catalogue(rows, forbidden=NONE)
+    lab, _, _ = dtb.lab_catalogue(rows)
     return dtb.judge(lab | dtb.publish_catalogue(grants), dtb.declared(mani), baseline or {}, first, owners)
 
 
@@ -109,21 +108,21 @@ def test_an_ephemeral_model_and_a_test_declare_no_table():
 
 
 def test_a_relation_hidden_from_the_reading_role_is_still_judged():
-    lab, _, hidden = dtb.lab_catalogue(CATALOGUE + [row("digital_twin", "v_planted", kind="v", listed="f")], forbidden=NONE)
+    lab, _, hidden = dtb.lab_catalogue(CATALOGUE + [row("digital_twin", "v_planted", kind="v", listed="f")])
     assert f"{LAB}.digital_twin.v_planted" in lab and hidden == {f"{LAB}.dbt_dev.substation_pv", f"{LAB}.digital_twin.v_planted"}
 
 
 # ---- what is out of scope, and only that ------------------------------------------------------------------------------------------------------
 def test_the_out_of_scope_relations_are_left_out_with_their_reason():
     rows = CATALOGUE + [row("validation", "flow_truth_rule"), row("proprietary", "sm_any"), row("pg_temp_3", "scratch"), row("information_schema", "tables", kind="v"),
-                        row("public", "spatial_ref_sys", extension="t"), row("lab_data", "estimated_demand_fy2024_tepco", partition="t"), row("public_data", "meti_demand_stats")]
-    lab, left, _ = dtb.lab_catalogue(rows)                     # the real firewall list: public_data.meti_demand_stats is FORBIDDEN
+                        row("public", "spatial_ref_sys", extension="t"), row("lab_data", "estimated_demand_fy2024_tepco", partition="t"), row("public_data", "meti_demand_stats", evaluation="t")]
+    lab, left, _ = dtb.lab_catalogue(rows)                     # the catalogue marks public_data.meti_demand_stats evaluation_only
     assert lab == {f"{LAB}.canonical.node", f"{LAB}.canonical.demand", f"{LAB}.dbt_dev.substation_pv"}
-    assert sum(left.values()) == 7 and left[dtb.WHY_FORBIDDEN] == 1 and left[dtb.WHY_PARTITION] == 1 and left[dtb.WHY_EXTENSION] == 1
+    assert sum(left.values()) == 7 and left[dtb.WHY_EVALUATION] == 1 and left[dtb.WHY_PARTITION] == 1 and left[dtb.WHY_EXTENSION] == 1
 
 
 def test_a_new_schema_is_in_scope_without_anyone_listing_it():
-    lab, _, _ = dtb.lab_catalogue([row("tenant_a", "scenario")], forbidden=NONE)
+    lab, _, _ = dtb.lab_catalogue([row("tenant_a", "scenario")])
     assert lab == {f"{LAB}.tenant_a.scenario"}
 
 
@@ -136,6 +135,7 @@ def test_the_query_leaves_the_proprietary_and_validation_schemas_out_itself():
     bound = dbc._statement(sql, params)
     assert "n.nspname <> ALL('{information_schema,proprietary,validation}') AND left(n.nspname, 3) <> 'pg_'" in bound
     assert "information_schema.tables" in sql and "relispartition" in sql and "deptype = 'e'" in sql
+    assert "metadata.table_catalog" in sql and "usage IN ('evaluation_only', 'source')" in sql
 
 
 # ---- the baseline list: shrinks, never grows ---------------------------------------------------------------------------------------------------
@@ -214,7 +214,7 @@ def test_the_withheld_schemas_and_the_copy_s_mark_are_the_development_copy_s():
 
 
 def test_a_baseline_line_of_a_withheld_schema_is_set_aside_on_the_copy_alone():
-    db = next(iter(dtb.lab_catalogue(CATALOGUE, forbidden=NONE)[0])).split(".")[0]      # the warehouse database's name, as the catalogue gives it
+    db = next(iter(dtb.lab_catalogue(CATALOGUE)[0])).split(".")[0]      # the warehouse database's name, as the catalogue gives it
     base = {f"{db}.exp_estimation.trial": "estimation", f"{db}.canonical.gone": "platform", "pgdt_pub.exp_estimation.x": "platform"}
     assert dtb.unheld(base, ("exp_estimation",), True) == [f"{db}.exp_estimation.trial"]
     assert dtb.unheld(base, (), True) == []
@@ -250,7 +250,7 @@ def test_a_mutant_without_the_comparison_is_caught_by_its_self_test_and_by_these
     m = mutant()
     ok, lines = m.self_test()
     assert not ok and any("FAILED: an undeclared table" in l for l in lines)
-    lab, _, _ = m.lab_catalogue(CATALOGUE + [row("lab_data", "planted")], forbidden=NONE)
+    lab, _, _ = m.lab_catalogue(CATALOGUE + [row("lab_data", "planted")])
     assert m.judge(lab, m.declared(MANIFEST), {}, None, ()) == {}           # the mutant lets the planted table through, which the tests above refuse
     with pytest.raises(AssertionError):
         assert m.judge(lab, m.declared(MANIFEST), {}, None, ()) == {"undeclared": [f"{LAB}.lab_data.planted"]}

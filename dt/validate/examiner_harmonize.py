@@ -6,7 +6,7 @@ The physics, shown on the data (2026-07-18):
   EGC monthly sales are on a meter-reading-month basis, roughly calendar-month consumption lagged by half a
   month. In all ten areas corr(EGC_m, a*OCCTO_{m-1} + (1-a)*OCCTO_m) jumps to 0.93-0.98 at a = 0.3-0.5.
   TEPCO ground-truth wedge: truth/EGC monthly CV = 0.094 (the examiner floor); est/truth residual CV = 0.015.
-Method (firewall: a is fitted between the two examiner statistics, EGC and OCCTO, only; our estimate is what
+Method (a is fitted between the two examiner statistics, EGC and OCCTO, only; our estimate is what
 gets transformed and takes no part in the fit):
   1) a_u = argmax corr(EGC(m), a*OCCTO(m-1) + (1-a)*OCCTO(m))  [FY2024, 12 months, OCCTO 2024-03 available]
   2) est_b(m) = a*est(m-1) + (1-a)*est(m)  [11 months without April: there is no est for 2024-03]

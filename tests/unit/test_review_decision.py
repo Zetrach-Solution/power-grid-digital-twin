@@ -1,4 +1,4 @@
-"""The approval decision (governance/review_decision.py): empty findings and no firewall_widening path, only at the head that was reviewed."""
+"""The approval decision (governance/review_decision.py): empty findings, only at the head that was reviewed."""
 import json
 import pathlib
 import re
@@ -13,30 +13,23 @@ import review_decision as rd  # noqa: E402
 
 HEAD = "a" * 40
 OTHER = "b" * 40
-RULES = ("dbt/firewall_check.py", "dt/firewall/")
 CLEAN = {"reviewed_head": HEAD, "blocking": []}
 
 
 def decide(**over):
-    kw = dict(head=HEAD, findings=CLEAN, changed_paths=["dt/foo.py", "docs/x.md"], rules=RULES)
+    kw = dict(head=HEAD, findings=CLEAN, changed_paths=["dt/foo.py", "docs/x.md"])
     kw.update(over)
     return rd.decide(**kw)
 
 
-def test_empty_findings_and_no_firewall_path_approve():
+def test_empty_findings_approve():
     d = decide()
     assert d["approve"] and d["action"] == "approve" and d["reasons"] == [] and all(d["conditions"].values())
 
 
-@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/reviewer.yml", "governance/policy.py", "dt/engine/registry.py"])
+@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/reviewer.yml", "governance/policy.py", "dt/engine/registry.py", "dbt/firewall_check.py"])
 def test_owned_and_workflow_paths_do_not_stop_the_approval(path):
     assert decide(changed_paths=[path])["approve"]      # the ruleset holds the merge for the code owner by itself
-
-
-@pytest.mark.parametrize("path", ["dbt/firewall_check.py", "dt/firewall/rules.py"])
-def test_a_firewall_widening_path_is_a_person_s_and_asks_for_changes(path):
-    d = decide(changed_paths=["dt/foo.py", path])
-    assert not d["approve"] and d["action"] == "revise" and not d["conditions"]["firewall"] and path in d["reasons"][0]
 
 
 def test_a_blocking_finding_asks_for_changes_and_is_quoted():
@@ -52,7 +45,6 @@ def test_a_blank_blocking_entry_is_not_a_finding():
 def test_findings_that_are_not_the_expected_shape_approve_nothing_and_ask_for_nothing(findings):
     d = decide(findings=findings)
     assert not d["approve"] and d["action"] == "none"
-    assert decide(findings=findings, changed_paths=["dbt/firewall_check.py"])["action"] == "none"
 
 
 @pytest.mark.parametrize("head,findings", [(HEAD, {"reviewed_head": OTHER, "blocking": []}), (HEAD, {"blocking": []}), ("short", {"reviewed_head": "short", "blocking": []}), ("", CLEAN)])
@@ -65,18 +57,10 @@ def test_no_changed_files_read_approves_nothing():
     assert not decide(changed_paths=[])["approve"]
 
 
-def test_firewall_rules_are_read_from_guarded_paths_without_a_yaml_library():
-    text = (ROOT / "governance" / "policies" / "guarded_paths.yaml").read_text(encoding="utf-8")
-    doc = yaml.safe_load(text)["paths"]
-    assert set(rd.firewall_paths(text)) == {p for p, v in doc.items() if isinstance(v, dict) and v.get("class") == "firewall_widening"}
-    assert "dbt/firewall_check.py" in rd.firewall_paths(text) and "docs/key_numbers.json" not in rd.firewall_paths(text)
-    assert rd._rules(None) == () and rd._rules("/no/such/file") == ()
-
-
 def test_the_approval_names_the_sha_in_a_marker_the_audit_reads():
     body = rd.approval_body(7, decide())
     assert f"<!-- {rd.MARKER} pr=7 sha={HEAD} -->" in body
-    assert rd.summary_line(7, decide()) == f"auto-approved: pull request #7, sha {HEAD}, blocking=yes firewall=yes"
+    assert rd.summary_line(7, decide()) == f"auto-approved: pull request #7, sha {HEAD}, blocking=yes"
 
 
 def test_the_comment_is_the_review_and_says_when_the_diff_was_cut():
@@ -94,8 +78,7 @@ def _write(tmp_path, name, data):
 
 
 def _cli(tmp_path, findings, files=("dt/foo.py",)):
-    return ["--pr", "7", "--head", HEAD, "--files", _write(tmp_path, "f.json", list(files)), "--findings", findings,
-            "--guarded", str(ROOT / "governance" / "policies" / "guarded_paths.yaml"), "--out", str(tmp_path / "d.json"),
+    return ["--pr", "7", "--head", HEAD, "--files", _write(tmp_path, "f.json", list(files)), "--findings", findings, "--out", str(tmp_path / "d.json"),
             "--comment", str(tmp_path / "comment.md"), "--review", str(tmp_path / "review.md"), "--summary", str(tmp_path / "summary.md")]
 
 
@@ -106,13 +89,11 @@ def test_cli_approves_and_writes_the_comment_the_approval_and_one_summary_line(t
     assert len((tmp_path / "summary.md").read_text().splitlines()) == 1
 
 
-def test_cli_asks_for_changes_on_a_finding_and_on_a_firewall_path(tmp_path):
+def test_cli_asks_for_changes_on_a_finding(tmp_path):
     blocked = _write(tmp_path, "r.json", {"reviewed_head": HEAD, "blocking": ["x.py:1: wrong"]})
     assert rd.main(_cli(tmp_path, blocked)) == 0
     assert json.loads((tmp_path / "d.json").read_text())["action"] == "revise" and "x.py:1: wrong" in (tmp_path / "review.md").read_text()
     assert not (tmp_path / "summary.md").exists()
-    assert rd.main(_cli(tmp_path, _write(tmp_path, "c.json", CLEAN), files=("dbt/firewall_check.py",))) == 0
-    assert json.loads((tmp_path / "d.json").read_text())["action"] == "revise"
 
 
 def test_cli_posts_nothing_on_a_missing_or_broken_findings_file(tmp_path):

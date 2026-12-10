@@ -12,8 +12,8 @@ ONLOOP = ROOT / ".github" / "onloop"
 PROMPT = " ".join((ONLOOP / "reviewer.prompt.md").read_text(encoding="utf-8").split())
 
 
-def test_the_prompt_names_correctness_the_firewall_disclosure_and_secrets_in_a_few_hundred_words():
-    for needle in ("Correctness", "The validation firewall", "discipline 1 of `CLAUDE.md`", "Disclosure and secrets", "docs/key_numbers.json"):
+def test_the_prompt_names_correctness_disclosure_and_secrets_in_a_few_hundred_words():
+    for needle in ("Correctness", "Disclosure and secrets", "docs/key_numbers.json"):
         assert needle in PROMPT, needle
     assert len(PROMPT.split()) < 450
 

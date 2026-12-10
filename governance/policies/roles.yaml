@@ -12,7 +12,7 @@
 #   tier       the review decision 0010 §1 asks for: full (the strongest model), routine,
 #              or light (CI, the author's proof and the lead reading the diff)
 #   reserved   a class of decision 0010 §2, as reviewer.md §6 names them: lead_assistant_pr, project_lead_approval, decisions, authority
-#              (claims and firewall_widening are in guarded_paths.yaml).
+#              (claims is in guarded_paths.yaml).
 #              Unconditional unless `conditional`
 #   conditional  true when only some changes are reserved (a widening, a moved estimate):
 #              the reviewer decides, and CODEOWNERS does not name the path
@@ -25,9 +25,9 @@
 owners: [platform, control_plane, estimation, validator, product, designer, data_engineer, writer, pm, lead, project_lead]
 tiers: [full, routine, light]
 reserved_classes: [lead_assistant_pr, project_lead_approval, decisions, authority, new_role]
-# Who approves each class (decision 0024, amended by 0035, 0046 and 0047). The reviewer approves every class: claims and
-# firewall widening (0047: with the Validator's READY at the head where the route asks for one, and behind the contracts
-# job's golden, key-numbers and C17 checks), decision records, a new role (0035; `new_role`) and authority (who may do what: the agent definitions, the merge checks and their tests, charter
+# Who approves each class (decision 0024, amended by 0035, 0046, 0047 and 0069). The reviewer approves every class: claims
+# (0047: with the Validator's READY at the head where the route asks for one, and behind the contracts
+# job's golden and key-numbers checks), decision records, a new role (0035; `new_role`) and authority (who may do what: the agent definitions, the merge checks and their tests, charter
 # §3 and §6, this file). A class missing here, or any value other than `reviewer`, is read as project_lead.
 reserved_approver:
   decisions: reviewer
@@ -40,15 +40,14 @@ reserved_approver:
 # `lead` is the lead assistant (decision 0019 §4): it merges its own pull requests (SO-11)
 # after an independent review.
 project_lead_account: "@Zhihua-Zhong"
-# The gate files and the firewall code the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
+# The gate files and the engine registry the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
 # .github/CODEOWNERS (generated from this list by governance/policy.py --codeowners), and the repository ruleset's require_code_owner_review makes GitHub ask for
 # that review. Each entry is one tracked file, or a directory ending in / that holds one; C29 fails on one that is not. CLAUDE.md, docs/charter/** and
 # .github/workflows/ are not here: the AI review approves them by policy, and the ruleset's Rule insights and the audit log record every merge to main.
-# The firewall entries are contract C17's checker, the guarded paths and what C17 reads to decide (the engine
-# registry and its loaders, conf/model/engines/); requirements_lock.txt is left out on purpose (the dependency audit covers it).
+# The engine entries are the guarded paths and the engine registry with its loaders (conf/model/engines/),
+# which name the engine that produces the published estimate; requirements_lock.txt is left out on purpose (the dependency audit covers it).
 code_owner_review:
   - .github/CODEOWNERS
-  - governance/firewall_scope.py
   - governance/guarded_paths.py
   - governance/policy.py
   - orchestration/setup_pgdt_env.ps1
@@ -67,7 +66,7 @@ code_owner_review:
   - __pycache__/
   - governance/policies/guarded_paths.yaml
 defaults: {tier: routine}
-# The guarded paths live in governance/policies/guarded_paths.yaml: the classes claims and firewall_widening, their approver, and which paths carry them.
+# The guarded paths live in governance/policies/guarded_paths.yaml: the class claims, its approver, and which paths carry it.
 # policy.load() merges that file into this one, so a reader of the policy sees one dict. A rule named there needs a
 # rule here too (its owner and tier).
 
@@ -85,7 +84,6 @@ paths:
   infra/:            {owner: platform}          # decision 0059: Terraform for the layers provisioned through an API (E38)
   governance/check_contracts.py:       {owner: platform, tier: full}
   governance/db_migration_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
-  governance/input_provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/provenance_archive.txt: {owner: platform, tier: full}   # C21's list of archived-history commits: an added line accepts a run's provenance, so it gets a full review
   governance/superuser_literal_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
@@ -95,8 +93,6 @@ paths:
   tests/unit/test_lint_ratchet.py:    {owner: platform, tier: full}   # carries the base-branch comparison; weakening it lets the baseline rise unseen (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
   governance/host_paths.py:           {owner: platform, tier: full}   # a ratchet: an allow-list entry lets a host path literal through (Zetrach-Solution/power-grid-dt-history#1841)
   governance/concern_registry.py:     {owner: platform, tier: full}   # C44's checker: a weakened signature lets a second mechanism through unseen
-  governance/firewall_scope.py:        {owner: platform, tier: full}
-  governance/firewall_scope_selftest.py: {owner: platform, tier: full}
   governance/policies/roles.yaml:      {owner: lead, tier: full, reserved: lead_assistant_pr}   # charter §5 as data; a change that moves who approves is authority, which the reviewer approves
   # The merge checks' configuration (decisions 0015 and 0046). Tier full. A review counts only
   # from the reviewer identity or the project lead (decision 0019 §4); the configuration
@@ -117,8 +113,8 @@ paths:
   orchestration/:    {owner: control_plane}                 # decision 0007 point 5; control plane from 2026-10-06
   dbt/:              {owner: control_plane, tier: full}     # IWA-123: dbt project; each model writes only its target's schema (dbt_dev, dbt_prod), and a reader's name becomes a view over a dbt_prod model only by a migration (migrate_070 for canonical.substation_pv)
   dbt/models/input_coverage.sql: {owner: platform, tier: full}   # the rows public_data.input_coverage serves (migrate_058): a change is a change of a relation readers and C15 read
-  dbt/firewall_check.py: {owner: control_plane, tier: full}   # the dbt firewall's second line, and C17's reader of the source declarations (guarded_paths.yaml: firewall_widening)
-  dbt/grants.yml:    {owner: control_plane, tier: full}     # what dbt_runner may read; its views_by_migration block is an input of C17 (guarded_paths.yaml: firewall_widening, conditional)
+  dbt/firewall_check.py: {owner: control_plane, tier: full}   # the NDA line's second line for dbt: no name of the proprietary schema
+  dbt/grants.yml:    {owner: control_plane, tier: full}     # what dbt_runner may read
   .semgrep/:         {owner: platform, tier: full}          # code_structure_rules (decision 0059): the semgrep rules and their fixtures
   RUNBOOK.md:        {owner: platform, tier: light}
   PORTABILITY.md:    {owner: platform, tier: light}
@@ -183,7 +179,6 @@ paths:
   dt/validate/:      {owner: validator}
   artifacts/validation/: {owner: validator, decide: "validation outputs"}
   output/validation/: {owner: validator, decide: "the map's validation data; product holds output/"}
-  docs/HOLDOUT_CONTRACT.md:            {owner: validator, tier: full}   # decision 0036: the answer key for engine classes S, F and W; merges on the reviewer's approval with the Validator's READY (decision 0047)
 
   # ── the product engineer: the front end from 2026-10-22 (project lead, Lead session; docs/charter/roles/product-engineer.md)
   web/:              {owner: product, tier: routine}   # the grid product's front end; reads the view artefacts dt/publish builds

@@ -35,10 +35,8 @@ is one.
 
 **Reading truth is not using it.** Outside the calibration area, nothing computed
 from truth may become an input to the estimate: not a coefficient, not a residual
-correction, not a trained weight, not a list of stations chosen by their error.
-Contract C17 checks that the estimate reaches truth only through the paths listed in
-`governance/firewall_scope.py`. Its reachable set includes the producers of every
-file the engine reads, so an artefact fitted on truth is caught however it arrives.
+correction, not a trained weight, not a list of stations chosen by their error. This is the
+research rule of decision 0069; the model card names what the estimate learns from.
 **Scores inform which method to choose; they never become an input to the estimate.**
 
 Supervised learning with truth as the label is an experiment, run in the experiment
@@ -98,8 +96,8 @@ there a signal? Only a signal justifies a `data-request` for formal ingestion by
 platform engineer. Data becomes production data when an experiment that uses it is
 adopted.
 
-**The forking-paths risk.** The firewall keeps truth out of the formula. It does not
-keep truth out of the choice of formula: thirty variants tried against the same
+**The forking-paths risk.** Keeping truth out of the formula does not keep it out of
+the choice of formula: thirty variants tried against the same
 truth stations, keeping the best, will partly select noise. The usual remedy is a
 sealed set of truth stations that is never used to choose between methods and is
 consulted once, to confirm an adoption. Whether PGDT adopts one is a methodology

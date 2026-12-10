@@ -12,7 +12,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_034_dbt_grid_grants.sql"
@@ -59,14 +58,6 @@ def test_the_sql_is_tied_to_select_by_migration_table_by_table_in_every_place_it
     start = code.index("GRANT SELECT ON")
     assert sorted(re.findall(r"grid\.([a-z_0-9]+)", code[start:code.index("TO dbt_runner;", start)])) == names
     assert f"declared int := {len(names)};" in code
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_four_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL                               # the closing assertion checks it is unreadable
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
 
 
 def test_the_file_declares_only_the_schema_grid_in_this_migration():

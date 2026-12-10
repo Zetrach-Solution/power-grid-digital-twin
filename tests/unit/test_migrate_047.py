@@ -15,7 +15,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_047_dbt_station_inputs.sql"
@@ -71,7 +70,6 @@ def test_the_bridge_is_never_granted_and_its_schema_stays_closed():
     assert "validation" not in GRANTS["usage"] and "validation" not in GRANTS["usage_by_migration"]["047"]
     assert "validation" in GRANTS["no_access"] and "validation" not in (GRANTS.get("no_access_opened_by_migration") or {})
     assert not any(r.startswith("validation.") for r in list(GRANTS["select"]) + SELECT)
-    assert "validation.station_key_map" in fw.NOT_TRUTH and "validation.station_key_map" not in fw.FORBIDDEN
 
 
 def test_the_view_is_pinned_to_the_master_rows_and_the_three_key_columns_in_the_file_and_the_block():
@@ -131,11 +129,3 @@ def test_the_files_030_034_and_040_are_unchanged_by_this_migration_because_no_ac
     assert "lab_data" in GRANTS["no_access"]                                              # migrations 030 to 046 grant nothing there: their generated assertions are as they were
     assert GRANTS["no_access_opened_by_migration"] == {"lab_data": "047"}
     assert [m for m, u in GRANTS["usage_by_migration"].items() if "lab_data" in u] == ["047"]
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL                                                      # the closing assertion checks it is unreadable
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]

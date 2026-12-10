@@ -74,7 +74,7 @@ something in a way the protocol does not cover. It says so rather than improvisi
 A review lens (project charter §4), with no standing session. The scoring itself needs
 no agent at all: it runs as code, in CI or on request. The agent is started as a
 subagent through `.claude/agents/validator.md` for one task, when a pull request
-changes a number, a claim, a data path, the validation side, the firewall, disclosure
+changes a number, a claim, a data path, the validation side, disclosure
 or the published figures, or when a ticket asks for a write-up. It reads the pull
 request at its head, posts its READY or its findings there, and exits.
 

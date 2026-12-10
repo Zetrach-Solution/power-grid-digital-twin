@@ -46,7 +46,7 @@ def test_a_hold_is_not_an_answer_key_and_the_file_says_so():
     assert "members of the truth membership; a hold is not an answer key" in MIG     # the closing check
 
 
-def test_the_hold_table_is_reference_usage_so_the_firewall_list_is_unchanged():
+def test_the_hold_table_is_reference_usage():
     assert "'reference')" in MIG and "evaluation_only" not in MIG and "'source'" not in MIG
 
 

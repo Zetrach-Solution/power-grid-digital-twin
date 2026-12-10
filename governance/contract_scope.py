@@ -19,7 +19,7 @@ import subprocess
 import tomllib
 
 DB_CONTRACTS = frozenset({"C1", "C2", "C4", "C8", "C10", "C12", "C13", "C14", "C15", "C21", "C28",
-                          "C30", "C31", "C32", "C33", "C34", "C37", "C42", "C43"})
+                          "C30", "C32", "C33", "C34", "C37", "C42", "C43"})
 # A change confined to these cannot change a database contract. docs/key_numbers.json is read by C15 and by C28, so it is not in.
 SKIP_DB_PREFIXES = ("web/", "docs/", "orchestration/", "tests/", ".github/", "conf/gateway/")      # not conf/: conf/model and conf/run are the engine's own configuration
 SKIP_DB_EXCEPT = ("docs/key_numbers.json",)
@@ -128,12 +128,12 @@ def dependencies(src, secs):
     return deps
 
 
-# Contracts that check what the database HOLDS, with no input from the repository's code: C1 (no answer-key row in the estimation input), C2 (fill rate), C30 (a measured
+# Contracts that check what the database HOLDS, with no input from the repository's code: C1 (no evaluation-set row in the estimation input), C2 (fill rate), C30 (a measured
 # device with a secondary voltage is a transformer), C33 (the answer-key membership agrees with the flag and the rule), C34 (devices held out of the estimation input are not
 # answer-key members). A code pull request does not write the database, so it cannot change their answer; they re-check an unchanged database (about six minutes
 # together on the development host, three full scans of the measured flows: RUNBOOK, "Contracts that check database state").
 # They are not run for a pull request in CI. They run in full where the database can have changed: verify.py after a write and the slots' runs, post-merge verify,
-# and the daily 05:00 run of the pgdt_verify job (gates.yml runs on pull requests and by hand only). C17 (the code-side firewall: the estimating side reads no validation-only source) and C15 stay on every pull request.
+# and the daily 05:00 run of the pgdt_verify job (gates.yml runs on pull requests and by hand only). C15 stays on every pull request.
 STATE_CONTRACTS = frozenset({"C1", "C2", "C30", "C33", "C34"})
 
 

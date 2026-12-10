@@ -19,7 +19,7 @@ Why it should work. Which error component it acts on (see `docs/ACCURACY.md`).
 How large that component is in the current scores, and therefore the largest gain
 this could deliver. If the expected effect exceeds it, say so here.
 
-## Firewall
+## Evaluation data (the research rule, decision 0069)
 Does it use data? Is that data public observation, or validation truth or an
 examiner statistic? If it is unclear, treat it as truth and escalate.
 

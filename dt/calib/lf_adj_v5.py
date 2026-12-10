@@ -5,7 +5,7 @@
 `artifacts/out/national_verdict_v5.csv` supplies `lf_adj`, the area adjustment the engine
 applies to the level (dt/engine/estimate/v6_5/engine.py:85-86). The run that produced it
 was interactive and was never saved. Its formula survives only in the message of archive
-commit 4b32fcb (2026-07-17), and it is recorded in governance/firewall_scope.py:109-113:
+commit 4b32fcb (2026-07-17):
 
     LF = -0.130 - 0.013 * manu_share + 0.0801 * ln(hh_per_cap), scaled so TEPCO equals its own
 
@@ -50,9 +50,8 @@ from dt.calib import regen_check as _check  # noqa: E402
 
 NATIONAL_VERDICT_V5 = pathlib.Path(ROOT) / "artifacts" / "out" / "national_verdict_v5.csv"
 
-# The recorded formula, not a fitted value: archive commit 4b32fcb, and
-# governance/firewall_scope.py:109-113, which also records the 1,116 TEPCO stations it was
-# fitted on. Its R² of 0.355 is recorded only in the archive, in 4b32fcb's message and in
+# The recorded formula, not a fitted value: archive commit 4b32fcb, which also records the
+# 1,116 TEPCO stations it was fitted on. Its R² of 0.355 is recorded only in the archive, in 4b32fcb's message and in
 # the archive's persist_stage2_fy2024.py:90, and nowhere in this repository. This script
 # checks the formula and never changes it.
 RECORDED = {"intercept": -0.130, "manu": -0.013, "hh": 0.0801}

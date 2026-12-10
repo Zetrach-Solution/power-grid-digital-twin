@@ -22,7 +22,7 @@ The two sides are exactly what the engine reads, keyed by a stable id:
   roster    canonical.haihen_roster rows with capacity; key (utility, national_id)
 
 Every empty key must be listed in governance/empty_key_ledger.txt. The ledger is a
-ratchet, like C17b's and C20's: a row may leave it, never join it, and a listed row
+ratchet, like C20's: a row may leave it, never join it, and a listed row
 that is gone or no longer empty fails until its line is deleted. Contract C14 runs
 self_test() first, then this, and holds the ledger's size and the row counts to
 limits written in check_contracts.py.

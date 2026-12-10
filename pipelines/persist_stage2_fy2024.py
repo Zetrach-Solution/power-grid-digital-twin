@@ -115,8 +115,8 @@ SLOT_SQL = """INSERT INTO lab_data.estimation_run
 def persist_record(stations, src, rows_per_station, utility):
     """What the run's rows contain, recorded in the transaction that writes them (migrate_056): stations, rows and the stations by source layer.
 
-    Kept here and not imported from dt/registry/run_record.py: that module reads the record back (C15), and importing it would add a module to the
-    estimating side's reachable closure, which C17 holds (a change to a reachable set stays with the project lead).
+    Kept here and not imported from dt/registry/run_record.py: that module reads the record back (C15), and the engine's side imports nothing
+    of the validation side.
     tests/unit/test_run_record.py holds this equal to run_record.build and to a fresh count of the rows."""
     by_src = {}
     for sid, s in zip(stations, src, strict=False):
@@ -164,8 +164,8 @@ def build_params(utility, table):
                  "of their nearest measured neighbours",
         "pv": "zero-fit regional PV (lab_data.pv_regional_gen) less curtailment "
               "(public_data.pv_curtailment_fy2024), allocated by effective capacity",
-        "firewall": "no validation truth or examiner statistic outside the TEPCO calibration "
-                    "paths listed in governance/firewall_scope.py",
+        "inputs_not_read": "no measured flow or examiner statistic outside the TEPCO calibration "
+                           "(the model card, docs/MODEL_CARD.md, names the inputs)",
     }
 
 

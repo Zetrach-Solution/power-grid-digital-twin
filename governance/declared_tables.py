@@ -26,8 +26,8 @@ The two sets it compares:
 Relations are named database.schema.table, so a schema of the same name in the two databases cannot be confused.
 
 Out of scope, each with its reason (OUT_OF_SCOPE_SCHEMAS, and the three rules after it): the validation and proprietary schemas, the
-server's own schemas, an extension's own objects, a partition (its parent is what is declared), and the tables
-governance/firewall_scope.FORBIDDEN names in other schemas.
+server's own schemas, an extension's own objects, a partition (its parent is what is declared), and a relation the catalogue marks
+evaluation_only or source.
 
 The baseline list (governance/undeclared_tables_baseline.txt): the relations undeclared on the day this contract landed, each with its
 owner, a role of governance/policies/roles.yaml. A listed relation that has since been declared, or no longer exists, fails until its line
@@ -69,23 +69,27 @@ def target_schemas(path=PROFILES, project=DBT_PROJECT):
 TARGET_SCHEMAS = target_schemas()
 
 OUT_OF_SCOPE_SCHEMAS = {
-    "validation": "the answer key: dbt/firewall_check.py forbids the dbt project to name it, and the firewall list (C31) declares what it holds",
+    "validation": "the evaluation data: dbt holds no grant on the schema (dbt/grants.yml), so dbt cannot declare it",
     "proprietary": "the paid NDA smart-meter data: dbt holds no grant on it, dbt/firewall_check.py forbids the dbt project to name it, and C13 keeps its register",
     "information_schema": "the SQL standard's catalogue views: the server's own",
 }
 SYSTEM_PREFIX = "pg_"            # pg_catalog, pg_toast and a session's temporary schemas (pg_temp_N): the server's own
 WHY_EXTENSION = "an extension's own object (PostGIS's spatial_ref_sys and its column views): the extension defines it, not this project"
 WHY_PARTITION = "a partition: its partitioned parent is the relation that is declared"
-WHY_FORBIDDEN = "named by governance/firewall_scope.FORBIDDEN: dbt/firewall_check.py forbids the dbt project to name it, and C31 declares it"
+WHY_EVALUATION = ("marked evaluation_only or source in the catalogue (metadata.table_catalog, decision 0020): dbt holds no grant on it (dbt/grants.yml), "
+                  "so dbt does not declare it")
 
-# One row per relation of the warehouse database: schema, name, kind, whether it is a partition, whether an extension owns it, and whether
-# information_schema.tables lists it to the reading role. Partitions and extension objects are read so they can be counted out by name. The
+# One row per relation of the warehouse database: schema, name, kind, whether it is a partition, whether an extension owns it, whether
+# information_schema.tables lists it to the reading role, and whether the catalogue marks it evaluation_only or source. Partitions, extension objects
+# and marked relations are read so they can be counted out by name. The
 # schemas out of scope are left out in the query itself, so no name of a proprietary or validation table leaves the database here. The list
 # and the prefix are bound as values (CATALOGUE_PARAMS, through the runner's q(sql, params) and dt.db's binding), never formatted in (#345).
 CATALOGUE_SQL = """
 SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
        EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'),
-       EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_schema = n.nspname AND t.table_name = c.relname)
+       EXISTS (SELECT 1 FROM information_schema.tables t WHERE t.table_schema = n.nspname AND t.table_name = c.relname),
+       EXISTS (SELECT 1 FROM metadata.table_catalog k WHERE k.schema_name = n.nspname AND k.table_name = c.relname
+                                                        AND k.usage IN ('evaluation_only', 'source'))
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
    AND n.nspname <> ALL(%s) AND left(n.nspname, %s) <> %s
@@ -106,21 +110,8 @@ class ManifestError(RuntimeError):
     """dbt's manifest could not be made or read."""
 
 
-@functools.lru_cache(maxsize=1)
-def _firewall_check():
-    spec = importlib.util.spec_from_file_location("_dbt_firewall_check", ROOT / "dbt" / "firewall_check.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _forbidden(relation):
-    """The reason dbt/firewall_check.py forbids `schema.table`, or None. Read from that module, so the two cannot drift."""
-    return _firewall_check().forbidden_reason(relation)
-
-
-def out_of_scope(schema, name=None, partition=False, extension=False, forbidden=None):
-    """Why schema.name is outside the contract, or None when it is in scope. `forbidden` is the firewall's reason function."""
+def out_of_scope(schema, partition=False, extension=False, evaluation=False):
+    """Why a relation of `schema` is outside the contract, or None when it is in scope. `evaluation`: the catalogue marks it evaluation_only or source."""
     if schema in OUT_OF_SCOPE_SCHEMAS:
         return OUT_OF_SCOPE_SCHEMAS[schema]
     if schema.startswith(SYSTEM_PREFIX):
@@ -129,8 +120,8 @@ def out_of_scope(schema, name=None, partition=False, extension=False, forbidden=
         return WHY_EXTENSION
     if partition:
         return WHY_PARTITION
-    if name is not None and (forbidden or _forbidden)(f"{schema}.{name}"):
-        return WHY_FORBIDDEN
+    if evaluation:
+        return WHY_EVALUATION
     return None
 
 
@@ -138,13 +129,13 @@ def _flag(value):
     return value in (True, "t", "true", "True")
 
 
-def lab_catalogue(rows, forbidden=None):
+def lab_catalogue(rows):
     """(the in-scope relations as database.schema.table, {reason: count} of those left out, the in-scope relations information_schema hides).
 
-    `rows` are CATALOGUE_SQL's: (schema, name, kind, partition, extension, listed)."""
+    `rows` are CATALOGUE_SQL's: (schema, name, kind, partition, extension, listed, evaluation)."""
     found, left_out, hidden = set(), {}, set()
-    for schema, name, _kind, partition, extension, listed in rows:
-        why = out_of_scope(schema, name, _flag(partition), _flag(extension), forbidden)
+    for schema, name, _kind, partition, extension, listed, evaluation in rows:
+        why = out_of_scope(schema, _flag(partition), _flag(extension), _flag(evaluation))
         if why:
             left_out[why] = left_out.get(why, 0) + 1
             continue

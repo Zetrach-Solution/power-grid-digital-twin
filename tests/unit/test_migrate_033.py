@@ -1,16 +1,13 @@
 """migrate_033 stores the owner's PV generation as area series x station share; a comparison store that feeds nothing.
 
 Reads the migration's text (no database) and holds it to what the Lead ruled: only totalgen_lowhi factorised, the
-uniform-shape caveat enforced in every row, the owner's output marked evaluation_only and forbidden by the firewall in
-the same change, the public cell shares left unmarked, and no write outside the new objects and the catalog.
+uniform-shape caveat enforced in every row, the owner's output marked evaluation_only in the catalog, the public cell
+shares left unmarked, and no write outside the new objects and the catalog.
 """
 import pathlib
 import re
-import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 
 SQL = (REPO / "db" / "migrate_033_pv_weights.sql").read_text(encoding="utf-8")
 CONTRACTS = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
@@ -67,8 +64,7 @@ def test_it_stops_when_a_guard_fails_and_needs_026_027_028_031():
 
 
 def test_grants_follow_decision_0003_both_agent_roles_read_the_grid_schema_and_only_select():
-    """governance/check_role_grants.py pins that estimation reads everything in grid; a role-level fence for the owner's
-    output is one grant decision (D17(b)), not made here. The firewall is C17's."""
+    """governance/check_role_grants.py pins that estimation reads everything in grid."""
     code = _code(SQL)
     grants = re.findall(r"GRANT\s+([A-Z, ]+?)\s+ON\s+([a-z_\., \n]+?)\s+TO\s+([a-z_, ]+);", code)
     assert len(grants) == 1 and grants[0][0] == "SELECT"
@@ -87,19 +83,10 @@ def test_catalog_marks_the_owners_output_evaluation_only_and_the_cell_shares_ref
     assert "'estimation_input'" not in SQL
 
 
-def test_the_catalog_rows_and_the_firewall_list_name_the_same_objects():
-    """C31 on the day 033 is applied: what the migration marks is exactly what the firewall list gained."""
+def test_the_catalog_rows_mark_exactly_the_owners_output():
     rows = re.findall(r"\('(grid|lab_data)', '([a-z_0-9]+)', '(?:[^']|'')*', 'migrate_033', '\w+', 'platform', '(\w+)'\)", SQL)
     marked_in_sql = {f"{s}.{t}" for s, t, u in rows if u == "evaluation_only"}
     assert marked_in_sql == set(MARKED)
-    assert set(MARKED) <= set(fw.FORBIDDEN)
-    assert "grid.pv_cell_weight" not in fw.FORBIDDEN
-
-
-def test_every_new_forbidden_entry_is_pending_on_033_in_one_of_the_two_tag_tables():
-    for t in MARKED:
-        assert fw.PENDING_MIGRATION.get(t) == "033" or fw.PENDING_CATALOG.get(t) == "033", t
-    assert set(fw.PENDING_MIGRATION) <= set(fw.FORBIDDEN) and set(fw.PENDING_CATALOG) <= set(fw.FORBIDDEN)
 
 
 def test_the_contract_is_pending_until_applied_and_does_not_bound_the_comparison():

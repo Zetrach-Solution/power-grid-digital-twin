@@ -33,8 +33,7 @@ accuracy experiment cheaper or brings the April 2027 login closer, and
 
 ## 2. Principles
 
-The disciplines in `CLAUDE.md` apply unchanged: validation data is the answer key,
-published figures come from one file, contracts run after the data layer changes,
+The disciplines in `CLAUDE.md` apply unchanged: published figures come from one file, contracts run after the data layer changes,
 you look at what you produced, and derived quantities are computed rather than
 configured. They are not restated here, because a second copy would drift.
 
@@ -44,9 +43,8 @@ Six more govern how the work is divided and built.
    exactly one owning role. Anyone may read it. Anyone else who wants it changed
    opens a ticket or proposes a change; they do not edit it.
 2. **Whoever builds a model does not hold its final test.** Estimating and scoring
-   the estimate are separate roles. Contract C17 keeps truth out of the estimate in
-   code; this principle makes it an organisational boundary too. The estimation
-   scientist may read truth to analyse errors (decision 0003). What it may not hold
+   the estimate are separate roles. The estimation scientist may read truth to
+   analyse errors (decision 0003). What it may not hold
    is the sealed set of stations that confirms an adoption, if the professor rules
    that there is one.
 3. **Code for correctness, language models for judgement.** Scoring, backups,
@@ -84,7 +82,7 @@ Six more govern how the work is divided and built.
 | Decision | Made by |
 |---|---|
 | Priorities; what enters or leaves a stage | Project lead |
-| Merges into `main` | The authoring role (SO-11), when GitHub allows it: the ruleset's required check is green on the head (`unit tests (no database)`); CODEOWNERS names the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (decision 0048). The reviewer approves every class: decision records, authority, and the two classes of decision 0024 §2, claims and firewall widening, with the Validator's READY at the head where the route asks for one (decision 0047). A change to a `firewall_widening` path, the firewall's own code included, is never approved by the reviewer App (`governance/review_decision.py`): a person approves it. A database write that deletes data, overwrites an estimate value or widens access to ground truth stays the project lead's (SO-11) |
+| Merges into `main` | The authoring role (SO-11), when GitHub allows it: the ruleset's required check is green on the head (`unit tests (no database)`); CODEOWNERS names the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (decision 0048). The reviewer approves every class: decision records, authority, and claims, the class of decision 0024 §2 that remains, with the Validator's READY at the head where the route asks for one (decision 0047). A database write that deletes data or overwrites an estimate value stays the project lead's (SO-11) |
 | Amendments to this charter or to a role charter | The reviewer, §3 and §6 included (decision 0024 §3, decision 0047) |
 | Anything that leaves the project: Slack posts, email, sponsor material, publication | Project lead sends it; agents draft it |
 | Methodology: interval calibration, the two `norm2` implementations, regenerating v5R, scenario methods | Professor. The open questions are listed in `docs/ROADMAP.md` |
@@ -192,8 +190,8 @@ What each role does:
   any score, and writes up verdicts from the numbers the code produced. A change to
   the protocol needs the project lead. Its agent is started by CI, the lead assistant
   or a builder, never by the estimation scientist (decision 0016).
-- **Data scout.** Finds and assesses new public sources, which `CLAUDE.md` names as
-  the only permitted way to improve accuracy. Produces a source dossier (location,
+- **Data scout.** Finds and assesses new public sources, which improve accuracy
+  without letting the estimate learn from its own evaluation data. Produces a source dossier (location,
   format, licence, coverage, vintage) and a ticket for the data engineer.
   Several of this project's largest gains came from data that was published but
   hard to reach.
@@ -215,7 +213,7 @@ modelled, which is lowest in TEPCO and Chubu.
 | Platform engineer | `dt/db` `dt/core` `dt/registry` `dt/publish` `dt/disclosure` `db/` `governance/` (except the merge path's code) `.github/` `pipelines/sync_canonical.py`, and the `lab_database` repository | `ROADMAP` `BACKLOG` `RUNBOOK` `PORTABILITY` `docs/ARCHITECTURE.md` `docs/DATA_CONTRACT.md` `docs/runbook/` |
 | Control-plane engineer | `governance/as_app.py` `governance/policy.py` `orchestration/` | `docs/runbook/airflow_wsl.md` |
 | Estimation scientist | `dt/engine` `dt/calib` `dt/foundation` `pipelines/persist_stage2_fy2024.py` | `docs/ACCURACY.md` `docs/REJECTED.md` `docs/MODEL_CARD.md` `artifacts/out/MANIFEST.md` |
-| Validator | `dt/validate` `artifacts/golden/` | the scoring protocol `docs/key_numbers.json` `docs/HOLDOUT_CONTRACT.md` (decision 0047) |
+| Validator | `dt/validate` `artifacts/golden/` | the scoring protocol `docs/key_numbers.json` (decision 0047) |
 | Product engineer | `web/` from 2026-10-22. `pipelines/build_explorer.py` `output/`, and later the API, are held by the platform engineer until Stage 3 | — |
 | Product designer | `docs/design/` | — |
 | Data engineer | `dt/ingest` and `data/` (the raw files' manifest) from 2026-10-24 | — |
@@ -240,11 +238,6 @@ Rules for everything else:
   platform engineer edits it; a change needs a ticket from the estimation scientist
   when it affects the engine, and the reviewer's approval either way (class
   `project_lead_approval`, decision 0047).
-- `governance/firewall_scope.py`, the permission table for the validation firewall,
-  is owned by the platform engineer precisely so that the estimation scientist is
-  not the one who can widen it. A change to it, one that only strengthens it included,
-  is a `firewall_widening` change: the reviewer App never approves it
-  (`governance/review_decision.py`), so a person does.
 - Database writes follow `governance/policies/layering.yaml`. A role's grants are
   the union of what its modules may write. Where two roles write the same schema,
   the split is pinned table by table when the role grants are created.
@@ -382,7 +375,8 @@ in `docs/charter/roles/estimation-scientist.md`, section 6.
   Codes go in parentheses, never as the subject. A decision is put as plain
   choices, each with what follows if it is chosen, and one recommendation.
 - **Hard stops.** A role stops and escalates when it:
-  1. suspects validation truth could reach the estimate;
+  1. suspects the published estimate reads data its model card does not name, or
+     learns from the evaluation set it is scored on;
   2. is about to do something irreversible or outward-facing: publish, force-push,
      delete data, download beyond an established pattern, send anything out.
      A deletion that a retention rule in this repository selects is not "delete
@@ -576,3 +570,4 @@ Each one adds a line here.
 | 2026-12-09 | The ruleset requires `unit tests (no database)` only: the guard of the result (`guard_diff.yml`, `governance/guard_diff.py`) is deleted and the database job leaves the required checks ([#678](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/678)); C17 stays a contract the unit job runs |
 | 2026-12-09 | The homegrown main audit (`main_audit.yml`, `governance/main_audit.py`) is deleted: the ruleset refuses any push to `main` without a pull request, its only bypass is the admin role in pull-request mode, and the ruleset's Rule insights and the organisation audit log record every bypass. The project lead's ruling of 2026-12-09: their approval of pull request #700 and their decisions recorded on [#701](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/701#issuecomment-7546647670) (§5, §9; decision 0068, [#578](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/578)) |
 | 2026-12-09 | The authority alert (`authority_alert.yml`) and the weekly reviewer audit (`reviewer_audit.yml`, `governance/review_audit.py`) are deleted: a merge that changes `CLAUDE.md`, the charter or a workflow is recorded in the ruleset's Rule insights and the audit log, and the pull-request list filter `reviewed-by:pgdt-reviewer[bot]` lists the reviewer App's approvals. The project lead's ruling of 2026-12-09: their decisions recorded on [#701](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/701#issuecomment-7546647670) ("The list above is accepted", whose rows name both deletions), and their code-owner approval of this pull request, which the base branch's CODEOWNERS requires for `authority_alert.yml` |
+| 2026-12-10 | The validation firewall leaves the system and becomes a research rule (decision 0069): §2 no longer lists "validation data is the answer key" among the disciplines, principle 2 no longer names contract C17, §3 and §5 drop the class `firewall_widening`, `governance/firewall_scope.py` and `docs/HOLDOUT_CONTRACT.md`. Data-leakage control lives with each model: its model card and its registered evaluation set |

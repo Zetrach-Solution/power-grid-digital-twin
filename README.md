@@ -4,23 +4,23 @@ Hourly net flow, total demand and PV for **5,968 distribution substations** acro
 all ten Japanese utility areas, for FY2024 — 8,760 points each — estimated from
 public data only.
 
-The claim that makes this work interesting is also its main constraint: **outside
-the calibration area, no ground truth and no examiner statistic enters the
-estimate.** Those are kept for checking the answer, never for producing it. A
-contract enforces this rather than a paragraph asking people to be careful.
+The published estimate is built from public data only: outside the calibration
+area, it reads no ground truth and no examiner statistic. Its model card
+(`docs/MODEL_CARD.md`) names its training inputs, and the measured data is its
+evaluation set.
 
 ## What this is, and what it is not
 
 It **is** a reconstruction of what happened in FY2024, checked against evidence it
 never saw. Station-level measured truth exists for 1,279 substations and is used
-only to score the published (class R) result.
+to score the published result.
 
 The published engine is **not** a forecast, and not yet a scenario engine. There is
-no `simulate` here. Forecast and scenario engines are planned (decision 0036, issue
-[#249](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/249)). They will register as their own classes (F and W) with their own confidence
-story, because inferring the present from observations and projecting a consequence
-from an assumption are different kinds of claim. Their answer key is a registered
-hold-out, not the rule above, and every figure says which class produced it.
+no `simulate` here. Forecast and scenario engines are planned (issue
+[#249](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/249)). They will register as their own engine classes (F and W) with their own
+model card and evaluation set, because inferring the present from observations and
+projecting a consequence from an assumption are different kinds of claim, and every
+figure says which engine produced it.
 
 ## Start here
 
@@ -73,7 +73,7 @@ dt/            the computation kernel — the only package meant to be imported
   publish/     projecting onto the published contract
 
 pipelines/     entry points: estimate, project, validate, build maps
-governance/    contracts, firewall, acceptance checks, policies, debt ledgers
+governance/    contracts, acceptance checks, policies, debt ledgers
 contracts/     the external promise: schemas, examples, compatibility rules
 conf/          model (enters the fingerprint) / run / deploy
 artifacts/     results of record, the golden reference, calibration constants
@@ -95,7 +95,7 @@ make reproduce RUN=stage2_pvaware_fy2024_tepco
 
 | | |
 |---|---|
-| contracts | 33 |
+| contracts | 29 |
 | tests | 66 |
 | stations (published headline) | 5,968 |
 | station-level measured validation | 1,279 |

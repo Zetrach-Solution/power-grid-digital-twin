@@ -66,7 +66,7 @@ def test_on_a_pull_request_the_state_contracts_and_nothing_else_are_cut_whatever
     skip, why = cs.plan(SRC, ["dt/api/app.py"], state=True, fast=False)
     assert set(skip) == STATE and "pull request" in why
     assert set(cs.plan(SRC, ["dt/engine/estimate/v6_5.py", "db/migrate_043.sql"], state=True, fast=False)[0]) == STATE
-    assert not {"C15", "C17", "C17a", "C17b", "C17c", "C19", "C16"} & set(skip)               # the code-side firewall, the key numbers and the unit tests still run
+    assert not {"C15", "C19", "C16"} & set(skip)                                               # the key numbers, the unit tests and self-containment still run
 
 
 def test_without_a_pull_request_nothing_is_cut_for_state():

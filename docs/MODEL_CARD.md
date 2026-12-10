@@ -52,11 +52,10 @@ other areas:
   protocol;
 - the TEPCO-only factors in step 8.
 
-Contract C17 checks this for import paths, for the files the engine reads and, since
-[Zetrach-Solution/power-grid-dt-history#35](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/35), for the database tables it reads: C17b follows each table to its declared
-producer (`TABLE_PROVENANCE` in `governance/firewall_scope.py`). Where a producer is
-not in this repository, it is declared as absent (see **Provenance gaps**), and for
-those inputs the record is this card, not a machine check.
+This card is where the model's data-leakage control lives (decision 0069): it names
+what the model learns from, `docs/ACCURACY.md` names the evaluation set it is scored on,
+and lineage (OpenLineage) shows what a run read. Where a producer is not in this
+repository, it is recorded as absent (see **Provenance gaps**).
 
 It estimates what happened in one year. It is not a forecast and not a scenario
 tool.
@@ -83,8 +82,7 @@ with the pv1 series, `lab_data.pv1_totalgen_regional`, whose monthly factor is
 fitted on area supply-demand. pv1 is the PV researcher's method, which this platform
 reproduces unchanged (decision 0013). The estimate does not read it; the map does.
 
-**Calibration inputs, TEPCO only.** Each module below is an entry in the
-permission table in `governance/firewall_scope.py`, frozen there with its reason.
+**Calibration inputs, TEPCO only.**
 
 | module | reads | gives the engine |
 |---|---|---|
@@ -225,8 +223,6 @@ No figure is copied into this card. Read them where they are:
 scientist read truth to analyse errors. It changes none of the inputs above. It
 does change how the boundary is held:
 - The boundary is no longer also a database permission.
-- Contract C17 catches truth reaching the estimate through code, through a declared
-  file, or through a declared table and its producer.
 - Anything else computed from truth, such as a list of stations chosen by their
   error, is kept out by review.
 
@@ -289,16 +285,13 @@ Each of these affects the estimate and has no generator in this repository (IWA-
   two typed copies to agree.
 - `public_data.pv_curtailment_fy2024`, the curtailment input of decision 0006. Its
   producer, `analysis/pv_zerofit/extract_curtail.py`, is only in the pre-migration
-  archive, and `TABLE_PROVENANCE` declares it absent.
+  archive.
 
 `lab_data.pv_regional_gen`, the engine's PV series, has left this list. Its generator
-is in `dt/foundation` (PR [Zetrach-Solution/power-grid-dt-history#37](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/37)) and reproduces the table byte for byte. Its entry in
-`TABLE_PROVENANCE` (`governance/firewall_scope.py`, reserved to the project lead)
-still reads "no generator" and names the old branch; switching it to that module is
-pending.
+is in `dt/foundation` (PR [Zetrach-Solution/power-grid-dt-history#37](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/37)) and reproduces the table byte for byte.
 
-Also, `governance/firewall_scope.py` declares the bundled FIT aggregate
-(`artifacts/fit/fit_regional_capacity_202409.csv`) as raw data with no generator.
+The bundled FIT aggregate (`artifacts/fit/fit_regional_capacity_202409.csv`) is raw
+data with no generator.
 
 **Where the PV profile is still called pv1.** The code reads the zero-fit series.
 - The engine's own docstring says so (IWA-119 row 10, [Zetrach-Solution/power-grid-dt-history#76](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/76)).

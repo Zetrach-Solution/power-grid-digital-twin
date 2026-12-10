@@ -87,7 +87,7 @@ def test_persist_writes_the_record_in_the_rows_transaction():
     assert "persist_record(st, src, len(IDX), u)" in src
     sql = src[src.index("SLOT_SQL = "):src.index("def target_for")]
     assert "persist_record" in sql.split("VALUES")[0] and "persist_record = EXCLUDED.persist_record" in sql               # a re-run replaces the record with the rows
-    assert "import run_record" not in src and "estimated_demand_fy2024" not in src   # persist imports no new module: C17 holds its reachable closure
+    assert "import run_record" not in src and "estimated_demand_fy2024" not in src   # persist imports no new module
 
 
 def test_migrate_056_adds_the_column_backfills_once_and_stops_on_a_run_without_a_row():

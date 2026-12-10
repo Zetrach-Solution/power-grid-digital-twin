@@ -1,8 +1,7 @@
 """migrate_073 (what dbt_runner may read for the dbt tests of contract C36: the five grid feature tables and the 1 km climate normals): what needs no database.
 
 The database side is not run here: applying the file on pgdt-db proves it. These tests keep the committed file tied to what dbt/grants.yml says, keep the refusal (the
-warehouse of record, not the retired Windows server), the lock timeout and the preconditions first, keep the grant to SELECT on six relations and nothing else, and keep
-the firewall's tables out of the role's reach.
+warehouse of record, not the retired Windows server), the lock timeout and the preconditions first, and keep the grant to SELECT on six relations and nothing else.
 """
 
 import pathlib
@@ -14,7 +13,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -93,21 +91,13 @@ def test_the_migration_asserts_the_grant_and_that_the_role_writes_nothing_and_re
     assert "AND (has_schema_privilege('dbt_runner', s, 'USAGE')" in code and "WHERE s NOT IN (" in code
 
 
-def test_the_assertions_check_the_declared_relations_of_grid_and_the_firewall():
+def test_the_assertions_check_the_declared_relations_of_grid():
     code = _code(SQL)
     declared = sorted(set(t for m, rels in GRANTS["select_by_migration"].items() if m <= "034" for t in rels if t.startswith("grid.")) | {t for t in SELECT if t.startswith("grid.")})
     blocks = re.findall(r"n.nspname = 'grid' AND c.relkind.*?SELECT'[)]\s+AND [(]n.nspname, c.relname[)] NOT IN [(]VALUES(.*?)[)];", code, re.S)
     assert len(blocks) == 1
     pairs = re.findall(r"[(]'grid', '([a-z_0-9]+)'[)]", blocks[0])
     assert sorted(pairs) == sorted(t.split(".")[1] for t in declared)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
-
-
-def test_nothing_on_the_firewall_list_is_granted():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
 
 
 def test_the_sources_ride_073_as_internal_inputs_and_the_declared_tables_left_the_undeclared_list():

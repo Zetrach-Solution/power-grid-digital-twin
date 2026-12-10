@@ -1,7 +1,7 @@
 """migrate_062 (public_data.input_coverage reads the prod target's build, dbt_prod.input_coverage) and its rollback file: what needs no database.
 
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the repoint, pin the one view it replaces to the
-model's eight columns over dbt_prod, keep the closing assertions, keep the firewall out of the file, and keep the rollback equal to migrate_058's view, comment and
+model's eight columns over dbt_prod, keep the closing assertions, and keep the rollback equal to migrate_058's view, comment and
 catalogue row.
 """
 
@@ -14,7 +14,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -105,12 +104,10 @@ def test_the_closing_assertions_check_the_view_its_readers_and_the_freshness():
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_the_answer_key_is_never_read():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "public_data.flow_measured" not in code and "validation." not in code and "proprietary" not in code
+        assert "proprietary" not in code
     assert "target_table = 'flow_measured'" in _code(SQL)                                         # the load record is read, never the table it names
 
 

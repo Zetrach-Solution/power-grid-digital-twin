@@ -15,7 +15,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -155,7 +154,7 @@ def test_the_text_assertion_refuses_a_changed_definition(which, widened):
 DROPPED_LATER = {"canonical.v_fit_pv_city_solar": "066"}
 
 
-def test_the_assertions_check_the_declared_relations_of_canonical_and_the_firewall():
+def test_the_assertions_check_the_declared_relations_of_canonical():
     code = _code(SQL)
     declared = sorted(set([t for t in GRANTS["select"] if t.startswith("canonical.")]
                           + [t for m, rels in GRANTS["select_by_migration"].items() if m <= "065" for t in rels if t.startswith("canonical.")]
@@ -169,15 +168,6 @@ def test_the_assertions_check_the_declared_relations_of_canonical_and_the_firewa
     assert sorted(pairs) == sorted(t.split(".")[1] for t in declared)                      # the 'not declared' list is every canonical relation grants.yml grants, these included
     assert "can write in canonical" in code and "can create objects in canonical" in code
     assert "s NOT IN ('lab_data')" in code                                                 # the schema 047 opened by name is left out of the no-USAGE check, and only that one
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    assert not set(BEHIND) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional", "lab_data.pv_estimation_run"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
 
 
 def test_the_sources_ride_065_as_internal_inputs_and_the_declared_table_left_the_undeclared_list():

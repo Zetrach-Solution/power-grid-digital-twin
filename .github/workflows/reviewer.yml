@@ -3,8 +3,8 @@
 # One job, on the pull request event itself (opened, synchronize); it waits for no other check. It reads the pull request's diff through the GitHub API
 # (capped at DIFF_LINES lines; above the cap the first part is reviewed and the comment says so), gives it to one pass of the model, and posts:
 #   - one pull request comment, the review;
-#   - one review of the reviewer App at the head: an approval (a thumbs-up) when the findings' `blocking` list is empty and no changed path is a
-#     firewall_widening path (governance/review_decision.py), otherwise changes requested; a revision is started by an `@claude` comment on the
+#   - one review of the reviewer App at the head: an approval (a thumbs-up) when the findings' `blocking` list is empty
+#     (governance/review_decision.py), otherwise changes requested; a revision is started by an `@claude` comment on the
 #     pull request (claude.yml).
 # The model has no tools, no checkout of the head and no credential: the diff is in its prompt, and the token that writes (the reviewer App's) is made
 # after the model step. Nothing here builds an environment or runs the pull request's code; the one install is Claude Code itself, at the version
@@ -152,7 +152,7 @@ jobs:
           t="$RUNNER_TEMP/review"
           # A missing or invalid result is left as no file: the decision reads that as findings that cannot be read, and approves nothing.
           if [ -s "$t/structured.json" ] && jq -e . "$t/structured.json" > "$t/findings.json"; then echo "findings written"; else rm -f "$t/findings.json"; echo "::warning::no findings"; fi
-          args=(--pr "$PR" --head "$HEAD_SHA" --files "$t/files.json" --findings "$t/findings.json" --guarded governance/policies/guarded_paths.yaml
+          args=(--pr "$PR" --head "$HEAD_SHA" --files "$t/files.json" --findings "$t/findings.json"
                 --out "$t/decision.json" --comment "$t/comment.md" --review "$t/review.md" --summary "$GITHUB_STEP_SUMMARY")
           [ -z "$TRUNCATED" ] || args+=(--truncated-at "$TRUNCATED")
           python3 -I -S -c 'import sys; sys.path.insert(0, "governance"); import review_decision; sys.exit(review_decision.main())' "${args[@]}"

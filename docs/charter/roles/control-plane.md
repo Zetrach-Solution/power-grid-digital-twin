@@ -31,7 +31,7 @@ Exactly the paths `governance/policies/roles.yaml` assigns to `control_plane`:
 The configuration those programs read, `governance/policies/`, is not its own: `roles.yaml`
 is the lead assistant's and the rest the platform engineer's. Everything else under
 `governance/` stays with the platform
-engineer, the contracts and the firewall's scope among it, because it judges the data
+engineer, the contracts among it, because it judges the data
 layer.
 
 ## 3. May read, must not touch

@@ -20,7 +20,7 @@ Two weight bases, so they can be compared:
   `grid.substation_pv_area_weighted` (public FIT capacity placed on cells, rolled up by overlap area).
 
 Comparison only. Nothing here feeds an estimate: the owner's monthly k is fitted to OCCTO figures, so the series
-and every table holding it are on the firewall's list (see migrate_033). The headline is how far the two bases
+and every table holding it are marked evaluation_only in the catalogue (see migrate_033). The headline is how far the two bases
 agree on each station's share, and which stations are on one side only.
 """
 

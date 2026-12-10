@@ -2,7 +2,7 @@
 """The approval decision of a pull request, in code and not in the model (the project lead, 2026-12-06 and 2026-12-09; issue #677).
 
     python3 -I -S -c "import sys; sys.path.insert(0, 'governance'); import review_decision as r; sys.exit(r.main())" \
-        --pr N --head SHA --files files.json --findings findings.json --guarded governance/policies/guarded_paths.yaml \
+        --pr N --head SHA --files files.json --findings findings.json \
         --out decision.json --comment comment.md --review review.md [--truncated-at LINES]
 
 The workflow `reviewer.yml` reads the diff once, the model reviews it once, and this file turns the model's findings and the changed paths into
@@ -10,9 +10,7 @@ one action. It reads no network and runs nothing; it uses the standard library a
 This file has no `if __name__ == "__main__":` guard on purpose: the entry-point ratchet (governance/lint_ratchet.py) takes no new runnable
 script, so the workflow imports the module and calls `main`.
 
-The reviewer App approves only when both hold, and only at the head that was reviewed:
-  (a) the review's `blocking` list is empty;
-  (b) no changed path is a `firewall_widening` path of governance/policies/guarded_paths.yaml (those are for a person).
+The reviewer App approves only when the review's `blocking` list is empty, and only at the head that was reviewed.
 The required checks and the code owners are not read here: the ruleset of main holds the merge for them by itself, so an approval does not wait.
 Anything that cannot be read (findings not in the expected shape, a head the findings do not name, no changed path) is no approval: the
 decision is closed by default. Findings that cannot be read ask for no revision either, since the agent cannot fix them (action `none`).
@@ -25,23 +23,7 @@ import pathlib
 import re
 
 MARKER = "pgdt-auto-approval"           # in the approval's body: the audit finds the week's approvals by it
-CONDITIONS = ("blocking", "firewall")
-FIREWALL_RULE = re.compile(r"""^[ ]+["']?([^\s"':]+)["']?:\s*\{[^}]*\bclass:\s*firewall_widening\b""", re.M)
-
-
-def firewall_paths(text):
-    """The firewall_widening rules of the text of guarded_paths.yaml (a rule is a file, or a directory ending in `/`)."""
-    return tuple(FIREWALL_RULE.findall(text))
-
-
-def human_only_paths(paths, rules=()):
-    """Changed paths that only a person may approve: those that match a firewall_widening rule."""
-    out = set()
-    for p in paths:
-        q = p.lstrip("/")
-        if any(q == f or (f.endswith("/") and q.startswith(f)) for f in rules):
-            out.add(q)
-    return sorted(out)
+CONDITIONS = ("blocking",)
 
 
 def blocking_of(findings):
@@ -54,7 +36,7 @@ def blocking_of(findings):
     return [b for b in blocking if b.strip()]
 
 
-def decide(*, head, findings, changed_paths, rules=()):
+def decide(*, head, findings, changed_paths):
     """The decision. Pure. Returns {approve, action, head, conditions: {name: bool}, reasons: [str]}."""
     reasons = []
     said = findings.get("reviewed_head") if isinstance(findings, dict) else None
@@ -66,14 +48,11 @@ def decide(*, head, findings, changed_paths, rules=()):
         reasons.append("the review's findings are missing or not in the expected shape (a `blocking` list of strings)")
     elif blocking:
         reasons += [f"blocking: {b}" for b in blocking]
-    human = human_only_paths(changed_paths, rules)
-    if human:
-        reasons.append("a person decides, not the agent: the change touches a firewall_widening path (" + ", ".join(f"`{p}`" for p in human) + ")")
     if not changed_paths:
         reasons.append("the list of changed files is empty or was not read")
-    conditions = {"blocking": blocking == [], "firewall": not human}
+    conditions = {"blocking": blocking == []}
     approve = all(conditions.values()) and not unread and bool(changed_paths)
-    action = "approve" if approve else ("revise" if (blocking or human) and blocking is not None and not unread else "none")
+    action = "approve" if approve else ("revise" if blocking and not unread else "none")
     return {"approve": approve, "action": action, "head": head, "conditions": conditions, "reasons": reasons}
 
 
@@ -104,7 +83,7 @@ def review_comment(head, findings, truncated_at=None):
 
 
 def approval_body(pr, decision):
-    return (f"Approved at `{decision['head']}` by policy (governance/review_decision.py): no blocking finding and no firewall_widening path. "
+    return (f"Approved at `{decision['head']}` by policy (governance/review_decision.py): no blocking finding. "
             f"The ruleset still holds the merge for the required checks and the code owners.\n\n<!-- {MARKER} pr={pr} sha={decision['head']} -->")
 
 
@@ -125,21 +104,12 @@ def _load_or_none(path):
         return None
 
 
-def _rules(path):
-    """The firewall_widening rules of guarded_paths.yaml; none when the file is not given or cannot be read."""
-    try:
-        return firewall_paths(pathlib.Path(path).read_text(encoding="utf-8")) if path else ()
-    except OSError:
-        return ()
-
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--pr", required=True)
     ap.add_argument("--head", required=True, help="the pull request's head sha, which the review read")
     ap.add_argument("--files", required=True, help="JSON: the changed paths (a list of strings; renames list both paths)")
     ap.add_argument("--findings", required=True, help="JSON the review wrote, with a `blocking` list")
-    ap.add_argument("--guarded", help="governance/policies/guarded_paths.yaml: its firewall_widening paths are for a person only")
     ap.add_argument("--truncated-at", type=int, help="the review read only this many lines of a longer diff")
     ap.add_argument("--out", required=True)
     ap.add_argument("--comment", help="write the review comment here")
@@ -148,7 +118,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     findings = _load_or_none(a.findings)
     files = _load_or_none(a.files)
-    d = decide(head=a.head, findings=findings, changed_paths=[p for p in files if isinstance(p, str)] if isinstance(files, list) else [], rules=_rules(a.guarded))
+    d = decide(head=a.head, findings=findings, changed_paths=[p for p in files if isinstance(p, str)] if isinstance(files, list) else [])
     pathlib.Path(a.out).write_text(json.dumps(d, indent=2) + "\n", encoding="utf-8")
     if a.comment and findings is not None:
         pathlib.Path(a.comment).write_text(review_comment(a.head, findings, a.truncated_at), encoding="utf-8")

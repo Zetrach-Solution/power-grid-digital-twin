@@ -151,17 +151,12 @@ jobs:
           bot="328700928+pgdt-agents[bot]@users.noreply.github.com"
           others="$(git log --format='%ae%n%ce' "$range" | sort -u | grep -vxF "$bot" || true)"
           [ -z "$others" ] || fail "a commit is authored or committed by $(paste -sd, <<< "$others"), not ${bot}"
-          fw="$(yq '.paths | to_entries | .[] | select(.value.class == "firewall_widening") | .key' governance/policies/guarded_paths.yaml)"
-          [ -n "$fw" ] || fail "no firewall_widening path read from guarded_paths.yaml"
           bad=()
           while IFS= read -r p; do
             case "$p" in
               "") continue ;;
-              .github/actions/*|.github/workflows/*|.gitattributes|*/.gitattributes|*.pyc|*.pyo|*.pyd|*.so|*.dll|*.exe|__pycache__/*|*/__pycache__/*) bad+=("$p"); continue ;;
+              .github/actions/*|.github/workflows/*|.gitattributes|*/.gitattributes|*.pyc|*.pyo|*.pyd|*.so|*.dll|*.exe|__pycache__/*|*/__pycache__/*) bad+=("$p") ;;
             esac
-            while IFS= read -r r; do
-              if [[ "$r" == */ && "$p" == "$r"* ]] || [ "$p" = "$r" ]; then bad+=("$p"); fi
-            done <<< "$fw"
           done < <(git log --format= --name-only --no-renames "$range" | sort -u)
           [ "${#bad[@]}" -eq 0 ] || fail "protected paths: ${bad[*]}"
           diff="$(git diff "${base}...${head}")"

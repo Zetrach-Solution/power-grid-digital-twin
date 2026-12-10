@@ -14,7 +14,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_030_dbt_dev_schema_and_role.sql"
@@ -65,29 +64,17 @@ def test_the_no_access_schemas_are_asserted_and_none_is_granted():
         assert not re.search(rf"GRANT[^;]*\b{s}\b", _code(SQL), re.I)
 
 
-# The grid relations that stay unreadable to this role whatever a later migration grants: the owner's factorised PV store
-# (FORBIDDEN once migrate_033 is merged, decision 0013) and the five feature tables (empty until loaded). Listed here so the check
-# does not depend on the firewall list already holding the three.
-# The three relations that carry the owner's fitted pv1 values. The five grid feature tables of migrate_032 (public census, land use, dwelling
-# and climate inputs, and their loader's report) were on this list as least privilege while no dbt model read them; migrate_073 grants them for
-# the tests of contract C36 (E29, 2026-12-06). They are not on the firewall's FORBIDDEN list.
-NEVER_GRANTED = ["grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station"]
-
-
 def _later_grants(grants):
     """Every table a LATER migration grants (usage_by_migration / select_by_migration), as one list."""
     return [rel for names in grants.get("select_by_migration", {}).values() for rel in names]
 
 
 def _violations(grants):
-    """What is wrong with a grants.yml, for the firewall: a declared or later-granted table that is FORBIDDEN or sits in a
-    schema the role must not touch, and a FORBIDDEN table whose schema is neither refused nor declared (now or by a later
-    migration). A later migration's grant is accepted only because it is checked here: it may not include any FORBIDDEN table."""
+    """What is wrong with a grants.yml: a declared or later-granted table that sits in a schema the role must not touch, and a later USAGE on
+    such a schema. A later migration's grant is accepted only because it is checked here."""
     bad = []
     later_schemas = {s for names in grants.get("usage_by_migration", {}).values() for s in names}
     for rel in list(grants["select"]) + _later_grants(grants):
-        if rel in fw.FORBIDDEN or rel in NEVER_GRANTED:
-            bad.append(f"{rel}: granted but on the firewall's list or on the never-granted list")
         schema = rel.split(".")[0]
         opened = (grants.get("no_access_opened_by_migration") or {}).get(schema)
         if rel.startswith(("validation.", "proprietary.", "raw_data.", "lab_data.")) and not (opened and rel in grants["select_by_migration"][opened]):
@@ -95,49 +82,28 @@ def _violations(grants):
     for s in sorted(later_schemas & set(grants["no_access"])):
         if (grants.get("no_access_opened_by_migration") or {}).get(s) not in (grants.get("usage_by_migration") or {}):
             bad.append(f"{s}: a later migration grants USAGE on a schema the role must not touch")
-    for rel in fw.FORBIDDEN:
-        schema = rel.split(".")[0]
-        if not (schema in grants["no_access"] or schema in grants["usage"] or schema in later_schemas):
-            bad.append(f"{rel}: its schema is neither refused nor declared")
     return bad
 
 
-def test_no_declared_source_is_a_firewall_table_and_every_firewall_table_is_out_of_reach():
-    """The migration grants SELECT on the declared sources only and asserts that nothing else is readable, so a
-    FORBIDDEN table is unreadable if it is not declared: check that none is, in this migration's list and in every later one
-    (the grid grants of 034 are accepted by this test only because their list is checked here too)."""
+def test_no_declared_source_sits_in_a_schema_the_role_must_not_touch():
+    """The migration grants SELECT on the declared sources only and asserts that nothing else is readable: check that no grant, in this
+    migration's list or in a later one, reaches into a refused schema."""
     assert _violations(GRANTS) == []
 
 
-def test_the_three_grid_relations_that_must_stay_unreadable_are_in_no_grant():
-    granted = set(GRANTS["select"]) | set(_later_grants(GRANTS))
-    assert not granted & set(NEVER_GRANTED), sorted(granted & set(NEVER_GRANTED))
-    assert len(NEVER_GRANTED) == 3 and len(set(NEVER_GRANTED)) == 3
-
-
-def test_the_check_bites_a_later_grant_that_includes_a_forbidden_table_and_a_forbidden_schema_nobody_declares(monkeypatch):
+def test_the_check_bites_a_later_grant_from_a_refused_schema():
     import copy
-    monkeypatch.setitem(fw.FORBIDDEN, "grid.synthetic_forbidden_for_this_test", "a firewall entry in a schema only a later migration grants")
-    for rel in NEVER_GRANTED + [sorted(fw.FORBIDDEN)[0]]:
-        g = copy.deepcopy(GRANTS)
-        g["select_by_migration"]["034"].append(rel)
-        assert any(rel in v for v in _violations(g)), rel                 # a later grant of a forbidden or never-granted table fails
     g = copy.deepcopy(GRANTS)
     g["select_by_migration"]["034"].append("lab_data.pv1_accuracy")
-    assert _violations(g)                                                  # and so does a grant from a refused schema
-    # the refused-schema branch on its own: a table that is NOT on the firewall list, in a refused schema, is still a violation
+    assert _violations(g)                                                  # a grant from a refused schema
     g = copy.deepcopy(GRANTS)
-    name = "validation.a_table_that_is_not_a_firewall_entry"
-    assert name not in fw.FORBIDDEN
+    name = "validation.a_table_in_a_refused_schema"
     g["select_by_migration"]["034"].append(name)
     assert any(name in v and "must not touch" in v for v in _violations(g))
     # a later USAGE on a refused schema is a violation too
     g = copy.deepcopy(GRANTS)
     g["usage_by_migration"]["035"] = ["proprietary"]
     assert any("proprietary" in v and "USAGE" in v for v in _violations(g))
-    g = copy.deepcopy(GRANTS)
-    g["usage_by_migration"] = {}
-    assert any("neither refused nor declared" in v for v in _violations(g))        # the later schema is accepted only when declared
 
 
 def test_the_assertions_cover_attributes_schemas_relations_writes_creates_ownership_and_the_guards_question():

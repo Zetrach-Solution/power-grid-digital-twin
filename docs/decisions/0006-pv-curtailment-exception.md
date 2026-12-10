@@ -2,7 +2,7 @@
 
 - Date: 2026-09-11
 - Decided by: project lead
-- Status: accepted
+- Status: accepted, amended by 0069 (point 2: the exception is recorded in the model card; the permission table is gone)
 
 ## Context
 

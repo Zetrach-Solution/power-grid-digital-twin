@@ -33,7 +33,7 @@ from dt.registry import runs as _runs  # noqa: E402
 
 ROOT = _repo_root()
 OUT = ROOT / "output" / "validation"
-# Removed 2026-07-31 under contract C17 (the validation firewall as code): `_dist_fy2024()` and `DIST = _dist_fy2024()` stood here,
+# Removed 2026-07-31: `_dist_fy2024()` and `DIST = _dist_fy2024()` stood here,
 #   reading the EGC distribution demand (high plus low voltage) for the ten areas live from the database. DIST was defined and
 #   **used nowhere** (a re-scan on word boundaries confirmed it). EGC is an examiner statistic, not a source the estimate's main
 #   line (README steps 1 and 2) may read. Since no value was used, removing the contact is right, not an exception in the
@@ -184,7 +184,7 @@ def main():
     log("canonical.demand.valid_tier", "re-derive from val jsons", "no-LOO/proxy/pt新語義へ単一派生(isT1同一規則)")  # cjk-ok: data
 
     # ── (3) t2_capture_pct is no longer written here ──────────────────────────────
-    # It was computed from coverage_reconcile (EGC sales, an examiner statistic) through a dynamic import that contract C17 could not see (issue #339).
+    # It was computed from coverage_reconcile (EGC sales, an examiner statistic) through a dynamic import (issue #339).
     # dt/validate/publish_capture.py writes it now, on the validation side, and runs after this script (RUNBOOK step 2b).
 
     print("tiers:", " ".join(x[0] for x in tiers))

@@ -38,8 +38,8 @@ so it reads nothing today.
 ## Current, with no generator in this repository
 
 The engine or a published figure depends on these, and the code that made them is
-missing. Each is declared in `governance/firewall_scope.py` so that the gap stays
-visible (IWA-83).
+missing. Each is listed under Provenance gaps in `docs/MODEL_CARD.md` so that the gap
+stays visible (IWA-83).
 
 | file | what it is | read by | status |
 |---|---|---|---|
