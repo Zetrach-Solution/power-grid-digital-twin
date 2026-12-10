@@ -1,0 +1,6 @@
+# dbt packages (decision 0059: dbt_utils, ring adopt). `dbt deps` installs them into dbt_packages/ (ignored) from package-lock.yml, which pins the
+# resolved versions; every command that parses or runs the project runs `dbt deps` first (dbt/README.md). One exact version, not a range: a new
+# release is taken by changing it here and running `dbt deps` again, which rewrites the lock.
+packages:
+  - package: dbt-labs/dbt_utils
+    version: 1.3.0

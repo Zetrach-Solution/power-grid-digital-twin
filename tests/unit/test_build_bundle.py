@@ -254,17 +254,18 @@ def test_the_stack_folder_refuses_a_file_named_like_a_credential(monkeypatch, tm
 
 
 def _fake_dbt(monkeypatch, tmp_path, manifest):
-    """A checkout whose dbt/.venv holds a dbt that, run as `dbt parse`, writes this manifest; what it was run with is kept."""
+    """A checkout whose dbt/.venv holds a dbt that, run as `dbt parse`, writes this manifest; what each command was run with is kept, in order."""
     root = tmp_path / "repo"
     exe = root / "dbt" / ".venv" / "Scripts" / "dbt.exe"
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
-    ran = {}
+    ran = []
 
     def fake_run(cmd, check, cwd, env):
-        ran.update(cmd=cmd, cwd=cwd, env=env)
-        (root / "dbt" / "target").mkdir(parents=True, exist_ok=True)
-        (root / "dbt" / "target" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        ran.append(dict(cmd=cmd, cwd=cwd, env=env))
+        if cmd[1] == "parse":
+            (root / "dbt" / "target").mkdir(parents=True, exist_ok=True)
+            (root / "dbt" / "target" / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
 
     monkeypatch.setattr(bb, "ROOT", root)
     monkeypatch.setattr(bb.subprocess, "run", fake_run)
@@ -285,8 +286,10 @@ def test_the_dataset_definitions_are_parsed_without_a_database_and_cut_to_the_pu
     manifest = _definitions()
     root, ran = _fake_dbt(monkeypatch, tmp_path, manifest)
     assert bb.dataset_definitions() == 2
-    assert ran["cmd"][1:] == ["parse", "--no-partial-parse"] and ran["cwd"] == root / "dbt"
-    assert ran["env"]["DBT_USER"] == "parse_only" and ran["env"]["DBT_ENV_SECRET_PASSWORD"] == ""      # parse never connects: no real account, no password
+    assert [r["cmd"][1:] for r in ran] == [["deps"], ["parse", "--no-partial-parse"]]                  # the locked packages first: a parse needs them
+    for r in ran:
+        assert r["cwd"] == root / "dbt"
+        assert r["env"]["DBT_USER"] == "parse_only" and r["env"]["DBT_ENV_SECRET_PASSWORD"] == ""     # neither connects: no real account, no password
     cut = json.loads((root / bb.DATASETS).read_text(encoding="utf-8"))
     assert set(cut) == {"metadata", "sources"} and set(cut["metadata"]) == {"dbt_version", "generated_at"}  # no model, no SQL, no invocation or environment
     assert sorted(cut["sources"]) == ["source.pgdt.pgdt_pub.estimated_net_flow", "source.pgdt.pgdt_pub.station_register"]

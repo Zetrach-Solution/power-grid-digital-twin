@@ -323,7 +323,7 @@ when triggered. Four tasks, in order; a red task skips the ones after it, and so
    `dt/ingest/coverage_refresh.py --check`. It skips the run (exit 99) when `public_data.input_coverage` is fresh, or while
    the lock is held (a load or a migration is running; the next run looks again). It is red when the lock is stale or
    unusable, when the coverage cannot be read, and when a manual run finds the lock held;
-2. `firewall_check`: `dbt parse --target prod`, then `dbt/firewall_check.py` over the manifest it wrote; it connects to no database;
+2. `firewall_check`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), `dbt parse --target prod`, then `dbt/firewall_check.py` over the manifest it wrote; it connects to no database;
 3. `dbt_build`: `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
 4. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
 

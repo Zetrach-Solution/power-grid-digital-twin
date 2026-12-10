@@ -232,6 +232,7 @@ def test_dbts_tests_run_beside_the_contracts_with_the_ci_target_and_the_read_onl
     assert (tmp_path / "runner_temp" / "dbt_order").read_text(encoding="utf-8").strip() == "beside"
     temp = (tmp_path / "runner_temp").as_posix()
     assert _lines(tmp_path / "runner_temp" / "dbt_calls") == [
+        "cwd=dbt host=pgdt-dev-db port=5432 db=standin_db profiles=dbt secret=unset deps --quiet",
         "cwd=dbt host=pgdt-dev-db port=5432 db=standin_db profiles=dbt secret=unset "
         f"test --target ci --select path:tests/contracts --no-partial-parse --target-path {temp}/dbt-tests --log-path {temp}/dbt-tests"]
     calls = _lines(tmp_path / "runner_temp" / "calls")
@@ -277,6 +278,8 @@ def test_the_step_runs_dbt_with_the_ci_target_for_the_test_command_alone():
     run = next(s for s in yaml.safe_load((ROOT / ".github" / "workflows" / "gates.yml").read_text(encoding="utf-8"))["jobs"]["gates"]["steps"]
                if s.get("id") == "golden")["run"]
     dbt_lines = [ln.strip() for ln in run.splitlines() if ".venv/bin/dbt" in ln]
-    assert len(dbt_lines) == 1 and dbt_lines[0].startswith(".venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse ")
+    # `dbt deps` installs dbt_utils (dbt/packages.yml) first: it reads no database and runs no hook, so guards.sql has nothing to refuse
+    assert len(dbt_lines) == 2 and dbt_lines[0].startswith(".venv/bin/dbt deps --quiet")
+    assert dbt_lines[1].startswith(".venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse ")
     assert "--store-failures" not in run and "DBT_ENV_SECRET_PASSWORD" not in run and "PGPASSFILE" not in run
     assert "client.read_only_dsn()" in run                                                  # dt/db's one reader of the DSN file, which refuses a password in it

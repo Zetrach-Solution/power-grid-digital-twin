@@ -14,7 +14,7 @@ use became a view over the model. That strangler phase is over: no hand-built ta
 | `seeds/source_catalog.csv` | the one seed: the documents behind each src_* id of `canonical.haihen_roster`, one row per id; `canonical.source_catalog` is a view over `dbt_prod.source_catalog` (migrate_071). `full_refresh: false` (`seeds/source_catalog.yml`): a load truncates and inserts, never drops the table the view depends on |
 | `models/exposures.yml`, `api_exposures.py` | the API's read-only routes as dbt exposures: which declared tables of the publication database each route reads, written by `catalogue_facts.py --write` from each route's own `x-reads` |
 | `models/page_exposures.yml` | the web pages as dbt exposures of type `dashboard`: which of those tables each page of `web/src/pages` ends up reading, from the routes its code calls (followed through its imports and the hooks of `web/src/data/hooks.ts` to the API client), written the same way |
-| `tests/` | key uniqueness, coverage of the allocation, total-PV conservation, the self-test of the strangler comparison's tolerance, and the checks of the decision layer: `canonical.demand` against the estimate row by row, its single generation, the two products of the station features, the headroom coverage, the published flag and the two views of the estimate (formerly contracts C3, C5 to C7, C9 and C11; their sources ride migrate_065) |
+| `tests/` | coverage of the allocation, total-PV conservation, the self-test of the strangler comparison's tolerance, and the checks of the decision layer: `canonical.demand` against the estimate row by row, its single generation, the two products of the station features, the headroom coverage, the published flag and the two views of the estimate (formerly contracts C3, C5 to C7, C9 and C11; their sources ride migrate_065) |
 | `tests/contracts/` | the data tests that take over contracts (E29): contracts C35 and C36 as seven tests each, `c35_*.sql` and `c36_*.sql`, their only form; `tests/contracts/README.md` says what each holds and when it fails. The gates workflow's database job runs them beside the contracts, on the same database, as `dbt test --target ci --select path:tests/contracts` (below, "The ci target") |
 | `macros/strangler.sql` | the strangler comparison and its relative tolerance of 1e-12 for floating-point aggregates (the Lead's decision of 2026-11-19), which migrate_063, migrate_067 and migrate_069 wrote out in their own SQL; `tests/strangler_tolerance_selftest.sql` proves it still bites. No proof calls it any more, and the list of known differences went with the last proof (migrate_070) |
 | `macros/guards.sql` | before every model: local host, the port of the warehouse of record (15432), that server's own identity, the target's own schema (`dbt_dev` for dev, `dbt_prod` for prod), and prod only inside the Airflow DAG `pgdt_dbt`; anything else or unknown is refused. `generate_schema_name` there names every node's schema by its target |
@@ -22,13 +22,20 @@ use became a view over the model. That strangler phase is over: no hand-built ta
 | `grants.yml` | the database role's privileges, kept equal to `sources.yml` by a unit test |
 | `firewall_check.py` | the validation firewall's second line (below) |
 | `pyproject.toml`, `uv.lock` | dbt's own environment: dbt-core and dbt-postgres, pinned exactly (the versions are in `pyproject.toml`) |
+| `packages.yml`, `package-lock.yml` | dbt's packages: `dbt-labs/dbt_utils` (decision 0059), at one exact version, locked. Its `unique_combination_of_columns` is the key test of the models that carry it in `models/schema.yml`, on the key the table each replaced declared. `dbt deps` installs the lock into `dbt_packages/` (ignored) |
 
 dbt has its own environment because `dbt-adapters` needs `protobuf<7` and the engine's
 `requirements_lock.txt` has protobuf 7. The engine environment does not move for a tool.
 
 ```bash
 cd dbt && uv sync --frozen          # builds dbt/.venv (Linux in WSL for the DAG; Windows also works by hand)
+.venv/bin/dbt deps                  # installs package-lock.yml into dbt_packages/; every parse or run needs it first
 ```
+
+Every command that parses or runs the project runs `dbt deps` first, since a parse fails on a package test whose package is not
+installed: contract C43 (`governance/declared_tables.py`), the bundle's dataset definitions (`conf/deploy/build_bundle.py`) and the
+DAG's `firewall_check` task. `dbt deps` reads the lock; to take a new release, change the version in `packages.yml` and run it again,
+which rewrites the lock.
 
 ## Running it
 
@@ -44,11 +51,11 @@ unless `AIRFLOW_CTX_DAG_ID`, which Airflow sets for each task, is that DAG's id.
 the password; only the schema differs, pinned in `dbt_project.yml` (var `target_schemas`).
 
 ```bash
-dbt parse && python firewall_check.py target/manifest.json     # nothing forbidden is named
-dbt build                                                      # models + their tests, into dbt_dev (the default target)
+dbt deps && dbt parse && python firewall_check.py target/manifest.json     # nothing forbidden is named
+dbt build                                                                  # models + their tests, into dbt_dev (the default target)
 ```
 
-The Airflow DAG `pgdt_dbt` runs the same two steps with `--target prod`. A manual run builds the whole project. Every 15 minutes a scheduled run
+The Airflow DAG `pgdt_dbt` runs the same steps with `--target prod`. A manual run builds the whole project. Every 15 minutes a scheduled run
 checks, read only, whether a flow load is newer than `public_data.input_coverage` (`dt/ingest/coverage_refresh.py --check`) and,
 when it is and the database lock is free, builds only what reads the flow input (`--select source:public_data.flow_estimation_input+`,
 today `input_coverage`); otherwise it is skipped. The flow loaders call nothing. `station_features` does not read the flow
@@ -75,8 +82,8 @@ dbt run-operation scaffold_model --args "{name: station_peak, description: 'The 
 ```
 
 Paste each printed block into the file its `==> file <==` header names: `models/<name>.sql` (then write the query), its entry under
-`models:` in `models/schema.yml` (not_null on each key column, unique on a key of one column), `tests/<name>_key_unique.sql` for a key
-of more than one column and `tests/<name>_not_empty.sql`. Then `dbt parse && python firewall_check.py target/manifest.json` and
+`models:` in `models/schema.yml` (not_null on each key column, unique on a key of one column, and for a key of more than one column
+`dbt_utils.unique_combination_of_columns` on the model) and `tests/<name>_not_empty.sql`. Then `dbt deps && dbt parse && python firewall_check.py target/manifest.json` and
 `dbt build --select <name>+`. A model, a source or a column without a description, a key column that is not a column, and a name with a
 version or a state in it (decision 0026) are refused. A model production reads under another name becomes a materialized view by a
 migration (below), not by the scaffold.

@@ -25,6 +25,7 @@ uv venv .venv
 uv pip install -p .venv/bin/python -r requirements_lock.txt
 uv pip install -p .venv/bin/python -e . --no-deps --no-build-isolation
 uv sync --frozen --project dbt     # dbt's own locked environment, dbt/.venv: contract C43 parses the dbt project with it
+(cd dbt && .venv/bin/dbt deps)     # dbt's locked packages (dbt/package-lock.yml) into dbt/dbt_packages: every parse or run needs them
 .venv/bin/python governance/data_manifest.py --restore-private   # the private data root, untracked: RUNBOOK.md, "Tracking or untracking a data file"
 ```
 

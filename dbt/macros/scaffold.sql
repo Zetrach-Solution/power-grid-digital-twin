@@ -7,9 +7,9 @@
     codegen leaves a description empty; here a model, a source or a column without one is refused, since the docs site shows every column.
 
     What is printed follows this project's conventions, one block per file, each headed `==> <file> <==`:
-      scaffold_model   models/<name>.sql reading its source; its entry for models/schema.yml, not_null on each key column and unique on a key of
-                       one column; tests/<name>_key_unique.sql for a key of more than one column; tests/<name>_not_empty.sql, since an empty
-                       build passes every not_null test.
+      scaffold_model   models/<name>.sql reading its source; its entry for models/schema.yml, not_null on each key column, unique on a key of
+                       one column and, for a key of more than one column, dbt_utils.unique_combination_of_columns on the model (packages.yml);
+                       tests/<name>_not_empty.sql, since an empty build passes every not_null test.
       scaffold_source  its table entry for models/sources_inputs.yml (an internal input) or, with catalogue=true, for models/sources.yml (a
                        catalogue entry: the catalogue-facts markers and the call to its doc block, which dbt/catalogue_facts.py --write fills);
                        a freshness block on loaded_at_field or, without one, on the first column whose data_type is a timestamp; and the line
@@ -66,6 +66,13 @@ from {{ '{{' }} source('{{ source[0] }}', '{{ source[1] }}') {{ '}}' }}
 ==> models/schema.yml <==
   - name: {{ name }}
     description: {{ scaffold_quote(description) }}
+{%- if key | length > 1 %}
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [{{ key | join(', ') }}]
+          description: {{ scaffold_quote('(' ~ key | join(', ') ~ ') is the key; any row returned is a key held by more than one row.') }}
+{%- endif %}
     columns:
 {%- for c in columns %}
       - name: {{ c.name }}
@@ -74,14 +81,7 @@ from {{ '{{' }} source('{{ source[0] }}', '{{ source[1] }}') {{ '}}' }}
         data_tests: [not_null{{ ', unique' if key | length == 1 }}]
 {%- endif %}
 {%- endfor %}
-{% if key | length > 1 %}
-==> tests/{{ name }}_key_unique.sql <==
--- {{ key | join(', ') }} is the key; any row returned is a key held by more than one row.
-select {{ key | join(', ') }}, count(*) as n
-from {{ '{{' }} ref('{{ name }}') {{ '}}' }}
-group by {{ key | join(', ') }}
-having count(*) > 1
-{% endif %}
+
 ==> tests/{{ name }}_not_empty.sql <==
 -- A model that built zero rows passes every not_null test; this returns a row when it holds none, so an empty build fails.
 select 1 as no_rows

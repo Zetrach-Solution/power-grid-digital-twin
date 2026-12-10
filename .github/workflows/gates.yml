@@ -377,6 +377,7 @@ jobs:
               export DBT_HOST DBT_PORT DBT_DBNAME DBT_PROFILES_DIR="$PWD/dbt"
               .venv/bin/python dbt/firewall_check.py
               cd dbt
+              .venv/bin/dbt deps --quiet   # dbt_utils (dbt/packages.yml, pinned by package-lock.yml): the parse below needs it
               .venv/bin/dbt test --target ci --select path:tests/contracts --no-partial-parse --target-path "$RUNNER_TEMP/dbt-tests" --log-path "$RUNNER_TEMP/dbt-tests"
             ) > "$RUNNER_TEMP/dbt_tests.log" 2>&1 &
             dbt_pid=$!
