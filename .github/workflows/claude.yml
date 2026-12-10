@@ -58,7 +58,7 @@ jobs:
       # hosts of GitHub's meta). The model needs the OAuth token to call the model, as the action does; denied every command but the allow
       # list, it can reach only these hosts. That narrows the token's way out, it does not close it: the allowed Python can still speak HTTPS
       # to GitHub, the package indexes and the artifact storage.
-      # releases.astral.sh: astral-sh/setup-uv reads its version manifest and the uv binary there (Astral's own release host, T0 of
+      # releases.astral.sh: astral-sh/setup-uv (inside setup-pgdt) reads its version manifest and the uv binary there (Astral's own release host, T0 of
       # 0066, 2026-12-10); its fallback raw.githubusercontent.com stays blocked, since it serves any public repository.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab   # v2.24.0
         with:
@@ -86,7 +86,6 @@ jobs:
           ref: ${{ needs.admit.outputs.ref }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951   # v10.4.2
       - uses: ./.github/actions/setup-pgdt
       - name: the task, the branch and the bot's identity
         id: task
