@@ -43,9 +43,6 @@ def _action(name, job):
 
 
 def test_the_model_is_denied_by_default_loads_no_project_settings_and_no_mcp_server_of_the_checkout():
-    fw = yaml.safe_load((ROOT / "governance" / "policies" / "guarded_paths.yaml").read_text(encoding="utf-8"))["paths"]
-    firewall = [p for p, r in fw.items() if isinstance(r, dict) and r.get("class") == "firewall_widening"]
-    assert firewall
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         args = _action(name, job)["with"]["claude_args"]
         for flag in ("--permission-mode dontAsk", "--setting-sources user", "--strict-mcp-config"):
@@ -54,8 +51,6 @@ def test_the_model_is_denied_by_default_loads_no_project_settings_and_no_mcp_ser
         for rule in ("Edit(/${{ github.workspace }}/.github/**)", "Edit(/${{ github.workspace }}/.claude/**)", "Edit(**/.gitattributes)",
                      "Edit(**/*.pyc)", "Edit(**/*.so)", "Bash(git push:*)", "Bash(gh:*)"):
             assert rule in deny, (name, rule)
-        for p in firewall:                                      # guarded_paths.yaml's firewall_widening paths, every one
-            assert f"Edit(/${{{{ github.workspace }}}}/{p})" in deny, (name, p)
 
 
 def test_the_hosted_model_job_starts_with_harden_runner_blocking_egress():

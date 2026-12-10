@@ -15,9 +15,8 @@ Four tasks, in order; a red task skips the ones after it, and so does a skipped 
    not repair a missing view).
 1. **firewall_check**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the parse and the build
    need), `dbt parse`, then `dbt/firewall_check.py` over the manifest it wrote. Fails if any
-   source, any node's SQL or any dependency names a table the validation firewall forbids
-   (firewall_scope.FORBIDDEN, the validation and proprietary schemas). It is the second line; the
-   first is the database role (dbt/grants.yml). Nothing is built if it fails.
+   source, any node's SQL or any dependency names a table of the proprietary schema (the NDA data). It is
+   the second line; the first is the database role (dbt/grants.yml). Nothing is built if it fails.
 2. **dbt_build**: `dbt build` in `dbt/`: the models, then their tests. A
    scheduled run selects only what reads the flow input, `source:public_data.flow_estimation_input+`
    (today the model input_coverage: a materialized view that dbt refreshes in place and never replaces, so
@@ -97,7 +96,7 @@ REFUSED = _interop(REPO) or _interop(DBT)
 
 PYTHON = (
     os.environ.get("PGDT_PYTHON") or f"{REPO}/.venv/bin/python"
-)  # the engine's, for firewall_check.py (reads yaml and governance/)
+)  # the engine's, for firewall_check.py (reads yaml)
 
 STATE_DIR = (
     paths.setting("PGDT_DAG_STATE_DIR", required=False) or ""
@@ -194,7 +193,7 @@ def dbt_step(task_id, args, minutes, password=True, scheduled=None):
 
 
 def firewall_step(minutes):
-    """dbt deps (the packages of package-lock.yml, which the parse and the build after it need), dbt parse, then the firewall check over
+    """dbt deps (the packages of package-lock.yml, which the parse and the build after it need), dbt parse, then the NDA source check over
     its manifest, all from dbt/. No database is read: parse needs only the profile's values, not a connection."""
     refused = REFUSED or _interop(PYTHON)
     if refused:

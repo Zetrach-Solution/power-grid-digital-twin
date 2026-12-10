@@ -26,7 +26,7 @@ def test_the_four_kinds_and_the_key_and_the_hash_format_are_constrained():
     assert "source_sha256 ~ '^[0-9a-f]{64}$'" in SQL
 
 
-def test_it_is_a_reference_table_with_a_public_catalogue_row_so_the_firewall_list_is_unchanged():
+def test_it_is_a_reference_table_with_a_public_catalogue_row():
     row = SQL[SQL.index("INSERT INTO metadata.table_catalog"):SQL.index("ON CONFLICT")]
     assert "'public', 'platform', 'reference'" in row and "evaluation_only" not in SQL and "'source'" not in row
 

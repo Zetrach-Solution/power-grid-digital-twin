@@ -17,7 +17,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -189,12 +188,10 @@ def test_the_closing_assertions_check_the_view_and_its_readers():
         assert asserted in tail, asserted
 
 
-def test_nothing_on_the_firewall_list_is_named():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "validation." not in code and "proprietary" not in code
+        assert "proprietary" not in code
     reads = set(re.findall(r"\b(?:from|join)\s+([a-z_]{3,}\.[a-z_0-9]+)", _code(SQL), re.I))
     assert reads <= {"dbt_prod.source_catalog", "canonical.source_catalog", "metadata.table_catalog", "canonical.correction_log"}, reads
 

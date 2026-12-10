@@ -17,7 +17,6 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -154,7 +153,6 @@ def test_the_closing_assertions():
 def test_the_file_reads_nothing_of_the_validation_side_but_the_membership():
     named = set(re.findall(r"\b(validation\.\w+)", _code(SQL)))
     assert named == {"validation.flow_truth_membership"}
-    assert "public_data.flow_input_hold" not in fw.FORBIDDEN and "public_data.flow_estimation_input" not in fw.FORBIDDEN
 
 
 def test_both_residuals_read_the_line_flows_through_the_view_that_applies_the_hold():

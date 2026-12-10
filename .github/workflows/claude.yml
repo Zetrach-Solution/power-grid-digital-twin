@@ -128,7 +128,7 @@ jobs:
             push. When you are done, write the pull request text to ${{ runner.temp }}/agent/pr.md.
           # Deny by default (dontAsk: only the allow list runs; the user's --permission-mode comes after the action's own and wins), no project or
           # local settings (a branch's .claude/ settings and hooks never load), no MCP server but the action's own --mcp-config. The Edit denials
-          # (they bind Write too) mirror the publish refusals; the firewall_widening paths are guarded_paths.yaml's (a test holds them equal).
+          # (they bind Write too) mirror the publish refusals.
           claude_args: >-
             --model claude-opus-5-5
             --max-turns 300
@@ -137,7 +137,7 @@ jobs:
             --strict-mcp-config
             --add-dir ${{ runner.temp }}/agent
             --allowedTools "Read,Grep,Glob,TodoWrite,Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
-            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**),Edit(/${{ github.workspace }}/governance/firewall_scope.py),Edit(/${{ github.workspace }}/governance/firewall_scope_selftest.py),Edit(/${{ github.workspace }}/dbt/firewall_check.py),Edit(/${{ github.workspace }}/dbt/grants.yml),Edit(/${{ github.workspace }}/docs/HOLDOUT_CONTRACT.md)"
+            --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**)"
       - name: the commits as a git bundle, and the pull request's text (no secret in this step)
         if: ${{ !cancelled() && steps.task.outcome == 'success' }}
         env:

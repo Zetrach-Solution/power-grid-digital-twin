@@ -59,7 +59,7 @@ def _dsn_file(tmp_path, text):
 def test_the_variable_and_the_role_are_the_migrations_and_dt_db_imports_nothing_more_of_dt():
     assert client.READ_ONLY_DSN_SETTING == "PGDT_CI_RO_DSN_FILE"
     src = (REPO / "dt" / "db" / "client.py").read_text(encoding="utf-8")
-    assert not DT_IMPORT.findall(src) and LEAF_IMPORT in src                  # the engine's reachable closure gains nothing (C17) but the leaf
+    assert not DT_IMPORT.findall(src) and LEAF_IMPORT in src                  # dt/db imports nothing of dt but the leaf
     leaf = (REPO / "dt" / "db" / "retired_names.py").read_text(encoding="utf-8")
     assert re.findall(r"^[ \t]*(?:import|from)[ \t].*$", leaf, re.M) == ["import importlib.util", "import pathlib"]   # the leaf: the standard library only
     sql = (REPO / "db" / "migrate_072_ci_ro_role.sql").read_text(encoding="utf-8")

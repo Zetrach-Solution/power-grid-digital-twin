@@ -3,8 +3,8 @@ and canonical.v_fit_pv_city_solar is dropped) and its rollback file: what needs 
 
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the first DROP, the bound on the difference
 from the hand-built tables (none: the keys both ways, the rows both ways on every column, the same row count), pin the three views the swap creates to the
-builder's columns over dbt_prod in dependency order, keep the readers' grants and the closing assertions, keep the firewall out of the file, keep the rollback
-equal to the builder's tables and migrate_052's view, keep the builder and the three strangler proofs retired, and keep C17 following the models.
+builder's columns over dbt_prod in dependency order, keep the readers' grants and the closing assertions, keep the rollback
+equal to the builder's tables and migrate_052's view, and keep the builder and the three strangler proofs retired.
 """
 
 import pathlib
@@ -16,7 +16,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -170,12 +169,10 @@ def test_the_closing_assertions_check_each_view_its_readers_the_dropped_view_and
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_the_answer_key_is_never_read():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "validation." not in code and "proprietary" not in code
+        assert "proprietary" not in code
     reads = set(re.findall(r"\b(?:from|join)\s+([a-z_]{3,}\.[a-z_0-9]+)", _code(SQL), re.I))       # a schema, not a one-letter alias
     assert reads <= {r[0] for r in RELATIONS} | {r[1] for r in RELATIONS} | {"metadata.schema_migrations", "metadata.table_catalog",
                                                                               "canonical.correction_log"}, reads
@@ -212,15 +209,8 @@ def test_the_builder_and_the_three_strangler_proofs_are_retired_and_the_dropped_
     assert "v_fit_pv_city_solar" not in dbt_text
 
 
-def test_the_models_that_read_the_residential_pv_ref_the_model_and_c17_follows_the_three_models():
+def test_the_models_that_read_the_residential_pv_ref_the_model():
     models = REPO / "dbt" / "models"
     for name in ("substation_pv", "pv_capacity_cell", "pv_rollup_movement", "pv_rollup_report"):
         text = (models / f"{name}.sql").read_text(encoding="utf-8")
         assert "ref('pv_mesh_1km')" in text and "source('public_data', 'pv_mesh_1km')" not in text, name
-    for stored, _, name, *_ in RELATIONS:
-        assert fw.TABLE_PROVENANCE[stored][0] == f"{fw.DBT_PREFIX}{name}", stored
-    closure, wanted, undeclared = fw.scope()
-    assert not undeclared
-    assert {f"{fw.DBT_PREFIX}{r[2]}" for r in RELATIONS} <= set(closure) and "build_pv_mesh_dasymetric" not in closure
-    assert {"public_data.fit_b_city", "canonical.v_fit_city_xwalk", "staging.fit_city_xwalk", "public_data.census_mesh_1km",
-            "public_data.census_dwelling_mesh_1km", "public_data.admin_boundaries", "canonical.mesh_grid"} <= set(wanted)

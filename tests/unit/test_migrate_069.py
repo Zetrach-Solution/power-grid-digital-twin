@@ -4,9 +4,9 @@ what needs no database.
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the first DROP, the bound on the difference
 from the tables migrate_027 and migrate_033 built (the keys both ways, the same row count, the utility areas exactly on both columns, the cell weights exactly
 but for their two floating-point values, which take the strangler macro's relative 1e-12), pin the two views the swap creates to those migrations' columns
-and types over dbt_prod, keep the readers' grants and the closing assertions, keep the firewall out of the file, keep the rollback equal to the two
+and types over dbt_prod, keep the readers' grants and the closing assertions, keep the rollback equal to the two
 migrations' tables, keep the two strangler proofs retired and the near-tie test of the model in place, and hold what the file says of its readers: no engine
-query names the two, the estimating side's closure does not reach them, and no code queries or writes them.
+query names the two, and no code queries or writes them.
 """
 
 import pathlib
@@ -18,7 +18,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -107,16 +106,6 @@ def test_no_engine_query_names_a_relation_of_the_file():
     assert "canonical.substation_pv" in engine_reads                                           # the recording works: the engine's PV input is there
     assert not named & engine_reads
     assert not any(re.search(r"\b(?:grid|dbt_prod)\.", s.lower()) for _, _, s in queries)      # mer.objects() does not look in grid; this does
-
-
-def test_the_estimating_sides_closure_does_not_reach_the_two():
-    for stored, *_ in RELATIONS:
-        assert stored not in fw.FORBIDDEN, stored
-    closure, wanted, undeclared = fw.scope()
-    assert not undeclared
-    assert not set(NAMES) & set(wanted)
-    # the declared producer is the model, the one writer since this file (governance/firewall_scope.py TABLE_PROVENANCE)
-    assert fw.TABLE_PROVENANCE["grid.crosswalk_utility_area"][0] == f"{fw.DBT_PREFIX}crosswalk_utility_area"
 
 
 def test_no_code_queries_the_two_and_none_writes_them():
@@ -257,12 +246,10 @@ def test_the_closing_assertions_check_each_view_its_readers_and_the_count():
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_the_answer_key_is_never_read():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "validation." not in code and "proprietary" not in code
+        assert "proprietary" not in code
     reads = set(re.findall(r"\b(?:from|join)\s+([a-z_]{3,}\.[a-z_0-9]+)", _strings_out(_code(SQL)), re.I))   # a schema, not an alias; comments and texts out
     assert reads <= set(NAMES) | {r[1] for r in RELATIONS} | {"metadata.schema_migrations", "metadata.table_catalog", "canonical.correction_log"}, reads
     assert "grid.crosswalk_substation" not in _strings_out(_code(SQL))                              # the models read it; this file does not

@@ -24,7 +24,7 @@ ALLOWED = {
     FILE_NAMESPACE: frozenset({"."}),         # the clone as a whole
 }
 
-# Never a lineage name, whatever the list says: the NDA data (`proprietary`) and the validation answer key (CLAUDE.md discipline 1, contract C17).
+# Never a lineage name, whatever the list says: the NDA data (`proprietary`) and the validation answer key.
 FORBIDDEN = re.compile(r"proprietary|truth|tepco_bank|lt_truth|run_scores|station_key_map", re.I)
 
 

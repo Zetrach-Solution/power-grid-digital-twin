@@ -13,7 +13,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_050_dbt_land_and_grid.sql"
@@ -64,13 +63,5 @@ def test_the_assertions_check_the_declared_relations_of_both_schemas_no_write_an
     assert code.count("'public_data.admin_boundaries', 'canonical.japan_land', 'canonical.mesh_grid'") == 2           # the SELECT check and the readable loop name the same three
     assert "INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER" in code and "can create objects in public_data or canonical" in code
     assert "s NOT IN ('lab_data')" in code
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
 
 

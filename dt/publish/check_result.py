@@ -7,7 +7,7 @@ The columns, and the rules a row must keep (the table's CHECK constraints say th
 
     result_id     a uuid made when the row is made; loading the same file twice adds nothing (ON CONFLICT DO NOTHING)
     checked_at    when the check ran, UTC
-    check_id      what was checked ("freshness.loaded_vs_published", "restore.migrations_and_privileges", "C31")
+    check_id      what was checked ("freshness.loaded_vs_published", "restore.migrations_and_privileges", "C32")
     subject       the dataset id (decision 0049; docs/GLOSSARY.md): the dataset the check is about. Monitoring and the catalogue key their rows on it.
     column_name   the column the check is about, when it is about one (OpenLineage DataQualityAssertions `column`)
     scope         facets of the subject, such as {"area": "KYUSHU", "fy": 2024}: area and year are never part of the subject string
@@ -16,7 +16,7 @@ The columns, and the rules a row must keep (the table's CHECK constraints say th
     audience      member | internal (default internal); the member route serves only member rows. A row whose check_id lies under a family that dt/core/disclosure_rules.py
                   holds back from members (KEY_NUMBERS_HELD_BACK, such as `freshness`) is internal; a member row of such a family is refused here, before any loader sends it.
     reads_restricted  true when the check reads the validation or proprietary schemas. Such a row carries a status ONLY: measured, threshold and detail are None and the audience is
-                  internal, so no figure derived from truth ever lands in the publication database (V10, C17).
+                  internal, so no figure derived from truth ever lands in the publication database (V10).
     measured, threshold, detail   short text for the figure, its limit and a sentence (detail is dbt's `message`)
     failures      the count of failing rows a dbt test reports, when it reports one
     run_id        the build or run the check judged, when it judged one

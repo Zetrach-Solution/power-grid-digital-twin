@@ -1,15 +1,8 @@
-"""The validation firewall's second line for dbt (IWA-123, Reviewer's requirement on #164).
+"""The NDA line's second line for dbt (IWA-123, Reviewer's requirement on #164).
 
-The charter limits what dbt writes; this limits what it reads. A table that dbt materialises from a
-FORBIDDEN source is invisible to C32 (it follows pg_depend), and to C17 unless a table the estimating side
-reads names the model as its producer ("dbt:<model>"; C17 then resolves the model's sources through
-source_documents below). The first
-line is the database role (dbt/README.md, dbt/grants.yml: SELECT on the declared sources and nothing
-else); this is the second: nothing in the project may name a relation the estimating side may not read.
-
-Forbidden here: every table in firewall_scope.FORBIDDEN, every table of the `validation` and
-`proprietary` schemas (except the ones firewall_scope.NOT_TRUTH clears: validation.station_key_map is a
-name bridge with no measured values), and `raw_data.occto_area_demand`, which FORBIDDEN names.
+The charter limits what dbt writes; this limits what it reads. The first line is the database role (dbt/README.md,
+dbt/grants.yml: SELECT on the declared sources and nothing else); this is the second: nothing in the project may name a
+relation of the `proprietary` schema, the paid NDA smart-meter data (CLAUDE.md, "The database"; contracts C12 and C13).
 
 Three views of the same project, because each misses something the others see:
   - check_sources(): the tables declared in models/sources.yml, models/sources_inputs.yml and models/published/*.yml;
@@ -29,11 +22,8 @@ import sys
 import yaml
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parent
-sys.path.insert(0, str(ROOT))
-from governance import firewall_scope as _fw  # noqa: E402
 
-FORBIDDEN_SCHEMAS = {"validation", "proprietary"}
+FORBIDDEN_SCHEMAS = {"proprietary"}
 # Every file that declares sources. A check that read only one of them would be blind to the other (#1585), so both are named here and a test
 # fails if a third file of sources appears under models/ without being added.
 SOURCE_FILES = ("sources.yml", "sources_inputs.yml")
@@ -51,14 +41,9 @@ def source_documents(dbt_dir=HERE):
 
 def forbidden_reason(relation):
     """Why `schema.table` may not appear in the dbt project, or None."""
-    rel = relation.lower().strip('"')
-    if rel in _fw.NOT_TRUTH:
-        return None
-    if rel in _fw.FORBIDDEN:
-        return f"FORBIDDEN table ({_fw.FORBIDDEN[rel]})"
-    schema = rel.split(".", 1)[0]
+    schema = relation.lower().strip('"').split(".", 1)[0]
     if schema in FORBIDDEN_SCHEMAS:
-        return f"table in the {schema} schema, which dbt has no grant on"
+        return f"table in the {schema} schema (the NDA data), which dbt has no grant on"
     return None
 
 

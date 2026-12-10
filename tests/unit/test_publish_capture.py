@@ -40,10 +40,3 @@ def test_sync_canonical_no_longer_reaches_coverage_reconcile_or_writes_the_captu
     src = (ROOT / "pipelines" / "sync_canonical.py").read_text(encoding="utf-8")
     code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
     assert "coverage_reconcile" not in code and "import_module" not in code and "SET t2_capture_pct" not in code
-
-
-def test_the_estimating_closure_does_not_contain_the_new_step_or_coverage_reconcile():
-    import firewall_scope as fw
-    closure = fw.scope()[0]
-    assert "dt.validate.coverage_reconcile" not in closure and "coverage_reconcile" not in closure
-    assert "dt.validate.publish_capture" not in closure and "publish_capture" not in closure

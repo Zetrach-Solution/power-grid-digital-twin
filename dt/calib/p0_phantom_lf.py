@@ -41,7 +41,6 @@ from dt.engine.estimate.v6_5 import REGIONS, ROOT, norm2, qdf
 from dt.registry import derived as _derived
 
 # Check mode (IWA-110; hardened in IWA-132). See Usage above and dt/calib/regen_check.py.
-# Each output is named by its full path, so the firewall's path detector can resolve it.
 CHECK = "--check" in sys.argv[1:]
 STATION_LEVELS = pathlib.Path(ROOT) / "artifacts" / "out" / "station_levels_v6.csv"
 NATIONAL_VERDICT = pathlib.Path(ROOT) / "artifacts" / "out" / "national_verdict_v6.csv"
@@ -272,7 +271,7 @@ for U in REGIONS:
     #   equal Tokyo's ground-truth total.
     #   It is derived entirely inside the calibration area (it uses only the classifier's loaded/phantom labels and
     #   the truth total), so it is the same kind of quantity as LF_REAL = 0.406, from the same source and carried
-    #   over the same way. Discipline 1 is therefore not touched.
+    #   over the same way: no truth from outside the calibration area enters it.
     #   ★Open (an assumption the documents must state): carrying it to the ten areas assumes the classifier's
     #     aggregate under-count is the same size in every area. This is where a reviewer will push.
     #   ★Never bake in the constant. On 2026-07-18 the value 1.0383 survived only in the prose of a commit message

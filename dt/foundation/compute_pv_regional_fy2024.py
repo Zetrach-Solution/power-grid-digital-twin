@@ -31,10 +31,7 @@ estimate, and that goes through the experiment protocol.
 
 Not carried over: the archive also printed an accuracy table against OCCTO's area
 supply-demand figures. It never reached the output, and those figures are an
-examiner statistic (governance/firewall_scope.py). Nothing here reads truth or an
-examiner statistic. (The table is deliberately not named here: contract C17a counts
-a named examiner table as a read, and this module joins its closure once it is
-declared as the producer of lab_data.pv_regional_gen.)
+examiner statistic. Nothing here reads truth or an examiner statistic.
 
     python dt/foundation/compute_pv_regional_fy2024.py
         check (the default): rebuild, compare with the table, write nothing

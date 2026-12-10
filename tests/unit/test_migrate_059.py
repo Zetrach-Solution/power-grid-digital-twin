@@ -1,8 +1,8 @@
 """migrate_059 (canonical.substation_mesh gains the 25 TEPCO register stations it lacks, from the dbt model) and its rollback file: what needs no database.
 
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the first write, keep the write to an INSERT of the
-pinned rows from the model (no DROP, no DELETE, no UPDATE, so the table, its comment and migrate_049's grant stay), keep the closing assertions, keep the firewall out
-of the file, and keep the rollback file deleting exactly the rows the migration adds.
+pinned rows from the model (no DROP, no DELETE, no UPDATE, so the table, its comment and migrate_049's grant stay), keep the closing assertions,
+and keep the rollback file deleting exactly the rows the migration adds.
 """
 
 import pathlib
@@ -12,7 +12,6 @@ import sys
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -101,11 +100,9 @@ def test_the_closing_assertions_check_the_identity_the_register_the_grant_and_th
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_neither_validation_nor_proprietary_is_read():
+def test_no_nda_data_is_named():
     for text in (_code(SQL), _code(ROLLBACK)):
-        for name in fw.FORBIDDEN:
-            assert name not in text, name
-        assert "validation." not in text and "proprietary" not in text
+        assert "proprietary" not in text
 
 
 def test_the_rollback_deletes_exactly_the_pinned_rows_once_and_names_its_ledger_row():

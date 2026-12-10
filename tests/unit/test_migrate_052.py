@@ -17,7 +17,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_052_dbt_fit_city_and_census.sql"
@@ -134,7 +133,7 @@ def test_the_text_assertion_refuses_a_changed_definition(which, widened):
     assert not re.compile(_view_regexes()[which]).search(widened)
 
 
-def test_the_assertions_check_the_declared_relations_of_both_schemas_and_the_firewall():
+def test_the_assertions_check_the_declared_relations_of_both_schemas():
     code = _code(SQL)
     for schema in ("public_data", "canonical"):
         declared = sorted(set([t for t in GRANTS["select"] if t.startswith(schema + ".")] + [t for m, rels in GRANTS["select_by_migration"].items() if m <= "052" for t in rels if t.startswith(schema + ".")]
@@ -144,17 +143,6 @@ def test_the_assertions_check_the_declared_relations_of_both_schemas_and_the_fir
         pairs = re.findall(rf"[(]'{schema}', '([a-z_0-9]+)'[)]", blocks[0])
         assert sorted(pairs) == sorted(t.split(".")[1] for t in declared), schema
     assert "s NOT IN ('lab_data')" in code                                                 # the schema 047 opened by name is left out of the no-USAGE check, and only that one
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    assert not set(STAGING) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
-
-
 
 
 def test_the_view_migrate_066_dropped_is_gone_from_grants_yml_and_the_dbt_project_and_066_drops_it():

@@ -61,7 +61,7 @@ resource "github_repository_ruleset" "main" {
         context        = "unit tests (no database)"
         integration_id = 15368 # GitHub Actions
       }
-      # The only required check (issue #678): the database job runs on request only, and C17 is a contract the unit job runs.
+      # The only required check (issue #678): the database job runs on request only.
       # The end-to-end specs are not a required check: e2e.yml runs on request only.
     }
 

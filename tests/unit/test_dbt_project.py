@@ -224,7 +224,7 @@ def test_the_dag_runs_by_hand_and_every_15_minutes_and_is_ordered():
 
 
 def test_every_dbt_command_of_the_dag_runs_the_prod_target_and_nothing_else_names_a_target():
-    """The DAG is the prod target's only caller (dbt/macros/guards.sql checks its id): parse, build and test all name it, so the manifest the firewall
+    """The DAG is the prod target's only caller (dbt/macros/guards.sql checks its id): parse, build and test all name it, so the manifest the NDA source
     check reads and the relations the build writes are the prod target's, dbt_prod."""
     tasks = _load_dag()
     assert _load_dag.module.TARGET == "prod"
@@ -395,7 +395,7 @@ def test_the_password_is_read_by_the_one_secret_file_reader_of_the_pins_with_its
         mod.read_secret_file("NOT A NAME", "/srv/secrets/x", "a secret")
 
 
-# --- the validation firewall's two lines for dbt ----------------------------------------------
+# --- the NDA line's two lines for dbt: the grants and the source check ----------------------------
 
 def _all_sources():
     """Every declared source, from every file that declares sources: sources.yml (the catalogue) and sources_inputs.yml (internal inputs)."""
@@ -433,9 +433,6 @@ def test_the_grants_file_equals_the_declared_sources():
                 assert (src.get("meta") or {}).get("grant_migration") == m, (src["name"], m)
             elif rels & later[m]:
                 assert rels - later[m] <= set(grants["select"]), (src["name"], m)      # the rest of a mixed source is granted by 030
-    # the three tables that carry the owner's fitted pv1 values are never declared or granted
-    never = {"grid.pv_station_weight", "grid.pv_weight_report", "grid.v_pv_generation_station"}
-    assert not never & declared
 
 
 def test_the_real_project_is_clean():
@@ -460,8 +457,7 @@ def test_a_clean_planted_project_passes_so_the_breakages_below_mean_something(tm
 
 
 def test_a_forbidden_declared_source_is_caught(tmp_path):
-    for rel in ("validation.flow_lt_truth", "public_data.occto_supply_demand", "proprietary.utility_flow",
-                "validation.some_new_table_nobody_listed"):
+    for rel in ("proprietary.utility_flow", "proprietary.some_new_table_nobody_listed"):
         d = tmp_path / rel.replace(".", "_")
         d.mkdir()
         problems = fc.check_sources(_project(d, (rel,)))
@@ -473,7 +469,7 @@ def test_a_forbidden_source_planted_in_the_inputs_file_is_caught_too(tmp_path):
     clean = tmp_path / "clean"
     clean.mkdir()
     assert fc.check_all(_project(clean, inputs_tables=("canonical.v_station_key_master",))) == []
-    for rel in ("validation.station_key_map_truth_rows", "validation.flow_lt_truth", "proprietary.utility_flow", "public_data.occto_supply_demand"):
+    for rel in ("proprietary.utility_flow", "proprietary.sm_planted"):
         d = tmp_path / ("inputs_" + rel.replace(".", "_"))
         d.mkdir()
         problems = fc.check_sources(_project(d, inputs_tables=(rel,)))
@@ -481,13 +477,13 @@ def test_a_forbidden_source_planted_in_the_inputs_file_is_caught_too(tmp_path):
 
 
 def test_a_forbidden_source_planted_in_a_published_dataset_file_is_caught_too(tmp_path):
-    """models/published/*.yml declares the published datasets: the firewall reads every file there, so a forbidden table planted in one is caught."""
+    """models/published/*.yml declares the published datasets: the check reads every file there, so a forbidden table planted in one is caught."""
     p = _project(tmp_path)
     (p / "models" / "published").mkdir()
-    doc = {"version": 2, "sources": [{"name": "pgdt_pub", "schema": "validation", "tables": [{"name": "flow_lt_truth"}]}]}
+    doc = {"version": 2, "sources": [{"name": "pgdt_pub", "schema": "proprietary", "tables": [{"name": "utility_flow"}]}]}
     (p / "models" / "published" / "planted.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     problems = fc.check_sources(p)
-    assert problems and problems[0].startswith("published/planted.yml:") and "flow_lt_truth" in problems[0]
+    assert problems and problems[0].startswith("published/planted.yml:") and "utility_flow" in problems[0]
 
 
 def test_the_published_datasets_are_sources_of_schema_pub_that_no_model_reads_and_carry_no_dbt_test():
@@ -520,13 +516,14 @@ def test_the_published_dataset_descriptions_carry_no_typed_count():
 
 
 def test_a_hard_coded_forbidden_table_in_sql_is_caught_without_any_source(tmp_path):
-    p = _project(tmp_path, sql="select * from validation.tepco_bank_fy2024 b join canonical.node n on true")
+    p = _project(tmp_path, sql="select * from proprietary.utility_flow b join canonical.node n on true")
     problems = fc.check_sql(p)
-    assert len(problems) == 1 and "validation.tepco_bank_fy2024" in problems[0]
+    assert len(problems) == 1 and "proprietary.utility_flow" in problems[0]
 
 
-def test_the_name_bridge_the_firewall_clears_is_not_flagged(tmp_path):
-    p = _project(tmp_path, ("validation.station_key_map",), sql="select * from validation.station_key_map")
+def test_only_the_nda_schema_is_flagged(tmp_path):
+    """The check is the NDA line only: an evaluation table or an examiner statistic is not its business (decision 0069)."""
+    p = _project(tmp_path, ("validation.flow_lt_truth", "public_data.occto_supply_demand"), sql="select * from validation.station_key_map")
     assert fc.check_all(p) == []
 
 
@@ -534,12 +531,12 @@ def test_a_planted_manifest_is_caught_by_source_code_and_dependency():
     clean = {"sources": {"source.pgdt.canonical.node": {"schema": "canonical", "identifier": "node", "name": "node"}},
              "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.canonical.node"]}}}}
     assert fc.check_manifest(clean) == []
-    bad_source = {"sources": {"source.pgdt.v.t": {"schema": "validation", "identifier": "lt_truth_ts", "name": "t"}},
+    bad_source = {"sources": {"source.pgdt.p.t": {"schema": "proprietary", "identifier": "sm_planted", "name": "t"}},
                   "nodes": {}}
-    assert any("lt_truth_ts" in p for p in fc.check_manifest(bad_source))
-    bad_code = {"sources": {}, "nodes": {"model.pgdt.m": {"raw_code": "select * from validation.tepco_lt_scalar",
+    assert any("sm_planted" in p for p in fc.check_manifest(bad_source))
+    bad_code = {"sources": {}, "nodes": {"model.pgdt.m": {"raw_code": "select * from proprietary.utility_flow",
                                                            "depends_on": {"nodes": []}}}}
-    assert any("tepco_lt_scalar" in p for p in fc.check_manifest(bad_code))
+    assert any("utility_flow" in p for p in fc.check_manifest(bad_code))
     bad_dep = {"sources": {"source.pgdt.p.x": {"schema": "proprietary", "identifier": "x", "name": "x"}},
                "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.p.x"]}}}}
     problems = fc.check_manifest(bad_dep)

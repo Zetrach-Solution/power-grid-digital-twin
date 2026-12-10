@@ -7,7 +7,7 @@
 # which is methodology (charter §3), and moves the published station count, so it is a
 # decision for the project lead and the professor. Until then the drop is recorded here.
 #
-# Contract C14 uses this file as a ratchet, like C17b and C20: a row may leave it, never
+# Contract C14 uses this file as a ratchet, like C20: a row may leave it, never
 # join it. An empty key not listed fails the build, and so does a listed row that is gone
 # or no longer empty. Its size is pinned in check_contracts.py (_EK_LEDGER_MAX): deleting a
 # line means lowering that number in the same commit, and a deleted line cannot come back.

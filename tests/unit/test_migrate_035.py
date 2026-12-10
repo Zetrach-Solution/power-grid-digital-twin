@@ -10,7 +10,6 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 SQL = (REPO / "db" / "migrate_035_input_coverage.sql").read_text(encoding="utf-8")
@@ -42,8 +41,6 @@ def test_the_view_has_exactly_the_agreed_columns_in_order():
 def test_it_reads_the_estimation_input_view_and_nothing_else():
     view = _view()
     assert re.findall(r"(?:FROM|JOIN)\s+([a-z_]+\.[a-z_0-9]+)", view) == ["public_data.flow_estimation_input"]
-    for name in fw.FORBIDDEN:
-        assert name not in _code(SQL), name                         # no answer key, no examiner statistic, anywhere in the file
 
 
 def test_it_is_a_reference_row_and_the_view_is_closed_to_public():

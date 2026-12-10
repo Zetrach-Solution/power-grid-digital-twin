@@ -13,9 +13,7 @@ For the estimation scientist this follows decision 0003
 public_data and validation, with nothing withheld: validation truth, the tables
 computed from it, the examiner statistics. It is refused proprietary, and every
 write outside exp_estimation, the estimate included, except appending its run
-registrations (APPENDS, below). Reading truth is allowed;
-routing it into the estimate outside TEPCO is not, and that is enforced in code
-by contract C17, not here.
+registrations (APPENDS, below). Reading truth is allowed.
 
 Each probe is (what, expect, sql). "ok" passes when the statement succeeds;
 "denied" passes only on "permission denied", so a probe that breaks for any other

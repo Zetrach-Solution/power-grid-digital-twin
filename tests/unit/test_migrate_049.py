@@ -13,7 +13,6 @@ import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 FILE = REPO / "db" / "migrate_049_dbt_substation_mesh.sql"
@@ -62,13 +61,5 @@ def test_the_assertions_check_the_declared_relations_of_canonical_no_write_and_t
     assert "SET LOCAL ROLE dbt_runner" in code and "RESET ROLE" in code and "reads no row of it" in code      # readable, not only granted (migrate_048's lesson)
     assert "INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER" in code and "can create objects in canonical" in code
     assert "s NOT IN ('lab_data')" in code                                                 # the schema 047 opened by name is left out of the no-USAGE check, and only that one
-
-
-def test_nothing_on_the_firewall_list_is_granted_and_the_file_names_the_tables_that_must_stay_unreadable():
-    assert not set(SELECT) & set(fw.FORBIDDEN)
-    for name in ("grid.pv_station_weight", "grid.pv_weight_report", "lab_data.pv1_totalgen_regional"):
-        assert name in fw.FORBIDDEN
-        assert f"('{name}')" in SQL
-        assert name not in _code(SQL).split("GRANT SELECT ON")[1].split(";")[0]
 
 

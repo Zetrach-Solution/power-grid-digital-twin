@@ -4,7 +4,7 @@ its rollback file: what needs no database.
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the DROP, the bound on the difference from
 the hand-built table (none: the keys both ways, the rows both ways on all six columns by value and as text, the same row count, and the model's keys the
 register allocation's), pin the one view the swap creates to the builder's six columns over dbt_prod, keep the readers' grants and the closing assertions,
-keep the firewall out of the file and C17 following the model in place of the builder, keep the rollback equal to the builder's table, keep the builder, the
+keep the rollback equal to the builder's table, keep the builder, the
 proof and the DAG's proof task retired, and hold what the header says: who reads the name, the engine first, and how the engine's reads are rehearsed.
 """
 
@@ -17,7 +17,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -113,7 +112,7 @@ def test_every_code_reader_is_named_in_the_header_and_none_writes_the_name():
                 if query.search(text):
                     readers.append(f.relative_to(REPO).as_posix())
     assert sorted(readers) == READERS
-    for path in READERS + ["dt/registry/fingerprint.py", "orchestration/lineage_datasets.py", "governance/firewall_scope.py",
+    for path in READERS + ["dt/registry/fingerprint.py", "orchestration/lineage_datasets.py",
                            "db/rehearsal/window2_checksums.sql", "dbt/models/sources.yml", "dbt/catalogue_facts.yml"]:
         assert path in HEADER or path.split("/")[-1] in HEADER, path
     assert NAME in (REPO / "dt" / "registry" / "fingerprint.py").read_text(encoding="utf-8")       # ENGINE_TABLES: a row count, which the view keeps
@@ -124,24 +123,6 @@ def test_every_code_reader_is_named_in_the_header_and_none_writes_the_name():
         assert not write.search(text), f.name                                                   # no migration writes it
         assert not re.search(r"references\s+" + names, text, re.I), f.name                      # no foreign key to it
         assert not re.search(r"create\s+(?:or\s+replace\s+)?(?:materialized\s+)?view\s+[^;]*?\b(?:from|join)\s+" + names, text, re.I), f.name   # no view over it
-
-
-def test_c17_follows_the_model_in_place_of_the_builder_and_reaches_the_same_tables():
-    assert fw.TABLE_PROVENANCE[NAME][0] == f"{fw.DBT_PREFIX}substation_pv"                     # the producer is the model, the one writer since this file
-    assert NAME not in fw.FORBIDDEN
-    proj = fw._dbt_project()
-    assert proj["problems"] == []
-    _, rels, refs, problems = fw._dbt_reads("substation_pv", proj)
-    assert problems == []
-    assert rels - {NAME} == {"canonical.mesh_substation_allocation", "public_data.pv_com_mesh_1km"}   # its sources; it names its own target in a comment
-    assert refs == {f"{fw.DBT_PREFIX}pv_mesh_1km"}                                              # the residential PV, the model public_data.pv_mesh_1km is a view over
-    assert fw.TABLE_PROVENANCE["public_data.pv_mesh_1km"][0] == f"{fw.DBT_PREFIX}pv_mesh_1km"
-    for rel in rels:
-        assert rel in fw.TABLE_PROVENANCE and rel not in fw.FORBIDDEN, rel
-    closure, wanted, undeclared = fw.scope()
-    assert not undeclared
-    assert f"{fw.DBT_PREFIX}substation_pv" in closure and "build_substation_pv" not in closure
-    assert {NAME, "canonical.mesh_substation_allocation", "public_data.pv_mesh_1km", "public_data.pv_com_mesh_1km"} <= set(wanted)
 
 
 def test_both_definitions_round_at_the_same_place_and_the_comparison_is_exact():
@@ -235,12 +216,10 @@ def test_the_closing_assertions_check_the_view_its_readers_and_the_count():
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_the_answer_key_is_never_read():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "validation." not in code and "proprietary" not in code
+        assert "proprietary" not in code
     reads = set(re.findall(r"\b(?:from|join)\s+([a-z_]{3,}\.[a-z_0-9]+)", _strings_out(_code(SQL)), re.I))   # a schema, not an alias; comments and texts out
     assert reads <= {NAME, MODEL, "canonical.mesh_substation_allocation", "metadata.schema_migrations", "metadata.table_catalog",
                      "canonical.correction_log"}, reads

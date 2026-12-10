@@ -3,7 +3,7 @@ no database.
 
 The database side is not run here. These tests keep the refusal, the lock timeout and every precondition before the DROP, the bound on the difference from the
 hand-built table (the keys both ways, every column but the tied peak hour, exactly the 1,588 tied rows the Lead counted, each a tie in the estimate), pin the one view the swap creates to
-migrate_006's 24 columns over dbt_prod, keep the readers' grants and the closing assertions, keep the firewall out of the file, and keep the rollback equal to
+migrate_006's 24 columns over dbt_prod, keep the readers' grants and the closing assertions, and keep the rollback equal to
 migrate_006's table.
 """
 
@@ -16,7 +16,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -162,12 +161,10 @@ def test_the_closing_assertions_check_the_view_its_readers_the_counts_and_the_fr
     assert "RESET ROLE" in tail and tail.index("SET LOCAL ROLE") < tail.index("RESET ROLE")
 
 
-def test_nothing_on_the_firewall_list_is_named_and_the_answer_key_is_never_read():
+def test_no_nda_data_is_named():
     for text in (SQL, ROLLBACK):
         code = _code(text)
-        for name in fw.FORBIDDEN:
-            assert name not in code, name
-        assert "validation." not in code and "proprietary" not in code and "public_data." not in code
+        assert "proprietary" not in code and "public_data." not in code
     reads = set(re.findall(r"\b(?:from|join)\s+([a-z_]{3,}\.[a-z_0-9]+)", _code(SQL), re.I))       # a schema, not a one-letter alias
     assert reads <= {"dbt_prod.station_features", "canonical.station_features", "lab_data.estimated_demand_fy2024", "lab_data.estimated_demand_fy2024_v5r",
                      "lab_data.estimation_run", "metadata.table_catalog", "canonical.correction_log"}, reads

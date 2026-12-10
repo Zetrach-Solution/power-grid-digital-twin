@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """The guarded paths as data: governance/policies/guarded_paths.yaml (2026-11-22).
 
-Which paths belong to the classes `claims` and `firewall_widening`, who approves each class, and the Validator's number and data paths. This is a property of the
-code, so the product's own checks read it directly: contract C29 (the file is well formed) and governance/review_decision.py (a firewall_widening path is for a person).
-The team-side policy, governance/policy.py, merges the same file into the role policy for the checks that need both.
+Which paths belong to the class `claims`, who approves it, and the Validator's number and data paths. This is a property of the
+code, so the product's own checks read it directly: contract C29 (the file is well formed). The team-side policy, governance/policy.py, merges the same file into the role policy for the checks that need both.
 
     python governance/guarded_paths.py --check        # the file is well formed against the tracked paths
     python governance/guarded_paths.py --self-test
@@ -16,7 +15,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FILE = ROOT / "governance" / "policies" / "guarded_paths.yaml"
-CLASSES = ("claims", "firewall_widening")
+CLASSES = ("claims",)
 
 
 def load(path=FILE):
@@ -67,14 +66,14 @@ def tracked_paths(root=ROOT):
 
 def self_test():
     """(ok, lines): the checks bite on a bad class, a bad approver, a rule that matches nothing and a rule that matches nothing."""
-    good = {"classes": ["claims", "firewall_widening"], "approver": {"claims": "reviewer", "firewall_widening": "reviewer"},
-            "paths": {"a/": {"class": "claims", "conditional": True}, "b.py": {"class": "firewall_widening"}}}
+    good = {"classes": ["claims"], "approver": {"claims": "reviewer"},
+            "paths": {"a/": {"class": "claims", "conditional": True}, "b.py": {"class": "claims"}}}
     tracked = ["a/x.py", "b.py"]
     cases = [
         ("a well-formed file", good, tracked, None),
         ("an unknown class on a rule", {**good, "paths": {**good["paths"], "c.py": {"class": "vibes"}}}, tracked + ["c.py"], "unknown class"),
         ("an unknown approver", {**good, "approver": {**good["approver"], "claims": "vibes"}}, tracked, "unknown approver"),
-        ("a class with no approver", {**good, "approver": {"claims": "reviewer"}}, tracked, "has no approver"),
+        ("a class with no approver", {**good, "approver": {}}, tracked, "has no approver"),
         ("a rule that matches nothing", {**good, "paths": {**good["paths"], "gone/": {"class": "claims"}}}, tracked, "matches no tracked path"),
     ]
     ok, lines = True, []

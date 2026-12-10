@@ -4,7 +4,7 @@
 (`get_params`, `clone`, `check_is_fitted`) and nothing else. Configuration goes in `__init__`; what `fit` learns is stored in attributes that end in an
 underscore, so nothing is moved into the constructor and an unfitted engine says so.
 
-An engine's class (decision 0036) is part of its identity: R reconstructs the past from public covariates only, S learns from public measured flows,
+An engine's class (decision 0036, kept by 0069 as registry metadata) is part of its identity: R reconstructs the past from public covariates only, S learns from public measured flows,
 F forecasts, W answers a stated what-if. Only class R exists today. The class is a class attribute, so the registry can check it without building the engine.
 """
 

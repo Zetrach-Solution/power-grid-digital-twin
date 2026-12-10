@@ -9,7 +9,6 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 SQL = (REPO / "db" / "migrate_036_station_key_comment.sql").read_text(encoding="utf-8")
@@ -42,8 +41,6 @@ def test_the_new_comment_keeps_the_57_and_names_no_validation_object():
     text = _comment_text(_code(SQL))
     assert "57 of 6,105" in text and "56 TOHOKU, 1 KYUSHU" in text and "never dropped" in text
     assert "validation" not in text.lower() and "station_key_map" not in text
-    for name in fw.FORBIDDEN:
-        assert name not in _code(SQL), name
 
 
 def test_the_reversal_restores_the_text_migrate_027_wrote():

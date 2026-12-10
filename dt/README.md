@@ -15,11 +15,7 @@ The only package meant to be imported. Scripts under `pipelines/` and
 | `publish/` | projecting the SSOT onto the published contract. No computation. | `core`, `db` |
 
 **`validate/` must never be imported by `engine/`.** The dependency runs one way
-only; that is what keeps "validation data is the answer key" structural rather
-than merely written down. Contract C17 checks the estimation side's reachable
-set, and it checks it through files as well as imports — the engine receives
-calibration results as CSV, so an import-only check would miss the path that
-matters.
+only: the scorer reads the estimate, and the estimate does not read the scorer.
 
 ## Where things went
 

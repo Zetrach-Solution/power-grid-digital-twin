@@ -1,9 +1,9 @@
 """migrate_028 (decision 0020, IWA-W1): what can be checked without a database.
 
 The database side is proved on a full-size throwaway copy (the write-window rehearsal); these tests hold
-what the file itself must keep true: it can be rehearsed in a rolled-back transaction, the usage it
-declares is the firewall's list, the views keep their columns, and the rollback file really is the
-previous definition.
+what the file itself must keep true: it can be rehearsed in a rolled-back transaction, every usage it
+declares is one the check constraint allows, the views keep their columns, and the rollback file really
+is the previous definition.
 """
 import pathlib
 import re
@@ -11,7 +11,6 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 
 MIG = REPO / "db" / "migrate_028_usage_and_truth_membership.sql"
@@ -35,42 +34,6 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction():
     assert mer.refusals(SQL) == []
 
 
-def _declared():
-    return {t for t, u in _catalog_usage().items() if u in ("evaluation_only", "source")}
-
-
-def _tagged_for_a_later_migration():
-    """FORBIDDEN names whose catalog row or table arrives with a migration after 028 (the same tags C31 reads). They are
-    derived from the tag tables, never listed here, and read with getattr so this test also runs where the tags do not exist."""
-    later = set()
-    for tags in (getattr(fw, "PENDING_MIGRATION", {}), getattr(fw, "PENDING_CATALOG", {})):
-        later |= {t for t, version in tags.items() if version > "028"}
-    return later
-
-
-def _usage_matches_the_firewall(declared):
-    """The comparison the next two tests share: what 028 declares is the firewall's list minus the names a later migration owns."""
-    return declared == set(fw.FORBIDDEN) - _tagged_for_a_later_migration()
-
-
-def test_the_usage_it_declares_is_exactly_the_firewalls_list():
-    declared, later = _declared(), _tagged_for_a_later_migration()
-    assert later <= set(fw.FORBIDDEN)
-    # guard (a): what is left out is exactly the tagged set: not empty while tags exist, and not larger than the tags
-    assert set(fw.FORBIDDEN) - declared == later, (sorted(set(fw.FORBIDDEN) - declared - later), sorted(later - (set(fw.FORBIDDEN) - declared)))
-    assert _usage_matches_the_firewall(declared), (sorted(declared - set(fw.FORBIDDEN)), sorted(set(fw.FORBIDDEN) - declared - later))
-
-
-def test_the_comparison_still_bites_when_an_untagged_entry_goes_missing():
-    declared, later = _declared(), _tagged_for_a_later_migration()
-    untagged = sorted(set(fw.FORBIDDEN) - later)
-    assert untagged, "every FORBIDDEN entry is tagged: the comparison would check nothing"
-    assert not _usage_matches_the_firewall(declared - {untagged[0]})            # one untagged entry dropped: must fail
-    assert not _usage_matches_the_firewall(declared | {"public_data.invented"})  # one extra name: must fail
-    if later:
-        assert not _usage_matches_the_firewall(declared | {sorted(later)[0]})    # a tagged name declared by 028 too early: must fail
-
-
 def test_every_usage_is_one_the_check_constraint_allows():
     allowed = set(re.search(r"usage IN \(([^)]*)\)", SQL).group(1).replace("'", "").replace(" ", "").split(","))
     assert set(_catalog_usage().values()) <= allowed
@@ -78,10 +41,9 @@ def test_every_usage_is_one_the_check_constraint_allows():
 
 def test_the_flow_base_table_is_a_source_and_the_input_view_an_estimation_input():
     use = _catalog_usage()
-    assert use["public_data.flow_measured"] == "source" and "public_data.flow_measured" in fw.FORBIDDEN
+    assert use["public_data.flow_measured"] == "source"
     assert use["public_data.flow_estimation_input"] == "estimation_input"
     assert use["validation.flow_truth_membership"] == "evaluation_only"
-    assert "validation.flow_truth_membership" in fw.FORBIDDEN and "validation.flow_truth_rule" in fw.FORBIDDEN
 
 
 def _view_columns(sql, view):

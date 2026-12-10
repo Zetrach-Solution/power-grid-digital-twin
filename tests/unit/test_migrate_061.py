@@ -14,7 +14,6 @@ import yaml
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
-import firewall_scope as fw  # noqa: E402
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
@@ -69,9 +68,7 @@ def test_it_creates_one_schema_owned_by_the_role_and_grants_nothing_to_anyone():
     assert "revoke all on schema dbt_prod from public;" in code
     assert not re.search(r"\bgrant\b", code)                                       # no read, no USAGE for any other role: production reads through a superuser's view
     assert not re.search(r"\b(drop|alter role|alter default privileges|insert|update|delete)\b", code)
-    for name in fw.FORBIDDEN:
-        assert name not in code, name
-    assert "validation." not in code and "proprietary" not in code
+    assert "proprietary" not in code
 
 
 def test_the_closing_assertions_check_the_owner_the_acl_the_default_privileges_and_where_the_role_writes():

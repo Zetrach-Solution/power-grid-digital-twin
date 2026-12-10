@@ -27,9 +27,7 @@ Provenance: the method and its calibration belong to the PV-estimation researche
 platform reproduces them unchanged (project lead's ruling, 2026-09-13, IWA-112).
 
 The potential output comes from public_data.occto_supply_demand in all ten areas, as the
-researcher's method fits it. pv1 is not an input to the estimate; the map reads it. If
-it were ever to become an input to the estimate, that is a stop and an escalation under
-the validation firewall.
+researcher's method fits it. pv1 is not an input to the estimate; the map reads it.
 
 --check (IWA-119 row 7): rebuild into a scratch directory under the temp directory and
 compare with the two tables, key by key, as the tables print their values. k and the
