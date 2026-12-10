@@ -10,7 +10,11 @@ Airflow: `docs/runbook/airflow_wsl.md`. How to register a research-lane candidat
 ```
 dags/                  the DAGs Airflow loads (AIRFLOW__CORE__DAGS_FOLDER points here)
   pgdt_verify.py         contracts, golden --check, verify.py; read-only, daily at 05:00 Tokyo time
-  pgdt_dbt.py            PGDT's dbt project, the prod target: build into dbt_prod with the models' tests; the whole project by hand, and every 15 minutes what reads the flow input once a load is newer (migrate_058)
+  pgdt_dbt.py            PGDT's dbt project, the prod target: build into dbt_prod with the models' tests; the whole project by hand, and what reads
+                         the loaded sources whenever a loader DAG updates a table a dbt source reads (its schedule is those assets, no clock)
+  pgdt_load_<family>.py  one per source family (flow, jepx, holidays, fit_area, fit_facilities, meti, mesh, msm, registers): the family's
+                         public-data loaders, each declaring the tables it writes as asset outlets; daily at 15:00 Tokyo time, loading
+                         on the days the catalogue's cadence names (metadata.table_catalog, through dt/ingest/cadence.py), and by hand
   pgdt_pipeline.py       the production pipeline of RUNBOOK.md in one run: the estimate (a param, skipped by default), canonical,
                          capture, a run of pgdt_dbt, blind validation, published figures, claims accounts, contracts; daily at
                          07:00 Tokyo time, and by hand for a run that replaces the estimate
@@ -18,6 +22,8 @@ dags/                  the DAGs Airflow loads (AIRFLOW__CORE__DAGS_FOLDER points
 airflow_conf/
   pgdt_airflow_db.py     the connection to Airflow's metadata database (PostgreSQL, the container pgdt_airflow_db of
                          docker-compose.yml), from the host settings; Airflow runs it for its URL (airflow_env.sh)
+pgdt_loaders.py        the loader DAGs' one declaration: each family, its loaders, the tables they write (the asset names), the tables
+                         that start pgdt_dbt, the pool they share, and the inventory of the writers that are not run, with why; not a DAG file
 freshness.py           what the platform holds per utility and fiscal year, beside what each utility has published,
                          as freshness.html (freshness_published.yaml is the by-hand record of the utilities' pages; the year
                          each page lists is in the dbt catalogue, dbt/models/sources.yml)

@@ -316,15 +316,13 @@ wsl -d Ubuntu-24.04 --cd ~ -- bash -c '. ~/pgdt/repo/orchestration/wsl/airflow_e
 ## Run `pgdt_dbt`
 
 `pgdt_dbt` builds PGDT's dbt project into the `dbt_prod` schema, the dbt prod target, with its tests
-(`dbt/README.md`). It is unpaused and runs every 15 minutes from 2026-11-28 00:00 Tokyo time, one run at a time and with no catch-up, and by hand
-when triggered. Three tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
+(`dbt/README.md`). It has no clock: it runs when a loader DAG updates a table a dbt source reads (asset-aware scheduling; "The
+loader DAGs" below), one run at a time, and by hand when triggered. Two tasks, in order; a red task skips the one after it:
 
-1. `due`: whether this run builds. It reads the development database lock (`dt.db.lock --status`) and, in a scheduled run,
-   `dt/ingest/coverage_refresh.py --check`. It skips the run (exit 99) when `public_data.input_coverage` is fresh, or while
-   the lock is held (a load or a migration is running; the next run looks again). It is red when the lock is stale or
-   unusable, when the coverage cannot be read, and when a manual run finds the lock held;
-2. `dbt_build`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), then `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
-3. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
+1. `dbt_build`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), then `dbt build --target prod`, the models and their tests, written to
+   `dbt_prod` only. It runs only while the development database lock is FREE (`dt.db.lock --status`; held, stale or unusable makes it red), and in the
+   Airflow pool `pgdt_warehouse_write`, so it never starts while a loader writes;
+2. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check`, red unless the coverage is fresh now.
 
 There is no strangler proof task: every hand-built table a model was compared with is a view over that model now, the last,
 `canonical.substation_pv`, since migrate_070.
@@ -348,15 +346,15 @@ role cannot create a schema, so the first prod run needs it); (3) the clone take
 same model as `dbt_dev`'s (migrate_062 reads only the build of `input_coverage`, which `dbt_build` made). Between (3) and (5) the readers still read `dbt_dev`, which the DAG no longer refreshes: a flow load
 there leaves C15 red until (5). Reversal: `db/rollback/062_*` first, then the code, then `db/rollback/061_*`.
 
-**A scheduled run builds only what reads the flow input.** It selects `source:public_data.flow_estimation_input+` (today the
-model `input_coverage`) in `dbt_build`, with the tests of that selection. A manual run (run id `manual__...`) builds the
-whole project and runs every test. The kind is read from the run id Airflow
-gives each task (`AIRFLOW_CTX_DAG_RUN_ID`); any other value, an empty one included, is treated as scheduled, so a run never
-builds the whole project by surprise.
+**A run a load started builds what reads the loaded sources.** Its schedule is any update of `public_data.flow_measured`,
+`public_data.census_mesh_1km` or `public_data.climate_mesh_1km` (`DBT_FEEDS` of `orchestration/pgdt_loaders.py`), and its
+`dbt_build` selects `source:<name>+` for the dbt source that reads each (the flow input, `public_data.flow_estimation_input`,
+among them, so the model `input_coverage`), with the tests of that selection. A manual run (run id `manual__...`) builds the
+whole project and runs every test. The kind is read from the run id Airflow gives each task (`AIRFLOW_CTX_DAG_RUN_ID`); any
+other value, an asset-triggered one or an empty one, builds the selection, so a run never builds the whole project by surprise.
 
-**A skipped run is the usual state.** When no flow load is newer than the coverage, or a load still holds the lock, `due`
-and the three tasks after it show as skipped. The first scheduled run after a successful flow load has released the lock
-builds.
+**A load run by hand starts nothing.** Only a loader task in Airflow records an asset event. After a load run outside Airflow,
+`public_data.input_coverage` is stale (contract C15 says so) until you trigger `pgdt_dbt` by hand.
 
 To run the whole project by hand, in the UI: **Dags → pgdt_dbt → Trigger**. Or:
 
@@ -366,8 +364,8 @@ wsl -d Ubuntu-24.04 --cd ~ -- bash -c '. ~/pgdt/repo/orchestration/wsl/airflow_e
 
 Then open the run (**Dags → pgdt_dbt**, the run): each task shows its state, success, skipped, failed, or upstream failed
 for a task after a red one. A red task's log (click the task, then **Logs**) shows the command's own output. Trigger it
-when no load or migration holds the lock: a manual run does not wait, it goes red at `due`. Two dbt runs at once can exceed
-`dbt_runner`'s connection limit, and the later one goes red. The tasks that connect need the host settings
+when no load or migration holds the lock: a run does not wait for it, it goes red at `dbt_build`. A run waits in the pool
+while a loader of Airflow writes, and the pool keeps two dbt builds apart, since two at once can exceed `dbt_runner`'s connection limit. The tasks that connect need the host settings
 `PGDT_DAG_STATE_DIR` and `PGDT_DBT_PASSWORD_FILE` in `~/.config/pgdt/host.env`, and the dbt tasks the clone's dbt
 environment (`cd dbt && uv sync --frozen`); without them the task refuses and says why.
 
@@ -375,10 +373,10 @@ environment (`cd dbt && uv sync --frozen`); without them the task refuses and sa
 `fit_pv_city_solar`, `pv_mesh_1km`, `pv_capacity_cell`, `substation_pv_area_weighted`, `pv_rollup_report`, `pv_rollup_movement`,
 `crosswalk_utility_area`, `pv_cell_weight` and `substation_pv`, the names their readers use are views over the models in `dbt_prod`
 (migrate_063, migrate_064, migrate_066, migrate_067, migrate_069, migrate_070), so each model is the one writer and there is no second
-table to compare. Scheduled runs select none of them: none reads the flow input.
+table to compare. A run a load started selects those that read the census or climate tables, and none of the others.
 
 **Applying migrate_071, once.** (1) Merge its pull request; (2) trigger `pgdt_dbt` by hand once, after the Airflow clone has the merged
-dbt project, so the run loads the seed `source_catalog` into `dbt_prod.source_catalog` (a scheduled run loads no seed); (3) the Lead applies
+dbt project, so the run loads the seed `source_catalog` into `dbt_prod.source_catalog` (a run a load started loads no seed); (3) the Lead applies
 `db/migrate_071_source_catalog_from_dbt_prod.sql`, which refuses unless the seed and `canonical.source_catalog` hold the same 18 rows and differ
 in its six named cells alone. After it, a change to `dbt/seeds/source_catalog.csv` reaches the view with the next manual run.
 
@@ -386,9 +384,10 @@ in its six named cells alone. After it, a change to `dbt/seeds/source_catalog.cs
 only a manual run refreshes `dbt_prod.substation_mesh` and with it `canonical.substation_mesh`. No reader outside dbt uses it
 today.
 
-**After a load of an input of the residential PV, trigger `pgdt_dbt` by hand.** `mesh_city_map`, `fit_pv_city_solar` and
+**After a load of an input of the residential PV, trigger `pgdt_dbt` by hand**, unless `pgdt_load_mesh` loaded the census table,
+which starts a run of what reads it. `mesh_city_map`, `fit_pv_city_solar` and
 `pv_mesh_1km` read the feed-in-tariff municipal sheet, the census mesh tables, the administrative boundaries and the national
-grid, so only a manual run refreshes them, and with them `canonical.mesh_city_map`, `staging.fit_pv_city_solar` and
+grid, so a manual run refreshes them all, and with them `canonical.mesh_city_map`, `staging.fit_pv_city_solar` and
 `public_data.pv_mesh_1km`, and `substation_pv` with `canonical.substation_pv`, the engine's PV input (migrate_070). The same run refreshes
 the PV roll-up on the 500 m grid (`pv_capacity_cell`, `substation_pv_area_weighted`, `pv_rollup_report`, `pv_rollup_movement`)
 and with it the four `grid` views of migrate_067, and the utility area of each cell and the cell weights (`crosswalk_utility_area`,
@@ -396,7 +395,7 @@ and with it the four `grid` views of migrate_067, and the utility area of each c
 registry, the substation crosswalk or the register allocation. A refresh of `substation_pv` holds its relation while it runs, so an
 engine run that reads `canonical.substation_pv` waits for it: trigger it when no estimate is running.
 
-**After a persist of the estimate, a manual run.** A scheduled run builds only what reads the flow input, and
+**After a persist of the estimate, a manual run.** A run a load started builds only what reads the loaded sources, and
 `station_features` reads the estimate, the register and the register-key bridge instead. A manual run builds the whole
 project, so it refreshes `dbt_prod.station_features` and with it `canonical.station_features` (the headroom engine, the map
 and contract C4 read it), and runs the dbt tests that check the decision layer (`dbt/tests/`: `canonical.demand` against the
@@ -406,6 +405,59 @@ Those tests read three relations that `db/migrate_065_dbt_check_inputs.sql` gran
 ends red at `dbt_build`. The refresh holds the materialized view exclusively while it runs: a reader waits.
 `pgdt_pipeline` makes that manual run as one of its tasks; trigger `pgdt_dbt` yourself only when you run the pipeline's
 commands by hand.
+
+## The loader DAGs
+
+The public-data loaders run as Airflow DAGs, one per source family, `pgdt_load_<family>` (issue #743). The families, their
+loaders and the tables each writes are declared once, in `orchestration/pgdt_loaders.py`; each DAG file only builds its family.
+Every one looks daily at 15:00 Tokyo time, with catch-up, so a day Airflow missed is looked at later, and runs by hand when
+triggered:
+
+1. `sync_clone`: the clone fast-forwarded, as in the other DAGs;
+2. `due`: whether this run loads. `dt/ingest/cadence.py` reads `metadata.table_catalog.update_freq` of the family's tables and
+   the run's day in Tokyo time from its run id. A manual run always loads. A scheduled run loads on the days the cadence names
+   (`daily`; `monthly`, the 1st; `quarterly`, 1 January, April, July and October; `yearly in <Month>`, the 1st of that month) and
+   is skipped (exit 99) on the others; `irregular` and `once` never load by the clock. It is red when a table has no catalogue row,
+   a word outside those, or the family's tables disagree. The cadence is written in the catalogue alone (`db/migrate_076_loader_cadence.sql`):
+   to change when a family loads, change the catalogue row, not a DAG;
+3. the loaders, in order. Each first asks `dt.db.lock --status` for FREE and is red otherwise, then runs the loader module as it
+   runs by hand (`ALLOW_DB_WRITE=1` on the command of the three whose write needs it). Each declares the tables it writes as
+   asset outlets and its family's published files as its inlet, so **Assets** in the UI shows source, loader DAG, table and
+   `pgdt_dbt`.
+
+The sync, the loaders and `pgdt_dbt`'s build share the pool `pgdt_warehouse_write`, one slot: two families due on one day queue
+instead of meeting at the lock. `start_airflow.sh` sets the pool on every start; a task whose pool does not exist is never
+scheduled. A new DAG starts paused: apply migrate_076, restart Airflow (or `airflow pools set pgdt_warehouse_write 1 "..."`),
+then unpause the loader DAGs.
+
+**The inventory** (2026-12-10): every module of `dt/ingest/` and `db/` that writes the warehouse, and how it runs. Before this, every
+loader ran by hand; none was in a DAG, a workflow, a host task or the Makefile.
+
+| Loader | Writes | Now | Cadence (catalogue) |
+|---|---|---|---|
+| `ingest_flow_measured_fy2024.py`, `_rest.py`, `_tepco.py` | `public_data.flow_measured` | `pgdt_load_flow`; starts `pgdt_dbt` | irregular |
+| `jepx_spot.py --load` | `public_data.jepx_spot` | `pgdt_load_jepx` | yearly in April |
+| `national_holidays.py --load` | `public_data.national_holiday` | `pgdt_load_holidays` | yearly in March |
+| `fit_area_tables.py --load` | `public_data.fit_area_pv` | `pgdt_load_fit_area` | quarterly |
+| `ingest_fit_setsubi_national.py` | `public_data.fit_setsubi_pv` | `pgdt_load_fit_facilities` | irregular |
+| `ingest_meti_fy2024.py` | `public_data.meti_demand_stats` | `pgdt_load_meti` | monthly |
+| `ingest_census_mesh_national.py`, `ingest_econ_mesh_national.py`, `ingest_climate_mesh_national.py` | `public_data.census_mesh_1km`, `econ_census_mesh_1km`, `climate_mesh_1km` | `pgdt_load_mesh`; the census and climate tables start `pgdt_dbt` | once |
+| `etl_msm_gpv.py` | `public_data.msm_weather` | `pgdt_load_msm` | irregular |
+| `ingest_chugoku_syscapa.py`, `ingest_tepco_yosochoryu.py`, `ingest_kansai_official_roster.py` (without `apply`) | `public_data.chugoku_syscapa`, `haihen_capacity`, `tepco_yosochoryu_ss`, `tepco_yosochoryu_line`, `official_haihen_roster` | `pgdt_load_registers` | irregular |
+| `ingest_official_syscapa.py --apply` | the seven `public_data.<area>_syscapa` | by hand: the project lead's, with an acknowledgement a person gives | |
+| `ingest_chugoku_capacity.py` | Chugoku's rows of `public_data.haihen_capacity` | by hand: a second writer of the rows `ingest_chugoku_syscapa.py` writes | |
+| `ingest_landuse_mesh_national.py`, `ingest_dwelling_mesh.py` | `public_data.landuse_mesh_1km`, `census_dwelling_mesh_1km` | not run: superseded by `dt/grid/rebuild_mesh_1km.py` | |
+| `ingest_area_jukyu.py`, `ingest_egc_voltage.py`, `ingest_matsuo_capacity.py` | `public_data.occto_supply_demand`, `area_demand_by_voltage`, `haihen_capacity` | by hand: a person names the file, and the area or month | |
+| `db/apply_migrations.py`, `db/e13_freeze.py`, `db/tuning.py`, `db/dev_database.py` | the schema, the server's settings, a whole copy | by hand: not public-data loads | |
+
+The fetchers (`fetch_flow_sources.py`, `fetch_flow_fy2024.py`) write files, not the warehouse, and `db/pub/` writes the publication
+database. A loader whose module is in neither list fails `tests/unit/test_pgdt_loaders.py`.
+
+To load a family now, whatever its cadence: **Dags → pgdt_load_<family> → Trigger**. Or:
+
+```powershell
+wsl -d Ubuntu-24.04 --cd ~ -- bash -c '. ~/pgdt/repo/orchestration/wsl/airflow_env.sh && airflow dags trigger pgdt_load_jepx'
+```
 
 ## Run `pgdt_pipeline`
 
