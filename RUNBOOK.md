@@ -327,8 +327,8 @@ A pull request that changes only `web/`, `docs/` (not `docs/key_numbers.json`), 
 The systemd user timer `pgdt-warehouse-backup` of the data platform account `pgdt-svc` on the ESI server runs
 `db/archive_warehouse.py` from that account's clone `~/pgdt/repo` at 02:00 (`conf/deploy/host_tasks.yaml`, svc_host_timers, warehouse
 backup; "The data platform on ESI"). It writes an encrypted archive of the warehouse of record, the container `pgdt-db`, with its
-roles, into that account's `DT_BACKUP_DIR`, and logs to `~/pgdt/logs/archive_warehouse.log`. It pings no Healthchecks check: the
-account has no state folder for the ping URLs. Its archives go off the host as the kind `warehouse` ("Off-site copy (OneDrive)").
+roles, into that account's `DT_BACKUP_DIR`, and logs to `~/pgdt/logs/archive_warehouse.log`. Its unit pings the Healthchecks check
+`pgdt-warehouse-backup-svc`, start and end ("The outside dead-man switch"). Its archives go off the host as the kind `warehouse` ("Off-site copy (OneDrive)").
 
 **This dump is the off-site feed and the logical copy, not the backup of record.** The backup of record of the warehouse is
 pgBackRest's repository, with WAL archiving and point-in-time recovery ("Point-in-time recovery of the warehouse (pgBackRest)",
@@ -685,7 +685,7 @@ version (`--onedrive-no-versions`), since OneDrive's versions count against the 
 backend without such a flag the run says that its deletions may land in its trash, and the free-space refusal still holds. An archive already on the remote with the same size and hash is not sent again. A refusal or a
 failure of one kind does not stop the others; the run exits 1, naming each kind and step (`pub (encryption)`, `warehouse
 (space)`; a refusal before any kind is `the preflight`), and the unit is failed. The WSL run sends that text in a `/fail` ping to
-`pgdt-offsite-backup-wsl` (`--healthcheck`); the ESI unit pings no check yet (`systemctl --user --failed` shows it). The reason is in
+`pgdt-offsite-backup-wsl` (`--healthcheck`); the ESI unit pings `pgdt-offsite-backup-svc` from the unit, a `/fail` without that text. The reason is in
 `archive_offsite.log`, in `DT_BACKUP_DIR` on WSL and in `~/pgdt/logs` on ESI, and in the unit's journal. The rclone configuration (the remote and its OAuth token) is the
 file `PGDT_RCLONE_CONFIG_FILE` names; the program never prints it, and rclone's error text is cut to its last line with the
 configuration's values and anything token-like taken out. Under Linux the file must belong to the account that runs the timer and
