@@ -6,7 +6,17 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.5.0] - 2026-12-11
+
+The public-data loaders become Airflow asset DAGs, and the warehouse gets its Flyway configuration. Two defects that stopped the
+service account's daily DAGs on their first real runs since T0 are fixed. The loader DAGs arrive paused: they stay paused until
+`db/migrate_076_loader_cadence.sql` is applied to the warehouse of record through Flyway (#551, #552).
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
 ### Added
+- **Flyway configuration for the warehouse and `pgdt_pub`** (#549, #596). `db/flyway/` holds one configuration per database. The warehouse
+  is baselined at 072, the newest migration applied on the warehouse of record (read 2026-12-10), so 073 onwards are Flyway's first
+  pending migrations. No database is migrated by this release; the migration role and job follow (#551, #552).
 - **The public-data loaders run as Airflow asset DAGs** (issue #743, data-platform plan P1; decision 0049, slice 7). One DAG per source
   family, `pgdt_load_<family>`, declared in `orchestration/pgdt_loaders.py`: each loader task runs only while the database lock is FREE, in
   the one-slot pool `pgdt_warehouse_write`, and declares the tables it writes as asset outlets. Each DAG looks daily and loads on the days
@@ -18,6 +28,12 @@ carries a version in its name.
 - **`pgdt_dbt` is scheduled on the loaders' assets**, not every 15 minutes: an update of `public_data.flow_measured` or of the census or
   climate mesh table starts a build of what reads them. The gate task `due` is gone; `dbt_build` refuses while the lock is held and runs in
   the loaders' pool. A load run by hand, outside Airflow, needs a manual run of `pgdt_dbt`.
+
+### Fixed
+- **`pgdt_verify` no longer crashes in contract C43 on the warehouse of record** (#752). Without the development copy's mark the copy check
+  read no row and raised IndexError; no row now means "not the copy".
+- **`dbt/package-lock.yml` is the file `dbt deps` writes** (#753). The hand-written lock was rewritten on every `dbt deps`, which left the
+  service account's clone with a tracked change, so `sync_clone` refused it and `pgdt_pipeline` failed at its first task.
 
 ## [data-platform-0.4.0] - 2026-12-10
 
