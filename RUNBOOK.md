@@ -1124,7 +1124,7 @@ of the publication run). Whoever stops it for a window checks that 8001 stays fr
 
 `main` and the release tags are protected by rulesets: no direct push, no force push, one required check (`unit tests (no
 database)`, which runs C17 with the other contracts that read no database; issue #678), tags immutable. The ruleset of `main` requires one approving review, never the
-author's own, and a code owner's approval when a changed path is in `.github/CODEOWNERS` (`require_code_owner_review = true`: the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048); a push dismisses earlier approvals. The only bypass actor is the repository admin role, in pull-request mode only: an admin merges through a pull request, never pushes. The ruleset's Rule insights and the organisation audit log record every bypass (decision 0068). The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
+author's own, and a code owner's approval when a changed path is in `.github/CODEOWNERS` (`require_code_owner_review = true`: the project lead for the files listed as `code_owner_review` in `governance/policies/roles.yaml`, decision 0048); a push dismisses earlier approvals. The only bypass actor is the repository admin role, in pull-request mode only: an admin merges through a pull request, never pushes. The ruleset's Rule insights and the organisation audit log record every merge to `main` and every bypass (decision 0068); the pull-request list filter `reviewed-by:pgdt-reviewer[bot]` lists the pull requests the reviewer App approved. The rulesets are a repository setting (Settings, Rules, Rulesets); the one-click way out is
 Enforcement status: Disabled on the ruleset, the project lead only. A merge that is refused
 for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
@@ -1471,7 +1471,7 @@ scaler is that controller's loop on the account's rootless Docker, without the c
 **Which runner takes which job** (the project lead, 2026-12-09). Every job that needs neither the database nor the Windows host runs on
 GitHub-hosted runners (`ubuntu-latest`; the repository is public, so they cost nothing): in `gates.yml` the jobs `changes`, `web` and
 `unit`, the whole suite on main (`full_suite.yml`, which also measures coverage), the end-to-end specs (`e2e.yml`, on request: eight
-shards of `e2e`, `e2e_all`), the dependency review (`supply_chain.yml`), the authority alert, the reviewer and its weekly audit, the `status` job of
+shards of `e2e`, `e2e_all`), the dependency review (`supply_chain.yml`), the reviewer, the `status` job of
 `promote.yml`, the agent jobs of `claude.yml` and the `admit` and `publish` jobs of `claude_db.yml` ("Agent jobs"). Only the jobs that
 need the database run here, on runners labelled `esi-db`: the database job of `gates.yml` (on request) and the database agent job's
 `work` (`claude_db.yml`; "The database job's runners", below; `DATABASE_JOBS` in

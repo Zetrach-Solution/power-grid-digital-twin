@@ -7,7 +7,6 @@
 *.pyo @Zhihua-Zhong
 *.so @Zhihua-Zhong
 /.github/CODEOWNERS @Zhihua-Zhong
-/.github/workflows/authority_alert.yml @Zhihua-Zhong
 __pycache__/ @Zhihua-Zhong
 /conf/model/engines/ @Zhihua-Zhong
 /dt/__init__.py @Zhihua-Zhong

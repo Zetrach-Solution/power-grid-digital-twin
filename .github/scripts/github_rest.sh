@@ -1,5 +1,5 @@
-# GitHub's REST API for a workflow step on the runner pool on ESI, whose image has curl and jq but not the gh CLI (RUNBOOK, "Runner pool on ESI";
-# the same calls as authority_alert.yml). Sourced, never run:  . .github/scripts/github_rest.sh; rest_init "$TOKEN"
+# GitHub's REST API for a workflow step on the runner pool on ESI, whose image has curl and jq but not the gh CLI (RUNBOOK,
+# "Runner pool on ESI"). Sourced, never run:  . .github/scripts/github_rest.sh; rest_init "$TOKEN"
 #
 # The token reaches curl in a header file readable by this job's user alone (printf is a builtin, so the token is on no process's argv). The file is
 # removed when the step ends, so a later step, the model's included, never finds it.
