@@ -13,7 +13,8 @@
 # The rest of the supply chain is the repository's settings, not a workflow: secret scanning with push protection (a secret is refused at
 # push time), Dependabot alerts (an advisory published after a package was merged) and Dependabot updates (.github/dependabot.yml).
 #
-# The licence policy keeps the decisions of the check it replaces. Allowed: permissive licences and the weak copyleft MPL-2.0 and OFL-1.1,
+# The licence policy keeps the decisions of the check it replaces. Allowed: permissive licences (HPND-Markus-Kuhn, the HPND variant
+# wcwidth declares, since 2026-12-10) and the weak copyleft MPL-2.0 and OFL-1.1,
 # which bind changes to the package's own files only. Anything else fails, copyleft (GPL, LGPL, AGPL, SSPL) included, unless the package
 # is a reviewed exception in `allow-dependencies-licenses`; each exception's reason is the comment beside it. A package whose licence
 # GitHub cannot detect is reported in the job's summary, not failed: that is the action's behaviour, and the reviewer reads the summary.
@@ -43,7 +44,7 @@ jobs:
           fail-on-severity: high
           allow-licenses: >-
             MIT, MIT-0, MIT-CMU, X11, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, ISC, PSF-2.0, Python-2.0, Zlib, ZPL-2.1, CC0-1.0,
-            Unlicense, BSL-1.0, BlueOak-1.0.0, CC-BY-4.0, HPND, MPL-2.0, OFL-1.1
+            Unlicense, BSL-1.0, BlueOak-1.0.0, CC-BY-4.0, HPND, HPND-Markus-Kuhn, MPL-2.0, OFL-1.1
           # The reviewed exceptions. psycopg, psycopg-binary and psycopg2-binary: LGPL-3.0, PostgreSQL drivers used as dynamically linked
           # libraries, installed unmodified from PyPI and never copied into the repository (no module imports psycopg2; it is only the
           # SQLAlchemy driver name for Airflow's metadata database). text-unidecode: the Artistic License or GPL-2.0-or-later at the user's
