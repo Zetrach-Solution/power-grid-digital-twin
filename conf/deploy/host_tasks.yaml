@@ -889,7 +889,7 @@ svc_host_timers:
         Description=PGDT warehouse pgBackRest differential backup, Sunday to Friday 00:30 Tokyo time
 
         [Timer]
-        OnCalendar=Sun..Fri *-*-* 00:30:00 Asia/Tokyo
+        OnCalendar=Sun,Mon..Fri *-*-* 00:30:00 Asia/Tokyo
         Persistent=true
         AccuracySec=10s
 
@@ -922,7 +922,7 @@ svc_host_timers:
         [Timer]
         OnCalendar=*-*-* 08:30:00 Asia/Tokyo
         OnCalendar=*-*-* 14:30:00 Asia/Tokyo
-        OnCalendar=Sun..Fri *-*-* 20:30:00 Asia/Tokyo
+        OnCalendar=Sun,Mon..Fri *-*-* 20:30:00 Asia/Tokyo
         Persistent=true
         AccuracySec=10s
 

@@ -629,8 +629,8 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
     assert calendar == {"pgdt-airflow-db-backup.timer": ["*-*-* 03:15:00 Asia/Tokyo"], "pgdt-offsite-backup.timer": ["*-*-* 04:00:00 Asia/Tokyo"],
                         "pgdt-restore-drill.timer": ["Sun *-*-01..07 06:00:00 Asia/Tokyo"], "pgdt-warehouse-backup.timer": ["*-*-* 02:00:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-full.timer": ["Sat *-*-* 20:00:00 Asia/Tokyo"],
-                        "pgdt-warehouse-pitr-diff.timer": ["Sun..Fri *-*-* 00:30:00 Asia/Tokyo"],
-                        "pgdt-warehouse-pitr-incr.timer": ["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun..Fri *-*-* 20:30:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-diff.timer": ["Sun,Mon..Fri *-*-* 00:30:00 Asia/Tokyo"],
+                        "pgdt-warehouse-pitr-incr.timer": ["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun,Mon..Fri *-*-* 20:30:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-check.timer": ["*-*-* *:20:00 Asia/Tokyo"]}
     wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
     for svc, twin in BACKUPS.items():                                                        # each at its WSL twin's time
