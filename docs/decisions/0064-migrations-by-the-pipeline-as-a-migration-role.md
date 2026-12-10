@@ -14,7 +14,7 @@ Concern `migrations` in `docs/architecture/model.yaml` names Flyway (ring trial)
 ## Decision
 
 1. **Merged migrations are applied to pgdt-db (the warehouse of record) by a GitHub Actions job, as a migration role that is not a superuser.** `pgdt_migrator` owns the application schemas. The superuser is kept for break-glass only.
-2. **Flyway is baselined at 073 for the warehouse and at pub_011 for `pgdt_pub`.** Older files stay in the tree as history; Flyway applies nothing below its baseline and records nothing for it.
+2. **Flyway is baselined at 072 for the warehouse and at pub_011 for `pgdt_pub`.** Older files stay in the tree as history; Flyway applies nothing up to its baseline and records nothing for it. The warehouse's baseline is its newest applied version, 072, read from `metadata.schema_migrations` on the warehouse of record on 2026-12-10; 073 to 075 were not applied there, so Flyway's first `migrate` applies them.
 3. **`metadata.schema_migrations` becomes a view over Flyway's history table**, so its readers do not change.
 4. **A new environment is made by restore (pgBackRest, decision 0062), never by replaying the migrations from 000.**
 

@@ -9,6 +9,8 @@ import sys
 import tomllib
 
 import pytest
+import yaml
+from psycopg.conninfo import conninfo_to_dict
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -27,7 +29,7 @@ def _config(name):
 
 # ---- the configuration ----------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name, prefix, baseline", [("warehouse", "migrate_", "073"), ("pub", "migrate_pub_", "011")])
+@pytest.mark.parametrize("name, prefix, baseline", [("warehouse", "migrate_", "072"), ("pub", "migrate_pub_", "011")])
 def test_the_configuration_states_the_facts_of_the_tree(name, prefix, baseline):
     c = _config(name)
     assert c["sqlMigrationPrefix"] == prefix and c["sqlMigrationSeparator"] == "_" and c["sqlMigrationSuffixes"] == [".sql"]
@@ -44,27 +46,42 @@ def test_the_configuration_holds_no_url_user_or_secret_and_no_location(name):
     assert "jdbc:" not in text and "[environments" not in text
 
 
+def _version(target, p):
+    return int(migrate.TARGETS[target]["pattern"].match(p.name).group(1))
+
+
 def test_the_baselines_are_the_ledgers_last_applied_versions():
-    pub = sorted((REPO / "db" / "pub").glob("migrate_pub_*.sql"))
-    assert migrate.baseline_of(FLYWAY / "pub.toml") == int(pub[-1].stem.split("_")[2])
-    assert migrate.baseline_of(FLYWAY / "warehouse.toml") == 73
+    # The warehouse: 072 is the newest version metadata.schema_migrations records on the warehouse of record, read on 2026-12-10. 073, 074 and 075
+    # are in db/ and not applied there, so they are the first files above the baseline, in this order, and Flyway's first migrate applies them.
+    assert migrate.baseline_of(FLYWAY / "warehouse.toml") == 72
+    assert len(list((REPO / "db").glob("migrate_072_*.sql"))) == 1
+    assert [_version("warehouse", p) for p in migrate.files_above_baseline("warehouse")][:3] == [73, 74, 75]
+    # pgdt_pub: pub_011 (decision 0064). The baseline names a file of its own set and is pinned, not followed: a pub_012 is pending, not baselined.
+    assert migrate.baseline_of(FLYWAY / "pub.toml") == 11
+    assert len(list((REPO / "db" / "pub").glob("migrate_pub_011_*.sql"))) == 1
+
+
+@pytest.mark.parametrize("target", ["warehouse", "pub"])
+def test_no_two_files_above_a_baseline_share_a_version(target):
+    versions = [_version(target, p) for p in migrate.files_above_baseline(target)]
+    assert versions == sorted(set(versions))
 
 
 def test_the_location_holds_only_files_above_the_baseline_and_no_other_folder():
     warehouse = migrate.files_above_baseline("warehouse")
     pub = migrate.files_above_baseline("pub")
     assert warehouse and all(p.parent == REPO / "db" and p.name.startswith("migrate_0") and not p.name.startswith("migrate_pub_") for p in warehouse)
-    assert all(int(p.name.split("_")[1]) > 73 for p in warehouse)
+    assert all(int(p.name.split("_")[1]) > 72 for p in warehouse)
     assert all(p.parent == REPO / "db" / "pub" for p in pub) and all(int(p.name.split("_")[2]) > 11 for p in pub)
 
 
 def test_staging_copies_the_files_and_the_script_configuration_beside_them(tmp_path, monkeypatch):
     src = tmp_path / "db"
     src.mkdir()
-    (src / "migrate_073_old.sql").write_text("SELECT 1;", encoding="utf-8")
-    (src / "migrate_074_new.sql").write_text("SELECT 2;", encoding="utf-8")
-    (src / "migrate_075_idx.sql").write_text("SELECT 3;", encoding="utf-8")
-    (src / "migrate_075_idx.sql.conf").write_text("executeInTransaction=false\n", encoding="utf-8")
+    (src / "migrate_072_old.sql").write_text("SELECT 1;", encoding="utf-8")                  # the baseline itself is not copied
+    (src / "migrate_073_new.sql").write_text("SELECT 2;", encoding="utf-8")
+    (src / "migrate_074_idx.sql").write_text("SELECT 3;", encoding="utf-8")
+    (src / "migrate_074_idx.sql.conf").write_text("executeInTransaction=false\n", encoding="utf-8")
     (src / "migrate_pub_099_x.sql").write_text("SELECT 4;", encoding="utf-8")
     (src / "rollback").mkdir()
     (src / "rollback" / "migrate_099_x.sql").write_text("SELECT 5;", encoding="utf-8")
@@ -72,15 +89,14 @@ def test_staging_copies_the_files_and_the_script_configuration_beside_them(tmp_p
     out = tmp_path / "out"
     out.mkdir()
     migrate.stage("warehouse", out)
-    assert sorted(p.name for p in out.iterdir()) == ["migrate_074_new.sql", "migrate_075_idx.sql", "migrate_075_idx.sql.conf"]
+    assert sorted(p.name for p in out.iterdir()) == ["migrate_073_new.sql", "migrate_074_idx.sql", "migrate_074_idx.sql.conf"]
 
 
-def test_the_entry_point_names_the_settings_and_the_frozen_refusal_is_dt_dbs(monkeypatch):
+def test_the_entry_point_names_the_settings_and_pins_the_warehouse_of_record_as_dbt_does():
     assert migrate.TARGETS["warehouse"]["setting"] == "PGDT_MIGRATOR_DSN_FILE"
     assert migrate.TARGETS["pub"]["setting"] == "PGDT_PUB_MIGRATOR_DSN_FILE"
-    src = (FLYWAY / "migrate.py").read_text(encoding="utf-8")
-    assert "client.refuse_frozen_target(" in src and "FROZEN_SYSTEM_IDENTIFIERS" not in src and "7667772793168588838" not in src
-    assert migrate.WAREHOUSE_SYSTEM_IDENTIFIER == "7715257019992313899" not in client.FROZEN_SYSTEM_IDENTIFIERS
+    project = yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"))
+    assert migrate.WAREHOUSE_SYSTEM_IDENTIFIER == "7715257019992313899" == str(project["vars"]["pinned_system_identifier"])
     template = (REPO / "conf" / "deploy" / "host.env.template").read_text(encoding="utf-8")
     assert re.search(r"^PGDT_MIGRATOR_DSN_FILE=", template, re.M) and re.search(r"^PGDT_PUB_MIGRATOR_DSN_FILE=", template, re.M)
 
@@ -125,44 +141,56 @@ def test_a_dsn_that_leaves_the_server_to_a_fallback_is_refused_before_any_connec
     f = tmp_path / "dsn"
     f.write_text(dsn + "\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
-    monkeypatch.setattr(client, "_server_identity", lambda *a, **k: pytest.fail("a server was contacted"))
-    monkeypatch.setattr(client, "refuse_frozen_target", lambda **k: pytest.fail("a server was contacted"))
+    monkeypatch.setattr(client, "_driver_run", lambda *a, **k: pytest.fail("a server was contacted"))
+    monkeypatch.setattr(client.subprocess, "run", lambda *a, **k: pytest.fail("a server was contacted"))
     with pytest.raises(SystemExit) as e:
         migrate.connection("warehouse")
     assert word in str(e.value)
 
 
-def test_the_wrong_server_and_the_frozen_baseline_are_refused(monkeypatch, tmp_path):
+def _answers(monkeypatch, rc, out, err=b""):
+    """dt/db's driver, faked: every statement gets (rc, out, err), and no docker exec is allowed."""
+    monkeypatch.setattr(client, "_driver_run", lambda sql, options=None, **kw: (rc, out, err))
+    monkeypatch.setattr(client.subprocess, "run", lambda *a, **k: pytest.fail("docker exec was used"))
+
+
+def test_the_wrong_server_and_an_unreadable_one_are_refused(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
     f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
-    monkeypatch.setattr(client, "_identity_cache", {})
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
+    _answers(monkeypatch, 0, b"1\n")
     with pytest.raises(SystemExit) as e:
         migrate.connection("warehouse")
     assert "not the warehouse of record" in str(e.value)
-    monkeypatch.setattr(client, "_identity_cache", {})
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: next(iter(client.FROZEN_SYSTEM_IDENTIFIERS)))
+    _answers(monkeypatch, 2, b"", b"connection refused")                      # a server that cannot be read is not shown to be the record
     with pytest.raises(SystemExit) as e:
         migrate.connection("warehouse")
-    assert "frozen" in str(e.value)
-    monkeypatch.setattr(client, "_identity_cache", {})
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: migrate.WAREHOUSE_SYSTEM_IDENTIFIER)
+    assert "connection refused" in str(e.value)
+    _answers(monkeypatch, 0, migrate.WAREHOUSE_SYSTEM_IDENTIFIER.encode() + b"\n")
     url, user = migrate.connection("warehouse")
     assert url == "jdbc:postgresql://h:5432/some_database" and user == "pgdt_migrator"
 
 
-def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkeypatch, tmp_path):
+def test_the_pub_target_reads_no_warehouse_identity(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
-    f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")
+    f.write_text("host=h port=5433 dbname=pgdt_pub user=pgdt_migrator\n", encoding="utf-8")
+    monkeypatch.setenv("PGDT_PUB_MIGRATOR_DSN_FILE", str(f))
+    monkeypatch.setattr(client, "_driver_run", lambda *a, **k: pytest.fail("a server was contacted"))
+    assert migrate.connection("pub") == ("jdbc:postgresql://h:5433/pgdt_pub", "pgdt_migrator")
+
+
+@pytest.mark.parametrize("line, timeout", [("host=h port=5432 dbname=some_database user=pgdt_migrator", "60"),
+                                           ("host=h port=5432 dbname=some_database user=pgdt_migrator connect_timeout=5", "5")])
+def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkeypatch, tmp_path, line, timeout):
+    f = tmp_path / "dsn"
+    f.write_text(line + "\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(f))
     monkeypatch.setenv("DT_DB_CONTAINER", "some-other-container")
     monkeypatch.setenv("DT_DB_ROLE", "pgdt_platform")
-    monkeypatch.setattr(client, "_identity_cache", {})
     seen = []
 
-    def driver(sql, **kw):
-        seen.append((client.dsn(), os.environ.get("DT_DB_CONTAINER")))
+    def driver(sql, options=None, **kw):
+        seen.append((sql, client.dsn(), os.environ.get("DT_DB_CONTAINER")))
         return 0, migrate.WAREHOUSE_SYSTEM_IDENTIFIER.encode(), b""
 
     def no_docker(*a, **kw):
@@ -171,10 +199,12 @@ def test_the_identity_is_read_from_the_dsn_even_when_a_container_is_named(monkey
     monkeypatch.setattr(client, "_driver_run", driver)
     monkeypatch.setattr(client.subprocess, "run", no_docker)
     migrate.connection("warehouse")
-    assert seen and all(d == "host=h port=5432 dbname=some_database user=pgdt_migrator" and c is None for d, c in seen)
+    expected = {"host": "h", "port": "5432", "dbname": "some_database", "user": "pgdt_migrator", "connect_timeout": timeout}
+    assert len(seen) == 1 and seen[0][0] == "SELECT system_identifier FROM pg_control_system()"
+    assert conninfo_to_dict(seen[0][1]) == expected and seen[0][2] is None
     # the process's own environment is restored afterwards
     assert os.environ["DT_DB_CONTAINER"] == "some-other-container" and os.environ["DT_DB_ROLE"] == "pgdt_platform"
-    assert "DT_DSN" not in os.environ or os.environ["DT_DSN"] != seen[0][0]
+    assert "DT_DSN" not in os.environ or os.environ["DT_DSN"] != seen[0][1]
 
 
 # ---- the rule for every migration above the baseline ---------------------------------------------------------------------------------

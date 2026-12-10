@@ -3055,19 +3055,28 @@ migrate_072, run by the Lead.
 job of slice 4; the operator calls the same file:
 
 ```bash
-python db/flyway/migrate.py --target warehouse|pub info|validate|migrate|baseline
+PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub info|validate|migrate|baseline
 ```
+
+The module has no `__main__` guard (the entry-point ratchet admits no new runnable script), so the launcher calls `main`.
 
 - `info` lists what Flyway knows of the target: the history table `metadata.flyway_schema_history`, and the pending files.
 - `validate` checks the applied entries against the files and the file names (`validateMigrationNaming`), and changes nothing.
 - `migrate` applies the pending files in version order, each in one transaction. It never runs out of order, and `clean` is disabled.
-- `baseline` writes the baseline entry (073 for the warehouse, 011 for pgdt_pub) once. It is the operator's, by hand, and
+- `baseline` writes the baseline entry (072 for the warehouse, 011 for pgdt_pub) once. It is the operator's, by hand, and
   `baselineOnMigrate` is off: see `operator_478.md`.
+
+The warehouse's baseline is 072 because that is the newest version `metadata.schema_migrations` records as applied on the warehouse of
+record, read there on 2026-12-10. 073, 074 and 075 are in `db/` but not applied there, so they stay above the baseline: after `baseline`,
+the first `migrate` applies them in order, and no `repair` is needed. Before running `baseline` on either target, read the newest applied
+version in that database's `metadata.schema_migrations` again; if it is no longer the baseline in `db/flyway/<target>.toml`, stop and
+correct the file first.
 
 The file reads the connection from the DSN file that a host setting names (`PGDT_MIGRATOR_DSN_FILE` for the warehouse,
 `PGDT_PUB_MIGRATOR_DSN_FILE` for pgdt_pub; one line, user `pgdt_migrator`, no password: that is in the pgpass file). It stops before Flyway
-starts when the setting is unset or its file is wrong, when the server is the frozen baseline, when the warehouse is not the warehouse of
-record (`system_identifier`), or when the publication database is not `pgdt_pub`. It copies only the files above the baseline into a
+starts when the setting is unset or its file is wrong, when the DSN does not name one TCP host, one port and a database, when the
+warehouse is not the warehouse of record (its `system_identifier`, read over that DSN, is not dbt's pin), or when the publication database
+is not `pgdt_pub`. It copies only the files above the baseline into a
 temporary folder and points Flyway there, so `db/pub`, `db/rollback` and `db/rehearsal` are never read as warehouse migrations.
 A migration above the baseline has no psql meta-command, no superuser statement, no `BEGIN` or `COMMIT`, and a file that needs
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`

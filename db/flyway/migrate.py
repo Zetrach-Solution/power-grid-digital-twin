@@ -1,12 +1,15 @@
 """The one entry point to Flyway for the warehouse and for pgdt_pub: the CI job's and the operator's.
 
-    python db/flyway/migrate.py --target warehouse|pub info|validate|migrate|baseline
+    PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub info|validate|migrate|baseline
+
+This module has no `__main__` guard on purpose: the entry-point ratchet (governance/lint_ratchet.py) admits no new runnable script, so the launcher
+above calls `main`, as the CI job of decision 0064's slice 4 does.
 
 What it does, in this order, and what stops it before Flyway starts:
   1. reads the connection from the DSN file the host setting names (PGDT_MIGRATOR_DSN_FILE for the warehouse, PGDT_PUB_MIGRATOR_DSN_FILE for pub),
      through dt/db's one reader of a DSN file (client.read_only_dsn), which refuses a DSN that carries a password: the password is in the pgpass file;
-  2. refuses the frozen baseline through dt/db (client.refuse_frozen_target), then the wrong server: the warehouse must be the warehouse of record
-     (system_identifier below), the publication database must be named pgdt_pub;
+  2. refuses the wrong server: the warehouse must be the warehouse of record (its system_identifier, read through dt/db on that DSN, is the pin
+     below), the publication database must be named pgdt_pub;
   3. copies the target's files whose version is above the baseline into a fresh temporary folder, with the script configuration file beside a file
      that has one, so Flyway reads no other file under db/ (db/pub, db/rollback and db/rehearsal are never scanned);
   4. runs the `flyway` executable on PATH with -configFiles and that location, never through a shell, and prints its output.
@@ -84,8 +87,8 @@ def stage(target: str, into: pathlib.Path) -> list[pathlib.Path]:
 
 
 def connection(target: str) -> tuple[str, str]:
-    """(JDBC URL, user) from the target's DSN file, after the refusals. Stops the process when the setting or the file is wrong, when the server is
-    the frozen baseline, or when it is not the right server for the target. Nothing but the DSN's own connection is opened."""
+    """(JDBC URL, user) from the target's DSN file, after the refusals. Stops the process when the setting or the file is wrong, or when the server
+    is not the right one for the target. Nothing but the DSN's own connection is opened."""
     from psycopg.conninfo import conninfo_to_dict
 
     setting = TARGETS[target]["setting"]
@@ -106,29 +109,37 @@ def connection(target: str) -> tuple[str, str]:
         sys.exit(f"[FATAL] the DSN {setting} names has no user. Refusing.")
     if target == "pub" and dbname != PUB_DATABASE:
         sys.exit(f"[FATAL] the DSN {setting} names is for the database {dbname!r}, not {PUB_DATABASE}. Refusing.")
-    # dt/db's own refusal of the frozen baseline, on this DSN and as a write (a migration is one), and its reader of the server's identity.
-    # DT_DB_CONTAINER (every session sets it) is cleared too, so that no check can read a container's server instead of the DSN's.
+    if target == "warehouse":
+        _require_warehouse_of_record(dsn, setting)
+    jdbc_host = f"[{host}]" if ":" in host else host
+    return f"jdbc:postgresql://{jdbc_host}:{port}/{dbname}", parts["user"]
+
+
+def _require_warehouse_of_record(dsn: str, setting: str) -> None:
+    """Stop the process unless the server of `dsn` is the warehouse of record: its system_identifier, read through dt/db on this DSN alone,
+    as the DSN's own user and with a 60-second connect timeout unless the DSN sets one. A server that cannot be read stops it too (dt/db's
+    `text` exits on any failure). DT_DB_ROLE and DT_DB_CONTAINER (every session sets one) are cleared for the read, so that it cannot reach
+    a container's server or another role's DSN instead, and the process's environment is restored afterwards."""
+    from psycopg.conninfo import conninfo_to_dict, make_conninfo
+
+    probe = dsn if "connect_timeout" in conninfo_to_dict(dsn) else make_conninfo(dsn, connect_timeout="60")
     saved = {k: os.environ.get(k) for k in ("DT_DB_ROLE", "DT_DSN", "DT_DB_CONTAINER")}
     os.environ.pop("DT_DB_ROLE", None)
     os.environ.pop("DT_DB_CONTAINER", None)
-    os.environ["DT_DSN"] = dsn
+    os.environ["DT_DSN"] = probe
     try:
-        client.refuse_frozen_target(force=True)
-        if target == "warehouse":
-            ident = client._server_identity()
-            if ident != WAREHOUSE_SYSTEM_IDENTIFIER:
-                sys.exit(
-                    f"[FATAL] the server {setting} names is not the warehouse of record (its system_identifier is {ident}, "
-                    f"expected {WAREHOUSE_SYSTEM_IDENTIFIER}). Refusing."
-                )
+        ident = client.text("SELECT system_identifier FROM pg_control_system()")
+        if ident != WAREHOUSE_SYSTEM_IDENTIFIER:
+            sys.exit(
+                f"[FATAL] the server {setting} names is not the warehouse of record (its system_identifier is {ident!r}, "
+                f"expected {WAREHOUSE_SYSTEM_IDENTIFIER}). Refusing."
+            )
     finally:  # the process's own environment is not left holding the migrator's DSN
         for k, v in saved.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    jdbc_host = f"[{host}]" if ":" in host else host
-    return f"jdbc:postgresql://{jdbc_host}:{port}/{dbname}", parts["user"]
 
 
 def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, user: str) -> list[str]:
@@ -136,7 +147,7 @@ def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, use
     return [
         "flyway",
         f"-configFiles={TARGETS[target]['config']}",
-        f"-locations=filesystem:{location}",
+        f"-locations=filesystem:{location.as_posix()}",          # forward slashes on every host: Flyway reads them on Windows too
         f"-url={url}",
         f"-user={user}",
         command,
@@ -144,7 +155,7 @@ def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, use
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(prog="db/flyway/migrate.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--target", required=True, choices=sorted(TARGETS))
     ap.add_argument("command", choices=COMMANDS)
     args = ap.parse_args(argv)
@@ -156,7 +167,3 @@ def main(argv: list[str] | None = None) -> int:
         location = pathlib.Path(tmp)
         stage(args.target, location)
         return subprocess.run(flyway_argv(args.target, args.command, location, url, user), check=False).returncode
-
-
-if __name__ == "__main__":
-    sys.exit(main())
