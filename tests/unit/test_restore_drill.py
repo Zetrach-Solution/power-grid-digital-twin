@@ -845,7 +845,8 @@ def test_the_drill_container_is_throwaway_without_network_or_port_with_the_repos
 def test_the_restore_recovers_to_the_end_of_the_archive_promotes_and_keeps_archive_mode_off_in_the_copy():
     argv = d.restore_argv(d.WH_DRILL, WH_STANZA)
     assert argv[:5] == ["docker", "exec", "-u", "postgres", "pgdt_wh_drill"] and argv[-1] == "restore"
-    assert {"--type=default", "--target-action=promote", "--archive-mode=off", f"--stanza={WH_STANZA}"} <= set(argv)
+    assert {"--type=default", "--archive-mode=off", f"--stanza={WH_STANZA}"} <= set(argv)
+    assert not any(a.startswith("--target-action") for a in argv)   # pgBackRest refuses it without a target type (exit 31)
     assert not [a for a in argv if a.startswith(("--target=", "--type=time"))], "no recovery target: a quiet archive never reaches one"
     assert "max_connections=200" in d.server_options() and "shared_buffers=2GB" in d.server_options() and "archive_mode=off" in d.server_options()
 

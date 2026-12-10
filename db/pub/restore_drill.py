@@ -39,7 +39,8 @@ The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; th
   1. refuse unless the free space on Docker's data root is at least 1.2 times the newest backup's database size, read from `pgbackrest info` in the live container;
   2. start pgdt_wh_drill from the live container's own image: labelled pgdt.throwaway=true, --network none, no published port, an anonymous data volume, the live
      repository volume mounted read-only, the cipher key by environment name;
-  3. `pgbackrest --type=default --target-action=promote --archive-mode=off restore`: a recovery to the end of the archive, as a disaster restore does; then
+  3. `pgbackrest --type=default --archive-mode=off restore`: a recovery to the end of the archive, as a disaster restore does (the server promotes itself
+     there; pgBackRest refuses --target-action without a target); then
      start the server with shared_buffers=2GB and wait for the promotion; archive_mode stays off in the copy, so the drill can never write WAL into the live
      stanza. Should a psql call in the copy fail, the tail of its server log is printed first, so the failure names its cause;
   4. verify: the last replayed transaction is not later than the drill's start; no schema proprietary; the 14 row-security policies of substation_master and
@@ -600,10 +601,12 @@ SELECT n.nspname || '.' || c.relname || '|' || (xpath('/row/n/text()', query_to_
 
 
 def wh_run(argv, timeout, what, env=None):
-    """stdout of a Docker command of this drill; a failure stops the drill, naming the step. Nothing of the output is echoed on failure but its tail."""
+    """stdout of a Docker command of this drill; a failure stops the drill, naming the step. Nothing of the output is echoed on failure but the tails of
+    both streams: pgBackRest writes its errors to stdout (exit 31 of 2026-12-10 printed nothing on stderr). Neither carries the key: pgBackRest redacts it."""
     r = subprocess.run(argv, capture_output=True, timeout=timeout, env=env)
     if r.returncode != 0:
-        sys.exit(f"{what} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}")
+        tails = " | ".join(t for t in (r.stdout.decode("utf-8", "replace").strip()[-300:], r.stderr.decode("utf-8", "replace").strip()[-300:]) if t)
+        sys.exit(f"{what} failed (exit {r.returncode}): {tails}")
     return r.stdout.decode("utf-8", "replace")
 
 
@@ -659,7 +662,7 @@ def restore_argv(container, stanza):
     """The restore, run as postgres in the drill container: the newest backup, then every WAL segment of the archive (pgBackRest's default type, which a
     disaster restore uses), promoted at the end, and archive_mode off in the copy, so that the copy can never write WAL into the live stanza. A recovery to
     a named time is done by hand (RUNBOOK)."""
-    return ["docker", "exec", "-u", "postgres", container, "pgbackrest", f"--stanza={stanza}", "--type=default", "--target-action=promote", "--archive-mode=off",
+    return ["docker", "exec", "-u", "postgres", container, "pgbackrest", f"--stanza={stanza}", "--type=default", "--archive-mode=off",
             "restore"]
 
 
