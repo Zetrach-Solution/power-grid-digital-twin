@@ -108,6 +108,22 @@ def test_the_data_files_the_api_reads_by_path_are_in_the_repository():
     assert {"governance/policies/disclosure.yaml", "docs/key_numbers.json", "dt/api/openapi.yaml", "dt/api/register_sources.json"} <= set(found)
 
 
+def test_the_checks_catalogue_starts_from_the_images_files_alone(tmp_path):
+    """/v1/checks reads its catalogue at the API's start (check_result.expected()), and a module loaded by its file path is invisible to the
+    import closure. Run it from a copy of the image's /app: the closure's files and data files only, the repository off sys.path. On
+    2026-12-10 check_result.py began to load governance/host_tasks.py by path and staging's API stopped at its start (FileNotFoundError)."""
+    import subprocess
+    import sys
+
+    files, _ = ac.import_closure(REPO, ac.ENTRY)
+    app = tmp_path / "app"
+    ac.copy_files(REPO, app, list(files) + list(ac.data_files(REPO)))
+    code = f"import sys; sys.path.insert(0, {str(app)!r}); import dt.publish.check_result as c; assert c.expected()"
+    r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, cwd=tmp_path, timeout=120)
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert not (app / "governance" / "as_app.py").exists(), "the image carries no GitHub tool"
+
+
 def test_the_dockerfile_pins_the_base_by_digest_installs_with_hashes_and_holds_no_host_path():
     assert len(re.findall(r"^FROM mirror\.gcr\.io/library/python@sha256:[0-9a-f]{64}", DOCKERFILE, re.M)) == 2
     assert "--require-hashes" in DOCKERFILE and "--no-index" in DOCKERFILE and "api_closure.py --out" in DOCKERFILE

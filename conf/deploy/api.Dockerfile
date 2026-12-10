@@ -19,6 +19,7 @@ COPY dt ./dt
 COPY governance/policies/disclosure.yaml governance/policies/disclosure.yaml
 COPY docs/key_numbers.json docs/key_numbers.json
 COPY conf/deploy/host_tasks.yaml conf/deploy/host_tasks.yaml
+COPY governance/host_tasks.py governance/host_tasks.py
 COPY orchestration/dags orchestration/dags
 RUN python conf/deploy/api_closure.py --out /out \
  && python -m pip install --no-index --find-links /out/wheels --require-hashes --no-deps --disable-pip-version-check --target /out/site -r /out/requirements.txt
