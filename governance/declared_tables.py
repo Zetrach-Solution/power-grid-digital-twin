@@ -303,17 +303,19 @@ def dbt_executable(root=ROOT):
 
 
 def parse_manifest(root=ROOT, timeout=600):
-    """dbt's manifest of this working tree: `dbt parse --no-partial-parse` with dbt's own locked environment, into a fresh folder, so a manifest
-    left in dbt/target by an earlier parse can never answer. Raises ManifestError."""
+    """dbt's manifest of this working tree: `dbt deps` (the packages of dbt/package-lock.yml, which a parse needs), then `dbt parse
+    --no-partial-parse` with dbt's own locked environment, into a fresh folder, so a manifest left in dbt/target by an earlier parse can never
+    answer. Raises ManifestError."""
     exe = dbt_executable(root)
     if exe is None:
         raise ManifestError("dbt/.venv holds no dbt: run `uv sync --frozen` in dbt/ once (it installs dbt/uv.lock)")
     with tempfile.TemporaryDirectory(prefix="pgdt_c43_") as tmp:
-        p = subprocess.run([str(exe), "parse", "--no-partial-parse", "--target-path", tmp, "--log-path", tmp],
-                           cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV}, capture_output=True,
-                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
-        if p.returncode:
-            raise ManifestError(f"dbt parse failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-400:]}")
+        for step in (["deps"], ["parse", "--no-partial-parse", "--target-path", tmp, "--log-path", tmp]):
+            p = subprocess.run([str(exe), *step],
+                               cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV, "DBT_LOG_PATH": tmp}, capture_output=True,
+                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
+            if p.returncode:
+                raise ManifestError(f"dbt {step[0]} failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-400:]}")
         try:
             return json.loads((pathlib.Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:

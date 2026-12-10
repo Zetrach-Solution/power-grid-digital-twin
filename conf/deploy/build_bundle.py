@@ -215,15 +215,17 @@ def glyph_folder(cache):
 
 
 def dataset_definitions():
-    """`dbt parse` of the tagged checkout with dbt's own locked environment (dbt/.venv, from dbt/uv.lock), then the manifest cut to the published datasets
+    """`dbt deps` (the packages of dbt/package-lock.yml, which a parse needs) and `dbt parse` of the tagged checkout with dbt's own locked environment
+    (dbt/.venv, from dbt/uv.lock), then the manifest cut to the published datasets
     (dt/api/datasets.py `published_manifest`), written where the API image build copies it from. A broken or missing definition stops the build here, not in
     the running API. Returns the number of published datasets."""
     folder = ROOT / "dbt"
     exe = next((p for p in (folder / ".venv" / "Scripts" / "dbt.exe", folder / ".venv" / "bin" / "dbt") if p.is_file()), None)
     if exe is None:
         die("dbt/.venv holds no dbt: run `uv sync --frozen` in dbt/ once (it installs dbt/uv.lock), then build again")
-    log(f"$ {exe} parse --no-partial-parse   (in dbt/, no database is read)")
-    subprocess.run([str(exe), "parse", "--no-partial-parse"], check=True, cwd=folder, env=dict(os.environ, **PARSE_ENV))
+    for step in (["deps"], ["parse", "--no-partial-parse"]):
+        log(f"$ {exe} {' '.join(step)}   (in dbt/, no database is read)")
+        subprocess.run([str(exe), *step], check=True, cwd=folder, env=dict(os.environ, **PARSE_ENV))
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
     from dt.api import datasets

@@ -11,6 +11,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [utility, station_id]
+          description: "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."
     columns:
       - name: utility
         description: The utility area the station belongs to, as the register names it.
@@ -38,6 +43,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [node_id, product]
+          description: "(node_id, product) is the key, with fiscal_year (one year per build): the primary key migrate_006 declared on the table this model replaced. A materialized view holds no key of its own, so this test is the key; any row returned is a duplicate."
     columns:
       - name: node_id
         description: "The station's node identifier: its utility and the station's identifier in the register, joined by a colon. With the product it is the key."
@@ -121,6 +131,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [utility, station_id]
+          description: "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."
     columns:
       - name: utility
         description: "The utility area the station belongs to, as the register names it."
@@ -148,6 +163,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [utility, station_id]
+          description: "(utility, station_id) is the key: the primary key the hand-built table declared, which this model replaced (migrate_064). A materialized view holds no key of its own, so this test is the key; any row returned is a duplicate."
     columns:
       - name: utility
         description: "The utility area the station belongs to, as the register names it."
@@ -170,6 +190,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [mesh_1km]
+          description: "mesh_1km is the primary key the hand-built table declares; any row returned is a cell with more than one city, which the hand-built builder would have settled by insertion order."
     columns:
       - name: mesh_1km
         description: "The cell's 1 km (third-order) mesh code, 8 digits. The key."
@@ -194,6 +219,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [city_key]
+          description: "city_key is the key of the hand-built totals; any row returned is a duplicate."
     columns:
       - name: city_key
         description: "The prefecture name followed by the city name. The key."
@@ -219,6 +249,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [mesh_1km]
+          description: "mesh_1km is the primary key of the served table; any row returned is a duplicate."
     columns:
       - name: mesh_1km
         description: "The cell's 1 km (third-order) mesh code. The key."
@@ -241,6 +276,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [utility_area, mesh_code]
+          description: "(utility_area, mesh_code) is the primary key the hand-built table declares; any row returned is a duplicate."
     columns:
       - name: utility_area
         description: "The utility area the share is within, as the register names it. With the cell it is the key."
@@ -275,6 +315,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [mesh_code]
+          description: "mesh_code is the primary key the hand-built table declares; any row returned is a cell with more than one utility area."
     columns:
       - name: mesh_code
         description: "The 500 m cell's JIS half-mesh code. The key: one row per cell of the grid."
@@ -291,6 +336,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [item]
+          description: "item is the primary key the hand-built table declares; any row returned is a total recorded more than once."
     columns:
       - name: item
         description: "The name of the total the row records. The key: one row per total."
@@ -315,6 +365,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [class]
+          description: "class is the primary key the hand-built table declares; any row returned is a class recorded more than once."
     columns:
       - name: class
         description: "The class of 1 km mesh the row describes, in the migration's own words, where \"old allocation\" is the register allocation, \"old station\" the substation it chose and \"main station\" the children's main substation. The key: one row per class that has a mesh. tests/pv_rollup_movement_class_is_named.sql keeps it one of the five."
@@ -342,6 +397,11 @@ models:
     config:
       materialized: materialized_view
       full_refresh: false
+    data_tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [utility, fiscal_year]
+          description: "(utility, fiscal_year) names a row: the model, like the stored relation, is grouped by those two columns. Any row returned is a pair recorded more than once."
     columns:
       - name: utility
         description: "The utility area the records were published by. With the fiscal year it is the key."

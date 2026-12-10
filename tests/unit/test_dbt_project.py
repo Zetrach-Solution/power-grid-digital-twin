@@ -219,6 +219,7 @@ def test_the_dag_runs_by_hand_and_every_15_minutes_and_is_ordered():
     assert set(tasks) == set(DBT_TASKS + ENGINE_TASKS)
     assert _Task.edges == [("due", "firewall_check"), ("firewall_check", "dbt_build"), ("dbt_build", "confirm_fresh")]
     assert "firewall_check.py target/manifest.json" in tasks["firewall_check"].kw["bash_command"]
+    assert '/dbt/.venv/bin/dbt" deps && "' in tasks["firewall_check"].kw["bash_command"]              # the locked packages before the parse needs them
     assert "manual" not in _Dag.last["tags"]
 
 
@@ -855,7 +856,7 @@ _COLS = "[{'name': 'utility', 'description': 'The utility area.'}, {'name': 'sta
 
 def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_writes_them():
     out = _scaffold(f"scaffold_model('station_peak', 'The peak of each station.', ['lab_data', 'estimated_demand_fy2024'], {_COLS}, ['utility', 'station_id'])")
-    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_key_unique.sql", "tests/station_peak_not_empty.sql"}
+    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_not_empty.sql"}
     sql = out["models/station_peak.sql"]
     assert "{{ source('lab_data', 'estimated_demand_fy2024') }}" in sql                                  # the rules a model is held to
     assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", re.sub(r"--[^\n]*", "", sql), re.I) and "schema=" not in sql
@@ -864,8 +865,10 @@ def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_
     cols = {c["name"]: c for c in entry[0]["columns"]}
     assert cols["station_id"]["description"] == 'The station, "as" the register names it.' and all(c["description"] for c in cols.values())
     assert cols["utility"]["data_tests"] == cols["station_id"]["data_tests"] == ["not_null"] and "data_tests" not in cols["peak_mw"]
-    unique = out["tests/station_peak_key_unique.sql"]                                                     # a two-column key: the singular test, as tests/*_key_unique.sql
-    assert "from {{ ref('station_peak') }}" in unique and "group by utility, station_id\nhaving count(*) > 1" in unique
+    assert entry[0]["data_tests"] == [{"dbt_utils.unique_combination_of_columns": {                     # a two-column key: dbt_utils' test on the model
+        "arguments": {"combination_of_columns": ["utility", "station_id"]},
+        "description": "(utility, station_id) is the key; any row returned is a key held by more than one row."}}]
+    assert list(entry[0]) == ["name", "description", "data_tests", "columns"]                            # where the project's entries carry it
     assert "not exists (select 1 from {{ ref('station_peak') }})" in out["tests/station_peak_not_empty.sql"]
 
 
@@ -873,7 +876,36 @@ def test_a_one_column_key_is_unique_in_the_entry_and_needs_no_singular_test():
     out = _scaffold("scaffold_model('mesh_peak', 'The peak of each mesh.', ['canonical', 'mesh_substation_allocation'], "
                     "[{'name': 'mesh_code', 'description': 'The mesh.'}], ['mesh_code'])")
     assert set(out) == {"models/mesh_peak.sql", "models/schema.yml", "tests/mesh_peak_not_empty.sql"}
-    assert yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]["columns"][0]["data_tests"] == ["not_null", "unique"]
+    entry = yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]
+    assert entry["columns"][0]["data_tests"] == ["not_null", "unique"] and "data_tests" not in entry
+
+
+# The models whose key is dbt_utils.unique_combination_of_columns, each on the key the table it replaced declared (the singular tests
+# tests/<model>_key_unique.sql it took over grouped by the same columns).
+PACKAGE_KEYS = {
+    "crosswalk_utility_area": ["mesh_code"], "fit_pv_city_solar": ["city_key"], "input_coverage": ["utility", "fiscal_year"],
+    "mesh_city_map": ["mesh_1km"], "pv_cell_weight": ["utility_area", "mesh_code"], "pv_mesh_1km": ["mesh_1km"], "pv_rollup_movement": ["class"],
+    "pv_rollup_report": ["item"], "station_features": ["node_id", "product"], "substation_mesh": ["utility", "station_id"],
+    "substation_pv_area_weighted": ["utility", "station_id"], "substation_pv": ["utility", "station_id"],
+}
+
+
+def test_dbt_utils_is_locked_and_holds_each_model_key_that_a_singular_test_held():
+    """decision 0059: dbt_utils at one exact version, the lock naming the same one; its key test on each model, with a description; no singular key test left."""
+    pinned = yaml.safe_load(_text("packages.yml"))["packages"]
+    locked = yaml.safe_load(_text("package-lock.yml"))
+    assert [p["package"] for p in pinned] == ["dbt-labs/dbt_utils"] and re.fullmatch(r"\d+\.\d+\.\d+", str(pinned[0]["version"]))
+    assert [(p["package"], str(p["version"])) for p in locked["packages"]] == [(p["package"], str(p["version"])) for p in pinned]
+    assert re.fullmatch(r"[0-9a-f]{40}", locked["sha1_hash"])
+    assert "dbt_packages/" in _text(".gitignore").splitlines()
+    keys = {}
+    for m in yaml.safe_load(_text("models/schema.yml"))["models"]:
+        for t in m.get("data_tests") or []:
+            (name, body), = t.items()
+            assert name == "dbt_utils.unique_combination_of_columns" and body["description"].strip(), m["name"]
+            keys[m["name"]] = body["arguments"]["combination_of_columns"]
+    assert keys == PACKAGE_KEYS
+    assert not list((DBT / "tests").glob("*_key_unique.sql"))
 
 
 @pytest.mark.parametrize("call, refusal", [
@@ -1293,8 +1325,11 @@ def test_the_substation_pv_model_is_a_materialized_view_dbt_never_replaces_with_
     assert not (REPO / "dt" / "foundation" / "build_substation_pv.py").exists()
     assert not (REPO / "tests" / "unit" / "test_build_substation_pv_sums.py").exists()           # its D49 guard reads the model now (test_substation_pv_sums.py)
     assert not [f.name for f in (DBT / "tests").glob("*.sql") if "substation_pv'" in f.read_text(encoding="utf-8") and "strangler" in f.name]
-    for name in ("substation_pv_key_unique.sql", "substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
+    for name in ("substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
         assert "{{ ref('substation_pv') }}" in _text(f"tests/{name}"), name
+    assert model["data_tests"] == [{"dbt_utils.unique_combination_of_columns": {           # the key the dropped table's primary key held
+        "arguments": {"combination_of_columns": ["utility", "station_id"]},
+        "description": "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."}}]
     declared = next(t for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "canonical"
                     for t in s["tables"] if t["name"] == "substation_pv")
     assert "migrate_070" in declared["description"] and "no model reads it" in declared["description"]

@@ -287,6 +287,36 @@ def test_dbt_parse_with_the_placeholders_writes_a_manifest_despite_the_guard(mon
     assert any(k.startswith("model.") for k in manifest["nodes"])
 
 
+def _stand_in_dbt(tmp_path, monkeypatch, fail=None):
+    """A checkout whose dbt/.venv holds a dbt that writes an empty manifest on `parse` and exits 1 on the command `fail`; returns the commands run."""
+    exe = tmp_path / "dbt" / ".venv" / "bin" / "dbt"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    ran = []
+
+    def fake_run(cmd, cwd, env, **kw):
+        ran.append(cmd[1:])
+        if cmd[1] == "parse":
+            target = pathlib.Path(cmd[cmd.index("--target-path") + 1])
+            (target / "manifest.json").write_text('{"nodes": {}}', encoding="utf-8")
+        assert cwd == str(tmp_path / "dbt") and env["DBT_USER"] == "parse_only" and env["DBT_LOG_PATH"]
+        return subprocess.CompletedProcess(cmd, 1 if cmd[1] == fail else 0, "", "no package")
+
+    monkeypatch.setattr(dtb.subprocess, "run", fake_run)
+    return ran
+
+
+def test_the_locked_packages_are_installed_before_the_parse(tmp_path, monkeypatch):
+    """dbt/package-lock.yml's packages (dbt_utils) are what a parse of models/schema.yml needs: `dbt deps` runs first, and a failed one stops C43."""
+    ran = _stand_in_dbt(tmp_path, monkeypatch)
+    assert dtb.parse_manifest(tmp_path) == {"nodes": {}}
+    assert [c[0] for c in ran] == ["deps", "parse"] and ran[0] == ["deps"]
+    ran = _stand_in_dbt(tmp_path / "again", monkeypatch, fail="deps")
+    with pytest.raises(dtb.ManifestError, match="dbt deps failed"):
+        dtb.parse_manifest(tmp_path / "again")
+    assert ran == [["deps"]]
+
+
 def test_a_missing_dbt_environment_is_an_error_not_an_empty_declaration(tmp_path):
     with pytest.raises(dtb.ManifestError) as err:
         dtb.parse_manifest(tmp_path)

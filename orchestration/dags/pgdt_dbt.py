@@ -13,7 +13,8 @@ Four tasks, in order; a red task skips the ones after it, and so does a skipped 
    or while the development database lock is held (a load or a migration is running; the next run looks
    again). It is red when the lock is stale or unusable, or when the coverage cannot be read (a build would
    not repair a missing view).
-1. **firewall_check**: `dbt parse`, then `dbt/firewall_check.py` over the manifest it wrote. Fails if any
+1. **firewall_check**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the parse and the build
+   need), `dbt parse`, then `dbt/firewall_check.py` over the manifest it wrote. Fails if any
    source, any node's SQL or any dependency names a table the validation firewall forbids
    (firewall_scope.FORBIDDEN, the validation and proprietary schemas). It is the second line; the
    first is the database role (dbt/grants.yml). Nothing is built if it fails.
@@ -193,8 +194,8 @@ def dbt_step(task_id, args, minutes, password=True, scheduled=None):
 
 
 def firewall_step(minutes):
-    """dbt parse, then the firewall check over its manifest, both from dbt/. No database is read:
-    parse needs only the profile's values, not a connection."""
+    """dbt deps (the packages of package-lock.yml, which the parse and the build after it need), dbt parse, then the firewall check over
+    its manifest, all from dbt/. No database is read: parse needs only the profile's values, not a connection."""
     refused = REFUSED or _interop(PYTHON)
     if refused:
         return dbt_step("firewall_check", "parse", minutes, password=False)  # refuses, saying why
@@ -205,7 +206,7 @@ def firewall_step(minutes):
             f'if [ ! -x "{DBT}" ] || [ ! -x "{PYTHON}" ]; then '
             f'echo "need {DBT} (cd dbt && uv sync --frozen) and {PYTHON}" >&2; exit 1; fi && '
             f"{NO_PASSWORD} && "
-            f'"{DBT}" parse --target {TARGET} && "{PYTHON}" firewall_check.py target/manifest.json'
+            f'"{DBT}" deps && "{DBT}" parse --target {TARGET} && "{PYTHON}" firewall_check.py target/manifest.json'
         ),
         env=ENV,
         append_env=True,
