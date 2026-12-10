@@ -1290,3 +1290,23 @@ def test_upgrade_is_the_records_alone_and_undo_needs_it(capsys):
             w.main(argv)
         assert e.value.code == 2
     capsys.readouterr()
+
+
+def test_wait_initialised_waits_through_created_and_stops_on_an_exited_container():
+    """`created` is the state between `systemctl start` and `docker start -a`: the wait goes on; `exited` stops it."""
+
+    class Docker:
+        def __init__(self, states):
+            self.states, self.ready = list(states), False
+
+        def __call__(self, *args):
+            state = self.states.pop(0) if self.states else "running 0"
+            self.ready = state.startswith("running")
+            return state
+
+        def ok(self, *args):
+            return self.ready
+
+    d.wait_initialised(Docker(["created 0", "created 0", "running 0"]), target="pgdt-db", sleep=lambda s: None)
+    with pytest.raises(w.Failure, match="ended \\(exited 1\\) before its server answered"):
+        d.wait_initialised(Docker(["created 0", "exited 1"]), target="pgdt-db", sleep=lambda s: None)
