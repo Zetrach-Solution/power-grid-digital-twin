@@ -8,7 +8,7 @@ settings are renamed only on the cut-over day (stage 3, to-do row B6), when the 
   * a retired name is still accepted where it was before (DT_DB_CONTAINER set to the container's name on the host keeps working),
     because `live()` returns any name it does not map unchanged;
   * a guard that refuses or allows an object by name asks `names_of(name)`, which holds both names, so it learns the new name before
-    any object carries it; a guard that refuses the frozen baseline by name asks `frozen_names()`;
+    any object carries it;
   * a host setting is read by its new name, and its retired name is read when the new one is unset (`SETTINGS`, used by dt/paths.py).
 
 Two kinds of retired name. One is written below, in the alias map (LIVE, SETTINGS). The other never enters the tree, because it
@@ -43,8 +43,6 @@ HOST_NAMED = {
     "pgdt-db": "PGDT_DB_CONTAINER_NAME",  # the warehouse container
     "pgdt-db-data": "PGDT_DB_VOLUME_NAME",  # the warehouse's data volume
 }
-# The frozen baseline (Paper A, port 55432) is never renamed and has no pgdt name; its container's name is a host setting too.
-FROZEN_SETTING = "PGDT_FROZEN_CONTAINER_NAME"
 
 _paths: list = []  # the loaded dt/paths.py module, once
 
@@ -88,12 +86,6 @@ def names_of(name: str) -> frozenset[str]:
         if name in (new, old):
             return frozenset((new, old))
     return frozenset((name,))
-
-
-def frozen_names() -> frozenset[str]:
-    """The frozen baseline's container by the name this host gives it (FROZEN_SETTING); empty when the host does not set it."""
-    value = host_setting(FROZEN_SETTING)
-    return frozenset((value,)) if value else frozenset()
 
 
 def setting_names(name: str) -> tuple[str, ...]:

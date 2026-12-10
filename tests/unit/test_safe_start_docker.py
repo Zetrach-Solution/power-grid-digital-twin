@@ -30,7 +30,7 @@ def test_the_function_reads_every_result_it_depends_on():
     f = SRC[SRC.index("function Stop-DatabasesCleanly"):SRC.index("function Get-Health")]
     assert "if (-not $c.Ok)" in f                       # a failed CHECKPOINT stops it
     assert "if (-not $r.Ok)" in f                       # a stop that did not complete stops it
-    assert "State.Running" in f and "-eq 'false'" in f  # both containers are really stopped
+    assert "State.Running" in f and "-eq 'false'" in f  # the container is really stopped
     assert "database system is shut down" in f          # and the log says so
     assert "'-t', \"$GraceSec\"" in f and "GraceSec = 900" in f
 
@@ -48,7 +48,7 @@ def test_there_is_a_functions_only_entry_for_the_self_test():
 def test_the_container_names_come_from_the_host_settings_with_no_default():
     """A guessed default named no container: Stop-DatabasesCleanly found nothing to stop and -Force killed Docker with the warehouse up."""
     top = SRC[:SRC.index("function Invoke-Bounded")]
-    assert "Get-HostSetting 'PGDT_DB_CONTAINER_NAME'" in top and "Get-HostSetting 'PGDT_FROZEN_CONTAINER_NAME'" in top
+    assert "Get-HostSetting 'PGDT_DB_CONTAINER_NAME'" in top
     assert "'pgdt-db' }" not in top and "$Warehouse = 'pgdt-db'" not in SRC          # no fallback name
     assert "if (-not (Test-Path -LiteralPath $py)) { return $null }" in top and "if ($LASTEXITCODE -ne 0) { return $null }" in top
 

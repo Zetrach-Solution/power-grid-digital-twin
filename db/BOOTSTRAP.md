@@ -99,4 +99,4 @@ self-containment and the rest), the published figures against `docs/key_numbers.
 ## Testing the restore
 
 A backup is only a backup once a restore has been tried. **Once a quarter,** run this procedure in an isolated container on another port, and confirm that §7
-passes. The freeze bundle for the paper (`202607_PowerGridDT_freeze_v65/reproduce.sh`) does the same on another port, so it is a worked example of the procedure.
+passes.

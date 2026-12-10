@@ -20,8 +20,7 @@ import sys
 import numpy as np
 import pandas as pd
 
-# For the freeze and reproduction: the database container can be swapped by an environment variable (the default is the current development database).
-#   A reproduction on the frozen baseline names its container in DT_DB_CONTAINER (the host setting PGDT_FROZEN_CONTAINER_NAME).
+# The database container can be swapped by an environment variable (the default is the current development database).
 from dt import db as _db  # noqa: E402
 
 sys.stdout.reconfigure(encoding="utf-8")

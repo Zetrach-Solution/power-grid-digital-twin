@@ -1,10 +1,10 @@
 {#- Refusals that run before any model. A dbt run is a database writer, so it proves its target first.
 
-    The frozen baseline (Paper A) and the frozen Windows warehouse (to-do E13) must never be written. A name
-    match is not enough: both have the same database name as the warehouse of record, and differ in their
-    port (55432 and 5432) and in the server they are. So the guard asks for the positive, not the absence of "frozen":
+    The frozen Windows warehouse (to-do E13) must never be written. A name match is not enough: it has the
+    same database name as the warehouse of record, and differs in its port (5432) and in the server it is.
+    So the guard asks for the positive, not the absence of "frozen":
       1. the host is local;
-      2. the port is the warehouse of record's (var pinned_port, 15432), so 5432 and 55432 are refused and so
+      2. the port is the warehouse of record's (var pinned_port, 15432), so 5432 is refused and so
          is anything unexpected;
       3. the server's own identity (pg_control_system().system_identifier, unique per initdb) equals the
          pinned value of pgdt-db, the warehouse of record (var pinned_system_identifier). A server that cannot

@@ -110,15 +110,6 @@ def test_the_session_commits_nothing_and_carries_the_tripwire():
         < s.index("'txid', 1") < s.index("'after'")
 
 
-def test_the_frozen_database_is_refused(monkeypatch):
-    monkeypatch.setenv("DT_DSN", "host=localhost port=55432 dbname=lab_database")
-    with pytest.raises(mer.CannotRehearse, match="frozen"):
-        mer.refuse_frozen()
-    monkeypatch.delenv("DT_DSN")
-    monkeypatch.setenv("DT_DB_CONTAINER", "frozen_baseline")
-    with pytest.raises(mer.CannotRehearse, match="frozen"):
-        mer.refuse_frozen()
-
 
 Q = [("TEPCO", "covariates", "SELECT * FROM public_data.census_mesh_1km"),
      ("TEPCO", "residuals", "SELECT * FROM public_data.flow_estimation_input")]

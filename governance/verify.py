@@ -80,16 +80,16 @@ def private_absent():
 
 def psql(container, sql):
     """One query on the container's warehouse database as dt.db's default role (pgdt_platform, decision 0023)."""
-    return run(["docker", "exec", "-i", container, "psql", "-U", _dbc.user(), "-d", _dbc.database(container), "-tAc", sql])
+    return run(["docker", "exec", "-i", container, "psql", "-U", _dbc.user(), "-d", _dbc.DEFAULT_DB, "-tAc", sql])
 
 def git(*args):
     return run(["git", *args])
 
 
-# The warehouse and the frozen baseline: the tree names them by role, and this host gives their containers' names (conf/deploy/host.env.template;
+# The warehouse: the tree names it by role, and this host gives its container's name (conf/deploy/host.env.template;
 # RUNBOOK, "Host settings"). A setting that does not resolve leaves a name no container carries: a stop that finds nothing, a writer that names the
 # wrong container. One check, in stage 0, which --handover runs too.
-DB_NAME_SETTINGS = ("PGDT_DB_CONTAINER_NAME", "PGDT_FROZEN_CONTAINER_NAME")
+DB_NAME_SETTINGS = ("PGDT_DB_CONTAINER_NAME",)
 
 
 def docker_container_names(runner=subprocess.run, which=None):
@@ -106,7 +106,7 @@ def docker_container_names(runner=subprocess.run, which=None):
         return None, f"docker did not answer ({type(e).__name__}), so the containers were not looked for"
     if r.returncode != 0:
         return None, f"docker ps exited {r.returncode}, so the containers were not looked for: {(r.stderr or '').strip()[:120]}"
-    return {line.strip() for line in r.stdout.splitlines() if line.strip()}, "docker lists both"
+    return {line.strip() for line in r.stdout.splitlines() if line.strip()}, "docker lists it"
 
 
 def container_name_problems(resolve, existing):
@@ -127,7 +127,7 @@ def check_container_names(report, resolve=None, listing=None):
     existing, note = (listing or docker_container_names)()
     problems = container_name_problems(resolve or _retired.host_setting, existing)
     detail = "; ".join(f"{s} {why}" for s, why in problems) if problems else note
-    return report("the host names the warehouse and frozen baseline containers (" + ", ".join(DB_NAME_SETTINGS) + ")", not problems, detail)
+    return report("the host names the warehouse container (" + ", ".join(DB_NAME_SETTINGS) + ")", not problems, detail)
 
 
 # Stage 0c (--handover): what a person taking the project over needs beyond a healthy pipeline. The repository's own materials travel with any

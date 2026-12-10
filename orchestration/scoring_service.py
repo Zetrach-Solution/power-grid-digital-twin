@@ -13,8 +13,7 @@ database at all: `load_estimate_from_file()` reads it straight from the parquet,
 replicating `station_scores.load_estimate()`'s DB pivot exactly (same wide shape,
 FY2024 hours x station key) so the two are interchangeable as far as
 `iter_scored()`/`cv_rmse()` can tell. This file calls nothing that writes — no
-`dt.db.execute`, no `copy_from_csv` — and refuses outright to run against
-the frozen baseline, which is read by nothing (CLAUDE.md).
+`dt.db.execute`, no `copy_from_csv`.
 
 **The headline is TEPCO-basis, n=1,249** (matching IWA-144): TEPCO is the one area
 with full station-level ground truth, at measurement quality `station` or `partial`
@@ -38,17 +37,14 @@ import hashlib
 import json
 import os
 import pathlib
-import re
 import subprocess
 import sys
-import urllib.parse
 
 import pandas as pd
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from dt.db import retired_names  # noqa: E402
 from dt.engine.estimate.v6_5 import IDX, REGIONS  # noqa: E402
 from dt.validate.station_scores import cv_rmse, iter_scored, load_completeness, load_truth  # noqa: E402
 
@@ -59,55 +55,6 @@ EXPERIMENT_NAME = "pgdt-research-lane"
 
 class ScoringError(Exception):
     pass
-
-
-FROZEN_DSN_PORT = "55432"        # the frozen baseline's published port (CLAUDE.md)
-
-
-def frozen_containers():
-    """The frozen baseline's container by name: the name this host gives it (the host setting PGDT_FROZEN_CONTAINER_NAME, dt/db/retired_names.py).
-    Any name with "frozen" in it is refused as well (_refuse_frozen)."""
-    return retired_names.frozen_names()
-
-
-def _dsn_port_and_dbname(dsn):
-    """(port, dbname), either possibly None, parsed from a DT_DSN value in whichever form
-    libpq accepts: a `postgresql://` URI, or a keyword=value string
-    (`host=... port=... dbname=...`) — psql's `-d` argument takes either."""
-    if "://" in dsn:
-        parsed = urllib.parse.urlparse(dsn)
-        return (str(parsed.port) if parsed.port else None), (parsed.path.lstrip("/") or None)
-    fields = {m.group(1): (m.group(2) if m.group(2) is not None else m.group(3))
-             for m in re.finditer(r"(\w+)\s*=\s*(?:'([^']*)'|(\S+))", dsn)}
-    return fields.get("port"), fields.get("dbname")
-
-
-def _refuse_frozen():
-    """Refuses both routes dt/db/client.py can take (review of Zetrach-Solution/power-grid-dt-history#116, must-fix): the
-    container-name check alone missed DT_DSN, which — set — bypasses DT_DB_CONTAINER
-    entirely and connects straight to whatever it names. A DSN naming the frozen
-    baseline's own port (55432) is refused the same as the container name is, on the
-    **parsed** port alone — not a substring search, and not a conjunction with the
-    database name either (must-fix, review of Zetrach-Solution/power-grid-dt-history#121: requiring both was a regression,
-    not a strengthening — with no database named in the DSN, libpq takes it from
-    PGDATABASE or the connecting user's own name, so `host=... port=55432 user=postgres`
-    or `postgresql://postgres@localhost:55432` would still land on the frozen cluster
-    while reading as refused-only-with-a-name-too. The false positive the conjunction
-    was meant to avoid — "55432" appearing only as a substring somewhere unrelated, a
-    password, say — is already handled by parsing the DSN into fields instead of
-    substring-matching the raw text; the parser is what proves a password containing
-    "55432" is never mistaken for the port field)."""
-    c = os.environ.get("DT_DB_CONTAINER", "")
-    if c and ("frozen" in c.lower() or c in frozen_containers()):
-        raise ScoringError(f"[scoring_service] refusing to read from {c!r}: "
-                           "the frozen baseline is never touched, not even to read")
-    d = os.environ.get("DT_DSN", "")
-    if d:
-        port, _ = _dsn_port_and_dbname(d)
-        if port == FROZEN_DSN_PORT:
-            raise ScoringError(f"[scoring_service] refusing to read: DT_DSN names port {FROZEN_DSN_PORT} "
-                               "— the frozen baseline's own; the frozen baseline is never touched, "
-                               "not even to read")
 
 
 def content_hash(path):
@@ -133,8 +80,8 @@ def dt_validate_commit():
 def service_commit():
     """The commit this file, orchestration/scoring_service.py, is at, dirty or not
     (IWA-155). `dt_validate_commit()` tracks the scorer dt/validate calls into, but a
-    run's numbers depend just as much on this file's own logic — its DSN parsing, its
-    frozen-database guard, its summary — and until this function existed, nothing did:
+    run's numbers depend just as much on this file's own logic — its summary, for
+    one — and until this function existed, nothing did:
     the reuse key was keyed on dt_validate_commit() alone, so a change here (uncommitted
     or not) could not move the key, and a stale run got silently reused with the label
     "unchanged since the last run" for a scorer state that was not in fact unchanged.
@@ -180,7 +127,6 @@ def score_file(path, regions=REGIONS):
     """(station_scores_df, masked) for every station the file and the database both
     cover, across every area. `masked` tallies truth hours/stations mask_outliers()
     dropped, as h0_rescore.py's does."""
-    _refuse_frozen()
     check_estimate_columns(path)
     compmap = load_completeness()
     masked = {"rows": 0, "stations": 0}

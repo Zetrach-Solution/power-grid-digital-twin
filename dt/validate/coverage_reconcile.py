@@ -25,8 +25,7 @@ import json
 import pathlib
 import sys
 
-# The database is reached through dt.db (the target comes from DT_DB_CONTAINER, or from DT_DSN; no default inside a frozen bundle, and the frozen baseline is refused unless
-# the Paper A opt-in is set). It used to run `docker exec ... psql -U postgres` itself, as the superuser, and to return 0 for a query that failed; a failing query now stops.
+# The database is reached through dt.db (the target comes from DT_DB_CONTAINER, or from DT_DSN; no default inside a frozen bundle). It used to run `docker exec ... psql -U postgres` itself, as the superuser, and to return 0 for a query that failed; a failing query now stops.
 _R = pathlib.Path(__file__).resolve()
 while not (_R / "pyproject.toml").exists():
     if _R.parent == _R:

@@ -48,7 +48,7 @@ Read as three tiers rather than five phases.
 
 - **The first two batches of the DAO migration** (`docs/BACKLOG.md` item 1).
   The 44 modules that once hardcoded the container name did not read
-  `DT_DB_CONTAINER`: pointed at the frozen database, they opened
+  `DT_DB_CONTAINER`: pointed at another database, they opened
   the development one anyway. None is left, and a unit test keeps it so. Accuracy work is a candidate compared against a
   fixed baseline, dozens of times. That comparison needs an isolated database,
   and today the isolation is absent rather than weak.

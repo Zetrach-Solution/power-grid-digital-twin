@@ -2,7 +2,7 @@
 
 dbt is not in the engine's lock, so CI cannot run it. These tests read the project's files and
 the DAG and check what keeps dbt harmless: each target writes its own schema only (dev dbt_dev, prod dbt_prod, the DAG's alone), takes its connection from the
-environment, refuses the frozen baseline before any model, and has its own pinned dependencies.
+environment, refuses any server but the warehouse of record before any model, and has its own pinned dependencies.
 The real run (build, tests, refusals) is measured on a throwaway Postgres and
 recorded in the pull request.
 """
@@ -38,10 +38,9 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 DBT = REPO / "dbt"
 DAG_FILE = REPO / "orchestration" / "dags" / "pgdt_dbt.py"
 # The servers by pg_control_system().system_identifier: the warehouse of record on ESI (read 2026-12-04, to-do E13), on 127.0.0.1:15432;
-# the frozen Windows warehouse (frozen at E13's T0), on 5432; the frozen baseline (Paper A), on 55432.
+# the frozen Windows warehouse (frozen at E13's T0), on 5432.
 RECORD_ID, RECORD_PORT = "7715257019992313899", "15432"
 WINDOWS_ID = "7652183840304943142"
-FROZEN_ID = "7667772793168588838"
 
 
 def _text(path):
@@ -105,12 +104,12 @@ def test_every_run_first_proves_its_target():
 
 def test_the_pins_name_the_warehouse_of_record_not_a_frozen_server():
     v = yaml.safe_load(_text("dbt_project.yml"))["vars"]
-    assert str(v["pinned_port"]) == RECORD_PORT                # the frozen Windows warehouse is on 5432, the frozen baseline on 55432
-    assert str(v["pinned_system_identifier"]) == RECORD_ID and RECORD_ID not in (WINDOWS_ID, FROZEN_ID)
+    assert str(v["pinned_port"]) == RECORD_PORT                # the frozen Windows warehouse is on 5432
+    assert str(v["pinned_system_identifier"]) == RECORD_ID and RECORD_ID != WINDOWS_ID
     guards = _text("macros/guards.sql")
     # the identity is compared when the run executes, and a missing answer is a refusal, not a pass
     assert "{% if execute %}" in guards and "got is none" in guards
-    # the old name-match rule would let port 55432 through; it must not be the only rule again
+    # the old name-match rule would let port 5432 through; it must not be the only rule again
     assert guards.count("raise_compiler_error") >= 5
 
 
@@ -587,15 +586,14 @@ def test_the_guard_lets_the_warehouse_of_record_through():
     _render_guard(identity=RECORD_ID)
 
 
-def test_the_guard_refuses_the_frozen_servers_port_even_with_the_records_name_and_host():
-    # frozen_baseline: same host and database name as the warehouse of record, port 55432.
-    with pytest.raises(_Refused, match="port 55432 is not the warehouse of record's"):
-        _render_guard(port=55432, identity=RECORD_ID)
+def test_the_guard_refuses_an_unexpected_port_even_with_the_records_identity():
+    with pytest.raises(_Refused, match="port 15433 is not the warehouse of record's"):
+        _render_guard(port=15433, identity=RECORD_ID)
 
 
 def test_the_guard_refuses_a_wrong_server_identity_on_the_right_port():
     with pytest.raises(_Refused, match="not the warehouse of record's pinned value"):
-        _render_guard(identity=FROZEN_ID)                       # the frozen server's identifier
+        _render_guard(identity="1234567890123456789")           # another server's identifier
 
 
 def test_the_guard_refuses_the_frozen_windows_warehouse_by_its_port_and_by_its_identity():
@@ -821,12 +819,6 @@ def test_the_eight_pv_descriptions_say_certified_and_the_overview_replaces_dbts_
     body = overview.split("{% docs __overview__ %}")[1].split("{% enddocs %}")[0]
     assert [l for l in body.splitlines() if l.strip() and not l.startswith("#")][0].strip() in copy
 
-
-def test_no_error_message_in_a_macro_names_the_frozen_servers_port():
-    """The compiled macros are served in the catalogue (8766 /dbt/); a refusal says what is wrong, not where the frozen baseline is."""
-    for line in _text("macros/guards.sql").splitlines():
-        if "raise_compiler_error" in line:
-            assert "55432" not in line and "frozen baseline is on" not in line, line
 
 
 # --- the scaffold (macros/scaffold.sql), rendered: what it prints is what this project's own rules accept ------------------------------------

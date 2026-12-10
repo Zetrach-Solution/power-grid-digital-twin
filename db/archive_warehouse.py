@@ -46,7 +46,7 @@ result was still 0):
     conf/deploy/default.yaml, or --min-bytes), the new archive failing judge() (check_backup_fresh.assess_files: encrypted, and not
     under MIN_RATIO of the one before, which is what a run cut short leaves), the retention failing. Anything unexpected is a failure too;
   - no 7-Zip or no key is a failure found before anything is dumped (backup.ps1 warned and left a plain dump, exit 0): there is
-    no unencrypted fallback, because the dump holds the proprietary schema;
+    no unencrypted fallback;
   - the archive is written as `<name>.7z.partial` and renamed only after `7z t` has opened it, so the freshness check
     (governance/check_backup_fresh.py) never sees a partial archive. A failed run removes its own partial archive and nothing
     else in the folder;
@@ -65,7 +65,7 @@ It runs on Windows and on Linux (WSL): paths are pathlib paths, 7-Zip is found t
 environment, else the host env file), as they are for db/pub/archive_pub.py: PGDT_BACKUP_ENV_FILE, and DT_BACKUP_DIR, the folder
 governance/check_backup_fresh.py judges, so the writer and the check cannot name two folders. --env-file and --dir name others for
 one run; unset, the backup stops. The folder must be absolute on the host that runs it. The container is --container, else the
-deployment's database container (DT_DB_CONTAINER wins); the frozen baseline is refused.
+deployment's database container (DT_DB_CONTAINER wins).
 
 The key reaches 7-Zip on its standard input, never on its command line (key_stdin): on a shared server every account can read
 another's command lines in the process list. `7z a -p` and `7z t` (and `7z x`, db/pub/restore_drill.py) ask for the key and read it
@@ -304,8 +304,6 @@ def settings(args, environ=None):
     container = args.container or database.get("container")
     if not container:
         stop("no container is named (--container, DT_DB_CONTAINER or database.container in conf/deploy)")
-    if container.endswith("_frozen"):
-        stop(f"refusing container {container}: the frozen baseline is not this backup's database")
     key = values.get(KEY_NAME, "")
     if not key:
         stop(f"{KEY_NAME} is not set in {env_file}: there is no unencrypted fallback")

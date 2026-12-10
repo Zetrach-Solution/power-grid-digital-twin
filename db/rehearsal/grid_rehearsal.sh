@@ -1,6 +1,6 @@
 #!/bin/bash
 # A rehearsal database for the grid migrations: the live schema, the data 026 and 027 and the PV tables
-# need, then 026 and 027 applied (about 14 minutes). Never pgdt-db or the frozen database: the live
+# need, then 026 and 027 applied (about 14 minutes). Never pgdt-db: the live
 # database is only read, with pg_dump (db/rehearsal/lib.sh enforces it). Usage: grid_rehearsal.sh [NAME]
 #
 # The image is the repository's own db/Dockerfile, built once:

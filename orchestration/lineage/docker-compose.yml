@@ -3,7 +3,7 @@
 #   powershell -File orchestration\lineage\start.ps1            # start, wait until healthy
 #   powershell -File orchestration\lineage\start.ps1 -Stop      # stop (keeps the volume)
 #
-# Compose project `pgdt_lineage`; nothing here shares a network, volume or container with pgdt-db, pgdt_pub, the frozen baseline,
+# Compose project `pgdt_lineage`; nothing here shares a network, volume or container with pgdt-db, pgdt_pub,
 # the gateway or the demo. Marquez has no login, so every published port is bound to 127.0.0.1 (tests/unit/test_lineage_compose.py
 # checks that). The Marquez database has no published port at all.
 #

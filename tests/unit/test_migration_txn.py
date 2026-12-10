@@ -161,15 +161,15 @@ def test_the_committed_ledger_parses_and_each_new_digest_is_the_file_as_committe
         assert old != new and reason
 
 
-def test_apply_migrations_wires_repair_behind_the_frozen_refusal_and_the_lock_and_verify_fails_on_pending():
+def test_apply_migrations_wires_repair_behind_the_lock_and_verify_fails_on_pending():
     sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
     from srcnorm import norm
     src = norm((REPO / "db" / "apply_migrations.py").read_text(encoding="utf-8"))
-    refuse, lock = norm("_dbclient.refuse_frozen_target(_DB_CONTAINER, force=True)"), norm('_dblock.acquire_for_process("apply_migrations")')
+    lock = norm('_dblock.acquire_for_process("apply_migrations")')
     call = norm('if MODE == "--repair":') + norm("_repair()")
-    assert src.count(refuse) == 1 and src.count(lock) == 1 and src.count(call) == 1
-    assert src.index(refuse) < src.index(lock) < src.index(call) < src.index(norm("for v, f, s, b in todo:"))
-    assert norm('if MODE in ("--apply", "--repair"):') in src                  # the same branch takes the refusal and the lock for both modes
+    assert src.count(lock) == 1 and src.count(call) == 1
+    assert src.index(lock) < src.index(call) < src.index(norm("for v, f, s, b in todo:"))
+    assert norm('if MODE in ("--apply", "--repair"):') in src                  # the same branch takes the lock for both modes
     assert norm("sys.exit(1 if bad or pending else 0)") in src                 # a pending repair is not clean
     assert norm("migration_txn.repair_plan(") in src and norm("migration_txn.repair_stream(") in src
     assert norm("if refusals:") in src and src.index(norm("if refusals:")) < src.index(norm("migration_txn.repair_stream("))

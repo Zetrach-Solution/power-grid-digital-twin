@@ -305,12 +305,6 @@ def test_each_committed_identity_is_a_stack_with_a_known_store():
     assert members["store"] == "postgres" and (members["db_service"], members["db"], members["db_user"]) == ("keycloak-db", "keycloak", "keycloak")
 
 
-def test_a_frozen_project_is_refused(tmp_path):
-    (tmp_path / "env").mkdir()
-    (tmp_path / "env" / "old.env").write_text("GATEWAY_PROJECT=pgdt_db_frozen\nKEYCLOAK_VOLUME=v\n", encoding="utf-8")
-    with pytest.raises(kb.Failure, match="frozen baseline"):
-        kb.stack_settings("old", gateway=tmp_path)
-
 
 def test_a_postgres_stack_is_dumped_by_docker_exec_and_its_contents_read_back(fake, tmp_path):
     f = fake(project="pgdt_members", kc_mounts=[mounts()[0]])

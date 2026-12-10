@@ -102,7 +102,7 @@ def q(sql):
     else:
         p = subprocess.run(
             ["docker", "exec", "-i", _container(), "psql", "-U", _dbc.user(),
-             "-d", _dbc.database(), "-tA", "-F", "|", "-c", sql],
+             "-d", _dbc.DEFAULT_DB, "-tA", "-F", "|", "-c", sql],
             capture_output=True)
     if p.returncode:
         sys.exit(f"[sql] {p.stderr.decode('utf-8', 'replace')[:300]}")

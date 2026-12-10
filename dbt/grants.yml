@@ -19,7 +19,7 @@ select:
   - public_data.pv_mesh_1km          # since migrate_066 a view over the model pv_mesh_1km (dbt_prod), declared for C43; no model reads it
   - public_data.pv_com_mesh_1km
 
-# The role exists on pgdt-db ONLY, never on the frozen server (dbt/README.md, three layers).
+# The role logs in on pgdt-db ONLY (dbt/README.md, three layers).
 
 # Grants that ride a LATER migration, keyed by its number. Migration 030 reads `usage` and `select` above and nothing else, so
 # these do not change it. Grid tables built by 031 to 033 cannot be granted in 030 (they do not exist yet when it runs).

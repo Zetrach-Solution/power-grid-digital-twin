@@ -69,11 +69,11 @@ NEW = len(hs.CHECKS) - len(hs.UPDATE_ONLY)                         # the checks 
 T0_OLD = {"name": "pgdt-host-liveness", "timeout": 300, "grace": 36000, "ping_url": HOST + "uuid-t0"}   # the hand-made check as it was: grace 10 h
 
 
-def test_the_table_is_the_eight_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
+def test_the_table_is_the_seven_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
     assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-warehouse-backup-wsl", "pgdt-pub-backup-wsl",
                                                   "pgdt-seal-backups", "pgdt-airflow-db-backup-wsl",
                                                   "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl", "pgdt-retention",
-                                                  "pgdt-frozen-exposure", "pgdt-verify",
+                                                  "pgdt-verify",
                                                   "pgdt-check-results", "pgdt-host-liveness",
                                                   "pgdt-members-site", "pgdt-docker-engine", "pgdt-members-api", "pgdt-pub-database",
                                                   "pgdt-watchdog-databases", "pgdt-watchdog-exposure"]

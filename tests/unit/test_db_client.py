@@ -12,27 +12,19 @@ import sys
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from srcnorm import norm  # noqa: E402
 
 from dt.db import client  # noqa: E402
-
-_REAL_IDENTITY = client._server_identity      # the autouse fixture below replaces it; two tests need the real one
 
 PREFIX = ["docker", "exec", "-i", "pgdt-db", "psql", "-U", "pgdt_platform", "-d", "lab_database"]
 
 
 @pytest.fixture(autouse=True)
-def _an_ordinary_server(monkeypatch):
-    """Every call identifies its server (dt/db's central frozen-baseline refusal); unless a test says otherwise it is an ordinary one."""
-    # The whole-suite job runs with DT_DB_ROLE=pgdt_ci_ro (and its DSN file) in its environment, which sends dt/db down the
-    # read-only route: the psql argv and the identity query differ there. These tests are about the ordinary routes, so
-    # start from a clean environment; a test that wants one of these sets it itself.
-    for v in ("DT_DB_FROZEN_READ", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DSN", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE"):
+def _an_ordinary_session(monkeypatch):
+    """The whole-suite job runs with DT_DB_ROLE=pgdt_ci_ro (and its DSN file) in its environment, which sends dt/db down the
+    read-only route: the psql argv differs there. These tests are about the ordinary routes, so they start from a clean
+    environment; a test that wants one of these sets it itself."""
+    for v in ("DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DSN", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE"):
         monkeypatch.delenv(v, raising=False)
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
-    monkeypatch.setattr(client, "_identity_cache", {})
-    monkeypatch.setattr(client, "_logged_frozen_read", set())
 
 
 @pytest.fixture
@@ -44,12 +36,8 @@ def recorded(monkeypatch):
         return subprocess.CompletedProcess(cmd, 0, b"", b"")
 
     monkeypatch.setattr(client.subprocess, "run", fake_run)
-    for v in ("DT_DSN", "DT_DB_SUPERUSER", "DT_DB_ROLE", "ALLOW_DB_WRITE", "DT_DB_FROZEN_READ"):
+    for v in ("DT_DSN", "DT_DB_SUPERUSER", "DT_DB_ROLE", "ALLOW_DB_WRITE"):
         monkeypatch.delenv(v, raising=False)
-    # The central refusal reads the server's identity; these tests are about argv, so the server is some ordinary one.
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
-    monkeypatch.setattr(client, "_identity_cache", {})
-    monkeypatch.setattr(client, "_logged_frozen_read", set())
     return calls
 
 
@@ -74,7 +62,6 @@ def test_the_pgdt_name_reaches_the_container_by_the_name_it_carries_today_and_th
     assert recorded[-1][0][3] == today and recorded[-1][0][8] == retired_names.live("pgdt_db") == client.DEFAULT_DB
     assert client.DEFAULT_CONTAINER == "pgdt-db" and retired_names.names_of(today) == retired_names.names_of("pgdt-db") == {"pgdt-db", today}
     assert retired_names.live("pgdt_elsewhere") == "pgdt_elsewhere" and retired_names.names_of("pgdt_x") == {"pgdt_x"}
-    assert client.database(client.DEFAULT_CONTAINER) == client.DEFAULT_DB and client.database("x_frozen") == client.FROZEN_DB
 
 
 def test_the_deploy_configuration_names_the_pgdt_names_and_gives_the_names_of_today(monkeypatch):
@@ -259,7 +246,7 @@ def _driver_session(monkeypatch, *results, dsn=DSN):
     monkeypatch.setattr(client, "_connect", connect)
     monkeypatch.setattr(client.subprocess, "run", no_subprocess)
     monkeypatch.setattr(client.shutil, "which", lambda name: None)            # no psql client on PATH, and none is needed
-    for v in ("DT_DB_SUPERUSER", "DT_DB_ROLE", "ALLOW_DB_WRITE", "DT_DB_FROZEN_READ"):
+    for v in ("DT_DB_SUPERUSER", "DT_DB_ROLE", "ALLOW_DB_WRITE"):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setenv("DT_DSN", dsn)
     return seen
@@ -625,73 +612,6 @@ def test_a_permission_error_names_the_opt_in(monkeypatch, recorded):
     assert "DT_DB_SUPERUSER=1" in str(e.value) and "pgdt_platform" in str(e.value)
 
 
-# --- the frozen baseline: no connection without DT_DB_FROZEN_READ, no write ever -----------------------------------
-
-FROZEN_ID = "7667772793168588838"          # the frozen baseline, measured 2026-10-08
-LIVE_ID = "7652183840304943142"            # the Windows warehouse, frozen at E13's T0 by a session default, not by this refusal
-RECORD_ID = "7715257019992313899"          # the warehouse of record on ESI, pgdt-db (dbt/dbt_project.yml pinned_system_identifier)
-
-
-def _identity(monkeypatch, value, asked=None):
-    def fake(target=None, role=None):
-        if asked is not None:
-            asked.append((target or client.container(), role))
-        return value
-    monkeypatch.setattr(client, "_server_identity", fake)
-    monkeypatch.setattr(client, "_identity_cache", {})
-
-
-def _state(monkeypatch, tmp_path):
-    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path))
-    monkeypatch.setattr(client, "_logged_frozen_read", set())
-    monkeypatch.setattr(client, "_logged_superuser", set())
-
-
-def test_the_constants_are_the_measured_ones_and_the_live_server_is_not_in_the_set():
-    assert client.FROZEN_SYSTEM_IDENTIFIERS == frozenset({FROZEN_ID}) and not {LIVE_ID, RECORD_ID} & client.FROZEN_SYSTEM_IDENTIFIERS
-
-
-def test_a_bare_connection_to_a_server_named_frozen_is_refused_before_any_connection(recorded, monkeypatch):
-    asked = []
-    _identity(monkeypatch, FROZEN_ID, asked)
-    for name in ("frozen_baseline", "FROZEN_BASELINE", "my_frozen_copy"):
-        monkeypatch.setenv("DT_DB_CONTAINER", name)
-        for call in (lambda: client.psql(["-tAc", "SELECT 1"], capture_output=True), lambda: client.text("SELECT 1")):
-            with pytest.raises(SystemExit) as e:
-                call()
-            assert "A bare connection is not allowed" in str(e.value) and "DT_DB_FROZEN_READ=1" in str(e.value)
-    assert asked == [] and recorded == []                       # not even the identity query: the name was enough
-
-
-def test_the_frozen_baseline_by_the_name_its_host_setting_gives_is_refused_before_any_connection_writes_included(recorded, monkeypatch, tmp_path):
-    """The frozen baseline's container name is a host setting (PGDT_FROZEN_CONTAINER_NAME), never written in the tree. Named so, with no
-    'frozen' in it and a server that would say it is ordinary, a write is still refused before anything connects, and so is a bare read."""
-    asked = []
-    _identity(monkeypatch, "1", asked)                                     # the identity query would let it through: it must not be asked
-    host_env = tmp_path / "host.env"
-    host_env.write_text("PGDT_FROZEN_CONTAINER_NAME=paper_a_db\n", encoding="utf-8")
-    monkeypatch.setenv("PGDT_HOST_ENV", str(host_env))
-    monkeypatch.setenv("DT_DB_CONTAINER", "paper_a_db")
-    for opt_in in ("ALLOW_DB_WRITE", "DT_DB_SUPERUSER", None):
-        for v in ("ALLOW_DB_WRITE", "DT_DB_SUPERUSER"):
-            monkeypatch.delenv(v, raising=False)
-        if opt_in:
-            monkeypatch.setenv(opt_in, "1")
-        with pytest.raises(SystemExit) as e:
-            client.psql(["-tAc", "SELECT 1"], capture_output=True)
-        assert "frozen Paper A baseline" in str(e.value) and ("write opt-in" in str(e.value) if opt_in else "bare connection" in str(e.value))
-    with pytest.raises(SystemExit):
-        client.refuse_frozen_target("PAPER_A_DB", force=True)            # applying a migration, by any case of the name
-    assert asked == [] and recorded == []
-    assert client.database("paper_a_db") == client.FROZEN_DB
-    monkeypatch.setenv("PGDT_FROZEN_CONTAINER_NAME", "paper_a_db")         # the environment gives it as well as the file
-    monkeypatch.setenv("PGDT_HOST_ENV", str(tmp_path / "none.env"))
-    with pytest.raises(SystemExit):
-        client.refuse_frozen_target("paper_a_db")
-    monkeypatch.delenv("PGDT_FROZEN_CONTAINER_NAME")                       # unset, the name is an ordinary one and the identifier decides
-    assert client.refuse_frozen_target("paper_a_db") is False and asked
-
-
 def test_the_warehouse_container_takes_the_name_its_host_setting_gives_and_answers_to_both(recorded, monkeypatch, tmp_path):
     from dt.db import retired_names
     monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
@@ -710,253 +630,10 @@ def test_the_warehouse_container_takes_the_name_its_host_setting_gives_and_answe
     assert client.container() == "wh_env_db"
 
 
-def test_a_bare_connection_to_the_frozen_server_under_any_name_is_refused_by_its_identifier(recorded, monkeypatch):
-    _identity(monkeypatch, FROZEN_ID)
-    monkeypatch.setenv("DT_DB_CONTAINER", "an_innocent_name")
-    with pytest.raises(SystemExit) as e:
-        client.text("SELECT 1")
-    assert FROZEN_ID in str(e.value) and "bare connection" in str(e.value) and recorded == []
-
-
-def test_a_dsn_to_the_frozen_port_is_refused_by_name_and_by_identifier(recorded, monkeypatch):
-    monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
-    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")                           # the container says live; the DSN says frozen
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:55432/lab_database")
-    asked = []
-    _identity(monkeypatch, FROZEN_ID, asked)
-    with pytest.raises(SystemExit):
-        client._argv(["-tAc", "SELECT 1"])
-    assert asked == []                                                            # the port in the DSN was enough
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:5432/lab_database")  # a different port: only the identifier tells
-    _identity(monkeypatch, FROZEN_ID)
-    with pytest.raises(SystemExit):
-        client._argv(["-tAc", "SELECT 1"])
-    _identity(monkeypatch, LIVE_ID)
-    cmd, _, _ = client._argv(["-tAc", "SELECT 1"])
-    assert cmd[:2] == ["psql", "-d"]
-
-
-def test_a_keyword_dsn_to_the_frozen_port_with_no_opt_in_builds_nothing(recorded, monkeypatch):
-    # the Reviewer's case: DT_DSN='host=127.0.0.1 port=55432 user=postgres', no opt-in, identity stubbed to the frozen one
-    monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
-    monkeypatch.setenv("DT_DSN", "host=127.0.0.1 port=55432 user=postgres")
-    _identity(monkeypatch, FROZEN_ID)
-    for call in (lambda: client._argv(["-c", "delete from x"]), lambda: client.psql(["-c", "delete from x"], capture_output=True),
-                 lambda: client.text("select 1")):
-        with pytest.raises(SystemExit):
-            call()
-    assert recorded == []
-
-
-def test_the_read_opt_in_on_the_dsn_route_is_read_only_at_the_server(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
-    monkeypatch.setenv("DT_DSN", "host=127.0.0.1 port=55432 user=postgres")
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    _identity(monkeypatch, FROZEN_ID)
-    cmd, env, _ = client._argv(["-tAc", "select 1"], options="-c max_parallel_workers_per_gather=0")
-    assert env == {"PGOPTIONS": "-c max_parallel_workers_per_gather=0 -c default_transaction_read_only=on"}
-    monkeypatch.setenv("ALLOW_DB_WRITE", "1")                                   # and a write opt-in still refuses
-    with pytest.raises(SystemExit):
-        client._argv(["-tAc", "select 1"])
-
-
-def test_the_read_opt_in_on_the_dsn_route_is_read_only_at_the_server_through_the_driver_too(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    seen = _driver_session(monkeypatch, _ok([b"1"]), dsn="host=127.0.0.1 port=55432 user=postgres")
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    _identity(monkeypatch, FROZEN_ID)
-    client.text("select 1", options="-c max_parallel_workers_per_gather=0")
-    assert "options='-c max_parallel_workers_per_gather=0 -c default_transaction_read_only=on'" in seen[0][0]
-    monkeypatch.setenv("ALLOW_DB_WRITE", "1")                                   # and a write opt-in still refuses, before any connection
-    with pytest.raises(SystemExit):
-        client.text("select 1")
-    assert len(seen) == 1
-
-
-def test_allow_db_write_alone_identifies_as_the_default_role_not_the_superuser(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")                             # the runner may set another (run_unit.sh sets none-no-db)
-    asked = []
-    _identity(monkeypatch, LIVE_ID, asked)
-    monkeypatch.setenv("ALLOW_DB_WRITE", "1")
-    client.psql(["-tAc", "SELECT 1"], capture_output=True)
-    assert asked == [("pgdt-db", "pgdt_platform")]                           # no unlogged superuser read
-    assert not (tmp_path / "logs").exists()
-
-
-def test_each_write_opt_in_against_the_frozen_server_is_refused_whatever_else_is_set(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    monkeypatch.setenv("DT_DB_CONTAINER", "whatever_the_caller_calls_it")        # the name does not matter
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")                                  # even with the read opt-in
-    for var in ("ALLOW_DB_WRITE", "DT_DB_SUPERUSER"):
-        _identity(monkeypatch, FROZEN_ID)
-        monkeypatch.setenv(var, "1")
-        for call in (lambda: client.psql(["-tAc", "SELECT 1"], capture_output=True), lambda: client.text("SELECT 1"),
-                     lambda: client.copy_from_csv("t(a)", __file__)):
-            with pytest.raises(SystemExit) as e:
-                call()
-            assert "A write opt-in" in str(e.value) and "never written" in str(e.value)
-        monkeypatch.delenv(var)
-    assert recorded == [] and not (tmp_path / "logs" / "db_frozen_read.jsonl").exists()   # no statement, and no read was logged
-
-
-def test_the_read_opt_in_allows_a_read_only_superuser_session_and_logs_it(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    _identity(monkeypatch, FROZEN_ID)
-    monkeypatch.setenv("DT_DB_CONTAINER", "frozen_baseline")
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    client.psql(["-tAc", "SELECT 1"], capture_output=True)
-    client.psql(["-tAc", "SELECT 2"], options="-c max_parallel_workers_per_gather=0", capture_output=True)
-    first, second = recorded[0][0], recorded[1][0]
-    assert first[first.index("-U") + 1] == "postgres"                              # the baseline has no pgdt_* roles
-    assert "PGOPTIONS=-c default_transaction_read_only=on" in first        # a session default, not a lock
-    assert "PGOPTIONS=-c max_parallel_workers_per_gather=0 -c default_transaction_read_only=on" in second
-    lines = (tmp_path / "logs" / "db_frozen_read.jsonl").read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1                                                         # once per process and target
-    import json
-    assert json.loads(lines[0])["container"] == "frozen_baseline"
-    with pytest.raises(SystemExit) as e:
-        client.copy_from_csv("t(a)", __file__)                                     # a bulk load is a write
-    assert "never allowed on the frozen" in str(e.value)
-
-
-def test_a_dsn_password_never_reaches_a_log_line_or_a_message(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
-    _identity(monkeypatch, FROZEN_ID)
-    for dsn in ("postgresql://postgres:s3cret@localhost:55432/lab_database", "host=localhost port=55432 user=postgres password=s3cret",
-                "host=localhost port=55432 password='s3 cret' user=postgres"):
-        monkeypatch.setenv("DT_DSN", dsn)
-        monkeypatch.delenv("DT_DB_FROZEN_READ", raising=False)
-        with pytest.raises(SystemExit) as e:                                       # refused: the message must not carry it
-            client._argv(["-tAc", "select 1"])
-        assert "s3cret" not in str(e.value) and "s3 cret" not in str(e.value) and "***" in str(e.value)
-        monkeypatch.setenv("DT_DB_FROZEN_READ", "1")                                # allowed: the log line must not carry it
-        monkeypatch.setattr(client, "_logged_frozen_read", set())
-        client._argv(["-tAc", "select 1"])
-    log = (tmp_path / "logs" / "db_frozen_read.jsonl").read_text(encoding="utf-8")
-    assert "s3cret" not in log and "s3 cret" not in log and log.count("***") >= 3
+def test_a_dsn_password_never_reaches_a_log_line_or_a_message():
+    for dsn in ("postgresql://postgres:s3cret@localhost:5432/lab_database", "host=localhost port=5432 user=postgres password=s3cret",
+                "host=localhost port=5432 password='s3 cret' user=postgres"):
+        out = client._redact(dsn)
+        assert "s3cret" not in out and "s3 cret" not in out and "***" in out
     assert client._redact("plain_container") == "plain_container"
 
-
-def test_the_read_opt_in_that_cannot_be_logged_refuses(recorded, monkeypatch, tmp_path):
-    _identity(monkeypatch, FROZEN_ID)
-    monkeypatch.setattr(client, "_logged_frozen_read", set())
-    monkeypatch.setenv("DT_DB_CONTAINER", "frozen_baseline")
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    monkeypatch.delenv("PGDT_STATE_DIR", raising=False)
-    with pytest.raises(SystemExit):
-        client.text("SELECT 1")
-    blocker = tmp_path / "file"
-    blocker.write_text("x", encoding="utf-8")
-    monkeypatch.setenv("PGDT_STATE_DIR", str(blocker))
-    with pytest.raises(SystemExit):
-        client.text("SELECT 1")
-    assert recorded == []
-
-
-def test_the_read_opt_in_changes_nothing_for_an_ordinary_server(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    _identity(monkeypatch, LIVE_ID)
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    client.psql(["-tAc", "SELECT 1"], capture_output=True)
-    cmd = recorded[0][0]
-    assert cmd[cmd.index("-U") + 1] == "pgdt_platform" and not any("read_only" in c for c in cmd)
-    assert not (tmp_path / "logs").exists()                                       # nothing frozen was touched, nothing is logged
-
-
-def test_a_server_that_cannot_be_identified_is_refused_for_reads_and_writes(recorded, monkeypatch):
-    _identity(monkeypatch, None)
-    for var in (None, "ALLOW_DB_WRITE"):
-        if var:
-            monkeypatch.setenv(var, "1")
-        with pytest.raises(SystemExit) as e:
-            client.psql(["-tAc", "SELECT 1"], capture_output=True)
-        assert "could not be read" in str(e.value)
-    assert recorded == []
-
-
-def test_an_ordinary_server_is_identified_once_per_target_as_the_right_role(recorded, monkeypatch, tmp_path):
-    _state(monkeypatch, tmp_path)
-    asked = []
-    _identity(monkeypatch, LIVE_ID, asked)
-    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")
-    for _ in range(3):
-        client.psql(["-tAc", "SELECT 1"], capture_output=True)                     # a read: asked as the default role
-    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt_grid")
-    monkeypatch.setenv("DT_DB_SUPERUSER", "1")
-    client.psql(["-tAc", "SELECT 1"], capture_output=True)                         # a writer: asked as the superuser
-    assert asked == [("pgdt-db", "pgdt_platform"), ("pgdt_grid", "postgres")] and len(recorded) == 4   # DT_DB_SUPERUSER is logged
-
-
-def test_the_identity_query_is_one_fixed_read_with_the_right_argv_on_each_route(monkeypatch):
-    monkeypatch.setattr(client, "_server_identity", _REAL_IDENTITY)
-    calls = []
-
-    def fake_run(cmd, **kw):
-        calls.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, b"7667772793168588838\n", b"")
-
-    monkeypatch.setattr(client.subprocess, "run", fake_run)
-    monkeypatch.delenv("DT_DSN", raising=False)
-    monkeypatch.setenv("DT_DB_CONTAINER", "frozen_baseline")
-    sql = "SELECT system_identifier FROM pg_control_system()"
-    assert client._server_identity() == FROZEN_ID
-    assert calls[-1] == ["docker", "exec", "-i", "frozen_baseline", "psql", "-U", "postgres", "-d", "lab_database", "-tAc", sql]
-    assert client._server_identity("pgdt_grid", "pgdt_platform") == FROZEN_ID
-    assert calls[-1][3] == "pgdt_grid" and calls[-1][calls[-1].index("-U") + 1] == "pgdt_platform"
-    monkeypatch.setenv("DT_DSN", "postgresql://u@h:1/d")
-    asked = []
-
-    def connect(conninfo):
-        conn = FakeConn([_ok([FROZEN_ID.encode()])])
-        asked.append((conninfo, conn))
-        return conn
-    monkeypatch.setattr(client, "_connect", connect)
-    n = len(calls)
-    assert client._server_identity() == FROZEN_ID                                 # the DSN route asks through the driver: no subprocess
-    assert len(calls) == n and asked[0][1].sent == [sql.encode()] and "connect_timeout=60" in asked[0][0] and "host=h" in asked[0][0]
-    client._server_identity("named_container")                                   # an explicit container wins over a DSN it ignores
-    assert calls[-1][:4] == ["docker", "exec", "-i", "named_container"]
-
-
-def test_unreadable_answers_are_none(monkeypatch):
-    monkeypatch.setattr(client, "_server_identity", _REAL_IDENTITY)
-    for out, rc in ((b"", 0), (b"not a number", 0), (b"7667772793168588838", 1)):
-        monkeypatch.setattr(client.subprocess, "run", lambda cmd, out=out, rc=rc, **kw: subprocess.CompletedProcess(cmd, rc, out, b""))
-        monkeypatch.delenv("DT_DSN", raising=False)
-        assert client._server_identity() is None
-
-    def boom(cmd, **kw):
-        raise OSError("no docker")
-    monkeypatch.setattr(client.subprocess, "run", boom)
-    assert client._server_identity() is None
-    monkeypatch.setenv("DT_DSN", "host=h port=1")                                 # the DSN route: a failed connection, a failed query, a driver that raises
-    pq = client_pq()
-    for conn in (FakeConn([], status=pq.ConnStatus.BAD), FakeConn([FakeResult(pq.ExecStatus.FATAL_ERROR, error=b"ERROR:  x")]), FakeConn([_ok([b"abc"])])):
-        monkeypatch.setattr(client, "_connect", lambda conninfo, conn=conn: conn)
-        assert client._server_identity() is None
-
-    def raises(conninfo):
-        raise RuntimeError("no driver")
-    monkeypatch.setattr(client, "_connect", raises)
-    assert client._server_identity() is None
-    monkeypatch.setenv("DT_DSN", "host=h port=1 connect_timeout=5")              # a DSN that sets its own timeout keeps it
-    seen = []
-    monkeypatch.setattr(client, "_connect", lambda conninfo: seen.append(conninfo) or FakeConn([_ok([b"1"])]))
-    assert client._server_identity() == "1" and seen == ["host=h port=1 connect_timeout=5"]
-
-
-def test_a_forced_check_needs_no_switch_and_apply_migrations_uses_it_before_its_lock(recorded, monkeypatch):
-    _identity(monkeypatch, FROZEN_ID)
-    with pytest.raises(SystemExit):
-        client.refuse_frozen_target("some_container", force=True)                # no ALLOW_DB_WRITE, no DT_DB_SUPERUSER
-    monkeypatch.setenv("DT_DB_FROZEN_READ", "1")
-    with pytest.raises(SystemExit):
-        client.refuse_frozen_target("some_container", force=True)                # a forced check is a write: the read opt-in does not help
-    src = (pathlib.Path(__file__).resolve().parents[2] / "db" / "apply_migrations.py").read_text(encoding="utf-8")
-    src = norm(src)
-    call = norm("_dbclient.refuse_frozen_target(_DB_CONTAINER, force=True)")
-    lock = norm('_dblock.acquire_for_process("apply_migrations")')
-    assert src.count(call) == 1 and src.index(call) < src.index(lock) < src.index(norm("for v, f, s, b in todo:"))

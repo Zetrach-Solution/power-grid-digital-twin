@@ -82,9 +82,9 @@ stations, row order, and seasonal corrections that apply only to TEPCO's z2.
 
 ## The database
 
-- `DT_DB_CONTAINER` sets the target; development is `pgdt-db`. **The frozen baseline (port
-  55432) is Paper A's: never write to it.** Code reaches a database through `dt/db`. The names the
-  containers carry on the host are host settings, never written here (RUNBOOK, "Host settings").
+- `DT_DB_CONTAINER` sets the target; development is `pgdt-db`. Code reaches a database through
+  `dt/db`. The names the containers carry on the host are host settings, never written here
+  (RUNBOOK, "Host settings").
 - **`proprietary` holds paid NDA smart-meter data. It goes to no production system or engine,
   no delivered artifact, no third party but the AI provider**; research may use it (C12, C13, 0050).
   The one exception: encrypted backup archives go off-site to the project lead's OneDrive (0054).

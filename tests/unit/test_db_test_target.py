@@ -18,8 +18,8 @@ def test_unset_means_skip_not_the_default():
     assert conftest.throwaway_target({"PGDT_TEST_DB": "  "})[0] is None
 
 
-@pytest.mark.parametrize("name", ["pgdt-db", "frozen_baseline", "PGDT-DB", "pgdt-db-anything", "pgdt_pub", "pgdt_pub_rehearsal", "lab_db", "test_db", "prod"])
-def test_a_live_frozen_publication_or_unlike_name_is_refused(name):
+@pytest.mark.parametrize("name", ["pgdt-db", "other_db", "PGDT-DB", "pgdt-db-anything", "pgdt_pub", "pgdt_pub_rehearsal", "lab_db", "test_db", "prod"])
+def test_a_live_publication_or_unlike_name_is_refused(name):
     with pytest.raises(ValueError):
         conftest.throwaway_target({"PGDT_TEST_DB": name})
 

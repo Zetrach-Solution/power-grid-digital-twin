@@ -16,9 +16,8 @@ cannot toggle VM OTel collector, backend is not running
 and, when the error dialog appears, it offers only **Quit** and **Reset to factory
 defaults**.
 
-> **Never choose "Reset to factory defaults."** It deletes every Docker volume,
-> including `pgdt-db-data` (the working database) and `runtime_freeze_pgdata`
-> (the frozen Paper A baseline).
+> **Never choose "Reset to factory defaults."** It deletes every Docker volume
+> on the host, including `pgdt-db-data` (the working database).
 
 ## The recovery
 
@@ -27,10 +26,10 @@ sequence was tried on 2026-09-08 and left the VM running with no `dockerd`
 inside, which is a worse state than being stopped.
 
 `governance/safe_start_docker.ps1` runs these four steps and the confirmation
-below as one command (IWA-96). It does nothing when the engine and both databases
-already answer. Before it stops anything it needs the host settings
-`PGDT_DB_CONTAINER_NAME` and `PGDT_FROZEN_CONTAINER_NAME` (RUNBOOK, "Host settings"):
-it refuses with exit 3, naming the setting, when one does not resolve or, with an
+below as one command (IWA-96). It does nothing when the engine and the warehouse
+already answer. Before it stops anything it needs the host setting
+`PGDT_DB_CONTAINER_NAME` (RUNBOOK, "Host settings"):
+it refuses with exit 3, naming the setting, when it does not resolve or, with an
 engine that answers, names a container docker does not know. The steps stay here so
 they can be run by hand.
 

@@ -116,7 +116,7 @@ except _cl.Held as _e:
     sys.exit(f"[contracts] not started: {_e}")
 
 # The container the contracts read: dt.db's one resolver (a frozen bundle names it or stops; a pgdt name is given as the name it
-# carries today). A reproduction names the frozen baseline's container in DT_DB_CONTAINER (the host setting PGDT_FROZEN_CONTAINER_NAME).
+# carries today).
 _DB_CONTAINER = _dbc.container()
 _sp = subprocess
 
@@ -174,7 +174,7 @@ def q(sql, params=None):
         p = _dbc.psql(["-tA","-F","|","-c",sql], options=_PGO + (" " + _extra if _extra else ""), capture_output=True)
     else:
         p = subprocess.run(["docker","exec","-e","PGOPTIONS=" + _PGO + (" " + _extra if _extra else ""),
-                            "-i",_DB_CONTAINER,"psql","-U",_dbc.user(),"-d",_dbc.database(_DB_CONTAINER),"-tA","-F","|","-c",sql],
+                            "-i",_DB_CONTAINER,"psql","-U",_dbc.user(),"-d",_dbc.DEFAULT_DB,"-tA","-F","|","-c",sql],
                            capture_output=True)
     if p.returncode:
         raise RuntimeError(p.stderr.decode("utf-8","replace")[:300])

@@ -94,9 +94,6 @@ Params: TypeAlias = Sequence[Any] | Mapping[str, Any] | None
 # The warehouse by its pgdt names; retired_names.live() gives the names it carries on the hosts until the cut-over (to-do row B6).
 DEFAULT_CONTAINER = "pgdt-db"
 DEFAULT_DB = retired_names.live("pgdt_db")
-# The frozen baseline's database keeps its name for good (the section `names` of docs/architecture/model.yaml, `unchanged`), so a
-# session on that server names it, not the warehouse's.
-FROZEN_DB = "lab_database"
 # The schema of the estimates and the register keeps its physical name until its stage 3 rename, whose target the project lead has
 # still to decide (the same section, `retired`). Code that must name the schema itself, as an allowlist of schemas does
 # (db/dev_database.py), takes it from here, so the name is written once.
@@ -113,40 +110,13 @@ READ_ONLY_DSN_SETTING = "PGDT_CI_RO_DSN_FILE"
 SUPERUSER_ENV = "DT_DB_SUPERUSER"
 SUPERUSER_LOG = ("logs", "db_superuser.jsonl")
 _logged_superuser: set[str] = set()
-
-# The frozen Paper A baseline is never written, and is not even connected to by accident. Its server is told apart by what
-# Postgres itself says, not by a container name or a port, both of which a caller can get wrong or set on purpose:
-# `system_identifier` of pg_control_system(), measured 2026-10-08 on the frozen baseline (the warehouse of record on ESI is
-# 7715257019992313899, the frozen Windows warehouse 7652183840304943142). The refusal is here, in the one place every dt.db call
-# (and db/apply_migrations.py) passes through, so a tool inherits it and does not re-implement it:
-#   * any write opt-in (ALLOW_DB_WRITE, DT_DB_SUPERUSER) against the frozen server is refused, whatever else is set;
-#   * any other connection to it is refused too, reads included, unless DT_DB_FROZEN_READ=1 is set. That opt-in is for the
-#     Paper A reproduction path only; it is logged like the superuser opt-in, and the session it allows is read-only BY
-#     DEFAULT (the server's superuser, because the baseline has no pgdt_* roles, with default_transaction_read_only on).
-#     That is a session default, not a lock: a session can SET it off or BEGIN READ WRITE. A hard lock needs a SELECT-only
-#     role on the frozen server, which is the project lead's call (D30 in PGDT_state/platform/d30_frozen_readonly.md).
-# The identifier is pinned by hand: if the frozen server is ever rebuilt it gets a new one, and this set must be updated with
-# it (the name and port screen in _looks_frozen is the second line until then). Re-pin procedure: (1) start the rebuilt
-# server; (2) read its identifier with `docker exec <container> psql -U postgres -d lab_database -tAc "SELECT
-# system_identifier FROM pg_control_system()"`; (3) ADD it to the set below, keeping the old one; (4) put the same number in
-# FROZEN_ID in tests/unit/test_db_client.py and in docs/runbook where the frozen baseline is described; (5) run
-# tests/unit/test_db_client.py. The warehouse of record's identity is pinned for dbt in dbt/dbt_project.yml (dbt/README.md, "When the
-# pin changes").
-FROZEN_SYSTEM_IDENTIFIERS = frozenset({"7667772793168588838"})
 WRITE_OPT_INS = ("ALLOW_DB_WRITE", SUPERUSER_ENV)
-FROZEN_READ_ENV = "DT_DB_FROZEN_READ"
-FROZEN_READ_LOG = ("logs", "db_frozen_read.jsonl")
-FROZEN_PORT = "55432"
-# The session default a frozen read gets: not a lock.
-_READ_ONLY = "-c default_transaction_read_only=on"
-_logged_frozen_read: set[str] = set()
-_identity_cache: dict[str, str] = {}
 
 
 def container() -> str:
     """Resolve the target container, refusing to guess inside a frozen bundle.
 
-    A frozen bundle is a published baseline. If someone runs a script there without
+    A frozen bundle is a published release copy. If someone runs a script there without
     naming the target, the safe outcome is to stop, not to fall back to the
     development database and start issuing DELETEs against it. That rule lived in
     twenty-six copies; this is the only one.
@@ -162,16 +132,10 @@ def container() -> str:
         if (d / "FREEZE.marker").exists():
             sys.exit(
                 "[FATAL] a frozen bundle will not guess a database. "
-                "Pass DT_DB_CONTAINER explicitly: the frozen baseline's container, by the name "
-                f"the host setting {retired_names.FROZEN_SETTING} gives it. "
+                "Pass DT_DB_CONTAINER explicitly. "
                 "This prevents a stray run from writing to the live database."
             )
     return retired_names.live(DEFAULT_CONTAINER)
-
-
-def database(target: str | None = None) -> str:
-    """The database to name on the server `target` (the session's container when None): the frozen baseline's own, else the warehouse's."""
-    return FROZEN_DB if _looks_frozen(target or container()) else DEFAULT_DB
 
 
 def read_only() -> bool:
@@ -296,7 +260,7 @@ def _log_superuser(target: str) -> None:
 def user() -> str:
     """The database role a docker-exec session connects as.
 
-    Least privilege by default: `pgdt_platform`, which reads everything but `proprietary` and writes only
+    Least privilege by default: `pgdt_platform`, which writes only
     what db/migrate_018 pins for it. `DT_DB_ROLE` picks another login role from `ROLES` (the estimation
     scientist's session sets pgdt_estimation). The superuser is for migrations, the write window and the
     role probes, and only with `DT_DB_SUPERUSER=1`, logged; see `_log_superuser`. Before this, the fallback
@@ -323,109 +287,6 @@ def _writing() -> bool:
     return any(os.environ.get(v) == "1" for v in WRITE_OPT_INS)
 
 
-def _looks_frozen(key: str) -> bool:
-    """A cheap look at the name, with no connection: 'frozen' in a container name, the frozen baseline's container by the name this host
-    gives it (retired_names.frozen_names, the host setting PGDT_FROZEN_CONTAINER_NAME), or the frozen port in a DSN."""
-    k = str(key).lower()
-    if "frozen" in k or k in {n.lower() for n in retired_names.frozen_names()}:
-        return True
-    return bool(re.search(r"(:|port=)" + FROZEN_PORT + r"\b", k))
-
-
-def _server_identity(target: str | None = None, role: str | None = None) -> str | None:
-    """`system_identifier` of the server this process would reach, or None if it cannot be read.
-
-    One fixed read-only catalog query. On the docker route it runs as `role` (the session's own role, or the server's
-    superuser when the caller is a writer or has the frozen-read opt-in); on the DSN route it goes through the driver as
-    the DSN's own user, with a 60-second connect timeout unless the DSN sets one."""
-    sql = "SELECT system_identifier FROM pg_control_system()"
-    if target is None and dsn():
-        try:
-            rc, stdout, _ = _driver_run(sql, connect_timeout="60")
-        except Exception:  # noqa: BLE001  any failure to ask, the driver missing included, is an identifier that cannot be read
-            return None
-    else:
-        cmd = [
-            "docker",
-            "exec",
-            "-i",
-            target or container(),
-            "psql",
-            "-U",
-            role or SUPERUSER,
-            "-d",
-            DEFAULT_DB,
-            "-tAc",
-            sql,
-        ]
-        try:
-            p = subprocess.run(cmd, capture_output=True, timeout=60)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        rc, stdout = p.returncode, p.stdout
-    out = stdout.decode("utf-8", "replace").strip() if rc == 0 else ""
-    return out if out.isdigit() else None
-
-
-def refuse_frozen_target(target: str | None = None, force: bool = False) -> bool:
-    """Stop the process if it would connect to the frozen baseline without being allowed to; say whether it is that server.
-
-    Returns True only for the one allowed case: the frozen server, reached with DT_DB_FROZEN_READ=1 and no write opt-in
-    (logged; the caller then connects read-only as the server's superuser). Everything else that is the frozen server, or
-    cannot be shown not to be, exits:
-      * a write opt-in (or `force`, as `db/apply_migrations.py` passes: applying a migration is a write whether or not
-        a switch is set) against it: refused, whatever else is set, the read opt-in included;
-      * a bare connection to it, reads included: refused;
-      * a server whose identifier cannot be read: refused (a check that cannot see the server must not let anyone through).
-    A name that says 'frozen', the frozen baseline's name on this host (or the frozen port in a DSN) is refused before any connection is made. Otherwise the server
-    is identified once per target and the answer remembered; the policy is re-evaluated on every call, because the
-    environment can change between calls. `target` names a container explicitly and wins over a DSN."""
-    writing = force or _writing()
-    key = target or dsn() or container()
-    read_ok = os.environ.get(FROZEN_READ_ENV) == "1" and not writing
-
-    def deny(why: str) -> NoReturn:
-        sys.exit(
-            f"[FATAL] {why} It is the frozen Paper A baseline ({_redact(key)}); it is never written, and it is connected "
-            f"to only with {FROZEN_READ_ENV}=1 (the Paper A reproduction path), read-only by default. Refusing."
-        )
-
-    if _looks_frozen(key):
-        if not read_ok:
-            deny(
-                "A write opt-in is set against it."
-                if writing
-                else "A bare connection is not allowed."
-            )
-        _log_optin(FROZEN_READ_ENV, FROZEN_READ_LOG, _logged_frozen_read, key)
-        return True
-    ident = _identity_cache.get(key)
-    if ident is None:
-        if target is None and dsn():
-            role = None  # the DSN names its own user
-        elif force or read_ok or os.environ.get(SUPERUSER_ENV) == "1":
-            role = SUPERUSER  # a logged superuser opt-in, the read opt-in (that server has no pgdt_* roles), or apply_migrations
-        else:
-            role = user()  # a plain read asks as the role it would read as
-        ident = _server_identity(target, role)
-        if ident is None:
-            sys.exit(
-                f"[FATAL] the system identifier of the server ({_redact(key)}) could not be read, so it cannot be shown "
-                f"not to be the frozen baseline. Refusing."
-            )
-        _identity_cache[key] = ident
-    if ident in FROZEN_SYSTEM_IDENTIFIERS:
-        if not read_ok:
-            deny(
-                f"A write opt-in ({' or '.join(WRITE_OPT_INS)}) is set against it."
-                if writing
-                else f"A bare connection is not allowed (system_identifier {ident})."
-            )
-        _log_optin(FROZEN_READ_ENV, FROZEN_READ_LOG, _logged_frozen_read, key)
-        return True
-    return False
-
-
 def _docker_argv(args: Iterable[str], options: str | None = None) -> list[str]:
     """The docker exec command line for psql with these arguments.
 
@@ -435,9 +296,6 @@ def _docker_argv(args: Iterable[str], options: str | None = None) -> list[str]:
     queries. The compose file now asks for 1 GB, but callers that learned to pass
     this the hard way keep working.
     """
-    frozen = refuse_frozen_target()
-    if frozen:
-        options = ((options + " ") if options else "") + _READ_ONLY
     cmd = ["docker", "exec"]
     if options:
         cmd += ["-e", f"PGOPTIONS={options}"]
@@ -448,9 +306,9 @@ def _docker_argv(args: Iterable[str], options: str | None = None) -> list[str]:
             container(),
             "psql",
             "-U",
-            SUPERUSER if frozen else user(),
+            user(),
             "-d",
-            FROZEN_DB if frozen else DEFAULT_DB,
+            DEFAULT_DB,
         ]
         + list(args)
     )
@@ -512,8 +370,6 @@ def _argv(
                 "or unset DT_DSN to use docker exec. Not falling back: that "
                 "would reach a different database from the one named."
             )
-        if refuse_frozen_target():
-            options = ((options + " ") if options else "") + _READ_ONLY
         argv, stdin = _command_to_stdin(args)
         return [exe, "-d", target] + argv, ({"PGOPTIONS": options} if options else {}), stdin
     return _docker_argv(args, options), {}, None
@@ -705,10 +561,8 @@ def _query(command: str, options: str | None = None) -> tuple[int, bytes, bytes]
     """(return code, stdout bytes, stderr bytes) of `psql -tA -c command` on the route in use.
 
     The docker route runs that command line in the container, exactly as before. The DSN route runs it through the
-    driver (`_driver_run`), with the frozen-baseline refusal first and the read-only session default where it allows."""
+    driver (`_driver_run`)."""
     if dsn():
-        if refuse_frozen_target():
-            options = ((options + " ") if options else "") + _READ_ONLY
         return _driver_run(command, options)
     p = subprocess.run(
         _docker_argv(["-tAc", command], options), capture_output=True, env=None, stdin=None
@@ -845,10 +699,6 @@ def copy_from_csv(table_and_columns: Query, path: "str | os.PathLike[str]") -> s
     """
     from psycopg import sql as _sql
 
-    if refuse_frozen_target():
-        sys.exit(
-            "[FATAL] copy_from_csv writes; it is never allowed on the frozen Paper A baseline."
-        )
     target = (
         table_and_columns
         if isinstance(table_and_columns, _sql.Composable)

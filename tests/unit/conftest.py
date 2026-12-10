@@ -52,7 +52,7 @@ def _loader_tests_do_not_ask_the_database_whether_the_run_is_sealed(request, mon
 # ---- a test that writes or creates in a database needs a named throw-away target --------------------------------------------------
 # 2026-10-30, 11:08: a test run with no DT_DB_CONTAINER fell back to dt/db's default container, pgdt-db, and about 30 superuser transactions of
 # test_flow_reload.py (CREATE SCHEMA ... ROLLBACK) reached it while the merge gate held the lock. A database test therefore never uses the default: it takes the
-# `throwaway_db` fixture, which needs PGDT_TEST_DB to name a container that starts with `pgdt_test` and is not a live or frozen one. With the variable unset
+# `throwaway_db` fixture, which needs PGDT_TEST_DB to name a container that starts with `pgdt_test` and is not a live one. With the variable unset
 # the test skips; with a protected or unlike name it fails before anything connects. The fixture then points DT_DB_CONTAINER at that container and removes DT_DSN.
 THROWAWAY_PREFIX = "pgdt_test"
 NEVER_A_TEST_TARGET = ("pgdt-db",)
@@ -63,13 +63,13 @@ def throwaway_target(env):
     name = (env.get("PGDT_TEST_DB") or "").strip()
     if not name:
         return None, "PGDT_TEST_DB is not set: a database test needs an explicitly named throw-away container (its name starts with pgdt_test), never the default"
-    # the warehouse and the frozen baseline by the names this host gives them, which the tree does not write
+    # the warehouse by the names this host gives it, which the tree does not write
     from dt.db import retired_names
 
     low = name.lower()
-    never = {n.lower() for n in (*NEVER_A_TEST_TARGET, *retired_names.names_of("pgdt-db"), *retired_names.frozen_names())}
-    if low in never or "frozen" in low or low.startswith("pgdt_pub") or not low.startswith(THROWAWAY_PREFIX):
-        raise ValueError(f"PGDT_TEST_DB={name!r} is not a throw-away target: it must start with {THROWAWAY_PREFIX} and may not name a live, frozen or publication database")
+    never = {n.lower() for n in (*NEVER_A_TEST_TARGET, *retired_names.names_of("pgdt-db"))}
+    if low in never or low.startswith("pgdt_pub") or not low.startswith(THROWAWAY_PREFIX):
+        raise ValueError(f"PGDT_TEST_DB={name!r} is not a throw-away target: it must start with {THROWAWAY_PREFIX} and may not name a live or publication database")
     return name, None
 
 

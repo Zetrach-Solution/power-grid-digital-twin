@@ -1,6 +1,6 @@
 -- public_data.admin_boundaries is the source canonical.japan_land was built from. This test pins its content, so a change to it is noticed and a person decides
 -- whether the polygon is still the polygon of that data. Encoding: md5 over the rows in city_code order of city_code and the md5 of the lowercase hexadecimal text of
--- ST_AsBinary(geom) (little-endian well-known binary); the same value is read on pgdt-db and on the frozen baseline.
+-- ST_AsBinary(geom) (little-endian well-known binary); the same value is read on pgdt-db.
 -- Returns a row when the table does not have 1,905 rows and that md5.
 select count(*) as n_rows,
        md5(string_agg(city_code || '|' || md5(st_asbinary(geom)::text), ',' order by city_code, md5(st_asbinary(geom)::text))) as content_md5

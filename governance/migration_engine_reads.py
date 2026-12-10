@@ -54,8 +54,7 @@ nextval().
 postgres`, the superuser, unless DT_DSN names a role; the role is printed with every
 result. As the superuser, a migration that escaped the transaction could do anything,
 which is why the guards above exist. A migration that needs rights the connecting role
-lacks fails, and that is reported as "could not rehearse", never as a pass. The frozen
-database is refused.
+lacks fails, and that is reported as "could not rehearse", never as a pass.
 
 Which migrations need it
 ------------------------
@@ -230,12 +229,6 @@ def refusals(sql):
     return out
 
 
-def refuse_frozen():
-    c, d = os.environ.get("DT_DB_CONTAINER", ""), os.environ.get("DT_DSN", "")
-    if "frozen" in c.lower() or re.search(r"port\s*=\s*55432\b|:55432\b", d):
-        raise CannotRehearse("the target is the frozen database, which is never written, "
-                             "not even inside a rolled-back transaction")
-
 
 def fingerprint_sql(i, phase, sql):
     """One row: phase|i|rows|sum of the first 64 bits of each row's md5, whatever the row order."""
@@ -315,7 +308,6 @@ def rehearse(migration_sql, areas=None, db=None):
     why = refusals(migration_sql)
     if why:
         raise CannotRehearse("refused before connecting: " + "; ".join(why))
-    refuse_frozen()
     queries = engine_queries(areas)
     if db is None:
         from dt import db

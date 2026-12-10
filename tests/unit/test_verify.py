@@ -84,7 +84,7 @@ def test_the_handover_stage_runs_without_a_database_and_fails_closed_on_it():
     assert seen["the database holds data"] is False                       # no container named: a FAIL, never a skip
 
 
-# ---- stage 0: the host names the warehouse and the frozen baseline containers (fakes only: no docker, no database) -------------------------
+# ---- stage 0: the host names the warehouse container (fakes only: no docker, no database) -------------------------
 class _Done:
     def __init__(self, code, out="", err=""):
         self.returncode, self.stdout, self.stderr = code, out, err
@@ -94,22 +94,22 @@ def _settings(**values):
     return lambda name: values.get(name)
 
 
-BOTH = {"PGDT_DB_CONTAINER_NAME": "warehouse_on_host", "PGDT_FROZEN_CONTAINER_NAME": "paper_a_db"}
+BOTH = {"PGDT_DB_CONTAINER_NAME": "warehouse_on_host"}
 
 
-def test_both_settings_resolve_and_both_containers_exist_passes():
-    assert v.container_name_problems(_settings(**BOTH), {"warehouse_on_host", "paper_a_db", "other"}) == []
+def test_the_setting_resolves_and_the_container_exists_passes():
+    assert v.container_name_problems(_settings(**BOTH), {"warehouse_on_host", "other"}) == []
 
 
 def test_an_unresolved_setting_fails_with_its_name():
-    problems = v.container_name_problems(_settings(PGDT_DB_CONTAINER_NAME="warehouse_on_host"), {"warehouse_on_host"})
-    assert [s for s, _ in problems] == ["PGDT_FROZEN_CONTAINER_NAME"] and "does not resolve" in problems[0][1]
+    problems = v.container_name_problems(_settings(), {"warehouse_on_host"})
+    assert [s for s, _ in problems] == ["PGDT_DB_CONTAINER_NAME"] and "does not resolve" in problems[0][1]
     assert [s for s, _ in v.container_name_problems(_settings(), None)] == list(v.DB_NAME_SETTINGS)       # without docker too
     assert [s for s, _ in v.container_name_problems(_settings(PGDT_DB_CONTAINER_NAME="  "), None)][0] == "PGDT_DB_CONTAINER_NAME"
 
 
 def test_a_setting_that_names_no_container_fails_with_its_name_and_the_name():
-    problems = v.container_name_problems(_settings(**BOTH), {"paper_a_db", "pgdt-db"})
+    problems = v.container_name_problems(_settings(**BOTH), {"other", "pgdt-db"})
     assert problems == [("PGDT_DB_CONTAINER_NAME", "names warehouse_on_host, which docker ps -a does not list on this host")]
 
 
@@ -124,9 +124,9 @@ def test_docker_s_listing_is_every_container_by_name_and_a_failure_is_not_a_list
 
     def runner(cmd, **kw):
         seen.append((cmd, kw))
-        return _Done(0, "warehouse_on_host\npaper_a_db\n\n")
+        return _Done(0, "warehouse_on_host\nother\n\n")
     names, _ = v.docker_container_names(runner=runner, which=lambda exe: "/usr/bin/docker")
-    assert names == {"warehouse_on_host", "paper_a_db"}
+    assert names == {"warehouse_on_host", "other"}
     cmd, kw = seen[0]
     assert cmd == ["/usr/bin/docker", "ps", "-a", "--format", "{{.Names}}"] and kw["timeout"] > 0     # stopped containers count: -a
     names, note = v.docker_container_names(runner=lambda cmd, **kw: _Done(1, err="engine down"), which=lambda exe: "docker")
@@ -143,12 +143,11 @@ def test_the_check_reports_through_stage_0_and_names_the_setting():
     def report(stage, ok, detail=""):
         lines.append((stage, ok, detail))
         return ok
-    assert v.check_container_names(report, resolve=_settings(**BOTH), listing=lambda: ({"warehouse_on_host", "paper_a_db"}, "docker lists both"))
-    assert not v.check_container_names(report, resolve=_settings(PGDT_DB_CONTAINER_NAME="warehouse_on_host"),
-                                       listing=lambda: ({"warehouse_on_host"}, "docker lists both"))
-    assert lines[0][1] and lines[0][2] == "docker lists both"
-    assert not lines[1][1] and lines[1][2].startswith("PGDT_FROZEN_CONTAINER_NAME does not resolve")
-    assert all("PGDT_DB_CONTAINER_NAME" in stage and "PGDT_FROZEN_CONTAINER_NAME" in stage for stage, _, _ in lines)
+    assert v.check_container_names(report, resolve=_settings(**BOTH), listing=lambda: ({"warehouse_on_host"}, "docker lists it"))
+    assert not v.check_container_names(report, resolve=_settings(), listing=lambda: ({"warehouse_on_host"}, "docker lists it"))
+    assert lines[0][1] and lines[0][2] == "docker lists it"
+    assert not lines[1][1] and lines[1][2].startswith("PGDT_DB_CONTAINER_NAME does not resolve")
+    assert all("PGDT_DB_CONTAINER_NAME" in stage for stage, _, _ in lines)
 
 
 def test_the_check_is_in_stage_0_and_reads_the_host_settings_through_dt_paths():

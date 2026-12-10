@@ -2,7 +2,7 @@
 
 The fake stands in for dt.db's client.text. It answers the state query from its own state and carries out the one transaction --apply
 or --undo sends, which must begin READ WRITE (while frozen, a new session's default is read-only, and Postgres refuses ALTER DATABASE in
-a read-only transaction). The frozen-baseline refusal and the lock are recorded, so the order of the guards is checked too."""
+a read-only transaction). The lock is recorded, so the order of the guards is checked too."""
 import datetime as dt
 import json
 import pathlib
@@ -25,7 +25,7 @@ FRESH = {"read_only": None, "login": True, "comment": None}
 
 
 class Server:
-    """The warehouse as far as the freeze sees it. `log` records ('guard', force), ('lock', tool), ('read',) and ('write', sql)."""
+    """The warehouse as far as the freeze sees it. `log` records ('lock', tool), ('read',) and ('write', sql)."""
 
     def __init__(self, read_only=None, login=True, comment=None, overrides=(), others=2, database=DB):
         self.read_only, self.login, self.comment, self.overrides = read_only, login, comment, list(overrides)
@@ -68,11 +68,6 @@ def server(monkeypatch):
     def make(**kw):
         srv = Server(**kw)
         monkeypatch.setattr(client, "text", srv.text)
-
-        def guard(target=None, force=False):
-            srv.log.append(("guard", force))
-            return False
-        monkeypatch.setattr(client, "refuse_frozen_target", guard)
         monkeypatch.setattr(f._dblock, "acquire_for_process", lambda tool, **k: srv.log.append(("lock", tool)) or "token")
         monkeypatch.setenv(client.SUPERUSER_ENV, "1")
         return srv
@@ -85,7 +80,7 @@ def test_check_reports_and_writes_nothing_and_takes_no_lock(server, monkeypatch,
     assert f.main(["--check"]) == 0
     out = capsys.readouterr().out
     assert "not frozen" in out and "role dbt_runner: LOGIN" in out and "other client sessions on the database: 2" in out
-    assert srv.log == [("guard", False), ("read",)], "a read: no write, no lock, the guard without force"
+    assert srv.log == [("read",)], "a read: no write, no lock"
 
 
 def test_apply_and_undo_refuse_without_the_superuser_opt_in_before_anything(server, monkeypatch):
@@ -97,10 +92,10 @@ def test_apply_and_undo_refuse_without_the_superuser_opt_in_before_anything(serv
     assert srv.log == []
 
 
-def test_apply_freezes_in_one_read_write_transaction_after_the_guard_and_the_lock(server, capsys):
+def test_apply_freezes_in_one_read_write_transaction_after_the_lock(server, capsys):
     srv = server()
     assert f.main(["--apply"], now=T0) == 0
-    assert srv.log[:3] == [("guard", True), ("lock", "e13_freeze"), ("read",)], "the frozen-baseline refusal with force, then the lock"
+    assert srv.log[:2] == [("lock", "e13_freeze"), ("read",)], "the lock, then the read"
     assert len(srv.writes()) == 1 and srv.log[-1] == ("read",), "one transaction, then a new session reads it back"
     assert srv.read_only == "on" and srv.login is False
     assert srv.comment.startswith(f"E13 freeze: T0 2026-12-03T09:30:00+00:00; {f.REASON} before=")
@@ -177,21 +172,6 @@ def test_another_database_is_refused(server):
         f.main(["--apply"], now=T0)
     assert srv.writes() == []
 
-
-def test_the_frozen_baseline_is_refused_before_the_lock(server, monkeypatch):
-    srv = server()
-
-    def refuse(target=None, force=False):
-        srv.log.append(("guard", force))
-        sys.exit("[FATAL] It is the frozen Paper A baseline")
-    monkeypatch.setattr(client, "refuse_frozen_target", refuse)
-    for mode in ("--apply", "--undo", "--check"):
-        with pytest.raises(SystemExit, match="frozen Paper A baseline"):
-            f.main([mode])
-    assert srv.log == [("guard", True), ("guard", True), ("guard", False)]
-    monkeypatch.setattr(client, "refuse_frozen_target", lambda target=None, force=False: True)   # an allowed frozen read
-    with pytest.raises(SystemExit, match="not the warehouse"):
-        f.main(["--check"])
 
 
 def test_a_freeze_that_does_not_take_is_a_failure(server, monkeypatch):

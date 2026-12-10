@@ -10,7 +10,7 @@
 # Checkouts. A task that runs this repository's code runs it from the jobs checkout, ${PGDT_JOBS_CHECKOUT}: a worktree pinned at a merged commit and
 # moved only by `governance/host_tasks.py checkout`, which records each move (RUNBOOK, "The jobs checkout"). The main checkout, which the Lead
 # moves after every merge, is named by no task here (svc_run.ps1 of the state folder serves api_lan from it). The ping wrappers of the state
-# folder (operator/pingwrap, behind retention and the frozen-exposure check) name a checkout inside their own text; until they retire, the
+# folder (operator/pingwrap, behind retention) name a checkout inside their own text; until they retire, the
 # Lead points them at the jobs checkout by hand.
 # A task that runs the private repository pgdt-ops's code runs it from the ops checkout, ${PGDT_OPS_CHECKOUT}: a clone of pgdt-ops pinned at a
 # commit of its origin/main, run in the jobs checkout's venv, and moved and recorded the same way (`checkout --target ops`; RUNBOOK, "The ops
@@ -106,19 +106,6 @@ tasks:
     #   '${PGDT_JOBS_CHECKOUT}\.venv\Scripts\pythonw.exe' with arguments '"${PGDT_OPS_CHECKOUT}\orchestration\retention.py" <job>', working_directory
     #   '${PGDT_OPS_CHECKOUT}', and host_tasks.py OPS_WRAPPED_SCRIPTS retires with it.
 
-  PGDT_FrozenExposureCheck:
-    purpose: Daily read-only exposure check of the frozen baseline at 07:30; retires with the frozen database
-    enabled: true
-    triggers: [daily 07:30]
-    account: operator
-    logon_type: InteractiveToken
-    run_level: LeastPrivilege
-    time_limit: PT5M
-    actions:
-      - command: '${SystemRoot}\System32\conhost.exe'
-        arguments: '--headless "${SystemRoot}\System32\cmd.exe" /c ${PGDT_STATE_DIR}\operator\pingwrap\pw_frozen_exposure.cmd'
-    healthchecks: [frozen-exposure]
-    # target (review B3, pingwrap retirement): frozen_exposure_daily.ps1 pings frozen-exposure itself; then pw_frozen_exposure.cmd retires.
 
   PGDT_LivenessPing:
     purpose: Probes the members' site, its API, the Docker engine and pgdt_pub every 5 minutes and pings the outside dead-man switch with each result (orchestration/availability_ping.py); the host's liveness ping t0 is the WSL timer's (wsl_timers, liveness ping)

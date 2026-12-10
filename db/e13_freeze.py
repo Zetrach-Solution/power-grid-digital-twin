@@ -1,6 +1,5 @@
 """The freeze of the Windows warehouse at T0 (to-do E13): the warehouse of record moves to the ESI server, under the service account
-pgdt-svc, and the Windows copy, which keeps the NDA schema proprietary, becomes read-only for the warehouse, so there is exactly one
-writer. It extends db/archive_warehouse.py's entry point, as the off-site copy and the development database do:
+pgdt-svc, and the Windows copy becomes read-only for the warehouse, so there is exactly one writer. It extends db/archive_warehouse.py's entry point, as the off-site copy and the development database do:
 
     python db/archive_warehouse.py freeze --check                     # report the state; writes nothing, takes no lock
     DT_DB_SUPERUSER=1 python db/archive_warehouse.py freeze --apply   # freeze: one transaction, then a new session reads it back
@@ -23,13 +22,12 @@ program did not make (the database's setting on without the comment), or a comme
 rather than guessed at (--undo still reverses the latter, from what its comment recorded). --apply also refuses when a role carries its own default_transaction_read_only setting of off (in
 this database or in all), since the freeze would not bind that role.
 
-The guards are dt/db's: --apply and --undo need the superuser opt-in DT_DB_SUPERUSER=1 (logged by dt/db), refuse the frozen baseline
-as db/apply_migrations.py does (client.refuse_frozen_target with force=True: changing a database's settings is a write whether or
-not a switch is set), and take the database lock (dt/db/lock) for the life of the process. --check reads as the session's own role
-and refuses the frozen baseline too; it is not the warehouse. Every statement goes through client.text, composed with psycopg.sql.
+The guards are dt/db's: --apply and --undo need the superuser opt-in DT_DB_SUPERUSER=1 (logged by dt/db) and take the database lock
+(dt/db/lock) for the life of the process. --check reads as the session's own role. Every statement goes through client.text,
+composed with psycopg.sql.
 
 The setting is a session default, not a lock: a session may SET default_transaction_read_only = off, or BEGIN READ WRITE, for
-itself. A research session working on proprietary or exp_estimation does exactly that (RUNBOOK, "Freezing the Windows warehouse");
+itself. A research session working on exp_estimation does exactly that (RUNBOOK, "Freezing the Windows warehouse");
 that is a rule, not a control.
 
 Exit codes: 0 done, or nothing to do (--check: frozen, or not frozen); 1 refused or failed (--check: partly frozen).
@@ -50,8 +48,8 @@ from dt.db import lock as _dblock  # noqa: E402  (a change of the database's set
 ROLE = "dbt_runner"                                   # dbt's login role (db/migrate_030), NOLOGIN while frozen
 SETTING = "default_transaction_read_only"
 MARKER = "E13 freeze:"                                # what a comment this program wrote starts with
-REASON = ("the warehouse of record moved to the ESI server (pgdt-svc); this copy keeps the proprietary schema and is read-only for the "
-          "warehouse, so there is exactly one writer (to-do E13).")
+REASON = ("the warehouse of record moved to the ESI server (pgdt-svc); this copy is read-only for the warehouse, so there is exactly "
+          "one writer (to-do E13).")
 BEFORE = " before="                                   # what precedes the JSON of the state before the freeze, at the comment's end
 
 # The state, read in one fixed statement as one line of JSON. Each call of client.text is a new session, so `session` is what a new
@@ -169,11 +167,10 @@ def composed(db, read_only, login, comment):
 
 
 def writer_guards():
-    """The superuser opt-in, the frozen-baseline refusal and the lock, in that order, before anything is read or written."""
+    """The superuser opt-in and the lock, in that order, before anything is read or written."""
     if os.environ.get(client.SUPERUSER_ENV) != "1":
         stop(f"--apply and --undo change a database setting and a role: set {client.SUPERUSER_ENV}=1 for this run (dt/db logs it); "
              "nothing was written")
-    client.refuse_frozen_target(force=True)       # never the frozen baseline, whatever DT_DB_CONTAINER says
     _dblock.acquire_for_process("e13_freeze")     # the gate and other writers are excluded until the process ends
 
 
@@ -227,8 +224,6 @@ def undo():
 
 
 def check():
-    if client.refuse_frozen_target():             # an allowed frozen read is still not the warehouse
-        stop("the frozen baseline is not the warehouse; nothing to check")
     state = read_state()
     report(state)
     kind, why = verdict(state)

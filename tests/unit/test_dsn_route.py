@@ -29,7 +29,7 @@ class Recorder:
 @pytest.fixture(autouse=True)
 def _hermetic_environment(monkeypatch):
     """Whatever the runner holds (DT_DSN, DT_DB_ROLE, the PG* client variables), a test sees only what it sets itself."""
-    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "DT_DB_FROZEN_READ", "ALLOW_DB_WRITE",
+    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE",
                  "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSERVICE", "PGOPTIONS", "PGPASSFILE", "PGSSLMODE", "PGCONNECT_TIMEOUT"):
         monkeypatch.delenv(name, raising=False)
 
@@ -39,7 +39,6 @@ def rec(monkeypatch):
     r = Recorder()
     monkeypatch.setattr(subprocess, "run", r)
     monkeypatch.setattr(client.shutil, "which", lambda name: "psql-for-test")
-    monkeypatch.setattr(client, "refuse_frozen_target", lambda *a, **k: False)       # the frozen-baseline identity probe is its own tested layer: not asked here
     monkeypatch.setenv("DT_DB_CONTAINER", "some_db")
     return r
 
@@ -79,7 +78,6 @@ def test_with_a_dsn_the_state_fingerprint_query_is_read_only_over_the_local_psql
 def test_a_failing_query_on_the_dsn_route_raises_with_the_server_message(monkeypatch):
     monkeypatch.setenv("DT_DSN", DSN)
     monkeypatch.setattr(client.shutil, "which", lambda name: "psql-for-test")
-    monkeypatch.setattr(client, "refuse_frozen_target", lambda *a, **k: False)
     monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, stdout=b"", stderr=b"permission denied for table x"))
     q = state_cache.docker_query("some_db", "pgdt_platform")
     with pytest.raises(RuntimeError, match="permission denied"):
@@ -92,4 +90,4 @@ def test_check_contracts_q_has_both_routes_and_the_session_options_on_each():
     i = src.index("def q(sql, params=None):")
     body = src[i:i + 1400]
     assert "_dbc.dsn()" in body and "_dbc.psql(" in body and "options=_PGO" in body
-    assert '"docker","exec","-e","PGOPTIONS="' in body and '"-U",_dbc.user(),"-d",_dbc.database(_DB_CONTAINER)' in body
+    assert '"docker","exec","-e","PGOPTIONS="' in body and '"-U",_dbc.user(),"-d",_dbc.DEFAULT_DB' in body

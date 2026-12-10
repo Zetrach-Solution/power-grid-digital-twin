@@ -63,7 +63,7 @@ def docker_query(container, user):
         if _client.dsn():
             p = _client.psql(["-tA", "-F", "|", "-c", sql], options="-c default_transaction_read_only=on", capture_output=True)
         else:
-            p = subprocess.run(["docker", "exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on", "-i", container, "psql", "-U", user, "-d", _client.database(container),
+            p = subprocess.run(["docker", "exec", "-e", "PGOPTIONS=-c default_transaction_read_only=on", "-i", container, "psql", "-U", user, "-d", _client.DEFAULT_DB,
                                 "-tA", "-F", "|", "-c", sql], capture_output=True)
         if p.returncode:
             raise RuntimeError(p.stderr.decode("utf-8", "replace")[:200])

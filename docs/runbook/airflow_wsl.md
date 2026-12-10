@@ -16,14 +16,14 @@ Every command below is typed in a Windows terminal (PowerShell or Windows Termin
 
 ## Never do these
 
-The WSL2 virtual machine is shared with Docker Desktop, and so with both databases.
+The WSL2 virtual machine is shared with Docker Desktop, and so with the warehouse.
 
 - **Never run `wsl --shutdown` or `wsl --update`.** Either one stops Docker Desktop's
-  engine, and with it `pgdt-db` and the frozen baseline.
+  engine, and with it `pgdt-db`.
 - **Never edit `.wslconfig`; it is the project lead's.** Since 2026-11-24, `%USERPROFILE%\.wslconfig`
   caps the WSL2 virtual machine at 48 GB and 16 CPUs (`autoMemoryReclaim=gradual`), at the
   project lead's request, so that CI does not take the working compute of the people on this
-  host. The cap covers Docker Desktop as well as Ubuntu, so it also bounds both databases.
+  host. The cap covers Docker Desktop as well as Ubuntu, so it also bounds the warehouse.
   A change to it takes effect only when WSL restarts,
   which the line above leaves to the project lead.
 - **Never touch the `docker-desktop` distribution.** Airflow lives in `Ubuntu-24.04`.

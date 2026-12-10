@@ -26,7 +26,7 @@ SOURCE = "pgdt-test-db"
 @pytest.fixture(autouse=True)
 def _hermetic_environment(monkeypatch):
     """Whatever the runner holds (DT_DSN, DT_DB_ROLE, the PG* client variables), a test sees only what it sets itself."""
-    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "DT_DB_FROZEN_READ", "ALLOW_DB_WRITE",
+    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE",
                  "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSERVICE", "PGOPTIONS", "PGPASSFILE", "PGSSLMODE", "PGCONNECT_TIMEOUT"):
         monkeypatch.delenv(name, raising=False)
 # The roles of a warehouse frozen at T0 (db/e13_freeze.py): dbt_runner is NOLOGIN there, with the warehouse's own connection limit.
@@ -313,12 +313,10 @@ def test_a_failed_restore_there_fails_the_send_and_still_removes_the_local_worki
     assert FAILED in capsys.readouterr().err and left_behind(tmp_path) == []
 
 
-def test_check_writes_nothing_and_the_frozen_baseline_is_refused(tmp_path, source, capsys):
+def test_check_writes_nothing(tmp_path, source, capsys):
     fake = source()
     assert w.main(["devdb", "--check", "--container", SOURCE]) == 0
     assert [c[1] for c in fake.calls] == ["version", "inspect"]
-    assert w.main(["devdb", "dump", "--container", "pgdt_test_frozen", "--dir", str(tmp_path)]) == 1
-    assert "frozen baseline" in capsys.readouterr().err
 
 
 # ---- the ESI account: restore

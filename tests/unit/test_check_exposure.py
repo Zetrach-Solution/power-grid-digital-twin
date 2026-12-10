@@ -18,7 +18,7 @@ import check_exposure as c  # noqa: E402
 LISTENERS = [
     {"port": 5432, "address": "::1", "process": "wslrelay", "services": []},
     {"port": 5432, "address": "::", "process": "com.docker.backend", "services": []},
-    {"port": 55432, "address": "::", "process": "com.docker.backend", "services": []},
+
     {"port": 22, "address": "0.0.0.0", "process": "sshd", "services": ["sshd"]},
     {"port": 3389, "address": "0.0.0.0", "process": "svchost", "services": ["TermService", "Appinfo"]},
 ]

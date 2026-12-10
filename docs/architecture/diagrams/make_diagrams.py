@@ -994,7 +994,7 @@ def containers(to_be):
     E(d, "gateway", *cell(5, 2))
     E(d, "dbt", *cell(1, 3))
     E(d, "checks", *cell(2, 3))
-    E(d, "frozen_db", *cell(3, 3))
+
     E(d, "keycloak", *cell(5, 3))
     E(d, "marquez", *cell(1, 4), pad=3)
     E(d, "airflow", *cell(2, 4), pad=3)
@@ -1020,7 +1020,7 @@ def containers(to_be):
     Rl(d, "dbt_builds", [(135, 550), (135, 480)], at=(135, 510), maxw=100)
     Rl(d, "airflow_lineage", [(310, 700), (210, 700)], at=(260, 700), maxw=88)
     Rl(d, "checks_warehouse", [(385, 550), (385, 510), (185, 510), (185, 480)], at=(285, 510), maxw=110)
-    Rl(d, "checks_frozen", [(460, 585), (560, 585)], at=(510, 585), maxw=88)
+
     Rl(d, "airflow_dbt", [(330, 670), (330, 645), (135, 645), (135, 620)], at=(232, 645), maxw=100)
     Rl(d, "airflow_checks", [(420, 670), (420, 620)], at=(420, 645), maxw=100)
     Rl(d, "airflow_mlflow", [(460, 700), (810, 700)], at=(635, 700), maxw=200)
@@ -1155,7 +1155,7 @@ def c4_deployment():
     Inst(d, "lineage", 1080, 390, 190, 60, "OL")
     Inst(d, "otel", 1080, 460, 190, 60)
     Inst(d, "lake", 1080, 290, 190, 70, pad=2)
-    Inst(d, "frozen_db", 1080, 530, 190, 70, "PG", pad=2)
+
     Inst(d, "airflow_wsl", 1300, 390, 240, 70, "AF")
     Inst(d, "mlflow_wsl", 1300, 480, 240, 70, "ML")
     dags = [j["line"] for j in M["host_jobs"].values() if j.get("scheduler") == "Airflow"]

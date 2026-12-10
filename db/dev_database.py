@@ -26,8 +26,7 @@ and partitions are followed, and nothing in proprietary. Every step below is a n
 has a timeout and runs from an argument list (archive_warehouse.run; windowless on Windows), but the guard's query, which is dt/db's.
 
 On the Windows host (`dump`, `send`):
-  0. in the warehouse's container (--container, else the deployment's; the frozen baseline is refused, and dt/db must reach the same
-     one), the guard db/dev_database_init/guard.sql, read through dt/db with the allowlists bound by psycopg.sql: a view, materialized
+  0. in the warehouse's container (--container, else the deployment's; dt/db must reach the same one), the guard db/dev_database_init/guard.sql, read through dt/db with the allowlists bound by psycopg.sql: a view, materialized
      view, rule or foreign key outside proprietary on a relation in it, a function outside it whose body names it, a table the data
      catalog marks proprietary outside it, or a schema or extension in neither allowlist nor proprietary refuses the dump, naming the
      object;
@@ -311,15 +310,13 @@ def sha256(path):
 
 
 def source(args, profile=DEVDB):
-    """The warehouse's container, database and role, from the arguments or the deployment; the frozen baseline is refused, and so is
-    a record of another database than the warehouse's."""
+    """The warehouse's container, database and role, from the arguments or the deployment; a record of another database than the
+    warehouse's is refused."""
     from dt import config, paths
     database = config.deploy().get("database", {})
     container = args.container or database.get("container")
     if not container:
         w.stop("no container is named (--container, DT_DB_CONTAINER or database.container in conf/deploy)")
-    if container.endswith("_frozen"):
-        w.stop(f"refusing container {container}: the frozen baseline is not the warehouse")
     try:
         folder = None if args.check else pathlib.Path(args.dir or paths.setting(w.DIR_SETTING))
     except paths.Unset as e:
@@ -351,8 +348,8 @@ def guard(s):
     a run whose container or database is another, or a session with DT_DSN set, is refused: the guard reads the database pg_dump dumps."""
     from dt import db
     from dt.db import client, retired_names
-    reached = "DT_DSN" if db.dsn() else f"{db.container()} ({client.database()})"
-    if db.dsn() or db.container() != retired_names.live(s["container"]) or client.database() != s["db"]:
+    reached = "DT_DSN" if db.dsn() else f"{db.container()} ({client.DEFAULT_DB})"
+    if db.dsn() or db.container() != retired_names.live(s["container"]) or client.DEFAULT_DB != s["db"]:
         w.stop(f"the guard reads through dt/db, which reaches {reached}, not {s['container']} ({s['db']}): name the warehouse's "
                f"container in DT_DB_CONTAINER and leave DT_DSN unset")
     try:

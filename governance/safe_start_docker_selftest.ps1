@@ -1,7 +1,7 @@
 # Self-test of Stop-DatabasesCleanly in governance/safe_start_docker.ps1: the stop result must gate the kill.
 #
-# Runs throwaway containers (python:3.12-slim, no network, removed at the end), never the warehouse or
-# the frozen baseline, and fails (exit 1) unless every case behaves as the recovery script needs:
+# Runs throwaway containers (python:3.12-slim, no network, removed at the end), never the warehouse,
+# and fails (exit 1) unless every case behaves as the recovery script needs:
 #   A  a container that shuts down on SIGTERM and says so          -> Ok
 #   B  a container that ignores SIGTERM and is killed at the grace  -> NOT Ok (stopped, but no shutdown line)
 #   C  nothing running                                              -> Ok (nothing to stop)

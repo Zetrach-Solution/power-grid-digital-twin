@@ -146,16 +146,12 @@ same rows; migrate_067 compares the roll-up's floating-point sums and migrate_06
 relative 1e-12, as migrate_063 did its averages; migrate_070 compares the engine's PV input exactly, as text). `pv_mesh_1km`
 carries the stored table's `method` text as a constant, so its readers keep the same four columns.
 
-## Never the frozen baseline: three layers
+## Never the frozen Windows warehouse: three layers
 
-The frozen baseline (Paper A) and the frozen Windows warehouse have the same database name as the
-warehouse of record on ESI; only their ports (55432 and 5432) and the servers themselves differ, so a name
-match would let them through.
+The frozen Windows warehouse has the same database name as the warehouse of record on ESI; only its port
+(5432) and the server itself differ, so a name match would let it through.
 
-1. **The role.** `dbt_runner` is created by Platform's migration on `pgdt-db` only. **It must never
-   be created on the frozen server**, and the migration asserts it is not there when it runs against the
-   development database it was written for (a `dbt_runner` row in `pg_roles` of the frozen server is a
-   finding). With no such role, dbt cannot log in to the frozen server at all.
+1. **The role.** `dbt_runner` logs in on `pgdt-db`, the warehouse of record, only.
 
    **The password and the login.** The migration creates `dbt_runner` without a password. On the warehouse
    of record, `record restore` sets it from the file `dbt_runner` in `~/.config/pgdt/db` of `pgdt-svc`, and
@@ -171,7 +167,7 @@ match would let them through.
    (`pinned_system_identifier` in `dbt_project.yml`, 7715257019992313899; not a secret). The frozen Windows
    warehouse, 7652183840304943142, is refused by it. A server that cannot say who it is is refused. Any role may read it
    on PostgreSQL 16 (measured on a non-superuser role); if the grant is ever revoked the run fails closed.
-3. **The port.** Port 15432 only (`pinned_port`); 5432, 55432 and anything unexpected are refused. `--vars` can
+3. **The port.** Port 15432 only (`pinned_port`); 5432 and anything unexpected are refused. `--vars` can
    override the pins, which is how the guard is tested; no DAG or runbook step passes them.
 
 **When the pin changes.** `system_identifier` is made when a cluster is initialised, so it changes if the
@@ -182,7 +178,7 @@ identifier, so it needs no change. Who updates it: the control-plane engineer, i
 to `dbt_project.yml`, reviewed like any other. How: read the value from the rebuilt server with a
 read-only query, `select system_identifier from pg_control_system();`, confirm in the pull request
 that the server is the warehouse of record (port 15432, `docker port pgdt-db` as `pgdt-svc`), and change
-`pinned_system_identifier`. Never copy the value from a frozen server (port 5432 or 55432), and never override the pin on a command
+`pinned_system_identifier`. Never copy the value from the frozen Windows warehouse (port 5432), and never override the pin on a command
 line for a real run.
 
 Measured on a throwaway server: the wrong port, the wrong identifier and an unreadable identifier are each

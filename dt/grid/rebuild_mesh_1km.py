@@ -245,7 +245,7 @@ def main(argv=None, stored_loader=_stored_from_db, writer=_write_to_db, lock=Non
             return 3
         why = feat.check_write_target(
             env
-        )  # the warehouse (pgdt-db) or a pgdt_ throwaway; never a DSN, never the frozen baseline
+        )  # the warehouse (pgdt-db) or a pgdt_ throwaway; never a DSN
         if why:
             print("refused: " + why + ".")
             return 3

@@ -72,11 +72,11 @@ VENDOR_REFUSE = (
 
 
 def vendor_refuse():
-    """VENDOR_REFUSE and the names this host gives the warehouse and the frozen baseline (host settings, dt/db/retired_names.py), which the
-    repository does not write."""
+    """VENDOR_REFUSE and the names this host gives the warehouse (host settings, dt/db/retired_names.py), which the repository does not
+    write."""
     from dt.db import retired_names
 
-    host = {*retired_names.names_of("pgdt-db"), *retired_names.frozen_names()}
+    host = retired_names.names_of("pgdt-db")
     return (*VENDOR_REFUSE, *sorted(n.lower() for n in host if n.lower() not in VENDOR_REFUSE))
 
 

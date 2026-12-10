@@ -43,7 +43,7 @@ through Windows interop (decision 0009).
 
 **Where it writes.** The connection is DBT_PORT (default 15432, the warehouse of record's port, dbt's `pinned_port`), DBT_USER (dbt_runner) and DBT_DBNAME
 (lab_database), each overridable from the scheduler's environment; DBT_HOST defaults to 127.0.0.1.
-None of them is a secret. Before any model, `dbt/macros/guards.sql` refuses the frozen baseline, a
+None of them is a secret. Before any model, `dbt/macros/guards.sql` refuses any server but the warehouse of record, a
 schema other than the target's own (`dbt_prod` here), and a non-local host. DT_DSN and ALLOW_DB_WRITE are pinned empty so
 neither arrives from whoever started Airflow (the same pins as pgdt_verify).
 

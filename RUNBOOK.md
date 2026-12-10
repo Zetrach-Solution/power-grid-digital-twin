@@ -160,38 +160,37 @@ examples only (`<profile>` is that account's user profile folder, `<user>` its n
 | `PGDT_RUNNER_DIR` | only when `governance/elevated_tasks.ps1` part 4 is run | |
 | `PGDT_DB_CONTAINER_NAME` | the warehouse container's name on this host | the same name |
 | `PGDT_DB_VOLUME_NAME` | the warehouse volume's name on this host | |
-| `PGDT_FROZEN_CONTAINER_NAME` | the frozen baseline's container name on this host | the same name |
+
 | `PGDT_LEGACY_TASK_PREFIX` | the prefix of the database stack's own two scheduled tasks | |
 | `PGDT_SESSION_RUNNER_2` | the name of the runner of the logged-on session (deploy-staging) | |
 | `PGDT_MEMBERS_SITE_ADDRESS` | the members' site address: the host's one address on the IIS network | the same address, when this account runs `release_up.sh lan` |
 | `PGDT_MEMBERS_SITE_RANGE` | the IIS network range, in CIDR notation, for the firewall rule | |
 
-**Names the repository does not write.** The warehouse container, its volume, the frozen baseline's container, the database
+**Names the repository does not write.** The warehouse container, its volume, the database
 stack's two scheduled tasks and the runner of the logged-on session still carry, on this host, names that hold a person's
-name. The tree names them by role (`pgdt-db`, `pgdt-db-data`, the frozen baseline) and never spells the names they carry; each
-host gives them in the five settings above, read at run time (`dt/db/retired_names.py` maps `pgdt-db` to `PGDT_DB_CONTAINER_NAME`;
+name. The tree names them by role (`pgdt-db`, `pgdt-db-data`) and never spells the names they carry; each
+host gives them in the four settings above, read at run time (`dt/db/retired_names.py` maps `pgdt-db` to `PGDT_DB_CONTAINER_NAME`;
 `governance/lint_ratchet.py --check` refuses the name in any tracked file). Set them in the host env file of every account that
 runs PGDT code against the warehouse, the WSL account that runs Airflow included:
 
 ```
 PGDT_DB_CONTAINER_NAME=<the warehouse container's name, as docker ps shows it>
 PGDT_DB_VOLUME_NAME=<the warehouse volume's name, as docker volume ls shows it>
-PGDT_FROZEN_CONTAINER_NAME=<the frozen baseline's container name (port 55432)>
+
 PGDT_LEGACY_TASK_PREFIX=<the prefix the database stack's own backup and start tasks share>
 PGDT_SESSION_RUNNER_2=<the session runner's name (deploy-staging), as GitHub lists it>
 ```
 
 An account where `PGDT_DB_CONTAINER_NAME` is unset reaches a container called `pgdt-db`, which no container on this host is
 called before the cut-over: set it before that account runs anything. `governance/verify.py` fails, naming the setting, while
-either container setting does not resolve or names a container docker does not list. The database lock is `pgdt-db.lock`
+the container setting does not resolve or names a container docker does not list. The database lock is `pgdt-db.lock`
 whatever the settings say; while `PGDT_DB_CONTAINER_NAME` is set, the lock is also refused while the older file
 `<that name>.lock`, which checkouts from before the rename take, is held. `docker compose` reads `PGDT_DB_CONTAINER_NAME` and
 `PGDT_DB_VOLUME_NAME` from the `.env` beside `docker-compose.yml` (`.env.example`) and refuses to start without them. A
-command in this runbook that hands docker a name writes `"$PGDT_DB"` or `"$PGDT_FROZEN"`; set them in the shell first:
+command in this runbook that hands docker a name writes `"$PGDT_DB"`; set it in the shell first:
 
 ```bash
 PGDT_DB=$(python -I dt/paths.py PGDT_DB_CONTAINER_NAME)           # the warehouse container's name on this host
-PGDT_FROZEN=$(python -I dt/paths.py PGDT_FROZEN_CONTAINER_NAME)   # the frozen baseline's
 ```
 
 **The members' site's address.** The members' site listens on the host's one address on the IIS network, and its firewall rule
@@ -288,7 +287,7 @@ DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --verify   # exit 0
 ```
 
 `--repair` moves a digest only where the database records the line's old value and the file hashes to its new one; it takes the
-lock and refuses the frozen baseline as `--apply` does. Never point it at the frozen baseline. Other copies need no step of their
+lock as `--apply` does. Other copies need no step of their
 own: the development copy on ESI, the drill copy and any rehearsal copy carry the repaired rows from their next restore of a dump
 taken after the repair. A copy restored from an older dump shows *repair pending* again, and the same `--repair` on it clears it.
 
@@ -345,7 +344,7 @@ but it keeps `proprietary` and `exp_estimation`, which research may write ("Free
 seals its archives ("The sealed copy"). **Accepted risk: these archives have no copy off the host**, because the kind `warehouse`
 on the remote is ESI's and a kind has one writer; the frozen copy changes only by research writes to those two schemas. The
 database stack's own Windows backup task is disabled and kept, and the archives it wrote stay in the Windows account's
-`D:\backup\lab_database`. Neither timer covers the frozen baseline or the pgAdmin, Grafana and Metabase volumes (IWA-88).
+`D:\backup\lab_database`. Neither timer covers the pgAdmin, Grafana and Metabase volumes (IWA-88).
 
 `governance/check_backup_fresh.py` (`verify.py` runs it) judges the WSL backup and the sealed copy ("The WSL backup folders",
 below). It cannot read the ESI account's folder; on ESI, as `pgdt-svc`:
@@ -789,7 +788,7 @@ Their own reads, measured on 2026-12-03 on this host against the development war
 
 `governance/watchdog.py` runs every 10 minutes from the scheduled task
 `PGDT_DatabaseWatchdog`, which runs whether or not anyone is logged on (IWA-96). It
-checks that both databases accept connections (a stopped Docker engine fails this too)
+checks that the warehouse accepts connections (a stopped Docker engine fails this too)
 and that no service port is open to any address. The engine and the warehouse backup
 have one check each, `pgdt-docker-engine` and `pgdt-warehouse-backup-wsl` (next section).
 
@@ -842,7 +841,7 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-members-api` | the same run | 300 s, 600 s | `GET <origin>/api/v1/copy` (the API path of the deploy-time probe, `promote.py` `API_PROBE_PATH`) answered 200 within 10 s: the proxy, the API and its read of `pgdt_pub` answered |
 | `pgdt-docker-engine` | the same run | 300 s, 600 s | `docker info` exited 0 within 20 s |
 | `pgdt-pub-database` | the same run | 300 s, 600 s | `docker exec pgdt_pub pg_isready` (the container, role and database of `db/pub/apply_pub.py`) exited 0 within 20 s: `pgdt_pub` accepts connections. No credential is used |
-| the four daily checks of the host jobs pinged from outside the job (`pgdt-pub-backup-wsl`, `pgdt-seal-backups`, `pgdt-retention` and `pgdt-frozen-exposure`) | the job's last step, once the job runs `liveness_ping.py <name>` | 1 day, 1 to 1.5 h | the job finished |
+| the three daily checks of the host jobs pinged from outside the job (`pgdt-pub-backup-wsl`, `pgdt-seal-backups` and `pgdt-retention`) | the job's last step, once the job runs `liveness_ping.py <name>` | 1 day, 1 to 1.5 h | the job finished |
 | `pgdt-warehouse-backup-wsl` | `db/archive_warehouse.py --healthcheck warehouse-backup-wsl`, the systemd user timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account (02:00), the warehouse backup, through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the warehouse archive (the dump and the roles) is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_warehouse.log` there; "The nightly backup"). Since to-do E13's cut-over the copy it backs up is the frozen Windows warehouse; the warehouse of record's backup on ESI pings no check |
 | `pgdt-airflow-db-backup-wsl` | `db/archive_warehouse.py --healthcheck airflow-db-backup-wsl`, the systemd user timer `pgdt-airflow-db-backup-wsl` of the Ubuntu (WSL) account (03:15), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the archive of Airflow's metadata database is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_airflow.log` there). **Paused**: the WSL timer is disabled and the ESI timer `pgdt-airflow-db-backup` that took its place pings no check ("The data platform on ESI"); the row says what a ping meant |
 | `pgdt-keycloak-backup-wsl` | `db/archive_keycloak.py lan --healthcheck keycloak-backup-wsl`, the systemd user timer `pgdt-keycloak-backup-wsl` of the Ubuntu (WSL) account (01:45), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the members' site Keycloak archive is in place in the WSL account's own `DT_KEYCLOAK_BACKUP_DIR`, opens with the key and the retention ran, or a `/fail` ping whose body names the step (the reason is in `archive_keycloak.log` there; "The Keycloak backup") |
@@ -914,11 +913,11 @@ powershell -ExecutionPolicy Bypass -File governance\safe_start_docker.ps1
 ```
 
 It runs the four steps of `docs/runbook/docker_socket_recovery.md`, then shows
-that the engine and both databases answer. It changes nothing when they already
-do, and stops without touching a working engine when only a database is down. It refuses (exit 3) before stopping
-anything when `PGDT_DB_CONTAINER_NAME` or `PGDT_FROZEN_CONTAINER_NAME` does not resolve or names a container docker does not know.
+that the engine and the warehouse answer. It changes nothing when they already
+do, and stops without touching a working engine when only the warehouse is down. It refuses (exit 3) before stopping
+anything when `PGDT_DB_CONTAINER_NAME` does not resolve or names a container docker does not know.
 **Never choose "Reset to factory defaults"** in Docker Desktop: it deletes every
-Docker volume, both databases included.
+Docker volume on the host, the warehouse's included.
 
 ## Published ports of the development containers (2026-11-06)
 
@@ -927,12 +926,12 @@ A published port is a door on every address of the host unless it names one. Doc
 | Container | Port today | Intended bind | Firewall rule (inbound, enabled) | Defined in |
 |---|---|---|---|---|
 | `pgdt-db` | 5432 | `127.0.0.1:5432` | allow from the IIS network range (`PGDT_MEMBERS_SITE_RANGE`) and from the tailnet (100.64.0.0/10) | `docker-compose.yml` |
-| the frozen baseline | 55432 | `127.0.0.1:55432` | none | the freeze bundle (never written from this repository) |
+
 | the pgAdmin container | 5050 | `127.0.0.1:5050` | allow from the IIS network range and the tailnet | not in the repository |
 | the Grafana container | 4000 | `127.0.0.1:4000` | allow from the IIS network range and the tailnet | not in the repository |
 | the Metabase container | 3000 | `127.0.0.1:3000` | allow from the IIS network range and the tailnet | not in the repository |
 
-`pgdt-db` has published on `127.0.0.1:5432` only since 2026-11-23 11:04 JST: it was recreated from `docker-compose.yml` (the line from [#281](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/281)), the external volume `pgdt-db-data` kept, and its line left `governance/published_all_addresses_debt.txt`. The two firewall rules for 5432 stay for a week and then go the way of the other rules. The three tools below are recreated from `C:\srv\lab_database\docker-compose.tools.yml`, a file outside the repository that only the `lab-db` account and Administrators can write. They and the frozen baseline (on `127.0.0.1:55432` since 2026-11-24 21:24 JST) bind to `127.0.0.1`, so the ledger is empty.
+`pgdt-db` has published on `127.0.0.1:5432` only since 2026-11-23 11:04 JST: it was recreated from `docker-compose.yml` (the line from [#281](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/281)), the external volume `pgdt-db-data` kept, and its line left `governance/published_all_addresses_debt.txt`. The two firewall rules for 5432 stay for a week and then go the way of the other rules. The three tools below are recreated from `C:\srv\lab_database\docker-compose.tools.yml`, a file outside the repository that only the `lab-db` account and Administrators can write. They bind to `127.0.0.1`, so the ledger is empty.
 
 What was checked before choosing loopback (all read-only, or on a throwaway container):
 
@@ -940,7 +939,7 @@ What was checked before choosing loopback (all read-only, or on a throwaway cont
 - `pg_stat_activity` on `pgdt-db` showed no TCP client at the time of the check.
 - **The firewall rules for 5432, 5050, 3000 and 4000 were written to let the LAN and the tailnet in.** Someone may use pgAdmin, Metabase, Grafana or a SQL client over those paths. The logs of the three applications show no other client address in the last 14 days, but Metabase and pgAdmin do not log client addresses reliably, and the containers restarted on 2026-11-05, so absence in the logs is not proof of no use. A loopback bind removes that access; if anyone needs it, bind that port to the campus address, where a ruling opens it, instead of `0.0.0.0` (PGDT does not use the tailnet), and keep the matching firewall rule.
 
-**Recreating a container is a separate, announced step.** The bind changes only when the container is recreated, which stops it. For `pgdt-db` that is a stop of a database with a 15-minute stop grace period (`stop_grace_period` in the compose file): `docker compose up -d db` recreates it on the same external volume; never `docker compose down -v`. For the three applications and the frozen database, the recreate needs their original `docker run` flags, which are not in the repository; take them from `docker inspect` first and keep the same named volumes. The frozen database is Paper A's baseline: the project lead decides its recreate, with the same volume, the port binding as the only change and nothing written.
+**Recreating a container is a separate, announced step.** The bind changes only when the container is recreated, which stops it. For `pgdt-db` that is a stop of a database with a 15-minute stop grace period (`stop_grace_period` in the compose file): `docker compose up -d db` recreates it on the same external volume; never `docker compose down -v`. For the three applications, the recreate needs their original `docker run` flags, which are not in the repository; take them from `docker inspect` first and keep the same named volumes.
 
 ## The lineage view (Marquez)
 
@@ -2385,8 +2384,7 @@ setting binds new sessions only: a session already connected keeps its own defau
 a dbt session that is open. `--check` counts the other client sessions on the database, and reports any role with its own
 `default_transaction_read_only` (`--apply` refuses one set to off, since the freeze would not bind it).
 
-**Freeze**, as the superuser opt-in (logged by `dt/db`), under the database lock, never on the frozen baseline (the same refusal as
-`db/apply_migrations.py`):
+**Freeze**, as the superuser opt-in (logged by `dt/db`), under the database lock:
 
 ```bash
 python db/archive_warehouse.py freeze --check                     # not frozen; the role dbt_runner LOGIN; the sessions still connected
@@ -2660,8 +2658,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
 (`select system_identifier from pg_control_system()`). What follows from it:
 
 - **dbt** pins that server: `pinned_port: 15432` and `pinned_system_identifier: "7715257019992313899"` in `dbt/dbt_project.yml`,
-  which `dbt/macros/guards.sql` holds every run to. The frozen Windows warehouse (5432, `7652183840304943142`) and the frozen
-  baseline (55432) are refused. The DAG `pgdt_dbt`'s own `DBT_PORT` is 15432. The applied migrations and their rollbacks keep the
+  which `dbt/macros/guards.sql` holds every run to. The frozen Windows warehouse (5432, `7652183840304943142`) is refused. The DAG `pgdt_dbt`'s own `DBT_PORT` is 15432. The applied migrations and their rollbacks keep the
   Windows warehouse's identifier in their first statement: they ran there, and their ledger rows came to the record with the dump.
 - **The timers** (`conf/deploy/host_tasks.yaml`):
 

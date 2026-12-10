@@ -12,7 +12,7 @@ one runs from a scheduled task that runs whether or not anyone is logged on
 (PGDT_DatabaseWatchdog, declared in conf/deploy/host_tasks.yaml).
 
 Each run checks, every call with a time limit:
-  - databases  the warehouse (pgdt-db) and the frozen baseline accept connections (`pg_isready`,
+  - databases  the warehouse (pgdt-db) accepts connections (`pg_isready`,
                which needs no credentials); a stopped Docker engine fails here too;
   - exposure   no service port is open to any address (check_exposure).
 The engine and the warehouse backup are not checked here: each has one Healthchecks
@@ -63,7 +63,7 @@ from dt import paths  # noqa: E402
 
 STATE_SETTING = "DT_WATCHDOG_DIR"            # the host setting that names the state directory
 PG_ISREADY = r"C:\Program Files\PostgreSQL\16\bin\pg_isready.exe"   # where the Windows installer puts it, for a host whose PATH lacks it
-DATABASES = {"pgdt-db": 5432, "the frozen baseline": 55432}   # by role: pg_isready asks the port, never a container name
+DATABASES = {"pgdt-db": 5432}   # by role: pg_isready asks the port, never a container name
 LOG_LIMIT = 5_000_000
 PING_PREFIX = "watchdog-"                    # the check `databases` pings the Healthchecks check `watchdog-databases`, and so on
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)   # the task runs pythonw; a console program must open no window (0 off Windows)

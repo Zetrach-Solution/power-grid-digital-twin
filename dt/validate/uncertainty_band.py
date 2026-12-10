@@ -28,8 +28,7 @@ This module reads and compares. It has no write path, and none should be added. 
   that the session's TimeZone does not matter;
 - the column names and types.
 
-The pinned values were read on 2026-09-15 with `BEGIN READ ONLY`. They are identical in
-`pgdt-db` and in the frozen baseline.
+The pinned values were read on 2026-09-15 with `BEGIN READ ONLY` in `pgdt-db`.
 
 Usage:
     DT_DB_CONTAINER=<container> python dt/validate/uncertainty_band.py

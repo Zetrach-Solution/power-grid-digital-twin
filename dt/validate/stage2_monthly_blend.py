@@ -38,8 +38,7 @@ import numpy as np
 import pandas as pd
 from scipy.optimize import nnls
 
-# For frozen reproductions: the database container name comes from the environment (default: the current development database).
-#   A reproduction on the frozen baseline names its container in DT_DB_CONTAINER (the host setting PGDT_FROZEN_CONTAINER_NAME).
+# The database container name comes from the environment (default: the current development database).
 from dt.db import container as _resolve_db_container
 
 _DB_CONTAINER = _resolve_db_container()
