@@ -9,9 +9,7 @@ It runs through the backups' entry point, db/archive_warehouse.py, whose first a
 copy extends the canonical backup mechanism (docs/architecture/model.yaml, concern backups) and adds no runnable script of its own.
 
 The ruling (the project lead, 2026-12-01, gap S4; decision 0054; RUNBOOK "Off-site copy (OneDrive)"): the backups' off-site copy goes to the
-project lead's OneDrive (about 1 TB), the warehouse archive with its proprietary (NDA) schema included, **encrypted archives only**.
-That is the whole exception to the rule that proprietary data goes
-to no third party but the AI provider: no plain file, no extract, no other service. So:
+project lead's OneDrive (about 1 TB), **encrypted archives only**: no plain file, no extract, no other service. So:
 
   - only the newest `*.7z` of each WSL backup is copied (check_backup_fresh.TWINS: the warehouse and the Airflow database in DT_BACKUP_DIR,
     the publication database in DT_PUB_BACKUP_DIR, the members' site Keycloak in DT_KEYCLOAK_BACKUP_DIR, its stack lan or, on the production

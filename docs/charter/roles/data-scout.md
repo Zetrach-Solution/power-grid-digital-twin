@@ -42,7 +42,7 @@ It must not:
 - write to the repository, the database or any served port;
 - decide that a source is observation rather than truth, or that terms allow a use they
   do not clearly state. It writes what the terms say and marks what is unclear;
-- read `proprietary`, the frozen database, or `<profile>\Workspace\ESI_ClientPanel`.
+- read `<profile>\Workspace\ESI_ClientPanel`.
 
 ## 4. Autonomy
 

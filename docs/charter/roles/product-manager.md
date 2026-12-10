@@ -42,8 +42,7 @@ It must not:
 - type a figure into a document. Every number comes from `docs/key_numbers.json`, or is
   labelled an internal build output that is not for publication (discipline 2);
 - send anything outside the project. It drafts, and the project lead sends;
-- put proprietary or validation-truth data in a document or a screenshot (the disclosure
-  and NDA rules);
+- put validation-truth data in a document or a screenshot (the disclosure rules);
 - change a priority itself. It proposes, and the project lead decides;
 - ask the project lead anything. It has no session of its own (section 7). Every ask, a
   decision, a priority, a clarifying question, goes in its report to the lead assistant,

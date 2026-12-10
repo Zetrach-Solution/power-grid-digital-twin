@@ -144,11 +144,6 @@ containers:
     technology: Python 3.12
     description: contracts, golden
     to_be: {description: contracts; loads run_results, slices: "4"}
-  frozen_db:
-    name: Paper A baseline
-    technology: PostgreSQL
-    shape: cylinder
-    description: frozen, never written
   marquez:
     name: Marquez
     technology: OpenLineage
@@ -344,7 +339,7 @@ relations:
   dbt_builds: {from: dbt, to: warehouse_db, verb: Builds models, protocol: SQL}
   airflow_lineage: {from: airflow, to: marquez, verb: Sends run events, protocol: OpenLineage}
   checks_warehouse: {from: checks, to: warehouse_db, verb: "Checks contracts, goldens", protocol: "SQL, read-only"}
-  checks_frozen: {from: checks, to: frozen_db, verb: Compares with Paper A, protocol: "SQL, read-only"}
+
   airflow_dbt: {from: airflow, to: dbt, verb: Runs dbt build, protocol: CLI, to_be: {protocol: "CLI, dbt-ol"}}
   airflow_checks: {from: airflow, to: checks, verb: Runs verify daily, protocol: process,
                    to_be: {verb: Runs the contracts daily}}
@@ -511,13 +506,7 @@ deployment:
       technology: OpenTelemetry
       binds: ["127.0.0.1:4317", "127.0.0.1:4318"]
       defined_by: {outside: "outside this repository (ARCHITECTURE.md section 5)"}
-    frozen_db:
-      name: Frozen baseline
-      node: docker
-      containers: [frozen_db]
-      binds: ["127.0.0.1:55432"]
-      note: read-only
-      defined_by: {outside: "the freeze bundle ..\\202607_PowerGridDT_freeze_v65"}
+
     airflow_wsl:
       name: Airflow
       node: ubuntu
@@ -564,9 +553,9 @@ host_jobs:
             pgdt-warehouse-pitr-check (ESI)]
     checks: [keycloak-backup-wsl, warehouse-backup-wsl, seal-backups, pub-backup-wsl, airflow-db-backup-wsl, offsite-backup-wsl]
   housekeeping:
-    line: "retention 03:40; frozen exposure 07:30"
-    tasks: [PGDT_Retention, PGDT_FrozenExposureCheck]
-    checks: [retention, frozen-exposure]
+    line: "retention 03:40"
+    tasks: [PGDT_Retention]
+    checks: [retention]
   liveness:
     line: liveness and availability, every 5 min
     tasks: [PGDT_LivenessPing (the availability probe), liveness ping WSL timer (t0)]
@@ -760,7 +749,7 @@ concerns:
         why: "checks of a gateway stack of its own"
       - path: governance/watchdog.py
         second: untracked
-        why: "probes the engine, the warehouse, the frozen baseline, the backup and the exposure itself"
+        why: "probes the engine, the warehouse, the backup and the exposure itself"
     elsewhere: []
   status_surfaces:
     description: where a person reads whether the system is all right
@@ -1181,9 +1170,9 @@ names:
   retired:
     # the warehouse database and its schemas
     - {name: lab_database, kind: database, target: pgdt_db, stage: 3,
-       note: "stage 2: code and conf/deploy name pgdt_db, mapped to lab_database by dt/db/retired_names.py; dt/db names the frozen baseline's database apart (FROZEN_DB), because it is lab_database too and keeps it"}
+       note: "stage 2: code and conf/deploy name pgdt_db, mapped to lab_database by dt/db/retired_names.py"}
     - {name: lab_data, kind: schema, target: open, decide: "project lead: its medallion layer (see layers)", stage: 3,
-       note: "ALTER SCHEMA ... RENAME keeps OIDs, grants and policies; a compatibility schema of pass-through views serves readers for one release; until then code that must name the schema takes dt/db's ESTIMATES_SCHEMA (db/dev_database.py's allowlist), as dt/db names the frozen baseline's database once (FROZEN_DB)"}
+       note: "ALTER SCHEMA ... RENAME keeps OIDs, grants and policies; a compatibility schema of pass-through views serves readers for one release; until then code that must name the schema takes dt/db's ESTIMATES_SCHEMA (db/dev_database.py's allowlist)"}
     - {name: "'lab' (metadata.table_catalog.sensitivity)", kind: stored value, target: internal, stage: 3,
        note: "a new migration on each side (warehouse and pgdt_pub), the CHECK accepting both for the release; the pgdt_pub side is publication"}
     - {name: "student_ro, researcher_rw, pi_admin", kind: database role, target: open, ratchet: false, stage: 3,
@@ -1235,16 +1224,15 @@ names:
        target: "PGDT-data-engineer/1.0 with a contact address", stage: 2,
        note: "stage 2: the three fetchers send USER_AGENT of dt/ingest/polite_http.py, which names the project and its repository"}
     - {name: "lab_database in VENDOR_REFUSE (dt/publish/grid_platform.py)", kind: deny-list, target: "keep, and add the new names",
-       stage: 2, note: "a deny-list, not a name: the old names stay in it, beside pgdt-db and pgdt_db; the names a host gives the warehouse and the frozen baseline join it at run time (vendor_refuse)"}
+       stage: 2, note: "a deny-list, not a name: the old names stay in it, beside pgdt-db and pgdt_db; the names a host gives the warehouse join it at run time (vendor_refuse)"}
     - {name: "the warehouse container's name in the Healthchecks description of watchdog-databases (orchestration/healthchecks_sync.py)", kind: text,
-       target: "the warehouse database", stage: 2, ratchet: false, note: "the description is synced to Healthchecks: it now names pgdt-db and the frozen baseline"}
+       target: "the warehouse database", stage: 2, ratchet: false, note: "the description is synced to Healthchecks: it now names pgdt-db"}
     - {name: '"Lab list", "The laboratory", "Signed-in members and the lab"', kind: member-facing copy, target: open, stage: 1,
        decide: "a glossary term first, then its own copy pull request (served text; the pinned copy counts move)"}
     - {name: "the lab, the lab database, lab schemas, lab stack (prose)", kind: prose, target: "the warehouse database, the warehouse schemas, the database stack", stage: 1}
   unchanged:
     names:
-      - {name: "the frozen baseline's container", kind: container, host_setting: PGDT_FROZEN_CONTAINER_NAME,
-         why: "Paper A's frozen baseline (port 55432, its database lab_database, its volume): never written and never renamed (the ruling); its name on the host comes from the host setting, and every guard that refuses it by name reads it there"}
+
       - {name: "the host's Windows account domain", kind: host, why: "not PGDT's (the ruling)"}
       - {name: IWA-NNN, kind: issue key, why: "Linear keys in history; renamed only by changing the Linear team key"}
       - {name: "lab_database_history, _pre_migrate_069, _pre_migrate_070, _wsl (folders under the Windows backup root)", kind: folder,
@@ -1262,7 +1250,7 @@ names:
     - {name: pgdt_migrator, kind: database role,
        note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
     - {name: pgdt_engine, kind: database role,
-       note: "the production engine's own login role of decision 0065: no rights on validation, the examiner statistics or proprietary, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
+       note: "the production engine's own login role of decision 0065: no rights on validation or the examiner statistics, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
     - {name: pgdt_ingest, kind: database role,
        note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
     - {name: pgdt_transform, kind: database role,

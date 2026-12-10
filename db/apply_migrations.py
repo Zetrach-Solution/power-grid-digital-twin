@@ -8,7 +8,7 @@ Usage:
   python db/apply_migrations.py --status    # what is applied and what is not (the default)
   python db/apply_migrations.py --apply     # apply the unapplied ones, in order
   python db/apply_migrations.py --verify    # detect an edit of an applied file (sha256 comparison)
-  python db/apply_migrations.py --repair    # realign recorded digests to db/checksum_repairs.txt (one transaction, never the frozen baseline)
+  python db/apply_migrations.py --repair    # realign recorded digests to db/checksum_repairs.txt (one transaction)
 
 Checksum repair (Flyway's `repair`): an applied file may be edited only where no statement changes (a comment, the text of a message), after review, and
 with a line in db/checksum_repairs.txt (`version|old_sha16|new_sha16|reason`). Until --repair runs, --verify and --status show that version as
@@ -34,10 +34,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import migration_txn  # one transaction per file with its ledger row (see that module)
 
-# ★For the frozen baseline and reproductions: the database container is set by an environment variable (the default is the current development database).
-#   A reproduction on the frozen baseline names its container in DT_DB_CONTAINER (the host setting PGDT_FROZEN_CONTAINER_NAME).
+# The database container is set by an environment variable (the default is the current development database).
 from dt.db import container as _resolve_db_container
-from dt.db.client import database as _database
+from dt.db.client import DEFAULT_DB as _DATABASE
 
 _DB_CONTAINER = _resolve_db_container()
 
@@ -87,7 +86,7 @@ def _load_repairs():
 REPAIRS = _load_repairs()
 
 def psql(sql, fetch=True, stdin=None, flags=()):
-    cmd = ["docker","exec","-i",_DB_CONTAINER,"psql","-U","postgres","-d",_database(_DB_CONTAINER),"-v","ON_ERROR_STOP=1"]
+    cmd = ["docker","exec","-i",_DB_CONTAINER,"psql","-U","postgres","-d",_DATABASE,"-v","ON_ERROR_STOP=1"]
     cmd += ["-tA","-F","|","-c",sql] if stdin is None else list(flags)
     p = subprocess.run(cmd, input=stdin, capture_output=True)
     if p.returncode:
@@ -181,11 +180,9 @@ if MODE == "--apply" and not todo:
     print("\nNothing to apply (up to date)"); sys.exit(0)
 if MODE in ("--apply", "--repair"):
     sys.path.insert(0, ROOT)
-    from dt.db import client as _dbclient
     from dt.db import lock as _dblock  # a migration excludes the gate and other writers (IWA-150)
-    _dbclient.refuse_frozen_target(_DB_CONTAINER, force=True)   # never the frozen baseline, whatever DT_DB_CONTAINER says
     _dblock.acquire_for_process("apply_migrations")
-    # --repair: the same refusal and the same lock as --apply, then the repair alone (it exits)
+    # --repair: the same lock as --apply, then the repair alone (it exits)
     if MODE == "--repair":
         _repair()
     for v, f, s, b in todo:

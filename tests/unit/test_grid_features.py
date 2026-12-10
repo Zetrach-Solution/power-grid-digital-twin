@@ -235,16 +235,15 @@ def test_apply_refuses_an_unnamed_target_and_prints_the_one_it_has(raw, capsys):
     assert _apply(raw, spy) == 0 and "target database container: pgdt_grid" in capsys.readouterr().out
 
 
-def test_the_loader_writes_only_to_the_warehouse_or_a_pgdt_throwaway_never_a_dsn_or_the_frozen_baseline(raw, capsys):
+def test_the_loader_writes_only_to_the_warehouse_or_a_pgdt_throwaway_never_a_dsn(raw, capsys):
     from dt.db import retired_names
 
     spy, taken = _Spy(), []
     base = {"ALLOW_DB_WRITE": "1"}
     refused = [
-        {**base, "DT_DB_CONTAINER": "frozen_baseline"},
-        {**base, "DT_DB_CONTAINER": "Frozen_Baseline"},
-        {**base, "DT_DB_CONTAINER": "pgdt_frozen_copy"},
-        {**base, "DT_DB_CONTAINER": "pgdt-db", "DT_DSN": "postgresql://postgres@localhost:55432/lab_database"},
+        {**base, "DT_DB_CONTAINER": "other_db"},
+        {**base, "DT_DB_CONTAINER": "Other_Db"},
+        {**base, "DT_DB_CONTAINER": "pgdt-db", "DT_DSN": "postgresql://postgres@localhost:5432/lab_database"},
         {**base, "DT_DB_CONTAINER": "pgdt_grid", "DT_DSN": "x"},
         {**base, "DT_DB_CONTAINER": "postgres"},
         {**base, "DT_DB_CONTAINER": "pgdt-dbx"},
@@ -259,13 +258,13 @@ def test_the_loader_writes_only_to_the_warehouse_or_a_pgdt_throwaway_never_a_dsn
     for ok in ("pgdt-db", "pgdt-db", "pgdt_grid", "pgdt_rehearsal_w1"):        # the warehouse by its pgdt name or the name it carries today
         assert _apply(raw, spy, env={**base, "DT_DB_CONTAINER": ok}, lock=lambda: None) == 0, ok
     out = capsys.readouterr().out
-    assert "frozen Paper A baseline" in out and "DT_DSN is set" in out and f"neither the warehouse container ({retired_names.live('pgdt-db')}) nor a pgdt_ throwaway" in out    # the live name until B6
+    assert "DT_DSN is set" in out and f"neither the warehouse container ({retired_names.live('pgdt-db')}) nor a pgdt_ throwaway" in out    # the live name until B6
 
 
 def test_check_write_target_is_a_pure_answer():
     assert gf.check_write_target({"DT_DB_CONTAINER": "pgdt-db"}) is None
     assert gf.check_write_target({"DT_DB_CONTAINER": "pgdt_x1"}) is None
-    assert "frozen" in gf.check_write_target({"DT_DB_CONTAINER": "frozen_baseline"})
+    assert "neither the warehouse container" in gf.check_write_target({"DT_DB_CONTAINER": "other_db"})
     assert "DT_DSN" in gf.check_write_target({"DT_DB_CONTAINER": "pgdt-db", "DT_DSN": "x"})
     assert "name the target" in gf.check_write_target({})
 
@@ -274,7 +273,6 @@ def test_the_warehouse_by_the_name_this_host_gives_it_is_a_write_target(monkeypa
     """DT_DB_CONTAINER names the warehouse by its physical name, as every account did before the rename: accepted when the host setting gives
     that name, from the environment passed, the process environment or the host env file; refused with the setting named when it does not."""
     monkeypatch.delenv("PGDT_DB_CONTAINER_NAME", raising=False)
-    monkeypatch.delenv("PGDT_FROZEN_CONTAINER_NAME", raising=False)
     physical = {"DT_DB_CONTAINER": "warehouse_on_host"}
     why = gf.check_write_target(physical)
     assert "neither the warehouse container (pgdt-db)" in why and "set PGDT_DB_CONTAINER_NAME" in why
@@ -285,11 +283,9 @@ def test_the_warehouse_by_the_name_this_host_gives_it_is_a_write_target(monkeypa
     assert "PGDT_DB_CONTAINER_NAME" not in gf.check_write_target({"DT_DB_CONTAINER": "other"})            # set: no hint, still refused
     monkeypatch.delenv("PGDT_DB_CONTAINER_NAME")
     env = tmp_path / "host.env"
-    env.write_text("PGDT_DB_CONTAINER_NAME=warehouse_on_host\nPGDT_FROZEN_CONTAINER_NAME=paper_a_db\n", encoding="utf-8")
+    env.write_text("PGDT_DB_CONTAINER_NAME=warehouse_on_host\n", encoding="utf-8")
     monkeypatch.setenv("PGDT_HOST_ENV", str(env))
     assert gf.check_write_target(physical) is None                                                       # in the host env file
-    assert "frozen" in gf.check_write_target({"DT_DB_CONTAINER": "paper_a_db"})                          # the frozen baseline by its host name
-    assert "frozen" in gf.check_write_target({"DT_DB_CONTAINER": "x", "PGDT_FROZEN_CONTAINER_NAME": "x"})
 
 
 def test_the_default_lock_is_taken_under_the_tool_name(raw, monkeypatch, tmp_path):

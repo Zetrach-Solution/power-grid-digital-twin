@@ -30,11 +30,10 @@ have changed what they do on error. Moving them onto the higher shapes is a
 separate, per-module change, and it is where their silent error handling gets
 fixed (see IWA-62).
 
-The hardcoded container name was the one that mattered. `CLAUDE.md` forbids
-writing to the frozen Paper A baseline, and the protection it relies on is
-`DT_DB_CONTAINER`. The 44 modules that once named the container did not read it:
-pointed at the frozen database, they still opened the development one. None is
-left, and a unit test fails on a new one.
+The hardcoded container name was the one that mattered: the protection against
+writing to the wrong database is `DT_DB_CONTAINER`. The 44 modules that once named
+the container did not read it: pointed at another database, they still opened the
+development one. None is left, and a unit test fails on a new one.
 
 Contract C20 is a ratchet — a module may leave its list, never join it.
 

@@ -27,7 +27,7 @@ def test_empty_findings_approve():
     assert d["approve"] and d["action"] == "approve" and d["reasons"] == [] and all(d["conditions"].values())
 
 
-@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/reviewer.yml", "governance/policy.py", "dt/engine/registry.py", "dbt/firewall_check.py"])
+@pytest.mark.parametrize("path", [".github/CODEOWNERS", ".github/workflows/reviewer.yml", "governance/policy.py", "dt/engine/registry.py", "dbt/grants.yml"])
 def test_owned_and_workflow_paths_do_not_stop_the_approval(path):
     assert decide(changed_paths=[path])["approve"]      # the ruleset holds the merge for the code owner by itself
 

@@ -1,7 +1,7 @@
 """No file under dt/ or pipelines/ writes the container's name as a literal without reading DT_DB_CONTAINER.
 
-CLAUDE.md says never to write to the frozen baseline, and that protection rests on the environment variable. A file that names the
-development container and ignores the variable reaches the development database even when pointed at the freeze bundle. The
+The protection against writing to the wrong database rests on the environment variable. A file that names the
+development container and ignores the variable reaches the development database even when pointed elsewhere. The
 code reaches a database through `dt/db` (which is exempt: a file whose parent folder is named `db`).
 """
 import pathlib

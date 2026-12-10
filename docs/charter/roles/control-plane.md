@@ -43,8 +43,7 @@ It must not:
 - write to the development database, except through its own tests, which run in an
   isolated namespace (IWA-150), and through the dbt project into the `dbt_dev` schema only,
   once the platform engineer's migration has created that schema and its grant. It never
-  writes `canonical`, `public_data`, `validation` or `proprietary`, and never touches
-  the frozen baseline;
+  writes `canonical`, `public_data` or `validation`;
 - review a pull request, or post under the reviewer identity;
 - change who may merge what. A change to who clears a path is a change to
   `governance/policies/` or to a decision, class authority, which its owner drafts and the

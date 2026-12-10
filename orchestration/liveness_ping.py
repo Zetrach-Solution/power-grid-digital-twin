@@ -39,7 +39,7 @@ import sys
 import urllib.request
 
 NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups",
-         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention", "frozen-exposure",
+         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",
          "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",
          "check-results", "offsite-backup-wsl")
 SIGNALS = ("start", "fail")

@@ -38,12 +38,11 @@ def test_the_first_statement_refuses_any_server_but_the_development_one_and_noth
     assert code.index("CREATE ROLE") > first and code.index("CREATE SCHEMA") > first
 
 
-def test_the_pinned_identity_is_the_windows_warehouses_where_it_was_applied_and_not_the_frozen_servers():
+def test_the_pinned_identity_is_the_windows_warehouses_where_it_was_applied():
     # Applied on the Windows warehouse before E13's cut-over; its ledger row came to the warehouse of record with the dump, so it never runs
     # there. An applied migration is not edited (its checksum is in the ledger), so it keeps that server's identity, not dbt's pin today.
     pin = str(yaml.safe_load((REPO / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"))["vars"]["pinned_system_identifier"])
     assert "'7652183840304943142'" in SQL and f"'{pin}'" not in SQL
-    assert "7667772793168588838" not in SQL                  # the frozen baseline's identity (read 2026-10-06)
 
 
 def test_it_sets_no_password_and_no_privilege_that_grants_yml_does_not_declare():
@@ -116,7 +115,6 @@ def test_the_assertions_cover_attributes_schemas_relations_writes_creates_owners
 
 def test_the_reversal_and_the_window_it_rides_are_stated():
     assert "DROP OWNED BY dbt_runner" in SQL and "DROP ROLE dbt_runner" in SQL
-    assert "never on the frozen baseline" in SQL or "never exist" in SQL or "NEVER exist" in SQL
     assert "later write window, not D4" in SQL
 
 

@@ -48,7 +48,7 @@ Read as three tiers rather than five phases.
 
 - **The first two batches of the DAO migration** (`docs/BACKLOG.md` item 1).
   The 44 modules that once hardcoded the container name did not read
-  `DT_DB_CONTAINER`: pointed at the frozen database, they opened
+  `DT_DB_CONTAINER`: pointed at another database, they opened
   the development one anyway. None is left, and a unit test keeps it so. Accuracy work is a candidate compared against a
   fixed baseline, dozens of times. That comparison needs an isolated database,
   and today the isolation is absent rather than weak.
@@ -82,7 +82,7 @@ Read as three tiers rather than five phases.
 ### Tier 2 — now, because it costs conversation rather than engineering
 
 The five questions under *Waiting on someone else*, plus two more added on
-2026-09-08: whether the non-NDA half may be released as open source, and whether
+2026-09-08: whether the repository may be released as open source, and whether
 staging may live on commercial cloud. Their latency is not ours to control, so
 asking them late puts somebody else's response time on our critical path.
 
@@ -118,7 +118,7 @@ Tracked on IWA-99.
 |---|---|---|---|
 | 1 | after the sprint, on this host | MLflow · dbt · Parquet/Delta Lake | comparing experiments against a champion; the canonical and publication layers as tested models with lineage; content-hashed snapshots of run inputs, and the web product's analytics layer |
 | 2 | the on-prem Linux server is available | databases off Docker Desktop · Airflow, moving there from WSL2 · Prometheus/Grafana alerting | a runtime that survives reboots and app updates (IWA-88, IWA-96); an hourly series of 52 million points per scenario; one dependency graph for refreshes, backups, health checks and the map. Airflow is the exception to the trigger: it runs on this host now, in WSL2 Ubuntu, and is not held to the sprint's exit check (decision 0009) |
-| 3 | cloud hosting is purchased, before company logins | Terraform · S3 lakehouse (publication tier only) · ECS/EKS | hosting the web product; NDA data stays on-premises (C28) |
+| 3 | cloud hosting is purchased, before company logins | Terraform · S3 lakehouse (publication tier only) · ECS/EKS | hosting the web product |
 | showcase | alongside, about a fifth of the effort | Kafka/Redpanda · Flink or Spark Structured Streaming | a live-grid pilot on public real-time feeds. PGDT has no streaming source today |
 
 New capability is chosen in favour of directions that genuinely need these tools:
@@ -146,8 +146,8 @@ already; it appears again because this is a second reason it matters.
 - [ ] **A database role per standing agent, and an experiment schema for
       estimation.** Grants follow `governance/policies/layering.yaml`; where two
       roles write one schema, the split is pinned table by table.
-      *Done-check:* connected as the estimation role, a read of `proprietary` is
-      refused, a read of `validation` succeeds (decision 0003), a write outside its
+      *Done-check:* connected as the estimation role, a read of `validation`
+      succeeds (decision 0003), a write outside its
       experiment schema is refused, and a write to its experiment schema succeeds.
       *Progress 2026-09-11 (IWA-63):* `db/migrate_018_agent_roles.sql` is written
       and rehearsed, but **not applied**. The rehearsal ran in a throwaway container
@@ -536,7 +536,7 @@ imagined customer produces contracts nobody uses and everybody maintains.
       dimension-by-dimension self-assessment, currently carrying a C — would have
       shipped to the sponsor companies under any dump driven by schema name.
       *Done-check:* met. C28 was shown to fail before the migration and pass after.
-- [ ] **Split the database in two.** Development (76 GB, NDA inside, never leaves
+- [ ] **Split the database in two.** Development (76 GB, never leaves
       the machine) and publication (the registered `public` tables — 1.04 GB
       measured 2026-09-08, seventy-three times smaller). Only the publication
       database travels to staging, and the dump is driven by the registration
@@ -668,7 +668,7 @@ Not blocked work — work that cannot start until an answer arrives.
 |---|---|---|
 | What is the private data companies would upload — scenario parameters, or their own metering? | the sponsor companies | isolation strength; Phase 1 tenancy design |
 | May published data be hosted on commercial cloud? | the professor / ESI | where staging lives. The hybrid design retreats either way, so this does not block Phase 0–2 |
-| May the non-NDA half be released as open source? | the professor / ESI | nothing today, but the answer shapes how the repository is written from here — a repository that will be public is written differently from one that will not, and retrofitting that is expensive |
+| May the repository be released as open source? | the professor / ESI | nothing today, but the answer shapes how the repository is written from here — a repository that will be public is written differently from one that will not, and retrofitting that is expensive |
 | Regenerate the ten published v5R runs? | the professor | provenance debt |
 | Unify the two `norm2` implementations? | the professor | a caliber change |
 | Prediction-interval calibration versus the evaluation data | the professor | Phase 5 |

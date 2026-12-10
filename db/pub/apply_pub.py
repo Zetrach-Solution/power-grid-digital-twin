@@ -7,9 +7,8 @@
 
 Each migration runs with psql -1 (one transaction) and its schema_migrations record is in the same input, so a failure partway leaves neither the
 tables nor the record, and the re-run starts clean.
-It never touches the development database: it refuses the warehouse container by either of its names (dt/db/retired_names.py) and the
-frozen baseline by the name this host gives it (the host setting PGDT_FROZEN_CONTAINER_NAME), and each migration also
-refuses to run in a database that is not called pgdt_pub. The administrative role is DT_PUB_ADMIN_USER (default: the container's own superuser).
+It never touches the development database: it refuses the warehouse container by either of its names (dt/db/retired_names.py), and each
+migration also refuses to run in a database that is not called pgdt_pub. The administrative role is DT_PUB_ADMIN_USER (default: the container's own superuser).
 """
 import argparse
 import hashlib
@@ -23,7 +22,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 from dt.core import seal  # noqa: E402
 from dt.db import retired_names  # noqa: E402
 
-REFUSED = (*sorted(retired_names.names_of("pgdt-db")), *sorted(retired_names.frozen_names()))
+REFUSED = tuple(sorted(retired_names.names_of("pgdt-db")))
 DATABASE = "pgdt_pub"
 # The role that applies migrations and dumps is a named setting, not a literal in a command (governance/superuser_literal_debt.txt may not gain a line).
 # The pub container is created with the superuser postgres, which is the default.

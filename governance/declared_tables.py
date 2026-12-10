@@ -25,7 +25,7 @@ The two sets it compares:
 
 Relations are named database.schema.table, so a schema of the same name in the two databases cannot be confused.
 
-Out of scope, each with its reason (OUT_OF_SCOPE_SCHEMAS, and the three rules after it): the validation and proprietary schemas, the
+Out of scope, each with its reason (OUT_OF_SCOPE_SCHEMAS, and the three rules after it): the validation schema, the
 server's own schemas, an extension's own objects, a partition (its parent is what is declared), and a relation the catalogue marks
 evaluation_only or source.
 
@@ -70,7 +70,6 @@ TARGET_SCHEMAS = target_schemas()
 
 OUT_OF_SCOPE_SCHEMAS = {
     "validation": "the evaluation data: dbt holds no grant on the schema (dbt/grants.yml), so dbt cannot declare it",
-    "proprietary": "the paid NDA smart-meter data: dbt holds no grant on it, dbt/firewall_check.py forbids the dbt project to name it, and C13 keeps its register",
     "information_schema": "the SQL standard's catalogue views: the server's own",
 }
 SYSTEM_PREFIX = "pg_"            # pg_catalog, pg_toast and a session's temporary schemas (pg_temp_N): the server's own
@@ -82,7 +81,7 @@ WHY_EVALUATION = ("marked evaluation_only or source in the catalogue (metadata.t
 # One row per relation of the warehouse database: schema, name, kind, whether it is a partition, whether an extension owns it, whether
 # information_schema.tables lists it to the reading role, and whether the catalogue marks it evaluation_only or source. Partitions, extension objects
 # and marked relations are read so they can be counted out by name. The
-# schemas out of scope are left out in the query itself, so no name of a proprietary or validation table leaves the database here. The list
+# schemas out of scope are left out in the query itself, so no name of a validation table leaves the database here. The list
 # and the prefix are bound as values (CATALOGUE_PARAMS, through the runner's q(sql, params) and dt.db's binding), never formatted in (#345).
 CATALOGUE_SQL = """
 SELECT n.nspname, c.relname, c.relkind::text, c.relispartition,
@@ -206,7 +205,7 @@ def first_version(path=BASELINE, root=ROOT):
 
 
 # The development database on ESI (db/dev_database.py), which the gates workflow's database job reads, is the warehouse less the schemas it
-# withholds (WITHHELD_SCHEMAS there: proprietary, archive, exp_estimation). A baseline line in one of those cannot be judged "gone" there: on the
+# withholds (WITHHELD_SCHEMAS there: archive, exp_estimation). A baseline line in one of those cannot be judged "gone" there: on the
 # copy it was withheld, not removed. The server says it is the copy by a positive mark, the database setting check.sql sets on every restored
 # copy and nowhere else (COPY_SQL; dev_database.COPY_SETTING = COPY_VALUE). Only on a server that carries it are the lines of a withheld schema
 # it does not have set aside (`unheld`) and named in the verdict; they are judged on the warehouse (verify.py's runs). A server without the mark

@@ -30,8 +30,7 @@ It may read `lab_data`, `canonical`, `public_data`, the raw source files and
 statistics (decision 0003). It also reads the verdicts the validator's code produces:
 the metrics written on each run, and the validator's write-ups. It reads truth to
 understand the estimate: where it misses, why, and which method to prefer. It never
-reads `proprietary`, and it never reads the sealed set of truth stations once there
-is one.
+reads the sealed set of truth stations once there is one.
 
 **Reading truth is not using it.** Outside the calibration area, nothing computed
 from truth may become an input to the estimate: not a coefficient, not a residual

@@ -66,8 +66,8 @@ def sh(tmp_path):
     return run
 
 
-def test_the_live_and_the_frozen_database_are_never_removed(sh):
-    for name in ("pgdt-db", "frozen_baseline"):
+def test_the_live_database_is_never_removed(sh):
+    for name in ("pgdt-db", "other_db"):
         rc, err, calls = sh(f"reh_rm {name}", existing=name, labeled=name)     # even if someone labelled it
         assert rc == 2 and calls == [], (name, err)
 
@@ -177,7 +177,7 @@ def test_starting_over_a_labelled_throwaway_replaces_it(sh):
 
 
 def test_a_live_name_is_not_a_throwaway_to_start(sh):
-    for name in ("pgdt-db", "frozen_baseline", "random"):
+    for name in ("pgdt-db", "other_db", "random"):
         rc, _, calls = sh(f"reh_start {name} some/image:1")
         assert rc == 2 and calls == [], name
 
@@ -196,7 +196,7 @@ def test_the_live_database_is_only_read_with_the_dump_programs(sh):
     rc, _, calls = sh("reh_from_live psql -c 'delete from x'")
     assert rc == 2 and calls == []
     rc, _, calls = sh("reh_from_live pg_dump -d lab_database -s")
-    assert rc == 0 and calls == ["exec pgdt-db pg_dump -U pgdt_platform -N proprietary -N dbt_dev -N dbt_prod -T lab_data.run_registration* -d lab_database -s"]
+    assert rc == 0 and calls == ["exec pgdt-db pg_dump -U pgdt_platform -N dbt_dev -N dbt_prod -T lab_data.run_registration* -d lab_database -s"]
     rc, _, calls = sh("reh_from_live pg_dumpall --roles-only")
     assert rc == 0 and calls == ["exec pgdt-db pg_dumpall -U pgdt_platform --no-role-passwords --roles-only"]
 
@@ -245,16 +245,16 @@ def test_only_the_exact_label_value_true_counts(sh):
 
 
 def test_the_live_source_is_the_host_env_file_s_name_whatever_the_environment_says(sh):
-    # DT_DB_CONTAINER, REH_LIVE or a variable PGDT_DB_CONTAINER_NAME could name the frozen baseline by name, by container ID or by an ID
+    # DT_DB_CONTAINER, REH_LIVE or a variable PGDT_DB_CONTAINER_NAME could name another container by name, by container ID or by an ID
     # prefix (a first version refused only the name). The source is the name the host env file gives, pgdt-db without one, and nothing
     # in the environment overrides it.
     for var in ("DT_DB_CONTAINER", "REH_LIVE", "PGDT_DB_CONTAINER_NAME"):
-        for value in ("frozen_baseline", "frozen_baseline_copy", "9e9e1a2b3c4d", "9e9e", "x_FROZEN", ""):
+        for value in ("other_db", "other_db_copy", "9e9e1a2b3c4d", "9e9e", "x_OTHER", ""):
             rc, _, calls = sh("reh_from_live pg_dump -s", env_extra={var: value})
-            assert rc == 0 and calls == ["exec pgdt-db pg_dump -U pgdt_platform -N proprietary -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], (var, value, calls)
+            assert rc == 0 and calls == ["exec pgdt-db pg_dump -U pgdt_platform -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], (var, value, calls)
 
 
-def test_the_live_source_takes_the_host_s_name_and_refuses_one_that_is_frozen_or_could_be_an_id(sh, tmp_path):
+def test_the_live_source_takes_the_host_s_name_and_refuses_one_that_could_be_an_id(sh, tmp_path):
     host_env = tmp_path / "host.env"
 
     def host(text):
@@ -262,18 +262,15 @@ def test_the_live_source_takes_the_host_s_name_and_refuses_one_that_is_frozen_or
         return {"PGDT_HOST_ENV": host_env.as_posix()}
 
     rc, _, calls = sh("reh_from_live pg_dump -s", env_extra=host("PGDT_DB_CONTAINER_NAME=wh_host_db   # this host's\n"))
-    assert rc == 0 and calls == ["exec wh_host_db pg_dump -U pgdt_platform -N proprietary -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], calls
-    rc, _, calls = sh("reh_from_live pg_dump -s", env_extra={**host("PGDT_DB_CONTAINER_NAME=wh_host_db\n"), "PGDT_DB_CONTAINER_NAME": "frozen_baseline"})
-    assert rc == 0 and calls == ["exec wh_host_db pg_dump -U pgdt_platform -N proprietary -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], calls      # the environment does not move it
-    for bad in ("frozen_baseline", "Paper_FROZEN", "9e9e1a2b3c4d", "9e9e", "-x"):
+    assert rc == 0 and calls == ["exec wh_host_db pg_dump -U pgdt_platform -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], calls
+    rc, _, calls = sh("reh_from_live pg_dump -s", env_extra={**host("PGDT_DB_CONTAINER_NAME=wh_host_db\n"), "PGDT_DB_CONTAINER_NAME": "other_db"})
+    assert rc == 0 and calls == ["exec wh_host_db pg_dump -U pgdt_platform -N dbt_dev -N dbt_prod -T lab_data.run_registration* -s"], calls      # the environment does not move it
+    for bad in ("9e9e1a2b3c4d", "9e9e", "-x"):
         rc, err, calls = sh("reh_from_live pg_dump -s", env_extra=host(f"PGDT_DB_CONTAINER_NAME={bad}\n"))
         assert rc == 2 and calls == [] and "PGDT_DB_CONTAINER_NAME" in err, (bad, err)
-    rc, err, calls = sh("reh_from_live pg_dump -s", env_extra=host("PGDT_DB_CONTAINER_NAME=paper_a_db\nPGDT_FROZEN_CONTAINER_NAME=paper_a_db\n"))
-    assert rc == 2 and calls == [] and "frozen baseline" in err
-    for name in ("pgdt_live_db", "pgdt_paper_a"):                                     # a host's names are never a throwaway, grammar or not
-        env = host("PGDT_DB_CONTAINER_NAME=pgdt_live_db\nPGDT_FROZEN_CONTAINER_NAME=pgdt_paper_a\n")
-        rc, _, calls = sh(f"reh_rm {name}", existing=name, labeled=name, env_extra=env)
-        assert rc == 2 and calls == [], name
+    env = host("PGDT_DB_CONTAINER_NAME=pgdt_live_db\n")                              # a host's name is never a throwaway, grammar or not
+    rc, _, calls = sh("reh_rm pgdt_live_db", existing="pgdt_live_db", labeled="pgdt_live_db", env_extra=env)
+    assert rc == 2 and calls == []
 
 
 def test_reh_exec_refuses_a_live_target_and_runs_in_a_throwaway(sh):
@@ -314,9 +311,9 @@ def test_every_script_that_feeds_a_throwaway_from_the_live_database_checks_each_
         assert text.count("reh_from_live") == text.count("reh_dump_ok"), script
 
 
-def test_the_nda_schema_is_left_out_of_every_pg_dump(sh):
+def test_the_dbt_schemas_are_left_out_of_every_pg_dump(sh):
     rc, _, calls = sh("reh_from_live pg_dump -d lab_database -a -t canonical.substation_pv")
-    assert rc == 0 and " -N proprietary " in calls[-1]
+    assert rc == 0 and " -N dbt_dev -N dbt_prod " in calls[-1]
     rc, _, calls = sh("reh_from_live pg_dumpall --roles-only")
     assert rc == 0 and "-N" not in calls[-1]
 
@@ -327,7 +324,7 @@ def test_reh_compose_runs_only_in_a_throwaway_project_with_an_explicit_plain_fil
     cd = f"cd '{tmp_path.as_posix()}' && "
     rc, _, calls = sh(cd + "reh_compose pgdt_p a.yml up -d")
     assert rc == 0 and calls == ["compose --project-name pgdt_p --project-directory . -f a.yml up -d"]
-    for bad in ("pgdt-db", "lab_database", "x", "pgdt_Upper", "frozen_baseline"):
+    for bad in ("pgdt-db", "lab_database", "x", "pgdt_Upper", "other_db"):
         rc, err, calls = sh(cd + f"reh_compose {bad} a.yml up -d")
         assert rc == 2 and calls == [] and "refused" in err, bad
     for bad in ("../a.yml", "a b.yml", "/etc/a.yml", "a.txt", "-f"):

@@ -114,7 +114,7 @@ Only these:
 
 - what the top of this file keeps with the project lead: the database writes it names,
   the approver logins and the repository rulesets (R2 included);
-- widening access to the NDA data (`proprietary`), and any grant under `db/`; a change to
+- any grant under `db/`; a change to
   what the production model reads: `public_data.flow_estimation_input`, and any kind or
   rule in `validation.flow_truth_year` or `validation.flow_truth_rule` that lets a year into it. In the schema, one `flow_truth_year` row of
   any kind other than `held` both admits the year's answer-key members for scoring and

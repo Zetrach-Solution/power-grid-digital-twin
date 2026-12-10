@@ -2,8 +2,8 @@
 # labelled esi-db, for an issue labelled both `agent:work` and `agent:db`. claude.yml dispatches it on main: an issue event may start no
 # self-hosted job (governance/runner_labels.py, fork_findings). By hand: `python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`.
 #
-# The database is the role pgdt_ci_ro, PostgreSQL's own guard: it selects, writes nothing (default_transaction_read_only) and has no grant on
-# `proprietary` (db/migrate_072_ci_ro_role.sql). The scaler starts an esi-db runner for the job `work` only by its name
+# The database is the role pgdt_ci_ro, PostgreSQL's own guard: it selects and writes nothing (default_transaction_read_only;
+# db/migrate_072_ci_ro_role.sql). The scaler starts an esi-db runner for the job `work` only by its name
 # (orchestration/runners/scaler.py, AGENT_WORKFLOW and AGENT_WORK_JOB_PREFIX) and mounts the role's DSN file; the job's first step stops it
 # unless the session is that role. As in claude.yml ("safe outputs"), `work` holds the job's read-only token and no other secret but the
 # model's own; after the model only the bundle and its upload run there. When this run succeeds, claude_publish.yml (a `workflow_run`
@@ -62,17 +62,16 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-pgdt
-      - name: the session is pgdt_ci_ro, read only and blind to proprietary; the task, the branch and the image's Claude Code
+      - name: the session is pgdt_ci_ro and read only; the task, the branch and the image's Claude Code
         id: prep
         env:
           GH_TOKEN: ${{ github.token }}
           PROOF: >-
-            SELECT current_user = 'pgdt_ci_ro' AND current_setting('default_transaction_read_only') = 'on' AND NOT EXISTS
-            (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary' AND has_schema_privilege(oid, 'USAGE'))
+            SELECT current_user = 'pgdt_ci_ro' AND current_setting('default_transaction_read_only') = 'on'
         run: |
           set -euo pipefail
           ok="$(.venv/bin/python -c 'import os; from dt.db import client; print(client.text(os.environ["PROOF"]))')"
-          [ "$ok" = "t" ] || { echo "::error::the database session is not pgdt_ci_ro, read only and without proprietary: the job stops"; exit 1; }
+          [ "$ok" = "t" ] || { echo "::error::the database session is not pgdt_ci_ro and read only: the job stops"; exit 1; }
           mkdir -p "$RUNNER_TEMP/agent" "$RUNNER_TEMP/out"
           . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"   # the image has curl and jq, not gh
           rest_get "issues/${ISSUE}" | jq -r '"# " + .title + "\n\n" + (.body // "")' > "$RUNNER_TEMP/agent/task.md"

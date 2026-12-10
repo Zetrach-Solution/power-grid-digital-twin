@@ -2,7 +2,7 @@
 
 dbt is not in the engine's lock, so CI cannot run it. These tests read the project's files and
 the DAG and check what keeps dbt harmless: each target writes its own schema only (dev dbt_dev, prod dbt_prod, the DAG's alone), takes its connection from the
-environment, refuses the frozen baseline before any model, and has its own pinned dependencies.
+environment, refuses any server but the warehouse of record before any model, and has its own pinned dependencies.
 The real run (build, tests, refusals) is measured on a throwaway Postgres and
 recorded in the pull request.
 """
@@ -16,7 +16,7 @@ import pytest
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "dbt"))
-import firewall_check as fc  # noqa: E402
+import api_exposures as ax  # noqa: E402
 
 # Settings from the shell that the DAG module reads when it is loaded. A test that runs the DAG's bash command must not reach the real lock, the real
 # password file or the real repository through one of them, so every test starts without them and sets what it needs itself. The two host settings
@@ -38,10 +38,9 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 DBT = REPO / "dbt"
 DAG_FILE = REPO / "orchestration" / "dags" / "pgdt_dbt.py"
 # The servers by pg_control_system().system_identifier: the warehouse of record on ESI (read 2026-12-04, to-do E13), on 127.0.0.1:15432;
-# the frozen Windows warehouse (frozen at E13's T0), on 5432; the frozen baseline (Paper A), on 55432.
+# the frozen Windows warehouse (frozen at E13's T0), on 5432.
 RECORD_ID, RECORD_PORT = "7715257019992313899", "15432"
 WINDOWS_ID = "7652183840304943142"
-FROZEN_ID = "7667772793168588838"
 
 
 def _text(path):
@@ -105,12 +104,12 @@ def test_every_run_first_proves_its_target():
 
 def test_the_pins_name_the_warehouse_of_record_not_a_frozen_server():
     v = yaml.safe_load(_text("dbt_project.yml"))["vars"]
-    assert str(v["pinned_port"]) == RECORD_PORT                # the frozen Windows warehouse is on 5432, the frozen baseline on 55432
-    assert str(v["pinned_system_identifier"]) == RECORD_ID and RECORD_ID not in (WINDOWS_ID, FROZEN_ID)
+    assert str(v["pinned_port"]) == RECORD_PORT                # the frozen Windows warehouse is on 5432
+    assert str(v["pinned_system_identifier"]) == RECORD_ID and RECORD_ID != WINDOWS_ID
     guards = _text("macros/guards.sql")
     # the identity is compared when the run executes, and a missing answer is a refusal, not a pass
     assert "{% if execute %}" in guards and "got is none" in guards
-    # the old name-match rule would let port 55432 through; it must not be the only rule again
+    # the old name-match rule would let port 5432 through; it must not be the only rule again
     assert guards.count("raise_compiler_error") >= 5
 
 
@@ -207,7 +206,7 @@ def _load_dag(monkeypatch=None):
     return {t.task_id: t for t in _Task.made}
 
 
-DBT_TASKS = ("firewall_check", "dbt_build")
+DBT_TASKS = ("dbt_build",)
 ENGINE_TASKS = ("due", "confirm_fresh")
 
 
@@ -217,18 +216,16 @@ def test_the_dag_runs_by_hand_and_every_15_minutes_and_is_ordered():
     assert _Dag.last["schedule"] == "*/15 * * * *" and _Dag.last["catchup"] is False
     assert _Dag.last["max_active_runs"] == 1
     assert set(tasks) == set(DBT_TASKS + ENGINE_TASKS)
-    assert _Task.edges == [("due", "firewall_check"), ("firewall_check", "dbt_build"), ("dbt_build", "confirm_fresh")]
-    assert "firewall_check.py target/manifest.json" in tasks["firewall_check"].kw["bash_command"]
-    assert '/dbt/.venv/bin/dbt" deps && "' in tasks["firewall_check"].kw["bash_command"]              # the locked packages before the parse needs them
+    assert _Task.edges == [("due", "dbt_build"), ("dbt_build", "confirm_fresh")]
+    assert '/dbt/.venv/bin/dbt" deps && ' in tasks["dbt_build"].kw["bash_command"]                    # the locked packages before the build needs them
     assert "manual" not in _Dag.last["tags"]
 
 
 def test_every_dbt_command_of_the_dag_runs_the_prod_target_and_nothing_else_names_a_target():
-    """The DAG is the prod target's only caller (dbt/macros/guards.sql checks its id): parse, build and test all name it, so the manifest the NDA source
-    check reads and the relations the build writes are the prod target's, dbt_prod."""
+    """The DAG is the prod target's only caller (dbt/macros/guards.sql checks its id): the build names it, so the relations it writes are the prod
+    target's, dbt_prod."""
     tasks = _load_dag()
     assert _load_dag.module.TARGET == "prod"
-    assert '/dbt/.venv/bin/dbt" parse --target prod && ' in tasks["firewall_check"].kw["bash_command"]
     for name in DBT_TASKS:
         cmd = tasks[name].kw["bash_command"]
         assert cmd.count("--target prod") == 1 and "--target dev" not in cmd, name
@@ -256,7 +253,7 @@ def test_the_dag_pins_the_environment_and_calls_the_dbt_venv_only():
 
 # --- the password: read from a file by the task itself (IWA-123, data-platform-0.1.0) --------------------------
 
-def test_the_password_is_pinned_empty_and_only_the_two_dbt_tasks_read_the_file():
+def test_the_password_is_pinned_empty_and_only_the_dbt_task_reads_the_file():
     tasks = _load_dag()
     for t in tasks.values():
         assert t.kw["env"]["DBT_ENV_SECRET_PASSWORD"] == "" and "DBT_ENV_SECRET_PASSWORD" in t.kw["env"]["WSLENV"]    # an inherited value is not used
@@ -264,9 +261,9 @@ def test_the_password_is_pinned_empty_and_only_the_two_dbt_tasks_read_the_file()
     for name in ("dbt_build",):
         cmd = tasks[name].kw["bash_command"]
         assert mod.PASSWORD_FILE in cmd and "set +x" in cmd and "exit 1" in cmd
-        assert cmd.index("PWF=") < cmd.rindex("/dbt/.venv/bin/dbt")                # read before dbt is started
-    fw = tasks["firewall_check"].kw["bash_command"]
-    assert mod.PASSWORD_FILE not in fw and "PWF" not in fw                          # parse never connects: no secret needed
+        assert cmd.index("PWF=") < cmd.index("/dbt/.venv/bin/dbt\" deps")          # read before dbt is started
+    for name in ENGINE_TASKS:
+        assert mod.PASSWORD_FILE not in tasks[name].kw["bash_command"]             # the engine's tasks connect as the default role: no secret
     assert mod.PASSWORD_FILE == STAND_IN_PASSWORD_FILE and not mod.PASSWORD_FILE.startswith(REPO.as_posix())  # the host setting, outside the repository
     for cmd in (c.kw["bash_command"] for c in tasks.values()):
         assert "echo $DBT_ENV_SECRET_PASSWORD" not in cmd and "printf" not in cmd              # the value is never written anywhere
@@ -341,16 +338,6 @@ def test_a_missing_or_empty_password_file_stops_the_task_before_dbt_starts(tmp_p
         assert "POISON" not in r.stdout + r.stderr
 
 
-def test_the_firewall_check_does_not_need_the_password_file(tmp_path, monkeypatch):
-    bash = _bash_for(tmp_path)
-    _fake_repo(tmp_path)
-    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
-    monkeypatch.setenv("PGDT_PYTHON", (tmp_path / ".venv" / "bin" / "python").as_posix())
-    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", (tmp_path / "does-not-exist").as_posix())
-    r = _run(_load_dag()["firewall_check"], tmp_path, bash)
-    assert r.returncode == 0, r.stderr
-    assert (tmp_path / "seen").read_text(encoding="utf-8") == "not-used-by-parse"
-
 
 @pytest.mark.parametrize("unset", ["PGDT_DBT_PASSWORD_FILE", "PGDT_DAG_STATE_DIR"])
 def test_an_unset_host_setting_stops_the_tasks_that_connect_and_names_it(tmp_path, monkeypatch, unset):
@@ -365,7 +352,6 @@ def test_an_unset_host_setting_stops_the_tasks_that_connect_and_names_it(tmp_pat
         r = _run(tasks[name], tmp_path, bash)
         assert r.returncode != 0 and "refusing to run" in r.stderr and unset in r.stderr, name
         assert not (tmp_path / "seen").exists()                                    # dbt never ran
-    assert _run(tasks["firewall_check"], tmp_path, bash).returncode == 0          # parse needs neither
 
 
 def test_the_host_settings_come_from_the_host_env_file_when_the_environment_has_none(tmp_path, monkeypatch):
@@ -395,16 +381,16 @@ def test_the_password_is_read_by_the_one_secret_file_reader_of_the_pins_with_its
         mod.read_secret_file("NOT A NAME", "/srv/secrets/x", "a secret")
 
 
-# --- the NDA line's two lines for dbt: the grants and the source check ----------------------------
+# --- the grants and the declared sources -------------------------------------------------------------
 
 def _all_sources():
     """Every declared source, from every file that declares sources: sources.yml (the catalogue) and sources_inputs.yml (internal inputs)."""
-    return [s for name in fc.SOURCE_FILES for s in yaml.safe_load(_text("models/" + name))["sources"]]
+    return [s for name in ax.SOURCE_FILES for s in yaml.safe_load(_text("models/" + name))["sources"]]
 
 
 def test_every_file_of_sources_under_models_is_one_the_checks_read():
     declaring = {p.name for p in (DBT / "models").glob("*.yml") if "sources:" in p.read_text(encoding="utf-8")}
-    assert declaring == set(fc.SOURCE_FILES), declaring
+    assert declaring == set(ax.SOURCE_FILES), declaring
 
 
 def test_the_grants_file_equals_the_declared_sources():
@@ -419,12 +405,12 @@ def test_the_grants_file_equals_the_declared_sources():
     assert grants["owns_schema"] == "dbt_dev" and grants["owns_schema_by_migration"] == {"061": "dbt_prod"}       # one schema per target of profiles.yml
     owned = {grants["owns_schema"], *grants["owns_schema_by_migration"].values()}
     assert owned == set(yaml.safe_load(_text("dbt_project.yml"))["vars"]["target_schemas"].values())
-    assert {"validation", "proprietary"} <= set(grants["no_access"])
+    assert "validation" in grants["no_access"]
     usage = set(grants["usage"]) | set().union(*[set(u) for u in (grants.get("usage_by_migration") or {}).values()])
     opened = grants.get("no_access_opened_by_migration") or {}
     assert not usage & (set(grants["no_access"]) - set(opened))                # a no_access schema has no USAGE, except the one a named migration opens (lab_data, 047)
     assert opened == {"lab_data": "047"} and "lab_data" in (grants["usage_by_migration"]["047"])
-    assert not {"validation", "proprietary", "raw_data"} & (set(opened) | usage)  # validation is never opened: its bridge is reached only through the master-only view
+    assert not {"validation", "raw_data"} & (set(opened) | usage)  # validation is never opened: its bridge is reached only through the master-only view
     assert {t.split(".")[0] for t in later.get("034", ())} <= usage            # a schema with a later grant has its USAGE
     for m in later:                                                           # the source's own marker names the same migration
         for src in _all_sources():
@@ -435,63 +421,12 @@ def test_the_grants_file_equals_the_declared_sources():
                 assert rels - later[m] <= set(grants["select"]), (src["name"], m)      # the rest of a mixed source is granted by 030
 
 
-def test_the_real_project_is_clean():
-    assert fc.check_all(DBT) == []
-
-
-def _project(tmp_path, sources_tables=("canonical.mesh_substation_allocation",), sql="select 1", inputs_tables=()):
-    (tmp_path / "models").mkdir()
-    for name, tables in (("sources.yml", sources_tables), ("sources_inputs.yml", inputs_tables)):
-        by_schema = {}
-        for rel in tables:
-            schema, tbl = rel.split(".")
-            by_schema.setdefault(schema, []).append({"name": tbl})
-        doc = {"version": 2, "sources": [{"name": sc, "schema": sc, "tables": t} for sc, t in by_schema.items()]}
-        (tmp_path / "models" / name).write_text(yaml.safe_dump(doc), encoding="utf-8")
-    (tmp_path / "models" / "m.sql").write_text(sql, encoding="utf-8")
-    return tmp_path
-
-
-def test_a_clean_planted_project_passes_so_the_breakages_below_mean_something(tmp_path):
-    assert fc.check_all(_project(tmp_path)) == []
-
-
-def test_a_forbidden_declared_source_is_caught(tmp_path):
-    for rel in ("proprietary.utility_flow", "proprietary.some_new_table_nobody_listed"):
-        d = tmp_path / rel.replace(".", "_")
-        d.mkdir()
-        problems = fc.check_sources(_project(d, (rel,)))
-        assert problems and rel.split(".")[1] in problems[0], rel
-
-
-def test_a_forbidden_source_planted_in_the_inputs_file_is_caught_too(tmp_path):
-    """The self-test of the second file: a check that read sources.yml only would pass these, and the planted project below proves the check bites there."""
-    clean = tmp_path / "clean"
-    clean.mkdir()
-    assert fc.check_all(_project(clean, inputs_tables=("canonical.v_station_key_master",))) == []
-    for rel in ("proprietary.utility_flow", "proprietary.sm_planted"):
-        d = tmp_path / ("inputs_" + rel.replace(".", "_"))
-        d.mkdir()
-        problems = fc.check_sources(_project(d, inputs_tables=(rel,)))
-        assert problems and problems[0].startswith("sources_inputs.yml:") and rel.split(".")[1] in problems[0], rel
-
-
-def test_a_forbidden_source_planted_in_a_published_dataset_file_is_caught_too(tmp_path):
-    """models/published/*.yml declares the published datasets: the check reads every file there, so a forbidden table planted in one is caught."""
-    p = _project(tmp_path)
-    (p / "models" / "published").mkdir()
-    doc = {"version": 2, "sources": [{"name": "pgdt_pub", "schema": "proprietary", "tables": [{"name": "utility_flow"}]}]}
-    (p / "models" / "published" / "planted.yml").write_text(yaml.safe_dump(doc), encoding="utf-8")
-    problems = fc.check_sources(p)
-    assert problems and problems[0].startswith("published/planted.yml:") and "utility_flow" in problems[0]
-
-
 def test_the_published_datasets_are_sources_of_schema_pub_that_no_model_reads_and_carry_no_dbt_test():
     """dbt connects to the warehouse database only (profiles.yml), so a published dataset's source is a definition, never a relation dbt reads: it is in schema pub
     of the publication database (no warehouse schema has that name; metadata.yml alone declares schema metadata, which the warehouse database has too, so the last
     assertion is what keeps a model from reading the warehouse's), it holds no data test (a test would run against the warehouse database and fail the DAG's build),
     and no model or test names it. Its grant is the publication database's (db/pub/grants.yml), not grants.yml's."""
-    files = sorted((DBT / "models" / fc.PUBLISHED_DIR).glob("*.yml"))
+    files = sorted((DBT / "models" / ax.PUBLISHED_DIR).glob("*.yml"))
     assert files
     for path in files:
         doc = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -510,37 +445,9 @@ def test_the_published_datasets_are_sources_of_schema_pub_that_no_model_reads_an
 def test_the_published_dataset_descriptions_carry_no_typed_count():
     import re
     bad = re.compile(r"(?<![\d,])\d{1,3}(?:,\d{3})+(?![\d,])|when it was written|(?<![\d,])\d+ (?:of|stations|cells|substations)")
-    for path in sorted((DBT / "models" / fc.PUBLISHED_DIR).glob("*.yml")):
+    for path in sorted((DBT / "models" / ax.PUBLISHED_DIR).glob("*.yml")):
         for where, text in _descriptions(yaml.safe_load(path.read_text(encoding="utf-8"))):
             assert not bad.search(text), (path.name, where, bad.search(text).group(0))
-
-
-def test_a_hard_coded_forbidden_table_in_sql_is_caught_without_any_source(tmp_path):
-    p = _project(tmp_path, sql="select * from proprietary.utility_flow b join canonical.node n on true")
-    problems = fc.check_sql(p)
-    assert len(problems) == 1 and "proprietary.utility_flow" in problems[0]
-
-
-def test_only_the_nda_schema_is_flagged(tmp_path):
-    """The check is the NDA line only: an evaluation table or an examiner statistic is not its business (decision 0069)."""
-    p = _project(tmp_path, ("validation.flow_lt_truth", "public_data.occto_supply_demand"), sql="select * from validation.station_key_map")
-    assert fc.check_all(p) == []
-
-
-def test_a_planted_manifest_is_caught_by_source_code_and_dependency():
-    clean = {"sources": {"source.pgdt.canonical.node": {"schema": "canonical", "identifier": "node", "name": "node"}},
-             "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.canonical.node"]}}}}
-    assert fc.check_manifest(clean) == []
-    bad_source = {"sources": {"source.pgdt.p.t": {"schema": "proprietary", "identifier": "sm_planted", "name": "t"}},
-                  "nodes": {}}
-    assert any("sm_planted" in p for p in fc.check_manifest(bad_source))
-    bad_code = {"sources": {}, "nodes": {"model.pgdt.m": {"raw_code": "select * from proprietary.utility_flow",
-                                                           "depends_on": {"nodes": []}}}}
-    assert any("utility_flow" in p for p in fc.check_manifest(bad_code))
-    bad_dep = {"sources": {"source.pgdt.p.x": {"schema": "proprietary", "identifier": "x", "name": "x"}},
-               "nodes": {"model.pgdt.m": {"raw_code": "select 1", "depends_on": {"nodes": ["source.pgdt.p.x"]}}}}
-    problems = fc.check_manifest(bad_dep)
-    assert any("depends on" in p for p in problems) and any("manifest source" in p for p in problems)
 
 
 # --- the guard, rendered (not only read) ----------------------------------------------------------
@@ -587,15 +494,14 @@ def test_the_guard_lets_the_warehouse_of_record_through():
     _render_guard(identity=RECORD_ID)
 
 
-def test_the_guard_refuses_the_frozen_servers_port_even_with_the_records_name_and_host():
-    # frozen_baseline: same host and database name as the warehouse of record, port 55432.
-    with pytest.raises(_Refused, match="port 55432 is not the warehouse of record's"):
-        _render_guard(port=55432, identity=RECORD_ID)
+def test_the_guard_refuses_an_unexpected_port_even_with_the_records_identity():
+    with pytest.raises(_Refused, match="port 15433 is not the warehouse of record's"):
+        _render_guard(port=15433, identity=RECORD_ID)
 
 
 def test_the_guard_refuses_a_wrong_server_identity_on_the_right_port():
     with pytest.raises(_Refused, match="not the warehouse of record's pinned value"):
-        _render_guard(identity=FROZEN_ID)                       # the frozen server's identifier
+        _render_guard(identity="1234567890123456789")           # another server's identifier
 
 
 def test_the_guard_refuses_the_frozen_windows_warehouse_by_its_port_and_by_its_identity():
@@ -822,12 +728,6 @@ def test_the_eight_pv_descriptions_say_certified_and_the_overview_replaces_dbts_
     assert [l for l in body.splitlines() if l.strip() and not l.startswith("#")][0].strip() in copy
 
 
-def test_no_error_message_in_a_macro_names_the_frozen_servers_port():
-    """The compiled macros are served in the catalogue (8766 /dbt/); a refusal says what is wrong, not where the frozen baseline is."""
-    for line in _text("macros/guards.sql").splitlines():
-        if "raise_compiler_error" in line:
-            assert "55432" not in line and "frozen baseline is on" not in line, line
-
 
 # --- the scaffold (macros/scaffold.sql), rendered: what it prints is what this project's own rules accept ------------------------------------
 
@@ -969,7 +869,7 @@ def test_a_dbt_task_that_connects_refuses_unless_the_database_lock_is_free(tmp_p
         assert not (tmp_path / "seen").exists()                                    # dbt never started
 
 
-def test_a_free_lock_lets_the_task_start_and_the_firewall_check_never_asks(tmp_path, monkeypatch):
+def test_a_free_lock_lets_the_task_start(tmp_path, monkeypatch):
     bash = _bash_for(tmp_path)
     _fake_repo(tmp_path)                                                           # its python exits 0: FREE
     pw = tmp_path / "pw.txt"
@@ -979,7 +879,6 @@ def test_a_free_lock_lets_the_task_start_and_the_firewall_check_never_asks(tmp_p
     tasks = _load_dag()
     assert _run(tasks["dbt_build"], tmp_path, bash).returncode == 0
     assert "dt.db.lock" in tasks["dbt_build"].kw["bash_command"]
-    assert "dt.db.lock" not in tasks["firewall_check"].kw["bash_command"]          # parse never connects, so it never waits for the lock
 
 
 # --- after a flow load: the gate `due`, the run's kind and the check after the build (migrate_058) ------------------

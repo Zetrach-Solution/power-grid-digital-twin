@@ -37,7 +37,7 @@ digest, on rootless Docker, with only the proxy published, on 127.0.0.1:18443, w
             from RELEASE.txt; `docker load` of pgdt-api, pgdt-web and pgdt-pubdb, and each pin must then resolve to its digest in the local store (Docker's containerd
             image store). Then the bundle's snapshot is restored into volumes of the release's own, pgdt-stg-pub-<tag> (the database) and
             pgdt-stg-basemap-<tag> (the basemap files), by the snapshot's own pub-restore.sh on a throwaway database container on an internal network: only the
-            publication surface (the schemas pub, pub_internal, metadata and tenancy of one sealed run; nothing of the warehouse, nothing proprietary), proved
+            publication surface (the schemas pub, pub_internal, metadata and tenancy of one sealed run; nothing of the warehouse), proved
             against the source's own counts and checksums ("restored and verified"); a volume this run made and could not fill is removed again. Then the served
             file is written, the three units are restarted, and the availability probe asks https://localhost:18443 for the public copy (the API and the database)
             and the web shell. A deploy whose probe fails puts the previous release back; a failed first deploy, with none to put back, stops the three units.

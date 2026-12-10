@@ -76,7 +76,7 @@ CHECKS = {
                                                "ping naming each kind and step that failed (a plain archive, no room, the upload, the "
                                                "verification); the reason is in archive_offsite.log"),
     "retention": ("pgdt-retention", "PGDT_Retention, 03:40 daily"),
-    "frozen-exposure": ("pgdt-frozen-exposure", "PGDT_FrozenExposureCheck, 07:30 daily"),
+
     "verify": ("pgdt-verify", "Airflow DAG pgdt_verify (Ubuntu), 05:00 JST daily, about 35 minutes: its last task ping_alive pings only "
                             "when sync_clone, check_contracts, golden_check and verify.py all passed. Silence means a red night, or a night "
                             "the DAG did not run (Airflow or WSL down); the task logs in the Airflow UI say which"),
@@ -95,8 +95,8 @@ CHECKS = {
                                         "a fail ping carries the reason"),
     "pub-database": ("pgdt-pub-database", "availability_ping.py from PGDT_LivenessPing every 5 minutes: the publication database pgdt_pub "
                                           "accepts connections (docker exec pg_isready, no credential); a fail ping carries the reason"),
-    "watchdog-databases": ("pgdt-watchdog-databases", "governance/watchdog.py every 10 minutes: the warehouse pgdt-db (5432) and the frozen baseline (55432) "
-                                                      "accept connections (pg_isready); a fail ping names the database. Recovery: RUNBOOK, When "
+    "watchdog-databases": ("pgdt-watchdog-databases", "governance/watchdog.py every 10 minutes: the warehouse pgdt-db (5432) "
+                                                      "accepts connections (pg_isready); a fail ping names the database. Recovery: RUNBOOK, When "
                                                       "Docker will not start"),
     "watchdog-exposure": ("pgdt-watchdog-exposure", "governance/watchdog.py every 10 minutes: no service port is open to any address "
                                                     "(check_exposure.py); a fail ping names the firewall rule"),

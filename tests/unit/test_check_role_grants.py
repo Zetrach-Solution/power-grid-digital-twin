@@ -73,13 +73,12 @@ def test_the_japanese_query_is_the_text_it_expects():
 
 
 def test_estimation_probes_follow_decision_0003():
-    # Estimation reads validation truth; proprietary and writes outside
-    # exp_estimation stay refused. A probe expecting a validation read to be
+    # Estimation reads validation truth; writes outside exp_estimation stay
+    # refused. A probe expecting a validation read to be
     # refused would contradict docs/decisions/0003-truth-for-analysis.md.
     probes = c.ROLE_PROBES["pgdt_estimation"]
     reads = [(e, sql) for _, e, sql in probes if sql.startswith("SELECT")]
     assert all(e == "ok" for e, sql in reads if "validation." in sql)
-    assert any(e == "denied" and "proprietary." in sql for e, sql in reads)
     assert any(e == "denied" and sql.startswith("DELETE FROM validation.") for _, e, sql in probes)
 
 
@@ -134,7 +133,6 @@ def test_the_table_list_is_limited_to_the_schemas_the_role_reads():
     assert "relrowsecurity" in seen[0]
     for s in READS[EST]:
         assert f"'{s}'" in seen[0]
-    assert "'proprietary'" not in seen[0]
 
 
 def test_the_policy_query_accepts_membership_and_public_and_binds_its_schemas():
@@ -148,10 +146,6 @@ def test_the_policy_query_accepts_membership_and_public_and_binds_its_schemas():
 
 def test_estimation_reads_the_four_schemas_of_decision_0003_and_the_grid_of_0019():
     assert set(READS[EST]) == {"canonical", "grid", "lab_data", "public_data", "validation"}
-
-
-def test_neither_role_is_checked_as_a_reader_of_proprietary():
-    assert all("proprietary" not in READS[r] for r in (EST, PLAT))
 
 
 def test_the_superuser_check_reads_the_same_schemas():

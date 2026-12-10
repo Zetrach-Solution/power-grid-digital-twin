@@ -19,7 +19,7 @@ retired tasks and are not judged. For each judged WSL folder it fails when:
   - the newest archive is older than MAX_AGE: 26 hours, the nightly run plus slack, so a check made while that night's run is still
     writing does not fail;
   - the newest archive is under MIN_RATIO of the previous one of the same kind, which is what a run killed partway through leaves;
-  - the newest archive is a plain .dump: encryption was skipped, and the dump holds the proprietary schema.
+  - the newest archive is a plain .dump: encryption was skipped.
 The folders are named by the settings DT_BACKUP_DIR, DT_KEYCLOAK_BACKUP_DIR and DT_PUB_BACKUP_DIR of the WSL account's host env file:
 the check reads that file under PGDT_WSL_HOME (governance/host_tasks.py wsl_resolver) and reads a /mnt/<drive>/... value as
 <drive>:/... (db/archive_keycloak.py host_path). A timer is not readable from here; its Healthchecks check reports a failed or missed
@@ -128,8 +128,7 @@ def assess_files(files, now, where="the directory"):
                             f"(limit {MAX_AGE.total_seconds() / 3600:.0f} h)")
         kind = newest.name.rsplit(".", 1)[1]
         if kind == "dump":
-            problems.append(f"the newest archive, {newest.name}, is not encrypted; the dump holds "
-                            "the proprietary schema")
+            problems.append(f"the newest archive, {newest.name}, is not encrypted")
         same = [f for f in files[:-1] if f.name.endswith("." + kind)]
         if same and newest.size < MIN_RATIO * same[-1].size:
             problems.append(f"the newest archive is {newest.size / same[-1].size:.0%} of the one before "

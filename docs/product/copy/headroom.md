@@ -121,7 +121,7 @@ footer caveat of the workbench is `workbench.md`'s.
 - The technology filter chooses the side (load or reverse flow) only. It does not restrict the hours: no per-technology
   window has been ruled.
 - Every export row carries the value, the capacity and its field, the estimate's build date (`{built}`), the claim
-  id and the caveat (PRODUCTIONIZATION_PLAN section 4.2). It passes `dt/disclosure`. Every export adds the
+  id and the caveat (PRODUCTIONIZATION_PLAN section 4.1). It passes `dt/disclosure`. Every export adds the
   basis marker (decision 0038, 2026-10-27). An internal export also adds the run id; a member export carries no run id (Lead,
   2026-10-23).
 - **The card shows labels and values** (Lead, 2026-10-23, from the Product Engineer's card). "Card label, capacity",

@@ -2,7 +2,7 @@
 
 The Airflow tasks here are Bash commands, so the OpenLineage provider can extract nothing from them: a task's inputs and outputs are
 declared, by name, from this list. A name not on the list raises, so a DAG cannot publish a table, a file or a schema nobody approved
-for the lineage view, and the forbidden words (the paid smart-meter data, the answer key) are refused even if someone adds them to the list.
+for the lineage view, and the forbidden words (the answer key) are refused even if someone adds them to the list.
 What reaches Marquez is a name: no row, no value, no column, no path outside the repository.
 
 This module is not a DAG file (orchestration/, not dags/), like pgdt_pins.py, and imports no Airflow. The OpenLineage client is imported
@@ -24,8 +24,8 @@ ALLOWED = {
     FILE_NAMESPACE: frozenset({"."}),         # the clone as a whole
 }
 
-# Never a lineage name, whatever the list says: the NDA data (`proprietary`) and the validation answer key.
-FORBIDDEN = re.compile(r"proprietary|truth|tepco_bank|lt_truth|run_scores|station_key_map", re.I)
+# Never a lineage name, whatever the list says: the validation answer key.
+FORBIDDEN = re.compile(r"truth|tepco_bank|lt_truth|run_scores|station_key_map", re.I)
 
 
 def check(namespace, name):

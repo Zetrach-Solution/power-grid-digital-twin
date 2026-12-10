@@ -78,8 +78,7 @@ no ping: a preflight is not a night's backup.
 
 It follows db/archive_warehouse.py, the warehouse's backup, and uses its run(), Failure, stop(), Log, read_env(), find_seven_zip(),
 encrypt(), verify(), pinger() and to_drop(): every failure is exit 1 with one line `FAILED: <step>: <what failed, and Docker's own
-message>`, every external command has a timeout and runs from an argument list, and a container of the frozen baseline (a name that
-ends in _frozen) is refused. It does not restore anything; a restore is a
+message>`, and every external command has a timeout and runs from an argument list. It does not restore anything; a restore is a
 separate, reviewed step.
 
 Exit codes: 0 the archive is in place and opens with the key and the retention ran (or, with --check, the preflight held and the
@@ -156,8 +155,6 @@ def stack_settings(name, gateway=GATEWAY):
     project, volume = ident.get("GATEWAY_PROJECT"), ident.get("KEYCLOAK_VOLUME")
     if not project or not volume:
         stop(f"{ident_file.name} names no GATEWAY_PROJECT or no KEYCLOAK_VOLUME")
-    if project.endswith("_frozen"):
-        stop(f"refusing the project {project}: the frozen baseline is not this backup's")
     compose_file = gateway / ident.get("GATEWAY_COMPOSE_FILE", "compose.yaml")
     try:
         env = yaml.safe_load(compose_file.read_text(encoding="utf-8"))["services"]["keycloak"]["environment"]
@@ -212,8 +209,6 @@ def find_container(project, service):
                 TIMEOUT["docker ps"], f"docker ps (looking for the {service} container of {project})").split()
     if len(names) != 1:
         stop(f"the project {project} has {len(names)} containers of the service {service} ({', '.join(names) or 'none'}); one is needed")
-    if names[0].endswith("_frozen"):
-        stop(f"refusing container {names[0]}: the frozen baseline is not this backup's")
     return names[0]
 
 

@@ -28,8 +28,7 @@ Exactly as in section 5 of the project charter:
 
 ## 3. May read, must not touch
 
-It may read everything in the repository and the database, except `proprietary`
-beyond what contracts C12 and C13 need.
+It may read everything in the repository and the database.
 
 It must not touch `dt/engine`, `dt/calib`, `dt/foundation`,
 `dt/validate`, `docs/ACCURACY.md` or `docs/REJECTED.md`. It must not decide on its

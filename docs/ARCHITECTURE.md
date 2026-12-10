@@ -28,7 +28,7 @@ What runs today: the data and serving path, and the scheduling around it. The ru
 |---|---|---|
 | **Compute** | `dt/`, `pipelines/`, `governance/`, `db/` (migrations and tools), run from the host's `.venv` | Stateless; a re-run rebuilds it |
 | **Development database** | PostgreSQL + PostGIS in the container `pgdt-db` (about 73 GB) | **The only irreplaceable state.** The single source of truth for every estimate |
-| **Frozen baseline** | its own container (port 55432), named on the host only | Paper A's database. **Never written** |
+
 | **Publication database** | `pgdt_pub` (loopback port 55433), a separate container and volume; schemas `pub`, `pub_internal`, `metadata` and `tenancy` (the tenancy seam, `db/pub/migrate_pub_001_schemas_roles.sql`) | Holds what the API may serve and nothing else; rebuilt from `pgdt-db` by `dt/publish` and `db/pub/` |
 | **Serving** | `dt/api` behind the gateway (Caddy for TLS and routing, Keycloak for identity) | Reads `pgdt_pub` through read-only roles |
 | **Front end** | `web/` (TypeScript, React, Vite, deck.gl) | Builds to static files the gateway serves |
@@ -40,7 +40,7 @@ Where each box of the container and deployment views is drawn from:
 |---|---|
 | Ingest, Estimation engine, Publish, Governance checks | `dt/ingest`, `dt/foundation`, `dt/calib`, `dt/engine`, `dt/publish`, `db/pub/load_*.py`, `db/pub/seal_run.py`, `pipelines/`, `governance/`; write guard `dt/db` |
 | Warehouse database (`pgdt-db`), pgdt_pub | `docker-compose.yml` (services `db` and `pgdt_pub`), `db/migrate_*.sql`, `db/pub/migrate_pub_*.sql`, `db/pub/grants.yml` |
-| Paper A baseline (the frozen baseline) | the freeze bundle; the write refusal in `dt/db/client.py` |
+
 | API | `dt/api/main.py`, `app.py`, `routes/`, `openapi.yaml`; `conf/deploy/api.Dockerfile` |
 | Gateway, Keycloak | `conf/gateway/Caddyfile` (one origin: `/`, `/api`, `/auth`, `/basemap`), `compose.yaml` (the release stack, with the API as a container), `compose.lan.yaml` with `env/lan.env` (the members' site, started from a checkout of the release tag by `release_up.sh lan up`, decision 0051 slice 1; the running containers still come from copies outside the repository until the next `grid` promotion, see the deployment view), `realm-pgdt.json`, `env/*.env` (staging, members, drill, lan); the tailnet stack, retired on 2026-11-25, left its two files in `conf/gateway/archive/` |
 | Keycloak store | `compose.lan.yaml` (`KC_DB: dev-file` on the external volume each identity names, `KEYCLOAK_VOLUME`, for the members' site and staging); the release stack of `compose.yaml` keeps it in PostgreSQL (`keycloak-db`) |
@@ -55,11 +55,10 @@ Where each box of the container and deployment views is drawn from:
 | Public data sources | the download URLs in `dt/ingest/fetch_*.py` and `ingest_*.py` |
 | Healthchecks.io, Linear | `orchestration/healthchecks_sync.py` (the checks, as code; where an alert goes is set on Healthchecks), `orchestration/liveness_ping.py` (the one ping function), `orchestration/post_to_linear.py` |
 
-Three rules shape everything:
+Two rules shape everything:
 
 1. **Each model declares its own data.** Its model card (`docs/MODEL_CARD.md`) names the inputs it learns from, its evaluation set is registered with it, and lineage (OpenLineage) shows what a run read (decision 0069). `dt/validate` is never imported by `dt/engine`: the scorer reads the estimate, never the reverse (see `dt/README.md`).
 2. **Published figures come only from `docs/key_numbers.json`.** No number is typed into a document, a slide or the map.
-3. **`proprietary` (paid NDA smart-meter data) goes to no third party, no production system and no delivered artifact.** Contracts C12 and C13 check the database; `dt/disclosure` checks exports; the publication database contains no such schema.
 
 ### 1.3 Containers, target (decision 0049)
 
@@ -139,7 +138,6 @@ Nine schemas, each projecting the one below it upward. Every number an artefact 
 | `lab_data` | the estimates: `estimated_demand` (partitioned by fiscal year and utility), `substation_master`, `estimation_run`, the run registry (`run_registration`, `champion`) |
 | `validation` | ground truth and comparison. **Must never enter the estimating formula** |
 | `canonical` | the canonical layer: `node`, `demand`, `haihen_roster`, the mesh allocation |
-| `proprietary` | paid, NDA-covered smart-meter statistics |
 | `raw_data`, `staging`, `release`, `metadata`, `public` | ingest scratch space, frozen snapshots, dictionaries and the migration ledger |
 
 Which run counts as current for an area is **`lab_data.champion`** (append-only; changed only through `dt/registry/runs.promote()`); the consumers that build what people look at read the champion, not a literal run id (`#793`, in progress: `sync_canonical.py` first). Station counts are published on one basis (5,968), described in `docs/DATA_CONTRACT.md` §2; do not compute on the engine's own ids.
@@ -155,7 +153,7 @@ The estimation engine does **not** run in Docker; it runs in the host's `.venv`.
 | `pgdt-db` | `docker-compose.yml` (service `db`), data in the external volume `pgdt-db-data` | The development database. The volume is `external: true` so `docker compose down -v` cannot delete it |
 | `pgdt_pub` | `docker-compose.yml` (profile `pub`), volume `pgdt_pub_data`, port 55433 on loopback | The publication database |
 | `pgdt_airflow_db` | `docker-compose.yml` (profile `airflow`, service `airflow_db`), volume `pgdt_airflow_data`, port 55434 on loopback | Airflow's metadata database: DAG runs and task instances, no PGDT data; backed up nightly by `db/archive_warehouse.py` (the WSL timer `pgdt-airflow-db-backup-wsl`) |
-| the frozen baseline | the freeze bundle (`..\202607_PowerGridDT_freeze_v65`) | Paper A's baseline. Never written |
+
 | `pgdt_gateway_lan-*`, `pgdt_staging-*` | for the members' site, `conf/gateway/compose.lan.yaml` with `env/lan.env` at the release tag (decision 0051, slice 1; the running containers were started from copies outside the repository, which retire at the next `grid` promotion); for staging, the same compose file with `env/staging.env` at each merged commit's recorded digests (decision 0051, slice 3: stack `pgdt_staging`, which took 18443 on 2026-11-25 when the old stack `pgdt_gateway_dryrun` was retired) | Two instances: the members' site on the LAN address (8443), Caddy, Keycloak and the API as a container from the grid-0.6.0 release images; and staging on loopback (18443), the same three from the release images of each merge. The tailnet stack `pgdt_gateway` was stopped on 2026-11-25, when PGDT stopped using the tailnet; its identity and compose file are in `conf/gateway/archive/`, and no stack is started from them. The committed identities `conf/gateway/env/members.env` and `drill.env` name the release stacks `pgdt_members` and `pgdt_drill`, neither of which runs yet |
 | `pgdt_lineage-*` | `orchestration/lineage/` | The lineage view (Marquez) on loopback |
 | the pgAdmin container, the Metabase container, the Grafana container | **not defined in the repository** (started by hand) | Admin and dashboards; their state is not in code |

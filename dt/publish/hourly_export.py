@@ -11,7 +11,7 @@ layout changes behind `read_station`, and the page code does not. See PGDT_state
 
 What it reads, read-only, through dt.db (default role): lab_data.estimated_demand for one fiscal year, only rows whose run_id is in
 the allow-list file. The allow-list is the run-id list of the [Unreleased] entry in docs/changelog/estimate.md (or a config the Validator signs
-off); it names run ids, not a version. Nothing is hard-coded here, and a run id outside the list stops the export before a byte is written. Nothing from proprietary,
+off); it names run ids, not a version. Nothing is hard-coded here, and a run id outside the list stops the export before a byte is written. Nothing from
 validation or an examiner statistic.
 
 Rules the code enforces, each with a test:

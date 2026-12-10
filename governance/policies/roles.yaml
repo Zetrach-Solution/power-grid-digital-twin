@@ -113,7 +113,6 @@ paths:
   orchestration/:    {owner: control_plane}                 # decision 0007 point 5; control plane from 2026-10-06
   dbt/:              {owner: control_plane, tier: full}     # IWA-123: dbt project; each model writes only its target's schema (dbt_dev, dbt_prod), and a reader's name becomes a view over a dbt_prod model only by a migration (migrate_070 for canonical.substation_pv)
   dbt/models/input_coverage.sql: {owner: platform, tier: full}   # the rows public_data.input_coverage serves (migrate_058): a change is a change of a relation readers and C15 read
-  dbt/firewall_check.py: {owner: control_plane, tier: full}   # the NDA line's second line for dbt: no name of the proprietary schema
   dbt/grants.yml:    {owner: control_plane, tier: full}     # what dbt_runner may read
   .semgrep/:         {owner: platform, tier: full}          # code_structure_rules (decision 0059): the semgrep rules and their fixtures
   RUNBOOK.md:        {owner: platform, tier: light}

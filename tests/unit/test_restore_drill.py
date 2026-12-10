@@ -772,8 +772,8 @@ GIB = 2 ** 30
 WH_INFO = [{"name": WH_STANZA, "status": {"code": 0, "message": "ok"}, "cipher": "aes-256-cbc",
             "backup": [{"label": "20261205-200000F", "type": "full", "timestamp": {"start": 1, "stop": 2}, "info": {"size": 100 * GIB, "repository": {"size": 30 * GIB}}},
                        {"label": "20261206-003000F_20261206-003000D", "type": "diff", "timestamp": {"start": 3, "stop": 4}, "info": {"size": 100 * GIB, "repository": {"size": 3 * GIB}}}]}]
-WH_COPY = {"proprietary": "0", "policies": "14", "replay": "1000.0", "registers": "1", "register_rows": "6378"}
-WH_RUNNING = {"proprietary": "0", "policies": "14", "replay": "", "registers": "1", "register_rows": "6378"}
+WH_COPY = {"policies": "14", "replay": "1000.0", "registers": "1", "register_rows": "6378"}
+WH_RUNNING = {"policies": "14", "replay": "", "registers": "1", "register_rows": "6378"}
 WH_SERVER_LOG = b"LOG:  redo done at 0/B1B6430\nFATAL:  recovery ended before configured recovery target was reached\n"
 WH_COUNTS = {"canonical.substation_master": 6378, "public_data.flow_measured": 1000}
 
@@ -898,11 +898,9 @@ def test_more_rows_in_the_copy_a_missing_table_or_a_wrong_policy_count_fail_and_
     assert "13 row-security policies on substation_master and estimation_run in the copy, not 14" in capsys.readouterr().out
 
 
-def test_the_judge_fails_on_proprietary_a_register_that_differs_and_a_replay_later_than_the_drills_start():
+def test_the_judge_fails_on_a_register_that_differs_and_a_replay_later_than_the_drills_start():
     live = WH_RUNNING
     assert d.judge_warehouse(WH_COPY, live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS) == ([], [])
-    failures, _ = d.judge_warehouse(dict(WH_COPY, proprietary="1"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
-    assert failures == ["the schema proprietary exists in the copy"]
     failures, _ = d.judge_warehouse(dict(WH_COPY, register_rows="6377"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
     assert failures == ["the register has 6377 rows in the copy and 6378 in the running warehouse"]
     # recovery to the end of the archive may replay what the warehouse archived during the drill: a note, never a failure

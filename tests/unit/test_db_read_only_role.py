@@ -36,7 +36,7 @@ def session(monkeypatch, tmp_path):
     def no_subprocess(cmd, **kw):
         raise AssertionError(f"the read-only route ran a subprocess: {cmd}")
 
-    for v in ("DT_DB_SUPERUSER", "ALLOW_DB_WRITE", "DT_DB_FROZEN_READ", client.READ_ONLY_DSN_SETTING):
+    for v in ("DT_DB_SUPERUSER", "ALLOW_DB_WRITE", client.READ_ONLY_DSN_SETTING):
         monkeypatch.delenv(v, raising=False)
     host_env = tmp_path / "host.env"
     host_env.write_text(f"PGDT_CI_RO_DSN_FILE={_dsn_file(tmp_path, RO_DSN).as_posix()}\n", encoding="utf-8")
@@ -45,8 +45,6 @@ def session(monkeypatch, tmp_path):
     monkeypatch.setenv("DT_DSN", SUPER_DSN)
     monkeypatch.setattr(client, "_driver_run", driver)
     monkeypatch.setattr(client.subprocess, "run", no_subprocess)
-    monkeypatch.setattr(client, "_server_identity", lambda target=None, role=None: "1")
-    monkeypatch.setattr(client, "_identity_cache", {})
     return seen
 
 
@@ -125,8 +123,6 @@ def test_the_read_only_role_never_takes_the_docker_route(session, monkeypatch, t
     with pytest.raises(SystemExit) as e:
         client.user()                                                                       # what a docker exec session would connect as
     assert "never through docker exec" in str(e.value)
-    with pytest.raises(SystemExit):
-        client.refuse_frozen_target("pgdt-db")                                           # an explicit container asks as user(): refused too
 
 
 def test_without_the_role_the_routes_are_as_before(session, monkeypatch):

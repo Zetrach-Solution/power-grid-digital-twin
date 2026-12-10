@@ -34,13 +34,12 @@ ingest → estimate → artefacts → assemble a release candidate → restore a
 (114 scripts, 6.1 GB raw)        (1) the 18 contracts
                                  (2) key_numbers = database
                                  (3) golden values match (L3_golden)
-                                 (4) NDA exclusion (machine-enforced)
-                                 (5) the change from the previous version explained
+                                 (4) the change from the previous version explained
                                       ↓ only if all pass
                                  release candidate = freeze bundle
 ```
 
-**The gate is decided by machines, not by a person's judgement.** (1) to (4) are already automated; only (5), explaining the change, remains human work. A release whose figures moved against the previous version is not shipped unless "why they moved" can be said in one line.
+**The gate is decided by machines, not by a person's judgement.** (1) to (3) are already automated; only (4), explaining the change, remains human work. A release whose figures moved against the previous version is not shipped unless "why they moved" can be said in one line.
 
 ### The staging environment already exists
 
@@ -51,7 +50,7 @@ ingest → estimate → artefacts → assemble a release candidate → restore a
 | Element | Layout | Reason |
 |---|---|---|
 | Hosts | **one virtual server + Docker Compose** | no Kubernetes: running it costs more than it gives |
-| Database | the published subset only | `canonical` and the tables for publication only. `public_data` (57 GB of raw data), `validation` (the answer key) and `proprietary` (NDA) are **not loaded** |
+| Database | the published subset only | `canonical` and the tables for publication only. `public_data` (57 GB of raw data) and `validation` (the answer key) are **not loaded** |
 | Presentation | static HTML (the explorer) + Parquet downloads | the current explorer is a self-contained static file, already the right shape for production |
 | API | **build none until a customer asks.** *Amended by decision 0033:* a read-only API in `dt/api/` is built now over a publication database; its first consumer is the grid front end in `web/` | building one first means maintaining a contract nobody uses. 0033: the output shape has settled (estimate-0.6.5) and the API has a first consumer |
 | Permissions | separate read-only roles | today everything runs as the `postgres` superuser; production separates them |
@@ -92,17 +91,13 @@ Build the engine into an image and reproduce, beyond `requirements_lock.txt`, th
 | Monitoring | record ingestion freshness, row counts and contract results, and show them in the existing Grafana. `estimation_run` already works as the home of provenance |
 | Versions and retirement | document version numbers, retention periods and retirement notice |
 
-## 4. Three lines that do not move
+## 4. Two lines that do not move
 
-### 4.1 The NDA assets are excluded by a machine
-
-The paid NDA smart-meter standard statistics **must never reach production**. Today contracts C12/C13 check references and registration, and it is confirmed that they are not in the freeze bundle. **The same check runs when a release candidate is assembled; if anything has leaked in, the assembly itself fails.** This is a contractual matter, not hygiene, and it must not depend on anyone's attention.
-
-### 4.2 The layered confidence goes into the delivery contract
+### 4.1 The layered confidence goes into the delivery contract
 
 Companies use the figures for investment decisions. Hand over a bare value and **the estimate's limits enter the decision unseen**. The unit returned is not one value but the tuple `{value, confidence interval, tier (measured / measured shape only / model), as-of date, method}`. Station-level values scatter by about 20 %, and the headroom judgement has a precision of 47 %. **Deliver this as the structure of the data, not as a footnote.**
 
-### 4.3 A backup whose restore was never tried does not exist
+### 4.2 A backup whose restore was never tried does not exist
 
 As this project has already learned, **having passed once is no proof of reproduction, and a pointer is not the thing it points to**. Backups are the same: they become backups only when a restore test runs regularly.
 
@@ -170,7 +165,7 @@ The scenario algebra stops holding in two places.
 1. **Non-linearity**: when adding PV causes curtailment, the curtailed amount depends on the flow after the addition, so simple addition cannot express it
 2. **Constraint violation**: past a transformer's rating the behaviour changes, and linear addition returns physically impossible values
 
-Do not avoid these; **include the range of validity in the returned value**. Add **`range of validity`** to the §4.2 tuple `{value, confidence interval, tier, as-of date, method}`; a request outside the range is marked "needs a full recomputation" and sent to asynchronous processing. Separate the fast answer from the exact one, and never hide from the user which one they are looking at. This is standard engineering practice (multi-fidelity) and serves honesty and usability at once.
+Do not avoid these; **include the range of validity in the returned value**. Add **`range of validity`** to the §4.1 tuple `{value, confidence interval, tier, as-of date, method}`; a request outside the range is marked "needs a full recomputation" and sent to asynchronous processing. Separate the fast answer from the exact one, and never hide from the user which one they are looking at. This is standard engineering practice (multi-fidelity) and serves honesty and usability at once.
 
 ### 7.5 Refining §5 item 3: not "no API" but "no general-purpose API"
 

@@ -38,7 +38,7 @@ import sys
 from pathlib import Path
 
 SERVICE_PORTS = {
-    5432: "development database", 55432: "frozen database (Paper A baseline)",
+    5432: "development database",
     5050: "pgAdmin", 3000: "Metabase", 4000: "Grafana", 22: "SSH", 3389: "RDP",
 }
 DOCKER_RULE = "Docker Desktop Backend"

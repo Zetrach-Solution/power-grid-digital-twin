@@ -16,14 +16,14 @@ Every command below is typed in a Windows terminal (PowerShell or Windows Termin
 
 ## Never do these
 
-The WSL2 virtual machine is shared with Docker Desktop, and so with both databases.
+The WSL2 virtual machine is shared with Docker Desktop, and so with the warehouse.
 
 - **Never run `wsl --shutdown` or `wsl --update`.** Either one stops Docker Desktop's
-  engine, and with it `pgdt-db` and the frozen baseline.
+  engine, and with it `pgdt-db`.
 - **Never edit `.wslconfig`; it is the project lead's.** Since 2026-11-24, `%USERPROFILE%\.wslconfig`
   caps the WSL2 virtual machine at 48 GB and 16 CPUs (`autoMemoryReclaim=gradual`), at the
   project lead's request, so that CI does not take the working compute of the people on this
-  host. The cap covers Docker Desktop as well as Ubuntu, so it also bounds both databases.
+  host. The cap covers Docker Desktop as well as Ubuntu, so it also bounds the warehouse.
   A change to it takes effect only when WSL restarts,
   which the line above leaves to the project lead.
 - **Never touch the `docker-desktop` distribution.** Airflow lives in `Ubuntu-24.04`.
@@ -317,15 +317,14 @@ wsl -d Ubuntu-24.04 --cd ~ -- bash -c '. ~/pgdt/repo/orchestration/wsl/airflow_e
 
 `pgdt_dbt` builds PGDT's dbt project into the `dbt_prod` schema, the dbt prod target, with its tests
 (`dbt/README.md`). It is unpaused and runs every 15 minutes from 2026-11-28 00:00 Tokyo time, one run at a time and with no catch-up, and by hand
-when triggered. Four tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
+when triggered. Three tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
 
 1. `due`: whether this run builds. It reads the development database lock (`dt.db.lock --status`) and, in a scheduled run,
    `dt/ingest/coverage_refresh.py --check`. It skips the run (exit 99) when `public_data.input_coverage` is fresh, or while
    the lock is held (a load or a migration is running; the next run looks again). It is red when the lock is stale or
    unusable, when the coverage cannot be read, and when a manual run finds the lock held;
-2. `firewall_check`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), `dbt parse --target prod`, then `dbt/firewall_check.py` (no name of the NDA schema) over the manifest it wrote; it connects to no database;
-3. `dbt_build`: `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
-4. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
+2. `dbt_build`: `dbt deps` (the locked packages of `dbt/package-lock.yml`), then `dbt build --target prod`, the models and their tests, written to `dbt_prod` only;
+3. `confirm_fresh`: `dt/ingest/coverage_refresh.py --check` again, red unless the coverage is fresh now.
 
 There is no strangler proof task: every hand-built table a model was compared with is a view over that model now, the last,
 `canonical.substation_pv`, since migrate_070.

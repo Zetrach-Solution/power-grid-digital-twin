@@ -83,7 +83,7 @@ def test_the_script_is_one_transaction_that_compares_every_frame_inside_the_data
     assert hashlib.md5(frame).hexdigest() in sql and f"'prefecture', 'net', {len(frame)}" in sql
     assert "RAISE EXCEPTION 'a lens frame read back differs from the build'" in sql
     assert load_lens.script("R1", prepared, commit=True).rstrip().endswith("COMMIT;")
-    assert "INSERT INTO pub.lens_unit" in sql and "INSERT INTO pub.lens_frame" in sql and "proprietary" not in sql and "validation" not in sql
+    assert "INSERT INTO pub.lens_unit" in sql and "INSERT INTO pub.lens_frame" in sql and "validation" not in sql
 
 
 def test_loaded_reads_the_report_line_only():

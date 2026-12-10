@@ -285,8 +285,6 @@ def test_no_key_no_seven_zip_no_env_file_or_a_relative_folder_fails_before_docke
     monkeypatch.setenv(w.SEVEN_ZIP_ENV, str(tmp_path / "bin" / "7z.exe"))
     assert w.main(host["args"][:2] + ["--dir", "relative/folder"] + host["args"][4:]) == 1
     assert "is not an absolute path" in failed_lines(capsys.readouterr().err)[0]
-    assert w.main(host["args"][:4] + ["--container", "pgdt_db_frozen"] + host["args"][6:]) == 1
-    assert "refusing container pgdt_db_frozen" in failed_lines(capsys.readouterr().err)[0]
     assert host["fake"].calls == []
 
 

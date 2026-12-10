@@ -101,13 +101,6 @@ Raw data is deliberately outside version control, so its identity is carried by
 run `python governance/data_manifest.py --write`, and the change shows up as a diff in
 a small readable file instead of nowhere.
 
-## What must not travel
-
-`proprietary.*` holds paid NDA smart-meter data. It never goes to a third party, a
-production system or a delivered artifact. Contracts C12 and C13 check the
-database side; `dt/disclosure` checks anything being exported. A dump for another
-site should exclude the schema, and a frozen bundle already does.
-
 ## Before you trust the move
 
 ```bash

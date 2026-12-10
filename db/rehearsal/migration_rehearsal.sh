@@ -12,8 +12,7 @@
 # VERSION is the three-digit migration number (db/migrate_VERSION_*.sql). What it does, in order:
 #   1. Throwaway (labelled, no network) with the live roles and the live schema (pg_dump --section=pre-data).
 #   2. Which relations the migration touches: the schema.name tokens in the file (migration_touches.py), plus the base tables
-#      of any view among them and the partitions of any partitioned table, read from the throwaway's catalog. The NDA schema
-#      is never included. Big tables (flow_measured, estimated_demand) need --include-big: a copy of them is slow and large.
+#      of any view among them and the partitions of any partitioned table, read from the throwaway's catalog. Big tables (flow_measured, estimated_demand) need --include-big: a copy of them is slow and large.
 #   3. The pre-write snapshot: pg_dump -Fc of exactly those tables from the live database into
 #      $PGDT_STATE_DIR/rehearsals/VERSION-<time>/snapshot.dump, with its sha256 and the row count and fingerprint of each table.
 #      This file is the undo for an additive change; the same file loads the throwaway, so what is rehearsed is what is saved.
@@ -86,7 +85,7 @@ WITH RECURSIVE r(oid) AS (
     UNION ALL
     SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = r.oid) q)
 SELECT n.nspname || '.' || c.relname, c.relkind::text FROM r JOIN pg_class c ON c.oid = r.oid JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE n.nspname NOT IN ('proprietary', 'pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'm', 'v', 'f')
+ WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND c.relkind IN ('r', 'p', 'm', 'v', 'f')
  ORDER BY 1;
 SQL
 reh_psql "$N" -q -tA -F'|' -v ON_ERROR_STOP=1 -v "names=$NAMED" < "$OUT/closure.sql" > "$OUT/closure.txt" 2>"$OUT/closure.err" || reh_die "closure query failed: $(head -c 300 "$OUT/closure.err")"

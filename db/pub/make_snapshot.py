@@ -19,7 +19,7 @@ It writes DIR (which must be empty or not exist):
     snapshot/basemap/<file>  the basemap tiles, with their sha256 in the manifest, when --basemap is given
 
 Left out on purpose, and named in the manifest: the rows of metadata.access_log (the request log of the member API: operational, not content), the rows of tenancy.tenant
-(who the tenants are), and every other run. Nothing of `proprietary`, `lab_data`, `validation` or any other schema is touched; the four schemas are the ones db/pub/archive_pub.py
+(who the tenants are), and every other run. Nothing of `lab_data`, `validation` or any other schema is touched; the four schemas are the ones db/pub/archive_pub.py
 backs up. No secret is written: roles have no password in the files.
 """
 

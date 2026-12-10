@@ -43,7 +43,7 @@ The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; th
      there; pgBackRest refuses --target-action without a target); then
      start the server with shared_buffers=2GB and wait for the promotion; archive_mode stays off in the copy, so the drill can never write WAL into the live
      stanza. Should a psql call in the copy fail, the tail of its server log is printed first, so the failure names its cause;
-  4. verify: the last replayed transaction is not later than the copy's promotion (one archived during the drill is a note); no schema proprietary; the 14 row-security policies of substation_master and
+  4. verify: the last replayed transaction is not later than the copy's promotion (one archived during the drill is a note); the 14 row-security policies of substation_master and
      estimation_run; the register's row count equal on both sides; the row count of every table on both sides, the running side in read-only sessions: a missing
      table or more rows in the copy fails, fewer rows is information (writes not yet archived, or made during the drill);
   5. print the measured RTO (restore, recovery, checks, total) and the RPO (the drill's start minus the copy's last replayed transaction, never below 0).
@@ -583,7 +583,6 @@ WH_CONNECTIONS = next(s for s in dd.SERVER if s.startswith("max_connections=")) 
 WH_TIMEOUT = {"restore": 8 * 3600, "recovery": 8 * 3600, "sql": 8 * 3600, "docker": 300}
 WH_POLICIES = 14                                 # the warehouse's row-security policies on substation_master (8) and estimation_run (6): record_check.sql's list
 WH_FACTS_SQL = """
-SELECT 'proprietary|' || count(*) FROM pg_namespace WHERE nspname = 'proprietary';
 SELECT 'policies|' || count(*) FROM pg_policies WHERE tablename IN ('substation_master', 'estimation_run');
 SELECT 'replay|' || coalesce(extract(epoch FROM pg_last_xact_replay_timestamp())::text, '');
 SELECT 'registers|' || count(*) FROM pg_class WHERE relname = 'substation_master' AND relkind IN ('r', 'p');
@@ -683,8 +682,6 @@ def judge_warehouse(copy, live, start, promoted, restored, live_tables):
     the live repository, so a transaction the warehouse archived during the drill may be replayed: later than the start is a note, later than the promotion
     cannot be and fails. A missing table or more rows in the copy fails; fewer rows is information (writes not yet archived, or made during the drill)."""
     failures, notes = [], []
-    if copy.get("proprietary") != "0":
-        failures.append("the schema proprietary exists in the copy")
     if copy.get("policies") != str(WH_POLICIES):
         failures.append(f"{copy.get('policies')} row-security policies on substation_master and estimation_run in the copy, not {WH_POLICIES}")
     if not copy.get("replay"):

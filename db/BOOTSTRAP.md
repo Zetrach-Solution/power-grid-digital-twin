@@ -25,13 +25,6 @@ docker exec -i "$PGDT_DB" pg_dump -U postgres -d lab_database -Fc -Z 6 \
 
 `-Fc` is the compressed custom format; `pg_restore` can restore it in parallel (`-j`).
 
-**To hand the dump to anyone outside the project,** leave out the NDA schema:
-
-```bash
-docker exec -i "$PGDT_DB" pg_dump -U postgres -d lab_database -Fc -Z 6 \
-  --exclude-schema=proprietary > lab_database_public_$(date +%Y%m%d).dump
-```
-
 ## 3. Start the new host
 
 ```bash
@@ -85,7 +78,7 @@ uv pip install -p .venv/Scripts/python.exe -e . --no-deps --no-build-isolation
 DT_DB_CONTAINER=pgdt-db python governance/verify.py --handover
 ```
 
-`verify.py` runs the environment checks, every contract (the station-count ladder, the NDA firewall, single-source agreement,
+`verify.py` runs the environment checks, every contract (the station-count ladder, single-source agreement,
 self-containment and the rest), the published figures against `docs/key_numbers.json`, and a live engine run; `--handover` adds the materials, the memory,
 `.env`, the raw data, the database's size and the branches. **When it ends green, the new host is in the same state as the current one.**
 
@@ -93,10 +86,8 @@ self-containment and the rest), the published figures against `docs/key_numbers.
 
 - **Never use `docker compose down -v`.** `-v` deletes the volume. It holds 73 GB, and restoring it takes a long time.
 - **Never copy `.env`.** Do not reuse the development password in production.
-- **Never let the `proprietary` schema reach production or a third party.** It is paid, NDA-protected data; contracts C12 and C13 check by machine that nothing refers to it
-  and that it is registered.
 
 ## Testing the restore
 
 A backup is only a backup once a restore has been tried. **Once a quarter,** run this procedure in an isolated container on another port, and confirm that §7
-passes. The freeze bundle for the paper (`202607_PowerGridDT_freeze_v65/reproduce.sh`) does the same on another port, so it is a worked example of the procedure.
+passes.

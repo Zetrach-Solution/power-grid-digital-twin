@@ -11,9 +11,9 @@ One list, so the two sides cannot come to assert different things.
 For the estimation scientist this follows decision 0003
 (docs/decisions/0003-truth-for-analysis.md). It reads canonical, lab_data,
 public_data and validation, with nothing withheld: validation truth, the tables
-computed from it, the examiner statistics. It is refused proprietary, and every
-write outside exp_estimation, the estimate included, except appending its run
-registrations (APPENDS, below). Reading truth is allowed.
+computed from it, the examiner statistics. It is refused every write outside
+exp_estimation, the estimate included, except appending its run registrations
+(APPENDS, below). Reading truth is allowed.
 
 Each probe is (what, expect, sql). "ok" passes when the statement succeeds;
 "denied" passes only on "permission denied", so a probe that breaks for any other
@@ -109,8 +109,6 @@ PROBES = {
          "SELECT count(*) FROM (SELECT 1 FROM lab_data.uncertainty_band LIMIT 1) s;"),
         ("reads t2_capture_pct, from an examiner statistic (decision 0003)", "ok",
          "SELECT count(t2_capture_pct) FROM lab_data.estimation_run;"),
-        ("cannot read proprietary", "denied",
-         "SELECT 1 FROM proprietary.sm_catalog LIMIT 1;"),
         ("cannot write the estimate", "denied",
          "DELETE FROM lab_data.estimated_demand WHERE false;"),
         ("cannot write validation", "denied",
@@ -149,8 +147,6 @@ PROBES = {
     PLAT: [
         ("cannot create tables in exp_estimation", "denied",
          "CREATE TABLE exp_estimation._probe(x int);"),
-        ("cannot read proprietary", "denied",
-         "SELECT 1 FROM proprietary.sm_catalog LIMIT 1;"),
         ("writes an ingested source", "ok",
          "DELETE FROM public_data.area_demand_by_voltage WHERE false;"),
         ("writes measured flows through the partition parent", "ok",

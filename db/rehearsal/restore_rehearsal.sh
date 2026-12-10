@@ -1,7 +1,6 @@
 #!/bin/bash
 # Restore measurement: the backup's own format (pg_dump -Fc), restored with pg_restore into a throwaway.
-# proprietary (the NDA smart-meter data) is excluded from the dump, so it never lands in a file or a
-# throwaway. Usage: restore_rehearsal.sh [NAME]   Output: the dump file name, the timings, RESTOREDONE.
+# Usage: restore_rehearsal.sh [NAME]   Output: the dump file name, the timings, RESTOREDONE.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 . "$HERE/lib.sh"
@@ -11,9 +10,9 @@ D="$LOG/restore_rehearsal.dump"
 # The dump is about 2 GB: removed on exit unless REH_KEEP_DUMP=1.
 trap '[ "${REH_KEEP_DUMP:-0}" = 1 ] || rm -f "$D"' EXIT
 t0=$(date +%s)
-reh_from_live pg_dump -d lab_database -Fc -N proprietary > "$D"
+reh_from_live pg_dump -d lab_database -Fc > "$D"
 reh_dump_ok "the custom-format dump" "$?"
-echo "dump (-Fc, no proprietary): $(( $(date +%s)-t0 ))s, $(wc -c < "$D") bytes"
+echo "dump (-Fc): $(( $(date +%s)-t0 ))s, $(wc -c < "$D") bytes"
 t1=$(date +%s)
 reh_start "$N" "$REH_POSTGIS"
 reh_wait "$N"

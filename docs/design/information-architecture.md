@@ -94,7 +94,7 @@ Rules that apply to every region:
    map, each with its flag, and never lead a list. No real-data ranking ships until that filter exists.
 3. Every panel can say what it is showing: variable, unit, period or range, and on internal builds the run, in its header. An unlabelled chart is a defect.
 4. Empty states say what will appear and how to cause it (the reference sites do this too). A failure says what failed.
-5. **What a signed-in member sees (decision 0038, 2026-10-27).** All content of the product: per-substation hourly values, the held-back designation, why a substation is outside the counted set, the headroom load side and basis marker, and the validation tier per substation. A member never sees the measured values at held-back stations, the answer-key mapping, NDA or Zenrin data, or a run id, estimate version or build id. Designation, tier and basis marker are neutral chips on the station card, never colour that implies a status; no region draws a measured value beside an estimate. Internal builds differ only by the run and version controls and labels.
+5. **What a signed-in member sees (decision 0038, 2026-10-27).** All content of the product: per-substation hourly values, the held-back designation, why a substation is outside the counted set, the headroom load side and basis marker, and the validation tier per substation. A member never sees the measured values at held-back stations, the answer-key mapping, Zenrin data, or a run id, estimate version or build id. Designation, tier and basis marker are neutral chips on the station card, never colour that implies a status; no region draws a measured value beside an estimate. Internal builds differ only by the run and version controls and labels.
 
 ## 6. The linked-state contract
 

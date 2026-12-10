@@ -95,9 +95,9 @@ def test_migrate_054_keeps_the_name_the_columns_and_the_grants_and_is_idempotent
     assert "IF kind = 'm' THEN" in SQL and "RETURN;" in SQL and "kind <> 'v'" in SQL                            # a second run stops; anything else stops loudly
     assert "REVOKE ALL ON public_data.input_coverage FROM PUBLIC" in SQL and "researcher_rw" in SQL and "pi_admin" in SQL
     assert "GRANT SELECT ON public_data.input_coverage TO %I" in SQL                                            # the readers are kept by role
-    assert "public_data.flow_estimation_input" in SQL and "estimated_demand" not in SQL and "proprietary" not in SQL   # counts and times over the estimation input only
+    assert "public_data.flow_estimation_input" in SQL and "estimated_demand" not in SQL   # counts and times over the estimation input only
     assert "Reversal:" in SQL and "UPDATE metadata.table_catalog" in SQL
-    assert "pg_control_system()" in SQL and "'7652183840304943142'" in SQL and SQL.index("pg_control_system()") < SQL.index("DROP VIEW")      # pgdt-db only: the frozen baseline is not writable by this file
+    assert "pg_control_system()" in SQL and "'7652183840304943142'" in SQL and SQL.index("pg_control_system()") < SQL.index("DROP VIEW")      # pgdt-db only
     # the refresh function: REFRESH needs the owner on PostgreSQL 16 and the loaders are pgdt_platform, so a SECURITY DEFINER function does that one thing
     assert "CREATE OR REPLACE FUNCTION public_data.refresh_input_coverage() RETURNS void" in SQL and "SECURITY DEFINER SET search_path = pg_catalog, public_data" in SQL
     assert "REFRESH MATERIALIZED VIEW public_data.input_coverage; END" in SQL and "OWNER TO %I" in SQL

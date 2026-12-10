@@ -44,7 +44,7 @@ def value(name):
 
 def test_the_declared_file_loads_and_every_task_is_in_scope():
     d = ht.load(DECLARED)
-    assert len(d["tasks"]) >= 10
+    assert len(d["tasks"]) >= 9
     assert all(any(n.startswith(p) for p in d["scope"]) for n in d["tasks"])
     assert set(d["accounts"]) == {"operator"}
     for name, task in d["tasks"].items():
@@ -123,7 +123,7 @@ def test_the_database_watchdog_runs_through_pythonw_so_no_console_window_opens()
 
 def test_the_tasks_the_review_names_are_declared_and_the_ones_to_change_say_so():
     d = ht.load(DECLARED)
-    for name in ("${PGDT_LEGACY_TASK_PREFIX}Backup", "PGDT_SealBackups", "PGDT_Retention", "PGDT_FrozenExposureCheck",
+    for name in ("${PGDT_LEGACY_TASK_PREFIX}Backup", "PGDT_SealBackups", "PGDT_Retention",
                  "PGDT_LivenessPing", "PGDT_Svc_ApiLan"):
         assert name in d["tasks"], name
     for name in ("PGDT_PubBackup", "PGDT_AirflowDbBackup", "PGDT_KeycloakBackup"):          # cut over to their WSL timers on 2026-12-01
@@ -131,7 +131,7 @@ def test_the_tasks_the_review_names_are_declared_and_the_ones_to_change_say_so()
     backup = d["tasks"]["${PGDT_LEGACY_TASK_PREFIX}Backup"]                                          # cut over too, and kept registered, disabled
     assert backup["enabled"] is False and not backup.get("healthchecks")
     text = DECLARED.read_text(encoding="utf-8")
-    for wrapped in ("pw_retention.cmd", "pw_frozen_exposure.cmd"):
+    for wrapped in ("pw_retention.cmd",):
         assert f"{wrapped} retires" in text, wrapped
     assert d["wsl_timers"], "the WSL timers have a section of their own"
 
@@ -632,9 +632,9 @@ AVAILABILITY = _task("PGDT_LivenessPing", [EVERY.format(interval="PT5M")],
                      [_exec("[PGDT_JOBS_CHECKOUT]\\.venv\\Scripts\\pythonw.exe", '"[PGDT_JOBS_CHECKOUT]\\orchestration\\availability_ping.py"',
                             "[PGDT_JOBS_CHECKOUT]")],
                      limit="PT2M")
-FROZEN =_task("PGDT_FrozenExposureCheck", [DAILY.format(at="07:30")],
+DAILY_CHECK =_task("PGDT_DailyCheck", [DAILY.format(at="07:30")],
                [_exec("[SystemRoot]\\System32\\conhost.exe",
-                      '--headless "[SystemRoot]\\System32\\cmd.exe" /c [PGDT_STATE_DIR]\\operator\\pingwrap\\pw_frozen_exposure.cmd')])
+                      '--headless "[SystemRoot]\\System32\\cmd.exe" /c [PGDT_STATE_DIR]\\operator\\pingwrap\\pw_daily_check.cmd')])
 SEAL = _task("PGDT_SealBackups", [DAILY.format(at="02:30")],
              [_exec("[SystemRoot]\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
                     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "[ProgramFiles]\\PGDT\\guardrails\\pw_seal_backups.ps1"')],
@@ -667,8 +667,8 @@ tasks:
         arguments: '"${PGDT_JOBS_CHECKOUT}\\orchestration\\liveness_ping.py" t0'
         working_directory: '${PGDT_JOBS_CHECKOUT}'
     healthchecks: [t0]
-  PGDT_FrozenExposureCheck:
-    purpose: the frozen database's exposure, "daily" at $07:30
+  PGDT_DailyCheck:
+    purpose: a sample check, "daily" at $07:30
     enabled: true
     triggers: [daily 07:30]
     account: operator
@@ -677,7 +677,7 @@ tasks:
     time_limit: PT5M
     actions:
       - command: '${SystemRoot}\\System32\\conhost.exe'
-        arguments: '--headless "${SystemRoot}\\System32\\cmd.exe" /c ${PGDT_STATE_DIR}\\operator\\pingwrap\\pw_frozen_exposure.cmd'
+        arguments: '--headless "${SystemRoot}\\System32\\cmd.exe" /c ${PGDT_STATE_DIR}\\operator\\pingwrap\\pw_daily_check.cmd'
   PGDT_SealBackups:
     purpose: seals the archives
     enabled: true
@@ -720,10 +720,10 @@ def _compare(declared_path, text):
 
 
 def test_the_live_tasks_as_declared_compare_the_same_and_other_tasks_are_left_alone(declared):
-    lines, same = _compare(declared, _tasks_doc(OTHER, PING, FROZEN, SEAL, STACK, NOT_OURS))
+    lines, same = _compare(declared, _tasks_doc(OTHER, PING, DAILY_CHECK, SEAL, STACK, NOT_OURS))
     assert same, lines
     assert lines == ["not declared   LegacyStack_AutoStart: not PGDT's (lab_database's own)",
-                     "same           PGDT_FrozenExposureCheck", "same           PGDT_LivenessPing",
+                     "same           PGDT_DailyCheck", "same           PGDT_LivenessPing",
                      "same           PGDT_SealBackups", "same           PGDT_StartLabStack"]
 
 
@@ -740,20 +740,20 @@ def test_the_declared_windows_task_runs_the_availability_probe_only_and_t0_is_th
 
 
 def test_case_in_a_path_is_not_a_difference(declared):
-    lines, same = _compare(declared, _tasks_doc(PING, FROZEN.replace("[SystemRoot]\\System32", "[SYSTEMROOT]\\system32"), SEAL, STACK))
+    lines, same = _compare(declared, _tasks_doc(PING, DAILY_CHECK.replace("[SystemRoot]\\System32", "[SYSTEMROOT]\\system32"), SEAL, STACK))
     assert same, lines
 
 
 @pytest.mark.parametrize("planted, expected", [
-    (FROZEN.replace("T07:30:00", "T08:00:00"), "differs        PGDT_FrozenExposureCheck: triggers declared ['daily 07:30'], live ['daily 08:00']"),
-    (FROZEN.replace("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
+    (DAILY_CHECK.replace("T07:30:00", "T08:00:00"), "differs        PGDT_DailyCheck: triggers declared ['daily 07:30'], live ['daily 08:00']"),
+    (DAILY_CHECK.replace("<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>",
                     "<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><Enabled>false</Enabled>"),
-     "differs        PGDT_FrozenExposureCheck: enabled declared True, live False"),
-    (FROZEN.replace("pw_frozen_exposure.cmd", "pw_other.cmd"), "differs        PGDT_FrozenExposureCheck: actions declared"),
-    (FROZEN.replace("<ExecutionTimeLimit>PT5M", "<ExecutionTimeLimit>PT1H"), "differs        PGDT_FrozenExposureCheck: time_limit declared PT5M, live PT1H"),
-    (FROZEN.replace("InteractiveToken", "S4U"), "differs        PGDT_FrozenExposureCheck: logon_type declared InteractiveToken, live S4U"),
-    (FROZEN.replace("</LogonType>", "</LogonType><RunLevel>HighestAvailable</RunLevel>"),
-     "differs        PGDT_FrozenExposureCheck: run_level declared LeastPrivilege, live HighestAvailable"),
+     "differs        PGDT_DailyCheck: enabled declared True, live False"),
+    (DAILY_CHECK.replace("pw_daily_check.cmd", "pw_other.cmd"), "differs        PGDT_DailyCheck: actions declared"),
+    (DAILY_CHECK.replace("<ExecutionTimeLimit>PT5M", "<ExecutionTimeLimit>PT1H"), "differs        PGDT_DailyCheck: time_limit declared PT5M, live PT1H"),
+    (DAILY_CHECK.replace("InteractiveToken", "S4U"), "differs        PGDT_DailyCheck: logon_type declared InteractiveToken, live S4U"),
+    (DAILY_CHECK.replace("</LogonType>", "</LogonType><RunLevel>HighestAvailable</RunLevel>"),
+     "differs        PGDT_DailyCheck: run_level declared LeastPrivilege, live HighestAvailable"),
 ])
 def test_each_planted_difference_is_reported(declared, planted, expected):
     lines, same = _compare(declared, _tasks_doc(PING, planted, SEAL, STACK))
@@ -763,16 +763,16 @@ def test_each_planted_difference_is_reported(declared, planted, expected):
 
 def test_a_task_on_one_side_only_is_a_difference(declared):
     extra = _task("PGDT_Planted", [DAILY.format(at="04:00")], [_exec("planted.exe")])
-    lines, same = _compare(declared, _tasks_doc(PING, FROZEN, STACK, extra))
+    lines, same = _compare(declared, _tasks_doc(PING, DAILY_CHECK, STACK, extra))
     assert not same
     assert "declared only  PGDT_SealBackups (not registered)" in lines
     assert "live only      PGDT_Planted (not in conf/deploy/host_tasks.yaml)" in lines
 
 
 def test_accounts_are_compared_by_role_and_no_identifier_is_printed(declared):
-    lines, same = _compare(declared, _tasks_doc(PING, FROZEN.replace("[operator-sid]", "[another-sid]"), SEAL, STACK))
+    lines, same = _compare(declared, _tasks_doc(PING, DAILY_CHECK.replace("[operator-sid]", "[another-sid]"), SEAL, STACK))
     assert not same and "differs        account operator: its tasks run as 2 different live accounts" in lines
-    lines, same = _compare(declared, _tasks_doc(PING, FROZEN, SEAL.replace("S-1-5-18", "S-1-5-21-1-2-3-1001"), STACK))
+    lines, same = _compare(declared, _tasks_doc(PING, DAILY_CHECK, SEAL.replace("S-1-5-18", "S-1-5-21-1-2-3-1001"), STACK))
     assert not same
     assert "differs        PGDT_SealBackups: account declared SYSTEM, live a user account" in lines
     assert not any(USER_SID.search(x) for x in lines)
@@ -827,9 +827,9 @@ def _sets():
 
 def test_compare_exits_0_when_the_same_1_on_a_difference_and_2_on_no_input(declared, monkeypatch, capsys):
     base = ["compare", "--declared", str(declared)] + _sets()
-    rc, out = _run(monkeypatch, capsys, base, _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-8"))
+    rc, out = _run(monkeypatch, capsys, base, _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-8"))
     assert rc == 0 and out.endswith("the live tasks are the declared ones\n"), out
-    rc, out = _run(monkeypatch, capsys, base, _tasks_doc(PING, FROZEN, STACK).encode("utf-8"))
+    rc, out = _run(monkeypatch, capsys, base, _tasks_doc(PING, DAILY_CHECK, STACK).encode("utf-8"))
     assert rc == 1 and "declared only  PGDT_SealBackups" in out
     rc, out = _run(monkeypatch, capsys, base, b"")
     assert rc == 2 and "no task list on the input" in out
@@ -839,7 +839,7 @@ def test_compare_exits_0_when_the_same_1_on_a_difference_and_2_on_no_input(decla
 
 def test_compare_reads_a_file_and_refuses_a_placeholder_with_no_value(declared, tmp_path, monkeypatch, capsys):
     f = tmp_path / "tasks.xml"
-    f.write_bytes(b"\xff\xfe" + _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-16-le"))
+    f.write_bytes(b"\xff\xfe" + _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-16-le"))
     rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(declared), "--file", str(f)] + _sets())
     assert rc == 0, out
     sets = [x for n, v in VALUES.items() if n != "PGDT_DB_STACK_DIR" for x in ("--set", f"{n}={v}")]
@@ -853,16 +853,16 @@ def test_a_host_setting_comes_from_the_host_env_file(declared, tmp_path, monkeyp
     monkeypatch.setenv("PGDT_HOST_ENV", str(host_env))
     for n in ("SystemRoot", "ProgramFiles", "PGDT_STATE_DIR"):
         monkeypatch.setenv(n, VALUES[n])
-    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(declared)], _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-8"))
+    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(declared)], _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-8"))
     assert rc == 0, out
 
 
 def test_render_escapes_quotes_and_dollars_and_resolves_nothing_itself(declared, monkeypatch, capsys):
-    rc, out = _run(monkeypatch, capsys, ["render", "PGDT_FrozenExposureCheck", "--declared", str(declared)])
+    rc, out = _run(monkeypatch, capsys, ["render", "PGDT_DailyCheck", "--declared", str(declared)])
     assert rc == 0
-    assert ('-Argument "--headless `"$($env:SystemRoot)\\System32\\cmd.exe`" /c $($env:PGDT_STATE_DIR)\\operator\\pingwrap\\pw_frozen_exposure.cmd"'
+    assert ('-Argument "--headless `"$($env:SystemRoot)\\System32\\cmd.exe`" /c $($env:PGDT_STATE_DIR)\\operator\\pingwrap\\pw_daily_check.cmd"'
             in out), out
-    assert '-Description "the frozen database\'s exposure, `"daily`" at `$07:30"' in out
+    assert '-Description "a sample check, `"daily`" at `$07:30"' in out
     assert "New-ScheduledTaskTrigger -Daily -At '07:30'" in out
     assert "-UserId $operator -LogonType Interactive -RunLevel Limited" in out
     rc, out = _run(monkeypatch, capsys, ["render", "PGDT_SealBackups", "--declared", str(declared)])
@@ -971,7 +971,7 @@ def test_installed_units_as_declared_compare_the_same(with_units, tmp_path, monk
     folder = _install(home, with_units)
     (folder / "pgdt-sample.service.before_ping").write_text("an old copy", encoding="ascii")      # a saved copy is not a unit
     (folder / "other.service").write_text("not ours", encoding="ascii")
-    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(with_units)] + _unit_sets(home), _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-8"))
+    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(with_units)] + _unit_sets(home), _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-8"))
     assert rc == 0, out
     assert "same           unit pgdt-sample.service\nsame           unit pgdt-sample.timer\n" in out
     assert out.endswith("the live tasks and WSL units are the declared ones\n")
@@ -989,7 +989,7 @@ def test_installed_units_as_declared_compare_the_same(with_units, tmp_path, monk
 def test_each_planted_unit_difference_is_reported(with_units, tmp_path, monkeypatch, capsys, plant, expected):
     home = tmp_path / "home"
     plant(_install(home, with_units))
-    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(with_units)] + _unit_sets(home), _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-8"))
+    rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(with_units)] + _unit_sets(home), _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-8"))
     assert rc == 1 and expected in out.splitlines(), out
     assert out.endswith("the live tasks and WSL units differ from the declared ones\n")
 
@@ -1005,7 +1005,7 @@ def _no_settings(monkeypatch, tmp_path):
 
 def test_units_that_cannot_be_read_or_resolved_stop_the_comparison(with_units, tmp_path, monkeypatch, capsys):
     _no_settings(monkeypatch, tmp_path)
-    xml = _tasks_doc(PING, FROZEN, SEAL, STACK).encode("utf-8")
+    xml = _tasks_doc(PING, DAILY_CHECK, SEAL, STACK).encode("utf-8")
     rc, out = _run(monkeypatch, capsys, ["compare", "--declared", str(with_units)] + _unit_sets(tmp_path / "nowhere"), xml)
     assert rc == 2 and "same           PGDT_LivenessPing" in out and "cannot compare the WSL units: the WSL units cannot be read" in out
     home = tmp_path / "home"
@@ -1283,7 +1283,7 @@ def _file_sets(program_files):
 
 def _live_at(program_files):
     """The sample task list with the seal task's wrapper under `program_files`, as its declared path resolves there."""
-    return _tasks_doc(PING, FROZEN, SEAL.replace("[ProgramFiles]", str(program_files)), STACK).encode("utf-8")
+    return _tasks_doc(PING, DAILY_CHECK, SEAL.replace("[ProgramFiles]", str(program_files)), STACK).encode("utf-8")
 
 
 def test_installed_files_as_in_the_repository_compare_the_same(with_files, tmp_path, monkeypatch, capsys):

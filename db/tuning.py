@@ -76,7 +76,7 @@ def psql(sql):
         f"[FATAL] name the container: DT_DB_CONTAINER={retired_names.live('pgdt-db')} (no default)")
     c = client.container()      # a pgdt name is given as the name the container carries today
     p = subprocess.run(["docker", "exec", "-i", c, "psql", "-U", "postgres",
-                        "-d", client.database(c), "-tAc", sql], capture_output=True)
+                        "-d", client.DEFAULT_DB, "-tAc", sql], capture_output=True)
     if p.returncode:
         sys.exit("SQL ERR: " + p.stderr.decode("utf-8", "replace")[:300])
     return p.stdout.decode("utf-8", "replace").strip()

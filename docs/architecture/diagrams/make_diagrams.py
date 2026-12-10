@@ -994,7 +994,7 @@ def containers(to_be):
     E(d, "gateway", *cell(5, 2))
     E(d, "dbt", *cell(1, 3))
     E(d, "checks", *cell(2, 3))
-    E(d, "frozen_db", *cell(3, 3))
+
     E(d, "keycloak", *cell(5, 3))
     E(d, "marquez", *cell(1, 4), pad=3)
     E(d, "airflow", *cell(2, 4), pad=3)
@@ -1020,7 +1020,7 @@ def containers(to_be):
     Rl(d, "dbt_builds", [(135, 550), (135, 480)], at=(135, 510), maxw=100)
     Rl(d, "airflow_lineage", [(310, 700), (210, 700)], at=(260, 700), maxw=88)
     Rl(d, "checks_warehouse", [(385, 550), (385, 510), (185, 510), (185, 480)], at=(285, 510), maxw=110)
-    Rl(d, "checks_frozen", [(460, 585), (560, 585)], at=(510, 585), maxw=88)
+
     Rl(d, "airflow_dbt", [(330, 670), (330, 645), (135, 645), (135, 620)], at=(232, 645), maxw=100)
     Rl(d, "airflow_checks", [(420, 670), (420, 620)], at=(420, 645), maxw=100)
     Rl(d, "airflow_mlflow", [(460, 700), (810, 700)], at=(635, 700), maxw=200)
@@ -1155,7 +1155,7 @@ def c4_deployment():
     Inst(d, "lineage", 1080, 390, 190, 60, "OL")
     Inst(d, "otel", 1080, 460, 190, 60)
     Inst(d, "lake", 1080, 290, 190, 70, pad=2)
-    Inst(d, "frozen_db", 1080, 530, 190, 70, "PG", pad=2)
+
     Inst(d, "airflow_wsl", 1300, 390, 240, 70, "AF")
     Inst(d, "mlflow_wsl", 1300, 480, 240, 70, "ML")
     dags = [j["line"] for j in M["host_jobs"].values() if j.get("scheduler") == "Airflow"]
@@ -1197,7 +1197,7 @@ def c4_deployment():
     return d
 # ================================================================ 5. data flow and classification
 CLS = {"public": ("#E3F1E6", "#3C8D50", "Public"), "internal": ("#E3EDF8", "#2E6AA6", "Internal"),
-       "restricted": ("#FCEBD5", "#C67A1A", "Restricted"), "nda": ("#F7DCDC", "#A93226", "Confidential NDA")}
+       "restricted": ("#FCEBD5", "#C67A1A", "Restricted")}
 
 
 def dset(d, sid, x, y, w, h, name, sub, cls, cyl=True, caption=None):
@@ -1262,7 +1262,6 @@ def data_flow_and_classification():
            align="left", solid=False)
     dset(d, "val", 250, 470, 170, 80, "validation", "measured flows, statistics", "public")
     dset(d, "key", 760, 470, 180, 80, "Answer key", "hold-out membership, rules", "restricted")
-    dset(d, "prop", 250, 610, 170, 80, "proprietary", "paid NDA smart-meter data", "nda")
     c4(d, "validator", 500, 470, 180, 80, "Validator", "[Process: dt/validate]", "scores the estimate",
        kind="infra")
     rel(d, "sources", "val", [(115, 320), (115, 510), (250, 510)], "Ingest truth", "[dt/ingest]",
@@ -1273,9 +1272,8 @@ def data_flow_and_classification():
         "[SQL]", at=(735, 455), maxw=80)
     rel(d, "val", "gold_pub", [(335, 550), (335, 580), (1000, 580), (1000, 340), (1030, 340)],
         "Measured flows are member content (0039)", "[db/pub]", at=(860, 580), maxw=210)
-    note(d, "n_prop", 500, 620, 300, 110,
+    note(d, "n_key", 500, 620, 300, 80,
          [T("No egress"),
-          B("NDA data reaches no release, no third party and no engine: C12, C13, dt/disclosure.", gap=4),
           B("The answer key stays inside the platform.", gap=4)])
     d.text("n_eg", 1270, 470, 290, 290,
            [T("Egress points"),
@@ -1286,7 +1284,6 @@ def data_flow_and_classification():
     key(d, [("box", CLS["public"][0], CLS["public"][1], "Public: public origin or published"),
             ("box", CLS["internal"][0], CLS["internal"][1], "Internal: the team and signed-in members"),
             ("box", CLS["restricted"][0], CLS["restricted"][1], "Restricted: stays inside the platform"),
-            ("box", CLS["nda"][0], CLS["nda"][1], "Confidential NDA"),
             ("cyl", WHITE, NAVY, "Dataset: schema, table or file"),
             ("box", WHITE, NODE, "Process"),
             ("line", None, C4_EDGE, "Lineage: job [code]"),

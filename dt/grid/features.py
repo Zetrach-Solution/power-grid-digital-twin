@@ -468,9 +468,7 @@ def check_write_target(env):
     """Why this process may not write, or None. A writer here may name the warehouse container or a `pgdt_` throwaway, nothing else.
 
     Refused: an unset `DT_DB_CONTAINER` (a default must not pick a database for a writer); any `DT_DSN`, which dt/db
-    follows to whatever server it names, the frozen baseline on port 55432 included, whatever the container says; the
-    frozen baseline by name (anything with "frozen" in it, or the name the host setting PGDT_FROZEN_CONTAINER_NAME gives it); and any
-    other name. The warehouse answers to its pgdt name and to the name the host setting PGDT_DB_CONTAINER_NAME gives it, resolved as
+    follows to whatever server it names, whatever the container says; and any other name. The warehouse answers to its pgdt name and to the name the host setting PGDT_DB_CONTAINER_NAME gives it, resolved as
     dt/db's client.container() resolves DT_DB_CONTAINER (retired_names.live); each setting is read from `env` first, then from the host's
     settings (dt/paths.py). The throwaway rules of db/rehearsal/lib.sh (label, no network) are the rehearsal scripts' job; this is the
     superuser loader's own list of what it will ever write to."""
@@ -483,13 +481,10 @@ def check_write_target(env):
     host_name = host(db_setting)
     live = host_name or "pgdt-db"  # the warehouse container's name on this host
     warehouse = {"pgdt-db", live}
-    frozen = {
-        n.lower() for n in retired_names.frozen_names() | {host(retired_names.FROZEN_SETTING) or ""}
-    } - {""}
     target = env.get("DT_DB_CONTAINER")
     if env.get("DT_DSN"):
         return (
-            "DT_DSN is set: dt/db follows it to any server, the frozen baseline included, whatever DT_DB_CONTAINER says; "
+            "DT_DSN is set: dt/db follows it to any server, whatever DT_DB_CONTAINER says; "
             "unset it for a writer"
         )
     if not target:
@@ -500,8 +495,6 @@ def check_write_target(env):
     resolved = (
         host_name if target == "pgdt-db" and host_name else retired_names.live(target)
     )  # what dt/db connects to
-    if any("frozen" in n.lower() or n.lower() in frozen for n in (target, resolved)):
-        return f"{target!r} is the frozen Paper A baseline, which is never written"
     if target in warehouse or resolved in warehouse or THROWAWAY_NAME.fullmatch(target):
         return None
     hint = (

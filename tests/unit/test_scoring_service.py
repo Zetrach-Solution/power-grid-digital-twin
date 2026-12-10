@@ -131,94 +131,6 @@ def test_national_summary_refuses_an_empty_basis():
         svc.national_summary(df, basis="TOHOKU")
 
 
-def test_refuses_the_frozen_container(monkeypatch):
-    monkeypatch.setenv("DT_DB_CONTAINER", "frozen_baseline")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_does_not_refuse_the_live_container(monkeypatch):
-    monkeypatch.setenv("DT_DB_CONTAINER", "pgdt-db")
-    svc._refuse_frozen()   # must not raise
-
-
-def test_refuses_a_dsn_naming_the_frozen_ports_own_port(monkeypatch):
-    """Review of Zetrach-Solution/power-grid-dt-history#116: DT_DB_CONTAINER alone missed the DSN route — dt/db/client.py
-    connects through DT_DSN when it is set, regardless of DT_DB_CONTAINER's value."""
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:55432/lab_database")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_does_not_refuse_a_dsn_naming_the_live_port(monkeypatch):
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:5432/lab_database")
-    svc._refuse_frozen()   # must not raise
-
-
-def test_does_not_refuse_when_neither_is_set(monkeypatch):
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.delenv("DT_DSN", raising=False)
-    svc._refuse_frozen()   # must not raise
-
-
-def test_refuses_a_keyword_value_dsn_naming_the_frozen_port(monkeypatch):
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "host=localhost port=55432 dbname=lab_database user=postgres")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_refuses_the_frozen_port_with_no_database_named_in_a_keyword_value_dsn(monkeypatch):
-    """Must-fix, review of Zetrach-Solution/power-grid-dt-history#121: requiring the database name too (a conjunction) was a
-    regression, not a strengthening. With no database named, libpq takes it from
-    PGDATABASE or the connecting user's own name — this DSN can still land on the
-    frozen cluster, so it must still be refused on the port alone."""
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "host=localhost port=55432 user=postgres")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_refuses_the_frozen_port_with_no_database_named_in_a_uri_dsn(monkeypatch):
-    """Same must-fix, the URI form the reviewer's second probe used."""
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:55432")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_refuses_the_frozen_port_even_with_an_unrelated_database_name(monkeypatch):
-    """The port is what actually distinguishes the frozen cluster (CLAUDE.md); a
-    different database name at that port does not make it safe to read from."""
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:55432/some_other_database")
-    with pytest.raises(svc.ScoringError, match="frozen baseline"):
-        svc._refuse_frozen()
-
-
-def test_does_not_refuse_when_55432_is_only_a_substring_elsewhere_in_the_dsn(monkeypatch):
-    monkeypatch.delenv("DT_DB_CONTAINER", raising=False)
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres:hunter55432two@localhost:5432/lab_database")
-    svc._refuse_frozen()   # must not raise: 55432 is only ever a substring of the password here
-
-
-def test_dsn_port_and_dbname_parses_a_uri():
-    assert svc._dsn_port_and_dbname("postgresql://postgres@localhost:55432/lab_database") == ("55432", "lab_database")
-
-
-def test_dsn_port_and_dbname_parses_keyword_value_form():
-    assert svc._dsn_port_and_dbname("host=localhost port=55432 dbname=lab_database") == ("55432", "lab_database")
-
-
-def test_dsn_port_and_dbname_parses_quoted_keyword_value_form():
-    assert svc._dsn_port_and_dbname("host=localhost port='55432' dbname='lab_database'") == ("55432", "lab_database")
-
-
-def test_dsn_port_and_dbname_is_none_for_missing_fields():
-    assert svc._dsn_port_and_dbname("host=localhost") == (None, None)
-
 
 # ── the idempotency key must not paper over a dirty scorer (review of Zetrach-Solution/power-grid-dt-history#116) ──
 
@@ -310,7 +222,7 @@ def test_find_existing_run_does_not_match_a_different_service_commit(short_tmp_p
     """The defect this whole ticket is about: a run logged under one service commit
     must not be found by find_existing_run() for a different one, even with the same
     estimate hash and the same dt/validate commit -- otherwise a change to
-    scoring_service.py (its DSN parsing, its frozen-database guard, anything) is
+    scoring_service.py (its summary, anything) is
     invisible to the idempotency key, and a stale run gets reused with a label
     claiming nothing changed."""
     import mlflow

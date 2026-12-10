@@ -6,7 +6,7 @@ protects nobody; one that says no to everything gets removed within a week.
 
 The project lead decided on 2026-11-13 that the public-data estimates are open data behind
 member login. There is no capacity floor and no coarser grain on offer; what stays is the
-NDA rule, the label on simulated values, and a refusal of anything the policy does not name.
+member-login rule for station hours, the label on simulated values, and a refusal of anything the policy does not name.
 """
 import pathlib
 import sys
@@ -22,14 +22,6 @@ from dt.core.disclosure_rules import decide  # noqa: E402
 def test_internal_work_is_not_restricted():
     assert decide("internal", "station_hourly")
 
-
-def test_nda_derived_never_leaves_however_coarse():
-    # Aggregation does not launder the NDA. Even area-level output derived from the
-    # paid smart-meter assets stays internal.
-    for grain in disclosure_rules.GRAINS:
-        d = decide("partner", grain, derived_from_proprietary=True)
-        assert not d
-        assert "NDA" in d.reason
 
 
 def test_a_stations_hourly_estimate_is_open_data_whatever_its_capacity():
@@ -73,7 +65,7 @@ def test_unknown_audience_is_refused(bad):
 def test_refusal_always_explains_itself():
     # A refusal nobody can explain gets overridden by the next person in a hurry.
     for d in (decide("public", "station_15min"),
-              decide("public", "area_hourly", derived_from_proprietary=True),
+              decide("public", "station_hourly"),
               decide("public", "area_hourly", evidence_class="simulated", labelled=False)):
         assert not d
         assert len(d.reason) > 20

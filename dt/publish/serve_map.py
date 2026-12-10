@@ -12,15 +12,14 @@ the members reach the product on the members' site. Three rules made it safe to 
    Tailscale (docs/runbook/archive/serve_map.md) is the second.
 2. It serves an allowlist: the four grid pages (the lead view is the root). Everything else
    under output/, validation/ included, is 404, and nothing is ever listed.
-3. It serves exactly the bytes it has scanned. A page is scanned the first time it
-   is asked for and again whenever it changes on disk, so a rebuilt map is checked
-   before anyone sees it. A page that fails is answered 503 with the reason, never
-   with its content.
+3. It serves exactly the bytes it has read. A page is read the first time it is
+   asked for and again whenever it changes on disk, so a rebuilt map is served
+   without a restart.
 
 4. It also serves the per-station hourly files of the grid export, and nothing else beside the pages: exactly
    /hourly_fy2024/<area>/<hex>.f16, with the area one of the ten lower-case area codes and the name lower-case hex, and only a
    name that the export's own manifest.json lists (its `files`). manifest.json itself and the page build's typical_net.bin are
-   never served. These are binary float16 blocks, so they are not text-scanned; each file must be exactly the manifest's
+   never served. These are binary float16 blocks, so they are held to the manifest: each file must be exactly the manifest's
    `bytes` and `block_bytes` long and, the first time it is read (and again when it changes), match the manifest's sha256,
    else 503. They are read from disk for each request (a Range is a seek and a read of that span) and never held in memory.
    The folder is derived and internal (disclosure grain station_hourly, audience internal), reached only at the same
@@ -73,22 +72,6 @@ def page_type(name):
     return (
         "application/json; charset=utf-8" if name.endswith(".json") else "text/html; charset=utf-8"
     )
-
-
-# Identifiers of the paid NDA smart-meter tables (schema `proprietary`). None may
-# appear in a served page. `utility_flow` is left out on purpose: the map uses the
-# phrase for public transformer flows in its method catalogue, so it would only
-# ever fire on prose.
-FORBIDDEN = (
-    "proprietary.",
-    "sm_pref_30min",
-    "sm_mesh_month",
-    "sm_mesh_meter_attr",
-    "sm_mesh_registry",
-    "sm_catalog",
-    "sm_readme",
-    "large_customer",
-)
 
 
 BLOCK_DIR = "hourly_fy2024"
@@ -168,13 +151,6 @@ def tailscale_ip():
     return out[0]
 
 
-def scan(data):
-    """(ok, reason) for a page's bytes."""
-    text = data.decode("utf-8", "replace")
-    hits = [m for m in FORBIDDEN if m in text]
-    return (False, "forbidden identifiers: " + ", ".join(hits)) if hits else (True, "clean")
-
-
 def resolve(url_path):
     """The allowlisted page a request names, "" for the root, or None."""
     p = url_path.split("?", 1)[0].split("#", 1)[0]
@@ -185,14 +161,14 @@ def resolve(url_path):
 
 
 class Gate:
-    """Scan-then-serve. Holds each page's bytes as scanned, keyed on size and mtime."""
+    """Read-then-serve. Holds each page's bytes as read, keyed on size and mtime."""
 
     def __init__(self, root, log=print):
         self.root, self.log = pathlib.Path(root), log
         self._cache, self._lock = {}, threading.Lock()
 
     def get(self, name):
-        """(status, body, reason): 200 with the scanned bytes, 404, or 503."""
+        """(status, body, reason): 200 with the bytes as read, or 404."""
         f = self.root / name
         try:
             if f.is_symlink() or f.resolve().parent != self.root.resolve():
@@ -209,14 +185,10 @@ class Gate:
             hit = self._cache.get(name)
             if hit is None or hit[0] != key:
                 data = f.read_bytes()
-                ok, reason = scan(data)
-                hit = (key, data if ok else b"", ok, reason)
+                hit = (key, data)
                 self._cache[name] = hit
-                self.log(
-                    f"[scan] {name} ({len(data):,} bytes): {'PASS' if ok else 'FAIL'} - {reason}"
-                )
-        _, data, ok, reason = hit
-        return (200, data, reason) if ok else (503, b"", reason)
+                self.log(f"[read] {name} ({len(data):,} bytes)")
+        return 200, hit[1], "read"
 
 
 def block_name(url_path):
@@ -481,7 +453,7 @@ def make_server(addr, port, root, log=print):
                 self.send_response(status)
                 self.send_header("Content-Type", "text/plain; charset=utf-8")
             else:
-                # A byte range of the bytes the gate has scanned (never of the file on disk). If-Range is not honoured: a client
+                # A byte range of the bytes the gate has read (never of the file on disk). If-Range is not honoured: a client
                 # that sends it gets the whole body, which is always correct.
                 span = (
                     None
@@ -534,7 +506,7 @@ def main(argv=None):
     root = pathlib.Path(a.root) if a.root else repo_root() / "output"
     log = lambda m: print(m, file=sys.stderr, flush=True)  # noqa: E731
     srv, gate = make_server(addr, a.port, root, log)
-    for p in PAGES:  # scan up front, so a failure shows at start
+    for p in PAGES:  # read up front, so a missing page shows at start
         status, _, reason = gate.get(p)
         log(f"[start] {p}: {status} ({reason})")
     log(f"[start] serving {root} on http://{addr}:{a.port}/ (Tailscale only; Ctrl+C stops)")

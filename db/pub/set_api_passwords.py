@@ -12,7 +12,7 @@ What it does, per role:
      The statement carries the salted verifier, not the password, so neither argv nor the server log (log_statement = ddl) ever holds the password.
 Re-running changes nothing and says so. It prints which roles it changed, kept or generated; it never prints a password, a verifier or a DSN.
 
-It writes only the role catalogue of the publication database. It refuses any container not named pgdt_pub* (so never the warehouse, pgdt-db, or the frozen baseline),
+It writes only the role catalogue of the publication database. It refuses any container not named pgdt_pub* (so never the warehouse, pgdt-db),
 and the DSNs it writes point at that container's published loopback port. --check reads and reports and changes nothing (no file, no role).
 
     python db/pub/set_api_passwords.py --secrets <path>/pub_api_dryrun.env [--check]

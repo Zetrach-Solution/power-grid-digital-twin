@@ -598,7 +598,7 @@ def _registry():
     ("DT_DB_CONTAINER=pgdt-db python governance/verify.py", 0), ("docker exec pgdt-db psql -d lab_database", 1),
     ("FROM lab_data.substation_master", 1), ("the lab database and the lab schemas", 2), ("the Windows account lab-db", 1),
     ("task PGDT_StartLabStack runs governance/start_lab_stack.ps1", 2), ("the lab_stack folder", 1), ("Lab list", 1),
-    ("the frozen baseline on port 55432", 0), ("PGDT_FROZEN_CONTAINER_NAME", 0), ("label, labels, collaboration, laboratory", 0), ("pgdt-db, pgdt_db", 0)])
+    ("label, labels, collaboration, laboratory", 0), ("pgdt-db, pgdt_db", 0)])
 def test_the_retired_names_are_counted_and_the_kept_name_and_lookalikes_are_not(src, want):
     assert lr.naming_count(src, "x.md") == want
 
@@ -666,8 +666,6 @@ def test_the_registry_and_the_scan_agree():
         assert e["target"] != "open" or e.get("decide"), f"{e['name']}: an open target names who decides"
         if e.get("ratchet", True):
             assert lr.NAMING_RETIRED.search(e["name"]), f"{e['name']}: retired, but the scan's pattern does not count it"
-    kept = [e["name"] for e in reg["unchanged"]["names"]]
-    assert "the frozen baseline's container" in kept and not lr.NAMING_RETIRED.search("the frozen baseline")   # Paper A's baseline is never renamed nor counted
     assert set(reg["unchanged"]["paths"]) <= set(lr.NAMING_EXEMPT), "a path the registry keeps unchanged is counted by the scan"
     assert set(lr.NAMING_EXEMPT) - set(reg["unchanged"]["paths"]) == {"governance/lint_ratchet.py", "tests/unit/test_lint_ratchet.py",
                                                                         "governance/lint_baseline.json"}
@@ -715,8 +713,6 @@ def test_the_repository_alias_map_is_the_registry_s_targets_and_nothing_else():
     by_target = {e["target"]: e for e in _registry()["retired"] if e.get("host_setting")}
     for new, setting in m.HOST_NAMED.items():                                                       # a name a host gives is the registry's too
         assert by_target[new]["host_setting"] == setting and by_target[new].get("ratchet") is False, new
-    frozen = [e for e in _registry()["unchanged"]["names"] if e.get("host_setting") == m.FROZEN_SETTING]
-    assert len(frozen) == 1 and "frozen baseline" in frozen[0]["name"]
 
 
 # ---- forbidden names: a person's name is refused in every file and path, and the tree holds it only as a digest (the ruling of 2026-12-03)

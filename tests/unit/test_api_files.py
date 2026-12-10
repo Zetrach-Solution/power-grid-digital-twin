@@ -116,7 +116,7 @@ def test_an_unknown_run_is_404_and_the_public_audience_is_refused_before_the_sto
 def test_no_statement_reads_outside_the_publication_database_and_the_build_record():
     db, app = make()
     body(app, "internal")
-    assert db.calls and not [c for c in db.calls if "proprietary" in c[1] or "validation" in c[1] or "pub_internal" in c[1]]
+    assert db.calls and not [c for c in db.calls if "validation" in c[1] or "pub_internal" in c[1]]
     assert all("metadata.build_" in c[1] or "pub." in c[1] or c[1] in (pubstore.LATEST_RUN, pubstore.KNOWN_RUN) for c in db.calls)
 
 

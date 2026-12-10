@@ -16,7 +16,7 @@ from dt.publish import grid_platform as g  # noqa: E402
 from dt.publish import product_text  # noqa: E402
 
 TEMPLATE = (REPO / "dt" / "publish" / "grid_platform.template.html").read_text(encoding="utf-8")
-FORBIDDEN_WORDS = re.compile(r"proprietary|validation\.|occto|meti_|pv1_|examiner|flow_measured|lt_truth|is_lt_truth", re.I)
+FORBIDDEN_WORDS = re.compile(r"validation\.|occto|meti_|pv1_|examiner|flow_measured|lt_truth|is_lt_truth", re.I)
 
 
 def _codes(level, n=300, seed=7):
@@ -442,7 +442,7 @@ def test_the_vendored_libraries_are_the_pinned_files_and_plain_library_text():
 def test_a_changed_vendor_file_is_refused_even_if_it_only_adds_a_digit_run_or_a_forbidden_word():
     texts = _vendor_texts()
     for name in texts:
-        for extra in ("\n/* 6270 */", "\n/* proprietary.sm_catalog */", " "):
+        for extra in ("\n/* 6270 */", "\n/* occto_supply_demand */", " "):
             bad = dict(texts)
             bad[name] = texts[name] + extra
             with pytest.raises(SystemExit):

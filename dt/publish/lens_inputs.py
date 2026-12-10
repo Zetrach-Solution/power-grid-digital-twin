@@ -3,7 +3,7 @@
 
     DT_DB_CONTAINER=pgdt-db python dt/publish/lens_inputs.py --out <lens_inputs.json> --geometry-out <lens_geometry.json>
 
-What it reads (nothing else, and nothing from proprietary, validation, raw_data, an examiner statistic or the owner's fitted pv1 tables):
+What it reads (nothing else, and nothing from validation, raw_data, an examiner statistic or the owner's fitted pv1 tables):
   canonical.mesh_substation_allocation   each 1 km mesh goes to one station: today the nearest register station nationally (the within-utility-area rule of Zetrach-Solution/power-grid-dt-history#1240 is not applied while C42 is PENDING)
   canonical.mesh_city_map                each 1 km mesh belongs to one municipality (the whole designated city is one unit; its wards share the unit's key)
   public_data.census_mesh_1km            households (e-Stat, 2020 population census, 1 km mesh)

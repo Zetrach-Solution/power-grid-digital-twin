@@ -7,7 +7,7 @@ removes what the audience may not see, at every depth. The rules, written once:
   headroom, and the reason a station is outside the counted set. Nothing here applies to an unauthenticated page (decision 0030).
 - A member response never carries the engine layer (z1, z1s, z2: the engine's label, not the basis marker), the series basis (0038 does not name it), a run id,
   an estimate version, a build id, a main sha, the tier-notes hash, or the provenance block. The run-id and version rulings of 2026-10-23 stand.
-- Truth values, the answer-key mapping, NDA smart-meter output and Zenrin output are not in any table the API reads (decision 0038 point 4): the schemas
+- Truth values, the answer-key mapping and Zenrin output are not in any table the API reads (decision 0038 point 4): the schemas
   they live in carry no grant to the API roles (db/pub/grants.yml; migrate_pub_003 asserts the grant list).
 """
 

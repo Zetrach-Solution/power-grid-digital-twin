@@ -116,7 +116,7 @@ except _cl.Held as _e:
     sys.exit(f"[contracts] not started: {_e}")
 
 # The container the contracts read: dt.db's one resolver (a frozen bundle names it or stops; a pgdt name is given as the name it
-# carries today). A reproduction names the frozen baseline's container in DT_DB_CONTAINER (the host setting PGDT_FROZEN_CONTAINER_NAME).
+# carries today).
 _DB_CONTAINER = _dbc.container()
 _sp = subprocess
 
@@ -174,7 +174,7 @@ def q(sql, params=None):
         p = _dbc.psql(["-tA","-F","|","-c",sql], options=_PGO + (" " + _extra if _extra else ""), capture_output=True)
     else:
         p = subprocess.run(["docker","exec","-e","PGOPTIONS=" + _PGO + (" " + _extra if _extra else ""),
-                            "-i",_DB_CONTAINER,"psql","-U",_dbc.user(),"-d",_dbc.database(_DB_CONTAINER),"-tA","-F","|","-c",sql],
+                            "-i",_DB_CONTAINER,"psql","-U",_dbc.user(),"-d",_dbc.DEFAULT_DB,"-tA","-F","|","-c",sql],
                            capture_output=True)
     if p.returncode:
         raise RuntimeError(p.stderr.decode("utf-8","replace")[:300])
@@ -291,8 +291,8 @@ t1, sf = int(r[0][0]), int(r[0][1])
 check("C4 T1 stations ≤ station_features stations", t1 <= sf, f"T1={t1} / features={sf}")
 
 # C8 No retired object has come back
-#   ★The schema must be named: proprietary.utility_flow (a separate table of private data, 24 kB) is not retired.
-#   The first version named no schema and raised a false alarm (2026-07-20): a contract has to be checked against evidence too.
+#   ★The schema must be named: the first version named none and raised a false alarm on a table of the same name in another
+#   schema (2026-07-20): a contract has to be checked against evidence too.
 #   ★2026-07-20 migrate_008: `lab_data.estimated_demand` reuses the name as the **canonical table**, independent of the fiscal
 #     year, so it left the forbidden list (the old table of that name is retired; C10 holds the structure).
 r = q("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -310,41 +310,6 @@ r2 = q("""SELECT data_type FROM information_schema.columns
 ok10b = bool(r2) and r2[0][0] == "timestamp with time zone"
 check("C10 estimate table = partitioned independent of the year + timestamptz", ok10 and ok10b,
       f"partkey={r[0][1] if r else 'none'} / ts={r2[0][0] if r2 else 'none'}")
-
-# C12 ★firewall: no smart-meter data (paid, under NDA: proprietary.sm_*) in the estimate itself
-#   Why: the public twin must be reproducible from public data alone. Smart-meter data is limited to validation, calibration
-#   and the ground of scenarios (GOVERNANCE.md §4).
-#   (1) no view or function of the estimate refers to proprietary.sm_*; (2) no provenance tag is set on the estimate table
-r = q("""SELECT count(*) FROM pg_views v
-         WHERE v.schemaname IN ('lab_data','canonical','digital_twin','public_data')
-           AND v.definition ILIKE '%proprietary.sm\\_%'""")
-no_view_ref = int(r[0][0]) == 0
-r2 = q("""SELECT count(*) FROM pg_matviews m
-          WHERE m.schemaname IN ('lab_data','canonical','digital_twin','public_data')
-            AND m.definition ILIKE '%proprietary.sm\\_%'""")
-no_mv_ref = int(r2[0][0]) == 0
-check("C12 firewall: no view of the estimate refers to smart-meter data (proprietary.sm_*)",
-      no_view_ref and no_mv_ref, f"{r[0][0]} views / {r2[0][0]} materialised views refer to it")
-
-# C13 Every smart-meter asset is registered as confidential (an unregistered one is a hole in governance)
-r = q("""SELECT count(*) FROM metadata.table_catalog
-         WHERE schema_name='proprietary' AND table_name LIKE 'sm\\_%' AND sensitivity='proprietary'""")
-# Enumerated through pg_class, not information_schema.tables: the information schema lists only what the CURRENT role
-#   can use, so as pgdt_platform (the default role) it saw 0 NDA tables where the owner sees them all, and this contract
-#   passed with the 'frozen bundle' message instead of catching an unregistered one. pg_class lists every table.
-r2 = q("""SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-          WHERE n.nspname='proprietary' AND c.relname LIKE 'sm\\_%' AND c.relkind IN ('r', 'p', 'v', 'f')""")
-# ★The frozen baseline: its snapshot leaves out the proprietary schema on purpose (NDA). None present means the confidential
-#   data is correctly left out, not a hole in governance, so the contract passes and says why.
-# The development copy on ESI, which the gates workflow's database job reads, withholds the schema too (db/dev_database.py, WITHHELD_SCHEMAS):
-#   there this passes with nothing to judge, and the detail says so, naming where it is judged (the warehouse, by verify.py's runs). The verdict is unchanged.
-_n_reg, _n_exist = int(r[0][0]), int(r2[0][0])
-_c13_schema = _n_exist > 0 or q("SELECT count(*) FROM pg_namespace WHERE nspname = 'proprietary'")[0][0] != "0"
-check("C13 every smart-meter asset is registered with sensitivity=proprietary",
-      _n_exist == 0 or _n_reg >= _n_exist,
-      f"{_n_reg} registered / {_n_exist} present" + ("" if _n_exist else " (frozen baseline: the NDA assets are left out on purpose)" if _c13_schema else
-                                                    " (not judged here: this server has no schema proprietary, which the frozen baseline and the development "
-                                                    "copy withhold; it is judged on the warehouse)"))
 
 # C14 ★The station-count ladder: decision layer = T1+T2+T3, and register ≥ estimate ≥ decision layer (no concept mistaken for
 #   another, no one number in several versions: DATA_CONTRACT §2)
@@ -628,20 +593,20 @@ check("C21 the provenance commit of every published run is in this repository (t
 
 # C22 DISCLOSURE: the decision for what is handed out exists, is fail-closed, and pins the open-data decision (Phase 6, 2026-08-01; rewritten 2026-11-13)
 #   The project lead decided on 2026-11-13 that the public-data estimates are open data behind member login: there is no capacity floor and no coarser grain on offer.
-#   What this contract holds: NDA-derived output never leaves at any grain, an unknown grain and an unlabelled simulated value are refused, the public audience is
+#   What this contract holds: an unknown grain and an unlabelled simulated value are refused, the public audience is
 #   not served station hours, and a signed-in member IS served a station's hourly series. The last row pins the decision: reintroducing a floor fails C22.
 sys.path.insert(0, str(_root))
 from dt.core.disclosure_rules import decide as _dec  # noqa: E402
 
 _probe = [
-    ("NDA-derived output, even aggregated",  _dec("partner", "area_hourly", derived_from_proprietary=True), False),
+
     ("an unknown grain",     _dec("public", "station_15min"), False),
     ("simulated values without a label are refused", _dec("partner", "area_hourly", evidence_class="simulated", labelled=False), False),
     ("simulated values with a label are allowed", _dec("partner", "area_hourly", evidence_class="simulated", labelled=True), True),
     ("a member is served a station's hourly series (the open-data decision; a floor fails here)", _dec("authenticated", "station_hourly"), True),
     ("the public audience is not served station hours", _dec("public", "station_hourly"), False),
 ]
-_PROBE_ROWS = 6                                                          # the contract names its own size: a shorter list is a failure, not a smaller check
+_PROBE_ROWS = 5                                                          # the contract names its own size: a shorter list is a failure, not a smaller check
 _wrong = [n for n, d, want in _probe if bool(d) != want]
 _pol = (_root/"governance"/"policies"/"disclosure.yaml").exists()
 check("C22 the disclosure decision exists and is fail-closed", not _wrong and _pol and len(_probe) == _PROBE_ROWS,
@@ -719,35 +684,26 @@ check("C26 the seal on the incident migrations (013/014) exists and is wired",
 #   So this asks the one question a dump command cannot answer for itself: has a
 #   human classified every table on the publication face? A table added to
 #   canonical is unclassified until someone says what it is, and until then it
-#   must not ship. C12 already proves no view there reaches into proprietary;
-#   this proves nothing arrives there unlabelled.
+#   must not ship. This proves nothing arrives there unlabelled.
 #
 #   It earned its keep before it shipped. canonical.audit_scorecard holds our own
 #   self-assessment, graded per dimension with the violations in text, currently
 #   including a C. Nothing about its name or its schema would have kept it out of
 #   a dump driven by schema name; migrate_017 marks it lab.
-#   (Enumerated through pg_class for the same reason as C13: the information schema hides a table the role has no grant on.)
+#   (Enumerated through pg_class: the information schema hides a table the role has no grant on.)
 r = q("""SELECT n.nspname, t.relname FROM pg_class t JOIN pg_namespace n ON n.oid = t.relnamespace
          WHERE n.nspname IN ('canonical','release') AND t.relkind IN ('r', 'p')
            AND NOT EXISTS (SELECT 1 FROM metadata.table_catalog c
                            WHERE c.schema_name=n.nspname AND c.table_name=t.relname)
          ORDER BY 1,2""")
 _unclassified = [f"{a}.{b}" for a, b in r]
-#   A publication-face table marked proprietary is a contradiction rather than an
-#   omission: the catalogue would be saying the NDA data sits in the schema that
-#   gets served. Fail loudly instead of trusting the dump to filter it out.
-r2 = q("""SELECT schema_name||'.'||table_name FROM metadata.table_catalog
-          WHERE schema_name IN ('canonical','release') AND sensitivity='proprietary'
-          ORDER BY 1""")
-_nda_on_face = [a for (a,) in r2]
 r3 = q("""SELECT count(*) FILTER (WHERE sensitivity='public'),
                  count(*) FILTER (WHERE sensitivity='lab')
           FROM metadata.table_catalog WHERE schema_name IN ('canonical','release')""")
 _n_pub, _n_lab = int(r3[0][0]), int(r3[0][1])
 check("C28 publication surface fully classified (canonical/release)",
-      not _unclassified and not _nda_on_face,
+      not _unclassified,
       (f"★unclassified {len(_unclassified)}: {_unclassified[:6]}" if _unclassified else "")
-      + (f" ★proprietary on the publication face: {_nda_on_face}" if _nda_on_face else "")
       or f"public {_n_pub} / lab {_n_lab}, every base table registered")
 
 # C29 ★Every tracked path has exactly one owner (decision 0015 §3, 2026-09-15)

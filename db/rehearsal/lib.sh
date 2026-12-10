@@ -4,7 +4,7 @@
 # These scripts create, stop and remove containers, so they are code, and they are reviewed code. The rules
 # are enforced here, in one place, not left to each script's author:
 #
-#   1. A throwaway is named pgdt_<something> and is never the live database or the frozen baseline.
+#   1. A throwaway is named pgdt_<something> and is never the live database.
 #   2. Every throwaway carries the label pgdt.throwaway=true (the database guard, decision D12, refuses to
 #      stop or remove a container without it) and has no network: nothing outside can reach it, and it can
 #      reach nothing.
@@ -23,9 +23,9 @@ REH_DOCKER="${REH_DOCKER:-docker}"
 REH_LABEL_KEY="pgdt.throwaway"
 # The live database is the warehouse container, by the name this host gives it: the host setting PGDT_DB_CONTAINER_NAME, read from the
 # host env file only, and pgdt-db when the file does not set it (the name every host gives it after the cut-over). It is never read from
-# the environment (DT_DB_CONTAINER, a REH_LIVE override, or a variable PGDT_DB_CONTAINER_NAME): any of them could name the frozen
-# baseline, by name, by container ID or by an ID prefix. reh_live_name sets REH_LIVE, and refuses a value that is not a container name,
-# could be an ID or an ID prefix (hexadecimal only), says frozen, or is the frozen baseline's name on this host (PGDT_FROZEN_CONTAINER_NAME).
+# the environment (DT_DB_CONTAINER, a REH_LIVE override, or a variable PGDT_DB_CONTAINER_NAME): any of them could name another
+# container, by name, by container ID or by an ID prefix. reh_live_name sets REH_LIVE, and refuses a value that is not a container name
+# or could be an ID or an ID prefix (hexadecimal only).
 REH_LIVE=""
 REH_NEVER="pgdt-db"
 REH_POSTGIS="postgis/postgis@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
@@ -35,15 +35,11 @@ REH_POSTGIS="postgis/postgis@sha256:44126d872ac91993766c341e369c539e819661432176
 reh_die() { echo "[rehearsal] refused: $*" >&2; exit 2; }
 
 reh_live_name() {
-  local v frozen
+  local v
   v="$(PGDT_DB_CONTAINER_NAME='' pgdt_setting PGDT_DB_CONTAINER_NAME)"
   v="${v:-pgdt-db}"
-  frozen="$(pgdt_setting PGDT_FROZEN_CONTAINER_NAME)"
   if ! [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]]; then reh_die "the live database's name '$v' (PGDT_DB_CONTAINER_NAME) is not a container name"; fi
   if [[ "$v" =~ ^[0-9a-fA-F]+$ ]]; then reh_die "the live database's name '$v' (PGDT_DB_CONTAINER_NAME) could be a container ID or an ID prefix"; fi
-  if [[ "${v,,}" == *frozen* ]] || { [ -n "$frozen" ] && [ "$v" = "$frozen" ]; }; then
-    reh_die "the live database's name '$v' (PGDT_DB_CONTAINER_NAME) is the frozen baseline"
-  fi
   REH_LIVE="$v"
 }
 
@@ -51,7 +47,7 @@ reh_name_ok() {
   local n="$1"
   [[ "$n" =~ ^pgdt_[a-z0-9_]+$ ]] || reh_die "'$n' is not a throwaway name (pgdt_ then lowercase letters, digits, underscores)"
   local x
-  for x in $REH_NEVER "$(pgdt_setting PGDT_DB_CONTAINER_NAME)" "$(pgdt_setting PGDT_FROZEN_CONTAINER_NAME)"; do
+  for x in $REH_NEVER "$(pgdt_setting PGDT_DB_CONTAINER_NAME)"; do
     if [ -n "$x" ] && [ "$n" = "$x" ]; then reh_die "'$n' is a live database container"; fi
   done
   return 0
@@ -200,11 +196,9 @@ reh_from_live() {
   esac
   # The live database is read as pgdt_platform, never as the superuser (least privilege, decision 0023). A role that is
   # not a superuser cannot read the password hashes, so the roles dump leaves them out; a throwaway needs none (trust).
-  # The NDA schema is never in a rehearsal copy (and pgdt_platform holds nothing on it: a dump that names it fails), so
-  # pg_dump leaves it out whatever the caller asks.
   local extra=()
   [ "$prog" = pg_dumpall ] && extra=(--no-role-passwords)
-  [ "$prog" = pg_dump ] && extra=(-N proprietary -N dbt_dev -N dbt_prod -T 'lab_data.run_registration*')   # dbt_dev and dbt_prod (migrate_030, 061) are the dbt runner's two target schemas: pgdt_platform has no USAGE on them, so a whole-database dump fails on it; a rehearsal copy has no use for it. lab_data.run_registration (and its sequence) is the run registry: no SELECT on the sequence either, same failure
+  [ "$prog" = pg_dump ] && extra=(-N dbt_dev -N dbt_prod -T 'lab_data.run_registration*')   # dbt_dev and dbt_prod (migrate_030, 061) are the dbt runner's two target schemas: pgdt_platform has no USAGE on them, so a whole-database dump fails on it; a rehearsal copy has no use for it. lab_data.run_registration (and its sequence) is the run registry: no SELECT on the sequence either, same failure
   reh_live_name
   "$REH_DOCKER" exec "$REH_LIVE" "$prog" -U pgdt_platform ${extra[@]+"${extra[@]}"} "$@"
 }

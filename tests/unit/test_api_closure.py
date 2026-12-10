@@ -134,4 +134,4 @@ def test_the_audit_folder_is_made_for_the_server_user_before_the_user_is_set():
 def test_the_build_context_is_an_allowlist():
     lines = [ln.strip() for ln in DOCKERIGNORE.splitlines() if ln.strip() and not ln.startswith("#")]
     assert lines[0] == "*" and "!dt/" in lines and "!requirements_lock.txt" in lines
-    assert not [ln for ln in lines if ln.startswith("!") and any(w in ln for w in ("proprietary", "secret", ".env", "data/", "web/"))]
+    assert not [ln for ln in lines if ln.startswith("!") and any(w in ln for w in ("secret", ".env", "data/", "web/"))]

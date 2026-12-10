@@ -124,7 +124,7 @@ def mutant(old, new):
 
 @pytest.mark.parametrize("old,new", [
     ('NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups",\n'
-     '         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention", "frozen-exposure",\n'
+     '         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",\n'
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
      '         "check-results", "offsite-backup-wsl")',
      'NAMES = ("t0",)'),

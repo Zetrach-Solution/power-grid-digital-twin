@@ -10,7 +10,7 @@ Airflow: `docs/runbook/airflow_wsl.md`. How to register a research-lane candidat
 ```
 dags/                  the DAGs Airflow loads (AIRFLOW__CORE__DAGS_FOLDER points here)
   pgdt_verify.py         contracts, golden --check, verify.py; read-only, daily at 05:00 Tokyo time
-  pgdt_dbt.py            PGDT's dbt project, the prod target: the NDA source check, build into dbt_prod with the models' tests; the whole project by hand, and every 15 minutes what reads the flow input once a load is newer (migrate_058)
+  pgdt_dbt.py            PGDT's dbt project, the prod target: build into dbt_prod with the models' tests; the whole project by hand, and every 15 minutes what reads the flow input once a load is newer (migrate_058)
   pgdt_pipeline.py       the production pipeline of RUNBOOK.md in one run: the estimate (a param, skipped by default), canonical,
                          capture, a run of pgdt_dbt, blind validation, published figures, claims accounts, contracts; daily at
                          07:00 Tokyo time, and by hand for a run that replaces the estimate

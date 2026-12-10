@@ -1,10 +1,10 @@
 {#- Refusals that run before any model. A dbt run is a database writer, so it proves its target first.
 
-    The frozen baseline (Paper A) and the frozen Windows warehouse (to-do E13) must never be written. A name
-    match is not enough: both have the same database name as the warehouse of record, and differ in their
-    port (55432 and 5432) and in the server they are. So the guard asks for the positive, not the absence of "frozen":
+    The frozen Windows warehouse (to-do E13) must never be written. A name match is not enough: it has the
+    same database name as the warehouse of record, and differs in its port (5432) and in the server it is.
+    So the guard asks for the positive, not the absence of "frozen":
       1. the host is local;
-      2. the port is the warehouse of record's (var pinned_port, 15432), so 5432 and 55432 are refused and so
+      2. the port is the warehouse of record's (var pinned_port, 15432), so 5432 is refused and so
          is anything unexpected;
       3. the server's own identity (pg_control_system().system_identifier, unique per initdb) equals the
          pinned value of pgdt-db, the warehouse of record (var pinned_system_identifier). A server that cannot
@@ -64,8 +64,7 @@
     Checks 1 to 3 and the schema run when dbt parses as well as when the hook runs, so a refused command stops before it connects (measured with
     dbt 1.12.5: every command above exits 2 with this message). A partial parse renders the hook again only when the project, the target or the vars
     changed, not the command, so CI passes --no-partial-parse; the hook itself runs, with checks 1 to 5, before the first test. The role adds its own
-    line under all of it: USAGE and SELECT grants (db/migrate_072_ci_ro_role.sql) and a read-only session. It can read schemas that dbt_runner
-    cannot, so the job runs firewall_check.py (no name of the NDA schema) over the project first. -#}
+    line under all of it: USAGE and SELECT grants (db/migrate_072_ci_ro_role.sql) and a read-only session. -#}
 {% macro pgdt_assert_ci_target() %}
   {% set ci = var('ci_target') %}
   {% if flags.WHICH != ci.command %}

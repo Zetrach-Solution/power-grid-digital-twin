@@ -1,6 +1,6 @@
 """Tests for the Tailscale-only map server (dt/publish/serve_map.py, IWA-73).
 
-The bind check, the allowlist and the scan are what make it safe to leave running,
+The bind check and the allowlist are what make it safe to leave running,
 so each is tested for what it refuses, not only for what it allows. The live tests
 bind loopback through make_server(), which skips the bind check; main() never does.
 """
@@ -45,27 +45,20 @@ def test_only_the_allowlist_resolves(path, want):
     assert serve_map.resolve(path) == want
 
 
-def test_the_scan_refuses_smart_meter_identifiers_and_passes_prose():
-    assert serve_map.scan(b"<html>flows from utility_flow (public)</html>")[0] is True
-    ok, reason = serve_map.scan(b"<script>SELECT * FROM proprietary.sm_pref_30min</script>")
-    assert ok is False and "proprietary." in reason
-
-
-def test_a_rebuilt_page_is_scanned_again_before_it_is_served(tmp_path):
+def test_a_rebuilt_page_is_read_again_before_it_is_served(tmp_path):
     page = tmp_path / "lead_view.html"
     page.write_bytes(b"<html>clean</html>")
     gate = serve_map.Gate(tmp_path, log=lambda m: None)
     assert gate.get("lead_view.html")[0] == 200
-    page.write_bytes(b"<html>proprietary.sm_mesh_month</html>")
+    page.write_bytes(b"<html>rebuilt</html>")
     os.utime(page, ns=(time.time_ns(), time.time_ns() + 10**9))   # a rebuild moves the mtime
     status, body, _ = gate.get("lead_view.html")
-    assert status == 503 and body == b""
+    assert status == 200 and body == b"<html>rebuilt</html>"
 
 
 @pytest.fixture
 def live(tmp_path):
     (tmp_path / "lead_view.html").write_bytes(b"<html>dummy map</html>")
-    (tmp_path / "register.html").write_bytes(b"<html>proprietary.sm_catalog</html>")
     (tmp_path / "validation").mkdir()
     (tmp_path / "validation" / "val_daily_fy2024.json").write_bytes(b"{}")
     srv, _ = serve_map.make_server("127.0.0.1", 0, tmp_path, log=lambda m: None)
@@ -88,11 +81,6 @@ def test_live_the_map_is_served_and_nothing_beside_it(live):
     assert _get(live + "/validation/val_daily_fy2024.json")[0] == 404
     assert _get(live + "/validation/")[0] == 404
     assert _get(live + "/")[0] == 404                       # the root goes to the shell, which is not in this fixture directory; the redirect itself is tested above
-
-
-def test_live_a_failing_page_is_503_without_its_content(live):
-    status, body = _get(live + "/register.html")
-    assert status == 503 and b"sm_catalog" in body and b"<html>" not in body
 
 
 def test_live_it_is_read_only(live):
@@ -135,7 +123,7 @@ def test_a_symlinked_page_is_refused_even_when_its_name_is_allowlisted(tmp_path)
     assert serve_map.Gate(served, log=lambda m: None).get("grid_platform.html")[0] == 200
 
 
-# --- HTTP Range: one range of the scanned bytes, read-only, nothing new on the allowlist --------------------------------------
+# --- HTTP Range: one range of the bytes as read, read-only, nothing new on the allowlist --------------------------------------
 
 @pytest.mark.parametrize("header,size,want", [
     (None, 100, None), ("", 100, None), ("bytes=0-9", 100, (0, 9)), ("bytes=10-", 100, (10, 99)), ("bytes=-20", 100, (80, 99)),
@@ -179,9 +167,7 @@ def test_live_an_unsatisfiable_range_is_416_with_the_size_and_no_content(live):
     assert status == 416 and body == b"" and h["Content-Range"] == f"bytes */{len(b'<html>dummy map</html>')}"
 
 
-def test_live_a_range_never_reaches_past_the_scan_and_the_allowlist(live):
-    status, body, _ = _range(live + "/register.html", "bytes=0-5")           # a page that fails its scan stays 503
-    assert status == 503 and b"sm_catalog" in body and b"<html>" not in body
+def test_live_a_range_never_reaches_past_the_allowlist(live):
     assert _range(live + "/validation/val_daily_fy2024.json", "bytes=0-0")[0] == 404  # off the allowlist stays 404
     assert _range(live + "/lead_view.html", "bytes=0-5", method="POST")[0] == 501
 

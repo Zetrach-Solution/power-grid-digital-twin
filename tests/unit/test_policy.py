@@ -27,7 +27,7 @@ def test_known_paths_resolve_as_the_charter_says():
         "dt/engine/estimate/v6_5/engine.py": ("estimation", "full", "claims"),
         "docs/key_numbers.json": ("platform", "full", "claims"),
         "artifacts/golden/fy2024.json": ("platform", "full", "claims"),
-        "dbt/firewall_check.py": ("control_plane", "full", None),
+        "dbt/grants.yml": ("control_plane", "full", None),
         ".github/CODEOWNERS": ("lead", "full", "authority"),
         "governance/policies/roles.yaml": ("lead", "full", "lead_assistant_pr"),
         "CLAUDE.md": ("lead", "full", "lead_assistant_pr"),

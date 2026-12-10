@@ -5,7 +5,7 @@
 # a comment, or the text of a message the file raises. The pull request that edits the file adds its line, and its review checks both.
 #
 # python db/apply_migrations.py --repair moves a version's recorded digest from old to new only where the database records old and the file
-# hashes to new, every version in one transaction or none, and never on the frozen baseline. Until it has run, --verify and --status show
+# hashes to new, every version in one transaction or none. Until it has run, --verify and --status show
 # the version as repair pending and --verify exits 1; a difference this file does not explain is tampering, as before. A line stays after
 # the repair: it is the record of what was edited and why (a database restored from an older dump is repaired by the same line).
 # The rules are in db/migration_txn.py (parse_repairs, checksum_state, repair_plan); the procedure is in RUNBOOK.md.

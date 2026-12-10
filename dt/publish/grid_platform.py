@@ -14,7 +14,7 @@ What the page shows
     here and written to the sidecar JSON next to the page; the page says so in a banner and never presents them as published.
 
 What it reads, read-only, through dt.db (default role): grid.pv_capacity_cell, grid.substation_pv_area_weighted,
-canonical.substation_pv, lab_data.substation_master. Nothing from proprietary, validation, raw_data, an examiner statistic or the
+canonical.substation_pv, lab_data.substation_master. Nothing from validation, raw_data, an examiner statistic or the
 owner's fitted pv1 tables. The target is DT_DB_CONTAINER and it must be set: this tool has no default database.
 """
 
@@ -60,7 +60,6 @@ VENDOR_SHA256 = {
 }
 VENDOR_FILES = (("deckjs", "deckgl.min.js"), ("mlbjs", "maplibre.js"), ("mlbcss", "maplibre.css"))
 VENDOR_REFUSE = (
-    "proprietary",
     "lab_database",
     "pgdt-db",  # the warehouse's own names, retired and pgdt alike: a deny-list keeps the old ones (model.yaml, section names)
     "pgdt_db",
@@ -72,11 +71,11 @@ VENDOR_REFUSE = (
 
 
 def vendor_refuse():
-    """VENDOR_REFUSE and the names this host gives the warehouse and the frozen baseline (host settings, dt/db/retired_names.py), which the
-    repository does not write."""
+    """VENDOR_REFUSE and the names this host gives the warehouse (host settings, dt/db/retired_names.py), which the repository does not
+    write."""
     from dt.db import retired_names
 
-    host = {*retired_names.names_of("pgdt-db"), *retired_names.frozen_names()}
+    host = retired_names.names_of("pgdt-db")
     return (*VENDOR_REFUSE, *sorted(n.lower() for n in host if n.lower() not in VENDOR_REFUSE))
 
 

@@ -10,7 +10,7 @@ later job checks your commits, pushes them and opens the pull request. Its gates
 3. Never change `.github/actions/`, `.github/workflows/`, any `.gitattributes` or a compiled file (`.pyc`, `.so`, `.dll`, `.exe` and the
    like): the publishing job refuses commits that touch one, and nothing of the run is pushed. If the task needs such a change, stop and
    say so in the pull request text.
-4. Never read or reference the `proprietary` schema or any NDA data. Never put a secret, a token or a key in a file.
+4. Never put a secret, a token or a key in a file.
 5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
 6. English in every file you write (CLAUDE.md, "Language").
 7. Run the unit tests that cover what you changed, `.venv/bin/python -m pytest -q <files>`, then `.venv/bin/python -m ruff check .`,

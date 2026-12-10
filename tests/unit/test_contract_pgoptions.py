@@ -18,7 +18,7 @@ def _run_q(monkeypatch, extra):
         seen["cmd"] = cmd
         return types.SimpleNamespace(returncode=0, stdout=b"1\n", stderr=b"")
 
-    ns = {"subprocess": types.SimpleNamespace(run=fake_run), "_NO_DB": False, "_DB_CONTAINER": "c", "_dbc": types.SimpleNamespace(user=lambda: "u", dsn=lambda: None, database=lambda c=None: "d")}
+    ns = {"subprocess": types.SimpleNamespace(run=fake_run), "_NO_DB": False, "_DB_CONTAINER": "c", "_dbc": types.SimpleNamespace(user=lambda: "u", dsn=lambda: None, DEFAULT_DB="d")}
     if extra is None:
         monkeypatch.delenv("PGDT_CONTRACT_PGOPTIONS", raising=False)
     else:
@@ -80,7 +80,7 @@ def test_params_are_bound_by_dt_db_and_without_them_the_sql_is_as_written(monkey
         seen.append(cmd[-1])
         return types.SimpleNamespace(returncode=0, stdout=b"1\n", stderr=b"")
 
-    dbc = types.SimpleNamespace(user=lambda: "u", dsn=lambda: None, database=lambda c=None: "d", _statement=client._statement)
+    dbc = types.SimpleNamespace(user=lambda: "u", dsn=lambda: None, DEFAULT_DB="d", _statement=client._statement)
     ns = {"subprocess": types.SimpleNamespace(run=fake_run), "_NO_DB": False, "_DB_CONTAINER": "c", "_dbc": dbc}
     monkeypatch.delenv("PGDT_CONTRACT_PGOPTIONS", raising=False)
     exec(Q_SRC, ns)

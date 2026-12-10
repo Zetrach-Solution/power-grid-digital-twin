@@ -50,7 +50,6 @@ SELECT restored.n AS tables, register.name AS register,
             THEN (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %s', register.name), false, true, '')))[1]::text::bigint
             ELSE 0 END AS register_rows,
        concat_ws('; ',
-           CASE WHEN EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary') THEN 'the schema proprietary exists in the copy' END,
            CASE WHEN restored.n = 0 OR restored.n <> :toc_tables
                 THEN format('%s tables were restored, and the table of contents has %s', restored.n, :toc_tables) END,
            CASE WHEN missing.names IS NOT NULL THEN format('the extensions %s are missing', missing.names) END,
@@ -71,7 +70,7 @@ SELECT :'problems' = '' AND :register_rows > 0 AS passed,
 \if :marks_copy
 ALTER DATABASE :"db" SET pgdt.copy TO 'development';
 \endif
-\echo pgdt-dev-db check passed: :tables tables, as the table of contents lists; no schema proprietary; the extensions; :register_rows rows in :register
+\echo pgdt-dev-db check passed: :tables tables, as the table of contents lists; the extensions; :register_rows rows in :register
 \else
 \echo pgdt-dev-db check failed: :problems :empty
 DO $$ BEGIN RAISE EXCEPTION 'pgdt-dev-db check failed'; END $$;

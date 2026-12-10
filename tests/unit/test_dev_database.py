@@ -1,6 +1,6 @@
 """The development database and the warehouse of record on ESI (db/dev_database.py, run as `archive_warehouse.py devdb` and `record`), with
-subprocess faked: no Docker, no ssh, no database. Under test: an allowlist of schemas, the guard against relations derived from
-proprietary, a dump refused at the dump and again at the restore; the command lines; a live development copy replaced only by one whose
+subprocess faked: no Docker, no ssh, no database. Under test: an allowlist of schemas, the guard against relations that read a
+withheld schema, a dump refused at the dump and again at the restore; the command lines; a live development copy replaced only by one whose
 check line (db/dev_database_init/check.sql) is in its log, on the other of two volumes; and a record restored only into an empty slot,
 never swapped, trusted only on both check lines, streamed to its account through sudo with its sha256 checked there."""
 import hashlib
@@ -26,7 +26,7 @@ SOURCE = "pgdt-test-db"
 @pytest.fixture(autouse=True)
 def _hermetic_environment(monkeypatch):
     """Whatever the runner holds (DT_DSN, DT_DB_ROLE, the PG* client variables), a test sees only what it sets itself."""
-    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "DT_DB_FROZEN_READ", "ALLOW_DB_WRITE",
+    for name in ("DT_DSN", "DT_DB_CONTAINER", "DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE",
                  "PGHOST", "PGPORT", "PGDATABASE", "PGUSER", "PGPASSWORD", "PGSERVICE", "PGOPTIONS", "PGPASSFILE", "PGSSLMODE", "PGCONNECT_TIMEOUT"):
         monkeypatch.delenv(name, raising=False)
 # The roles of a warehouse frozen at T0 (db/e13_freeze.py): dbt_runner is NOLOGIN there, with the warehouse's own connection limit.
@@ -61,13 +61,10 @@ TOC = f""";
 6000; 3256 16600 POLICY canonical substation_master read_ci postgres
 """
 TOC_TABLES = 3
-NDA_LINES = ["7; 2615 16400 SCHEMA - proprietary postgres",
-             "230; 1259 16700 TABLE proprietary meter_reading postgres",
-             "7001; 0 0 ACL - SCHEMA proprietary postgres",
-             "231; 1255 16800 FUNCTION public tally(proprietary.reading) postgres"]
+OUTSIDE = "240; 1259 16900 TABLE scratch notes postgres"           # a table in a schema outside the allowlist
 DUMP_BYTES = b"PGDMP" + b"\x00" * 2000
-PASSED = "pgdt-dev-db check passed: 3 tables, as the table of contents lists; no schema proprietary; the extensions; 5968 rows in canonical.substation_master"
-FAILED = "pgdt-dev-db check failed: the schema proprietary exists in the copy"
+PASSED = "pgdt-dev-db check passed: 3 tables, as the table of contents lists; the extensions; 5968 rows in canonical.substation_master"
+FAILED = "pgdt-dev-db check failed: 2 tables were restored, and the table of contents has 3"
 
 
 def done(cmd, out=b"", rc=0, err=b""):
@@ -77,19 +74,8 @@ def done(cmd, out=b"", rc=0, err=b""):
 # ---- the table of contents: the one check, at the dump and at the restore
 
 
-def test_a_table_of_contents_without_proprietary_passes_and_its_tables_are_counted():
+def test_a_table_of_contents_of_the_allowed_schemas_passes_and_its_tables_are_counted():
     assert d.check_toc(TOC) == TOC_TABLES
-
-
-@pytest.mark.parametrize("line", NDA_LINES)
-def test_a_table_of_contents_naming_proprietary_is_refused_without_printing_the_entry(line):
-    with pytest.raises(w.Failure, match="names the schema proprietary in 1 entries") as e:
-        d.check_toc(TOC + line + "\n")
-    assert "meter_reading" not in str(e.value) and "16700" not in str(e.value)
-
-
-def test_names_that_only_contain_the_word_are_not_the_schema():
-    assert d.check_toc(TOC + "240; 1259 16900 TABLE public non_proprietary_flag postgres\n") == TOC_TABLES + 1
 
 
 def test_an_empty_table_of_contents_is_refused():
@@ -109,7 +95,7 @@ def test_a_table_outside_the_allowlist_of_schemas_is_refused(line):
 def test_the_allowlist_is_every_schema_but_the_withheld_ones_and_the_extensions_are_check_sqls():
     assert d.ALLOWED_SCHEMAS == ("canonical", "dbt_dev", "dbt_prod", "digital_twin", "grid", d.ESTIMATES_SCHEMA, "metadata", "public",
                                  "public_data", "raw_data", "release", "staging", "validation")
-    assert d.WITHHELD_SCHEMAS == (d.NDA_SCHEMA, "archive", "exp_estimation")
+    assert d.WITHHELD_SCHEMAS == ("archive", "exp_estimation")
     assert not set(d.ALLOWED_SCHEMAS) & set(d.WITHHELD_SCHEMAS)
     check = (d.INIT / "check.sql").read_text(encoding="utf-8")
     assert re.search(r"ARRAY\[([^\]]*)\]", check).group(1) == ", ".join(f"'{e}'" for e in d.EXTENSIONS)
@@ -122,8 +108,7 @@ def test_the_guard_passes_on_no_row_and_its_sql_looks_where_the_brief_names():
     d.check_guard("")
     d.check_guard("\n\n")
     sql = (d.INIT / "guard.sql").read_text(encoding="utf-8")
-    for needle in ("pg_rewrite", "confrelid", "prosrc", "metadata.table_catalog", "sensitivity = 'proprietary'", "{allowed}",
-                   "{withheld}", "{extensions}", "pg_extension"):
+    for needle in ("pg_rewrite", "confrelid", "{allowed}", "{withheld}", "{extensions}", "pg_extension"):
         assert needle in sql, needle
 
 
@@ -136,10 +121,8 @@ def test_the_guard_binds_each_list_as_one_literal_and_leaves_the_rest_of_its_tex
 
 
 GUARD_ROWS = {
-    "derived": "derived|public.v_mix, a view outside proprietary, reads a relation in it",
-    "foreign key": "foreign key|fk_meter on canonical.link references a table in proprietary",
-    "function": "function|public.tally(integer) names proprietary in its body or its settings",
-    "catalog": "catalog|metadata.table_catalog marks public_data.meter_copy proprietary",
+    "derived": "derived|public.v_mix, a view that leaves, reads a relation in the withheld schema archive",
+    "foreign key": "foreign key|fk_run on canonical.link references a table in a withheld schema",
     "schema": "schema|the schema scratch is not in the allowlist",
 }
 
@@ -247,10 +230,10 @@ def test_the_dump_takes_the_allowlist_alone_checks_the_toc_in_the_container_and_
 
 
 @pytest.mark.parametrize("fault, message", [
-    ({"toc": TOC + NDA_LINES[1] + "\n"}, "names the schema proprietary"),
+    ({"toc": TOC + OUTSIDE + "\n"}, "outside the allowlist of schemas"),
     ({"roles": ROLES_SQL + "ALTER ROLE pgdt_ci_ro WITH PASSWORD 'SCRAM-SHA-256$4096:abc';\n"}, "PASSWORD clause"),
 ])
-def test_a_dump_naming_proprietary_or_roles_with_a_password_are_refused_and_nothing_is_left(tmp_path, source, capsys, fault, message):
+def test_a_dump_with_a_table_outside_the_allowlist_or_roles_with_a_password_are_refused_and_nothing_is_left(tmp_path, source, capsys, fault, message):
     fake = source(**fault)
     assert devdb(tmp_path, "send", "--host", "esi") == 1
     err = capsys.readouterr().err
@@ -285,7 +268,7 @@ def test_a_guard_that_fails_or_would_read_another_server_refuses_the_dump(tmp_pa
 
 
 def test_the_guard_names_every_reason():
-    with pytest.raises(w.Failure, match=r"\(5 reasons") as e:
+    with pytest.raises(w.Failure, match=r"\(3 reasons") as e:
         d.check_guard("\n".join(GUARD_ROWS.values()) + "\n")
     assert all(row.split("|", 1)[1] in str(e.value) for row in GUARD_ROWS.values())
 
@@ -313,12 +296,10 @@ def test_a_failed_restore_there_fails_the_send_and_still_removes_the_local_worki
     assert FAILED in capsys.readouterr().err and left_behind(tmp_path) == []
 
 
-def test_check_writes_nothing_and_the_frozen_baseline_is_refused(tmp_path, source, capsys):
+def test_check_writes_nothing(tmp_path, source, capsys):
     fake = source()
     assert w.main(["devdb", "--check", "--container", SOURCE]) == 0
     assert [c[1] for c in fake.calls] == ["version", "inspect"]
-    assert w.main(["devdb", "dump", "--container", "pgdt_test_frozen", "--dir", str(tmp_path)]) == 1
-    assert "frozen baseline" in capsys.readouterr().err
 
 
 # ---- the ESI account: restore
@@ -553,11 +534,11 @@ def test_a_failed_check_leaves_the_live_copy_and_removes_only_the_new_one(esi, m
     assert len(saved) == 1 and FAILED in saved[0] and ci not in saved[0] and "PASSWORD '***'" in saved[0]
 
 
-def test_a_restore_whose_toc_names_proprietary_is_refused_before_any_container(esi, monkeypatch, capsys):
+def test_a_restore_whose_toc_has_a_table_outside_the_allowlist_is_refused_before_any_container(esi, monkeypatch, capsys):
     setup, _keys, _logs, _units = esi
-    fake = FakeDocker(toc=TOC + NDA_LINES[0] + "\n")
+    fake = FakeDocker(toc=TOC + OUTSIDE + "\n")
     assert restore(setup, fake, monkeypatch) == 1
-    assert "names the schema proprietary" in capsys.readouterr().err
+    assert "outside the allowlist of schemas" in capsys.readouterr().err
     assert not fake.verbs("create") and not fake.verbs("volume") and fake.containers == {}
 
 
@@ -717,7 +698,7 @@ def test_the_init_files_restore_with_owners_and_check_what_the_brief_names():
     assert "PASSWORD :'ci_password'" in check, "the password is bound by psql as a quoted literal"
     for extension in ("postgis", "postgis_raster", "h3", "h3_postgis", "pgcrypto", "pg_trgm"):
         assert f"'{extension}'" in check, extension
-    assert "nspname = 'proprietary'" in check and "substation_master" in check and "RAISE EXCEPTION" in check
+    assert "substation_master" in check and "RAISE EXCEPTION" in check
     assert "pgdt-dev-db check passed" in check and "pgdt-dev-db check failed" in check
     mark = f"ALTER DATABASE :\"db\" SET {d.COPY_SETTING} TO '{d.COPY_VALUE}';"
     assert check.count(mark) == 1 and check.index("\\if :passed") < check.index(mark) < check.index("\\echo pgdt-dev-db check passed")   # only a passed copy is marked

@@ -50,9 +50,9 @@ class Pings:
 def test_each_database_is_named_when_it_does_not_answer():
     def run(cmd, **kw):
         port = cmd[cmd.index("-p") + 1]
-        return subprocess.CompletedProcess(cmd, 2 if port == "55432" else 0, b"localhost:55432 - no response", b"")
+        return subprocess.CompletedProcess(cmd, 2 if port == "5432" else 0, b"localhost:5432 - no response", b"")
     problems = w.check_databases(run)
-    assert len(problems) == 1 and "the frozen baseline (port 55432)" in problems[0]
+    assert len(problems) == 1 and "pgdt-db (port 5432)" in problems[0]
 
 
 def test_a_database_that_hangs_fails_rather_than_waiting_and_a_missing_client_fails():
@@ -156,7 +156,7 @@ def test_every_program_the_watchdog_starts_opens_no_window(monkeypatch):
     monkeypatch.setattr(exposure, "os", types.SimpleNamespace(name="nt"))   # past the Windows-only guard, on any host
     w.check_databases(run)
     exposure.read_state(run=run)                                             # PowerShell, then docker ps
-    assert [p for p, _ in calls] == ["pg_isready", "pg_isready", "powershell", "docker"]
+    assert [p for p, _ in calls] == ["pg_isready", "powershell", "docker"]
     no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     assert all(flags == no_window for _, flags in calls), calls
     assert w.NO_WINDOW == exposure.NO_WINDOW == no_window and (no_window or os.name != "nt")

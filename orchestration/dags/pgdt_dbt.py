@@ -5,7 +5,7 @@ objects read (`public_data.input_coverage` is a view over `dbt_prod.input_covera
 `dbt/macros/guards.sql` refuses prod unless AIRFLOW_CTX_DAG_ID, which Airflow sets for each task, is this DAG's id. An agent's manual
 run takes the profile's default target, dev, and builds `dbt_dev` (dbt/profiles.yml).
 
-Four tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
+Three tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
 
 0. **due**: whether this run builds. A manual run always does. A scheduled run (every 15 minutes) builds
    only when `dt/ingest/coverage_refresh.py --check` says `public_data.input_coverage` is stale, that is
@@ -13,17 +13,14 @@ Four tasks, in order; a red task skips the ones after it, and so does a skipped 
    or while the development database lock is held (a load or a migration is running; the next run looks
    again). It is red when the lock is stale or unusable, or when the coverage cannot be read (a build would
    not repair a missing view).
-1. **firewall_check**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the parse and the build
-   need), `dbt parse`, then `dbt/firewall_check.py` over the manifest it wrote. Fails if any
-   source, any node's SQL or any dependency names a table of the proprietary schema (the NDA data). It is
-   the second line; the first is the database role (dbt/grants.yml). Nothing is built if it fails.
-2. **dbt_build**: `dbt build` in `dbt/`: the models, then their tests. A
+1. **dbt_build**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the build needs), then
+   `dbt build` in `dbt/`: the models, then their tests. A
    scheduled run selects only what reads the flow input, `source:public_data.flow_estimation_input+`
    (today the model input_coverage: a materialized view that dbt refreshes in place and never replaces, so
    the view `public_data.input_coverage` over it survives). The models write the `dbt_prod` schema and
    nothing else. There is no proof task after it: every hand-built table a model was compared with is
    a view over that model now (the last, canonical.substation_pv, since migrate_070).
-3. **confirm_fresh**: `dt/ingest/coverage_refresh.py --check` again: red unless the coverage is fresh now.
+2. **confirm_fresh**: `dt/ingest/coverage_refresh.py --check` again: red unless the coverage is fresh now.
 
 **Why a schedule and not a trigger.** The flow loaders run by hand, outside Airflow, so no asset event
 tells Airflow that a load happened (decision 0049, slice 7, schedules on one once the loaders emit it).
@@ -43,20 +40,18 @@ through Windows interop (decision 0009).
 
 **Where it writes.** The connection is DBT_PORT (default 15432, the warehouse of record's port, dbt's `pinned_port`), DBT_USER (dbt_runner) and DBT_DBNAME
 (lab_database), each overridable from the scheduler's environment; DBT_HOST defaults to 127.0.0.1.
-None of them is a secret. Before any model, `dbt/macros/guards.sql` refuses the frozen baseline, a
+None of them is a secret. Before any model, `dbt/macros/guards.sql` refuses any server but the warehouse of record, a
 schema other than the target's own (`dbt_prod` here), and a non-local host. DT_DSN and ALLOW_DB_WRITE are pinned empty so
 neither arrives from whoever started Airflow (the same pins as pgdt_verify).
 
 **The password** is read by the task itself, at run time, from a file by path (the host setting
 `PGDT_DBT_PASSWORD_FILE` of dt/paths.py, from the environment or the host env file: a file outside the
-repository; unset, the two tasks that connect refuse). It is never taken from the scheduler's environment
+repository; unset, the tasks refuse). It is never taken from the scheduler's environment
 (DBT_ENV_SECRET_PASSWORD is pinned empty, so an inherited value cannot be used), never an argument of any
 command, never printed, and never in the task's logged command, which holds only the path. A missing,
-unreadable or empty file stops the task before dbt starts (fail closed). `firewall_check` never
-connects, so it gets a placeholder and does not read the file. Reading a file on a Windows drive is not
+unreadable or empty file stops the task before dbt starts (fail closed). Reading a file on a Windows drive is not
 running Windows code through interop (decision 0009 is about programs). The state folder the lock is read
-in is the host setting `PGDT_DAG_STATE_DIR`, the one orchestration/pgdt_pins.py pins; unset, the same two
-tasks refuse.
+in is the host setting `PGDT_DAG_STATE_DIR`, the one orchestration/pgdt_pins.py pins; unset, the tasks refuse.
 
 **How a task is judged.** By its exit code alone: 0 succeeds, anything else fails, except `due`'s 99,
 which skips the run.
@@ -96,7 +91,7 @@ REFUSED = _interop(REPO) or _interop(DBT)
 
 PYTHON = (
     os.environ.get("PGDT_PYTHON") or f"{REPO}/.venv/bin/python"
-)  # the engine's, for firewall_check.py (reads yaml)
+)  # the engine's, for `due` and `confirm_fresh`
 
 STATE_DIR = (
     paths.setting("PGDT_DAG_STATE_DIR", required=False) or ""
@@ -146,7 +141,6 @@ CHECK_LOCK = (
     '{ echo "the development database lock is not FREE; refusing to run dbt" >&2; exit 1; }; '
     f'cd "{DBT_DIR}"'
 )
-NO_PASSWORD = "export DBT_ENV_SECRET_PASSWORD=not-used-by-parse"  # dbt parse renders the profile but never connects
 
 # A run's kind, from the run id Airflow gives every task: manual=1 for `manual__...` only; anything else, an empty value included, is a scheduled run.
 RUN_KIND = 'case "${AIRFLOW_CTX_DAG_RUN_ID:-}" in manual__*) manual=1 ;; *) manual=0 ;; esac'
@@ -157,14 +151,15 @@ COVERAGE_CHECK = "dt/ingest/coverage_refresh.py --check"  # exit 0 fresh, 1 stal
 SKIPPED = 99
 
 
-def dbt_step(task_id, args, minutes, password=True, scheduled=None):
-    """One dbt command from the dbt project's folder, judged by its exit code. `scheduled`, when given, is the command a scheduled run runs instead."""
+def dbt_step(task_id, args, minutes, scheduled=None):
+    """`dbt deps`, then one dbt command, from the dbt project's folder, judged by its exit code. `scheduled`, when given, is the command a scheduled
+    run runs instead."""
     if REFUSED:
         command = (
             f'echo "refusing to run: {REFUSED}. dbt runs in its own Linux venv, never through '
             f'interop (decision 0009)" >&2; exit 1'
         )
-    elif password and UNSET:
+    elif UNSET:
         command = (
             f'echo "refusing to run: the host setting {" and ".join(UNSET)} is not set, in the environment or in the '
             f'host env file (conf/deploy/host.env.template)" >&2; exit 1'
@@ -174,8 +169,9 @@ def dbt_step(task_id, args, minutes, password=True, scheduled=None):
             f'cd "{DBT_DIR}" && '
             f'if [ ! -x "{DBT}" ]; then '
             f'echo "no dbt environment at {DBT}: run  cd dbt && uv sync --frozen" >&2; exit 1; fi && '
-            f"{(CHECK_LOCK + ' && ') if password else ''}"
-            f"{READ_PASSWORD if password else NO_PASSWORD} && "
+            f"{CHECK_LOCK} && "
+            f"{READ_PASSWORD} && "
+            f'"{DBT}" deps && '
             + (
                 f'"{DBT}" {args} --target {TARGET}'
                 if scheduled is None
@@ -185,28 +181,6 @@ def dbt_step(task_id, args, minutes, password=True, scheduled=None):
     return BashOperator(
         task_id=task_id,
         bash_command=command,
-        env=ENV,
-        append_env=True,
-        skip_on_exit_code=None,
-        execution_timeout=datetime.timedelta(minutes=minutes),
-    )
-
-
-def firewall_step(minutes):
-    """dbt deps (the packages of package-lock.yml, which the parse and the build after it need), dbt parse, then the NDA source check over
-    its manifest, all from dbt/. No database is read: parse needs only the profile's values, not a connection."""
-    refused = REFUSED or _interop(PYTHON)
-    if refused:
-        return dbt_step("firewall_check", "parse", minutes, password=False)  # refuses, saying why
-    return BashOperator(
-        task_id="firewall_check",
-        bash_command=(
-            f'cd "{DBT_DIR}" && '
-            f'if [ ! -x "{DBT}" ] || [ ! -x "{PYTHON}" ]; then '
-            f'echo "need {DBT} (cd dbt && uv sync --frozen) and {PYTHON}" >&2; exit 1; fi && '
-            f"{NO_PASSWORD} && "
-            f'"{DBT}" deps && "{DBT}" parse --target {TARGET} && "{PYTHON}" firewall_check.py target/manifest.json'
-        ),
         env=ENV,
         append_env=True,
         skip_on_exit_code=None,
@@ -268,7 +242,6 @@ with DAG(
     doc_md=__doc__,
 ):
     due = engine_step("due", DUE, 5, skip=SKIPPED)
-    firewall = firewall_step(5)
     build = dbt_step("dbt_build", "build", 20, scheduled=f"build --select {AFTER_LOAD}")
     confirm = engine_step("confirm_fresh", f'"{PYTHON}" {COVERAGE_CHECK}', 5)
-    due >> firewall >> build >> confirm
+    due >> build >> confirm

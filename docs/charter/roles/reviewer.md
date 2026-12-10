@@ -37,7 +37,7 @@ pull request's author.
 | Does it re-propose something in `docs/REJECTED.md` without new evidence? | Settled questions stay settled |
 | Is a derived quantity written into configuration? | `PLOAD_SCALE` |
 | English only; terms from `docs/GLOSSARY.md`; composed, not translated | The language rule |
-| Anything near `proprietary`, secrets, or the disclosure rules | NDA and sponsor trust |
+| Anything near secrets or the disclosure rules | Sponsor trust |
 | Migrations: reversible, recorded, not sealed | `db/SEALED.txt` |
 | Does a new check prove it can fail? | A checker that passes by looking at nothing |
 | Tests for the changed behaviour | — |

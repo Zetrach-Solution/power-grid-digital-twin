@@ -1,20 +1,19 @@
 # One command for docs/runbook/docker_socket_recovery.md: its four steps, in order,
-# then proof that the engine and both databases answer (IWA-96).
+# then proof that the engine and the warehouse answer (IWA-96).
 #
 #   NEVER choose "Reset to factory defaults" in Docker Desktop. It deletes every
-#   Docker volume, including the warehouse's data volume (the working database) and
-#   runtime_freeze_pgdata (the frozen Paper A baseline).
+#   Docker volume on this host, including the warehouse's data volume (the working database).
 #
 # Run it from an ordinary PowerShell, as the user Docker Desktop belongs to, not
 # from an elevated one:
 #     powershell -ExecutionPolicy Bypass -File governance\safe_start_docker.ps1
 #
-# It changes nothing when the engine and both databases already answer. When the
-# engine answers but a database does not, the socket defect is not the problem, so
+# It changes nothing when the engine and the warehouse already answer. When the
+# engine answers but the warehouse does not, the socket defect is not the problem, so
 # it stops and says what to do rather than killing a working engine. -Force runs
-# the four steps anyway, after stopping the two database containers cleanly. Before any of
-# that it needs the two containers' names from the host settings and refuses (exit 3) without
-# them, or when the engine answers and does not know a container one of them names.
+# the four steps anyway, after stopping the warehouse container cleanly. Before any of
+# that it needs the container's name from the host settings and refuses (exit 3) without
+# it, or when the engine answers and does not know the container it names.
 #
 # What it changes, and only this: it stops the Docker Desktop processes, shuts WSL
 # down, renames two directories under %LOCALAPPDATA% aside (nothing is deleted),
@@ -28,12 +27,12 @@ $ErrorActionPreference = 'Continue'
 $DockerExe  = 'C:\Program Files\Docker\Docker\resources\bin\docker.exe'
 $DesktopExe = 'C:\Program Files\Docker\Docker\Docker Desktop.exe'
 $PgIsReady  = 'C:\Program Files\PostgreSQL\16\bin\pg_isready.exe'
-# The two databases by role and port: pg_isready asks the port, never a container name.
-$Databases  = [ordered]@{ 'pgdt-db' = 5432; 'the frozen baseline' = 55432 }
-# Their containers by the names this host gives them (conf/deploy/host.env.template), asked of dt/paths.py in this checkout: the
+# The database by role and port: pg_isready asks the port, never a container name.
+$Databases  = [ordered]@{ 'pgdt-db' = 5432 }
+# Its container by the name this host gives it (conf/deploy/host.env.template), asked of dt/paths.py in this checkout: the
 # environment first, then the host env file. There is no default: a guessed name could name no container, Stop-DatabasesCleanly
 # would then find nothing to stop, and -Force would kill Docker with the real warehouse running. Test-DatabaseNames refuses,
-# before anything is stopped, when either setting does not resolve or, with an engine that answers, names no container.
+# before anything is stopped, when the setting does not resolve or, with an engine that answers, names no container.
 $Repo = Split-Path -Parent $PSScriptRoot
 function Get-HostSetting([string]$Name) {
   $py = Join-Path $Repo '.venv\Scripts\python.exe'
@@ -44,11 +43,9 @@ function Get-HostSetting([string]$Name) {
 }
 $NameSettings = [ordered]@{
   'PGDT_DB_CONTAINER_NAME'     = (Get-HostSetting 'PGDT_DB_CONTAINER_NAME')
-  'PGDT_FROZEN_CONTAINER_NAME' = (Get-HostSetting 'PGDT_FROZEN_CONTAINER_NAME')
 }
 $Warehouse = $NameSettings['PGDT_DB_CONTAINER_NAME']
-$FrozenName = $NameSettings['PGDT_FROZEN_CONTAINER_NAME']
-$Containers = @(@($Warehouse, $FrozenName) | Where-Object { $_ })
+$Containers = @(@($Warehouse) | Where-Object { $_ })
 
 # Run a program with a time limit. A dead engine makes docker wait forever, and a
 # wait with no limit is how a backup hung for sixteen hours a night.
@@ -73,9 +70,9 @@ function Invoke-Bounded([string]$File, [string[]]$Arguments, [int]$Seconds) {
 }
 
 # Stop the database containers the way a database should be stopped, and say whether it worked.
-# The warehouse and the frozen baseline were created with StopTimeout=1: a plain stop kills Postgres one
+# The warehouse was created with StopTimeout=1: a plain stop kills Postgres one
 # second into its shutdown checkpoint. For each container that is running: CHECKPOINT first (the warehouse,
-# $Warehouse, only: the frozen database is never written), then one `docker stop -t <grace>`; then require that the
+# $Warehouse), then one `docker stop -t <grace>`; then require that the
 # stop succeeded, that every container is no longer running, and that its log says
 # "database system is shut down". Anything else returns Ok = $false with the reason: the caller must
 # NOT go on to kill Docker, because that would be the hard kill this exists to prevent.
@@ -131,7 +128,7 @@ function Test-DatabaseNames($Settings, [string]$Docker, [bool]$EngineUp) {
       }
     }
   }
-  [pscustomobject]@{ Ok = $true; Why = "both containers named: $($Containers -join ', ')" }
+  [pscustomobject]@{ Ok = $true; Why = "the container named: $($Containers -join ', ')" }
 }
 
 function Get-Health {
@@ -174,7 +171,7 @@ if (-not $named.Ok) {
   exit 3
 }
 if ($h.Ok -and -not $Force) {
-  Write-Host "`nThe engine and both databases answer. Nothing changed." -ForegroundColor Green
+  Write-Host "`nThe engine and the warehouse answer. Nothing changed." -ForegroundColor Green
   exit 0
 }
 if ($h.Engine.Ok -and $h.Engine.Out -and -not $Force) {
@@ -237,7 +234,7 @@ $ps = Invoke-Bounded $DockerExe @('ps', '--format', '{{.Names}}|{{.Status}}') 30
 Write-Host "  docker ps:"
 ($ps.Out -split "`n") | ForEach-Object { if ($_) { Write-Host "    $_" } }
 if ($h.Ok) {
-  Write-Host "`nRecovered: the engine and both databases answer." -ForegroundColor Green
+  Write-Host "`nRecovered: the engine and the warehouse answer." -ForegroundColor Green
   exit 0
 }
 Write-Host "`nNOT recovered within $WaitSeconds s." -ForegroundColor Red

@@ -14,7 +14,7 @@ clean-targets: ["target", "dbt_packages"]
 flags:
   send_anonymous_usage_stats: false
 
-# Every run first proves where it is pointed (macros/guards.sql): never the frozen baseline,
+# Every run first proves where it is pointed (macros/guards.sql): never the frozen Windows warehouse,
 # never a schema other than its target's own (dbt_dev or dbt_prod, var target_schemas), and the
 # prod target only from the Airflow DAG pgdt_dbt. dbt reads canonical and public_data as sources
 # and writes nothing there.
@@ -23,8 +23,7 @@ on-run-start:
 
 # Which server dbt may write: pgdt-db, the warehouse of record on the ESI server (to-do E13), on
 # 127.0.0.1:15432 (not secrets). The frozen Windows warehouse (port 5432, system_identifier
-# 7652183840304943142) and the frozen baseline (port 55432) are other servers. macros/guards.sql refuses
-# anything else. Read the identifier with:  select system_identifier from pg_control_system();
+# 7652183840304943142) is another server. macros/guards.sql refuses anything else. Read the identifier with:  select system_identifier from pg_control_system();
 vars:
   pinned_port: 15432
   pinned_system_identifier: "7715257019992313899"
