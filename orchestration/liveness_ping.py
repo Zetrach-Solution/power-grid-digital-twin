@@ -8,8 +8,15 @@
 Each check has its own ping URL, kept in a local secret file `$PGDT_STATE_DIR/secrets/healthchecks_<name>.url` (one line). The URL is a credential: anyone who has it can
 mark the check alive. It is never in the repository, never printed, never put in a log line; this program prints only `ping <name>: ok`, `failed` or `no url file`
 (and, for `t0`, the disks' line below).
-The exit code is 0 when the ping went out and 1 when it did not (`failed` or `no url file`), so a task's result means what it says. A job that must not be
-broken by a missing ping runs this as its last, separate step.
+An account with no state folder (the ESI account pgdt-svc: PGDT_STATE_DIR unset) keeps its URLs in the folder the host setting PGDT_HEALTHCHECKS_DIR
+names (~/.config/pgdt/healthchecks there), one `<name>.url` per check, mode 0600: the Lead copies them in from the state folder, where
+`healthchecks_sync.py --apply` writes them (RUNBOOK, "The record upgrade, as `pgdt-svc`").
+The exit code is 0 when the ping went out and 1 when it did not (`failed` or `no url file`), so a task's result means what it says; the one exception
+is a URL file missing from that account folder, which prints `no url file` with a warning and exits 0, since the copy is a hand step that must never
+fail a backup. A job that must not be broken by a missing ping runs this as its last, separate step. The ESI account's backup, pgBackRest and drill
+units ping their checks themselves, as pgdt-pub-backup-wsl does: `start` before the run (ExecStartPre), then success or `fail` by
+$SERVICE_RESULT (ExecStopPost); `warehouse-pitr-svc` is pinged by all four pgBackRest units (full, differential, incremental, check) and
+the restore drill.
 The silence is the alarm: Healthchecks raises it when no ping arrives within the check's period plus its grace time (see RUNBOOK, "The outside dead-man switch").
 A caller may send a short body with the ping (`ping(..., body=...)`, a POST): Healthchecks keeps it with the event, so a `fail` can say why. The body is the caller's
 own words (a status code, an exit code); it never carries a URL or a command's output.
@@ -41,8 +48,10 @@ import urllib.request
 NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups",
          "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",
          "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",
-         "check-results", "offsite-backup-wsl")
+         "check-results", "offsite-backup-wsl",
+         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc", "warehouse-pitr-svc")
 SIGNALS = ("start", "fail")
+ACCOUNT_SETTING = "PGDT_HEALTHCHECKS_DIR"     # the host setting naming the URL folder of an account with no state folder
 BODY_MAX = 200
 HOST = "t0"                                  # the check whose ping also judges the disks
 
@@ -63,16 +72,31 @@ def state_dir():
     return pathlib.Path(d) if d else None
 
 
-def url_file(name, state=None):
+def account_dir(setting=None):
+    """The folder of an account with no state folder (ACCOUNT_SETTING, the ESI account pgdt-svc), or None when it is unset or the host
+    settings cannot be read."""
+    try:
+        value = (setting or _host_setting)(ACCOUNT_SETTING)
+    except Exception:  # noqa: BLE001  (an unreadable host env file must not stop the backup; the ping reports no url file)
+        return None
+    return pathlib.Path(value) if value else None
+
+
+def url_file(name, state=None, account=None):
+    """The ping URL file of check `name`: healthchecks_<name>.url in the state folder's secrets (`state`, else $PGDT_STATE_DIR), or, with
+    no state folder, <name>.url in the account's folder (`account`, else the host setting ACCOUNT_SETTING); None when neither is set."""
     st = state if state is not None else state_dir()
-    return None if st is None else pathlib.Path(st) / "secrets" / f"healthchecks_{name}.url"
+    if st is not None:
+        return pathlib.Path(st) / "secrets" / f"healthchecks_{name}.url"
+    acc = account if account is not None else account_dir()
+    return None if acc is None else pathlib.Path(acc) / f"{name}.url"
 
 
-def ping(name, state=None, opener=urllib.request.urlopen, signal="", body=""):
+def ping(name, state=None, opener=urllib.request.urlopen, signal="", body="", account=None):
     """'ok', 'failed' or 'no url file'. Never raises. A body (at most BODY_MAX characters) makes the ping a POST that carries it."""
     if name not in NAMES or signal not in ("", *SIGNALS):
         return "failed"
-    p = url_file(name, state)
+    p = url_file(name, state, account)
     try:
         url = p.read_text(encoding="utf-8").strip() if p is not None and p.is_file() else ""
     except OSError:
@@ -154,17 +178,21 @@ def disk_report(folders=None, usage=shutil.disk_usage, stat=os.stat, mount=mount
     return ("fail" if fails else "warn" if warns else "ok"), fails + warns, absent
 
 
-def main(argv=None, report=disk_report):
+def main(argv=None, report=disk_report, account=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     name = argv[0] if argv else ""
     signal = argv[1] if len(argv) > 1 else ""
     disks = report() if name == HOST and not signal else None
     level, findings, absent = disks or ("ok", [], [])
-    result = ping(name, signal="fail" if level == "fail" else signal, body="; ".join(findings))
-    print(f"ping {name or '?'}: {result}")
+    acc = None if state_dir() is not None else (account if account is not None else account_dir())
+    result = ping(name, signal="fail" if level == "fail" else signal, body="; ".join(findings), account=acc)
+    # The account's URL files are a hand copy (RUNBOOK, "The record upgrade, as `pgdt-svc`"): one that is not there yet never fails the job.
+    tolerated = result == "no url file" and acc is not None
+    print(f"ping {name or '?'}: {result}"
+          + (f" (warning: no {name}.url in the folder {ACCOUNT_SETTING} names; nothing sent, exit 0)" if tolerated else ""))
     if disks:
         print(f"disks: {level}" + "".join(f"; {f}" for f in findings) + (f"; not there: {', '.join(absent)}" if absent else ""))
-    return 0 if result == "ok" and level != "fail" else 1
+    return 0 if (result == "ok" or tolerated) and level != "fail" else 1
 
 
 if __name__ == "__main__":

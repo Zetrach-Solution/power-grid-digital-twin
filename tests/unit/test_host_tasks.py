@@ -1208,14 +1208,14 @@ def test_the_prd_quarantine_expiry_timer_renders_and_is_declared_disabled(monkey
 
 
 def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_disabled(monkeypatch, capsys):
-    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, each with no Healthchecks check; the Lead
-    enables them. Each unit renders as declared."""
+    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, all five pinging the one Healthchecks
+    check warehouse-pitr-svc; the Lead enables them. Each unit renders as declared."""
     d = ht.load(DECLARED)
     section = d[ht.SVC_HOST_SECTION]
     names = ["warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill"]
     units = ht.user_host_units(d, "svc")
     for name in names:
-        assert section[name]["enabled"] is False and section[name]["healthchecks"] == [], name
+        assert section[name]["enabled"] is False and section[name]["healthchecks"] == ["warehouse-pitr-svc"], name
         for unit in section[name]["units"]:
             assert unit in units
             rc, out = _run(monkeypatch, capsys, ["render", unit])

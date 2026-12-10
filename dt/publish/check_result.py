@@ -458,6 +458,80 @@ def every(trigger: str) -> str | None:
     return None
 
 
+# The user-space host's timer sections of conf/deploy/host_tasks.yaml (the ESI accounts). Their schedules are prose, so their interval is read from
+# the .timer unit's OnCalendar= lines (calendar_gap()), not from `schedule`.
+HOST_TIMER_SECTIONS = ("user_host_timers", "svc_host_timers", "prd_host_timers")
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_ON_CALENDAR = re.compile(r"^OnCalendar=(.+)$", re.M)
+_GAP_WINDOW = (
+    datetime.date(2027, 1, 1),
+    731,
+)  # two whole years (2027-2028), a leap day among them: every month and weekday pattern recurs
+
+
+def _calendar_set(field: str, lo: int, hi: int, names: tuple[str, ...] = ()) -> set[int]:
+    """The values one field of an OnCalendar= expression allows: `*`, a value, `a..b`, or a comma list of them; a weekday by its name."""
+    if field == "*":
+        return set(range(lo, hi + 1))
+    out: set[int] = set()
+    for part in field.split(","):
+        a, dots, b = part.partition("..")
+        ends = [
+            names.index(x) if names and x in names else int(x) if x.isdigit() else -1
+            for x in (a, b or a)
+        ]
+        if (dots and not b) or not all(lo <= v <= hi for v in ends) or ends[0] > ends[1]:
+            raise ValueError(f"OnCalendar field {field!r} is not one this reader takes")
+        out.update(range(ends[0], ends[1] + 1))
+    return out
+
+
+def _calendar_runs(expression: str, start: datetime.date, days: int) -> list[datetime.datetime]:
+    """Every run one OnCalendar= expression starts in the `days` from `start`, in its own time zone. Reads `[weekdays] *-M-D H:M[:S] [zone]`; a
+    zone is taken as it is (the declared timers all name Asia/Tokyo, which has no daylight saving). Anything else raises ValueError."""
+    tokens = expression.split()
+    if tokens and ("/" in tokens[-1] or tokens[-1] == "UTC"):
+        tokens = tokens[:-1]
+    weekdays = _calendar_set(tokens.pop(0), 0, 6, _WEEKDAYS) if len(tokens) == 3 else set(range(7))
+    if len(tokens) != 2 or tokens[0].count("-") != 2 or tokens[1].count(":") not in (1, 2):
+        raise ValueError(f"OnCalendar={expression} is not one this reader takes")
+    year, month, day = tokens[0].split("-")
+    if year != "*":
+        raise ValueError(f"OnCalendar={expression}: a timer pinned to a year has no period")
+    months, mdays = _calendar_set(month, 1, 12), _calendar_set(day, 1, 31)
+    hms = (tokens[1].split(":") + ["0"])[:3]
+    times = [
+        (h, m, s)
+        for h in _calendar_set(hms[0], 0, 23)
+        for m in _calendar_set(hms[1], 0, 59)
+        for s in _calendar_set(hms[2], 0, 59)
+    ]
+    out = []
+    for n in range(days):
+        d = start + datetime.timedelta(days=n)
+        if d.weekday() in weekdays and d.month in months and d.day in mdays:
+            out += [datetime.datetime(d.year, d.month, d.day, h, m, s) for h, m, s in times]
+    return out
+
+
+def calendar_gap(timer_text: str) -> str | None:
+    """The longest time between two runs that the OnCalendar= lines of a systemd .timer unit start, as an ISO 8601 duration: a dead-man check's
+    period, so a schedule with uneven gaps (Sunday to Friday, the first Sunday of a month) never alarms on a run it did not miss. None when the
+    text has no OnCalendar= line. Raises ValueError for an expression calendar_runs() does not read: a period is never guessed."""
+    expressions = _ON_CALENDAR.findall(timer_text)
+    if not expressions:
+        return None
+    runs = sorted({t for e in expressions for t in _calendar_runs(e.strip(), *_GAP_WINDOW)})
+    if len(runs) < 2:
+        raise ValueError(f"OnCalendar={expressions[0]} runs fewer than twice in two years")
+    gap = int(max(b - a for a, b in zip(runs, runs[1:], strict=False)).total_seconds())
+    d, rest = divmod(gap, 86400)
+    h, rest = divmod(rest, 3600)
+    m, s = divmod(rest, 60)
+    clock = "".join(f"{v}{u}" for v, u in ((h, "H"), (m, "M"), (s, "S")) if v)
+    return "P" + (f"{d}D" if d else "") + (f"T{clock}" if clock else "")
+
+
 def _runs(action_text: str, script: str) -> bool:
     text = action_text.replace(chr(92), "/")
     return (
@@ -473,8 +547,9 @@ def _shortest(
     timer_runs: Callable[[Mapping[str, Any]], bool],
     dag_runs: Callable[[str], bool],
 ) -> tuple[str | None, str | None]:
-    """(the shortest interval, the task, timer or DAG that sets it) among the enabled tasks and the WSL timers of the declared file and the DAGs of `dags`
-    (read_dags()) that the three predicates accept; (None, None) when none does, or when the ones that do fire only once or are run by hand."""
+    """(the shortest interval, the task, timer or DAG that sets it) among the enabled tasks, the WSL timers and the user-space host's timers (by their
+    OnCalendar= lines, calendar_gap()) of the declared file and the DAGs of `dags` (read_dags()) that the three predicates accept (a host timer by
+    timer_runs); (None, None) when none does, or when the ones that do fire only once or are run by hand."""
     found: list[tuple[int, str, str]] = []
     for name, task in (declared.get("tasks") or {}).items():
         if isinstance(task, dict) and task.get("enabled") is True and task_runs(task):
@@ -488,6 +563,15 @@ def _shortest(
             e = every(str(timer.get("schedule", "")))
             if e:
                 found.append((seconds(e) or 0, e, str(name)))
+    for section in HOST_TIMER_SECTIONS:
+        for name, timer in (declared.get(section) or {}).items():
+            if isinstance(timer, dict) and timer_runs(timer):
+                units = timer.get("units") or {}
+                e = calendar_gap(
+                    "".join(str(t) for u, t in units.items() if str(u).endswith(".timer"))
+                )
+                if e:
+                    found.append((seconds(e) or 0, e, str(name)))
     for name, dag in dags.items():
         e = cron_every(dag.get("schedule"))
         if e and dag_runs(str(dag.get("code", ""))):
@@ -521,7 +605,8 @@ def ping_schedule(
     check: str, declared: Mapping[str, Any], dags: Mapping[str, Mapping[str, Any]] | None = None
 ) -> tuple[str | None, str | None]:
     """(expected interval, the task, timer or DAG that sets it) for one Healthchecks check of orchestration/healthchecks_sync.py (its file key): the shortest interval
-    among the enabled tasks and the WSL timers of the declared file whose `healthchecks` lists the check, and the DAGs whose code runs liveness_ping.py with it;
+    among the enabled tasks, the WSL timers and the user-space host's timers (the ESI account pgdt-svc's among them) of the declared file whose
+    `healthchecks` lists the check, and the DAGs whose code runs liveness_ping.py with it;
     (None, None) when none does. The checks' periods come from here, as the producers' intervals do, so neither is typed twice."""
     pinged = re.compile(re.escape(PING_SCRIPT) + r"\s+" + re.escape(check) + r"(?![\w-])")
 

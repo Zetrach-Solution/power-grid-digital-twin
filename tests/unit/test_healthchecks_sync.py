@@ -69,10 +69,22 @@ NEW = len(hs.CHECKS) - len(hs.UPDATE_ONLY)                         # the checks 
 T0_OLD = {"name": "pgdt-host-liveness", "timeout": 300, "grace": 36000, "ping_url": HOST + "uuid-t0"}   # the hand-made check as it was: grace 10 h
 
 
-def test_the_table_is_the_seven_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
+def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_timers(tmp_path):
+    """Issue #740: the backups of pgdt-svc have checks, their periods read from the timers' OnCalendar= lines, and the plan would create them."""
+    svc = {"warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc", "warehouse-pitr-svc"}
+    assert svc <= set(PLAN) and all(PLAN[k][0] == f"pgdt-{k}" for k in svc)
+    assert {k: PLAN[k][1] for k in svc} == {"warehouse-backup-svc": 86400, "airflow-db-backup-svc": 86400, "offsite-backup-svc": 86400,
+                                           "warehouse-pitr-svc": 3600}
+    out = hs.sync(state(tmp_path), apply=False, opener=FakeApi(preset=[T0_OLD]))
+    assert all(out[k] == "would create" for k in svc) and "*" not in out
+
+
+def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
     assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-warehouse-backup-wsl", "pgdt-pub-backup-wsl",
                                                   "pgdt-seal-backups", "pgdt-airflow-db-backup-wsl",
-                                                  "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl", "pgdt-retention",
+                                                  "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl",
+                                                  "pgdt-warehouse-backup-svc", "pgdt-airflow-db-backup-svc", "pgdt-offsite-backup-svc",
+                                                  "pgdt-warehouse-pitr-svc", "pgdt-retention",
                                                   "pgdt-verify",
                                                   "pgdt-check-results", "pgdt-host-liveness",
                                                   "pgdt-members-site", "pgdt-docker-engine", "pgdt-members-api", "pgdt-pub-database",
@@ -81,13 +93,17 @@ def test_the_table_is_the_seven_host_jobs_the_two_dags_the_liveness_check_the_fo
     # a daily job's grace is an hour unless its run may last longer: the sealed copy pings after the night's copy ends, and pgdt_verify's five task
     # limits add up to 107 minutes (the warehouse backup's timer stops a run at 30 minutes), and the off-site copy's upload may take its
     # unit's 3 hours
-    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200), "offsite-backup-wsl": (86400, 12600)}
-    assert all(PLAN[k][1:3] == (86400, 3600) for k in hs.CHECKS if k not in FIVE_MINUTE | WATCHDOG | set(hs.GRACE))
+    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200), "offsite-backup-wsl": (86400, 12600),
+                                                   "offsite-backup-svc": (86400, 12600)}
+    assert PLAN["warehouse-pitr-svc"][1:3] == (3600, 3600)     # the hourly PITR check unit, the shortest of the five timers that ping it
+    assert all(PLAN[k][1:3] == (86400, 3600) for k in hs.CHECKS if k not in FIVE_MINUTE | WATCHDOG | set(hs.GRACE) | {"warehouse-pitr-svc"})
     assert all(PLAN[k][1:3] == (600, 1200) for k in WATCHDOG)
     assert all(PLAN[k][1:3] == (300, 600) for k in FIVE_MINUTE) and hs.UPDATE_ONLY == {"t0"}
     for key, job in [("airflow-db-backup-wsl", "pgdt-airflow-db-backup-wsl"), ("keycloak-backup-wsl", "pgdt-keycloak-backup-wsl"),
                      ("pub-backup-wsl", "pgdt-pub-backup-wsl"), ("warehouse-backup-wsl", "pgdt-warehouse-backup-wsl"), ("verify", "pgdt_verify"),
                      ("offsite-backup-wsl", "pgdt-offsite-backup-wsl"),
+                     ("warehouse-backup-svc", "pgdt-warehouse-backup"), ("airflow-db-backup-svc", "pgdt-airflow-db-backup"),
+                     ("offsite-backup-svc", "pgdt-offsite-backup"), ("warehouse-pitr-svc", "pgdt-restore-drill"),
                      ("check-results", "pgdt_check_results")]:
         assert job in PLAN[key][3], key
 

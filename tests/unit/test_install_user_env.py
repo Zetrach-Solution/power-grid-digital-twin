@@ -615,7 +615,7 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
     # database backup is disabled: the warehouse one backs up the frozen Windows copy, and the off-site copies split the kinds by host.
     wsl_entries = {u: entry for entry in DECLARED["wsl_timers"].values() for u in entry["units"]}
     for name, entry in DECLARED[ht.SVC_HOST_SECTION].items():
-        assert entry["enabled"] is (name not in WRITTEN_DISABLED) and entry["healthchecks"] == [], name
+        assert entry["enabled"] is (name not in WRITTEN_DISABLED) and len(entry["healthchecks"]) == 1, name
     assert {twin: wsl_entries[twin]["enabled"] for twin in BACKUPS.values()} == {
         "pgdt-warehouse-backup-wsl.service": True, "pgdt-airflow-db-backup-wsl.service": False, "pgdt-offsite-backup-wsl.service": True}
     calendar = {}
@@ -666,10 +666,34 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
         twin_run = next(v for k, v in _sections(wsl[twin])["Service"] if k == "ExecStart")
         assert args(run) == args(twin_run), svc                                                  # the same program and arguments
         assert re.search(r"--log %h/pgdt/logs/archive_\w+\.log$", run) and "--healthcheck" not in run, svc
-        assert ht.unit_scripts(SVC_UNITS[svc]) == ["db/archive_warehouse.py"] and (REPO / "db" / "archive_warehouse.py").is_file()
+        assert ht.unit_scripts(SVC_UNITS[svc]) == ["orchestration/liveness_ping.py", "db/archive_warehouse.py"] and (REPO / "db" / "archive_warehouse.py").is_file()
     drill = SVC_UNITS["pgdt-restore-drill.service"]
     assert _svc_exec("pgdt-restore-drill.service") == "%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db"
-    assert ht.unit_scripts(drill) == ["db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
+    assert ht.unit_scripts(drill) == ["orchestration/liveness_ping.py", "db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
+
+
+# Issue #740: every backup, pgBackRest and drill unit of pgdt-svc pings its Healthchecks check for the whole run, as pgdt-pub-backup-wsl does.
+SVC_PINGS = {"pgdt-warehouse-backup.service": "warehouse-backup-svc", "pgdt-airflow-db-backup.service": "airflow-db-backup-svc",
+             "pgdt-offsite-backup.service": "offsite-backup-svc", **{f"{p}.service": "warehouse-pitr-svc" for p in PITR},
+             "pgdt-restore-drill.service": "warehouse-pitr-svc"}
+
+
+def test_each_svc_backup_unit_pings_start_then_success_or_fail_by_its_result_and_never_fails_on_the_ping():
+    entries = {u: entry for entry in DECLARED[ht.SVC_HOST_SECTION].values() for u in entry["units"]}
+    assert set(SVC_PINGS) == {u for u in SVC_UNITS if u.endswith(".service") and u in entries}      # every timer's service of the section
+    py, script = "%h/pgdt/repo/.venv/bin/python", "orchestration/liveness_ping.py"
+    for unit, check in SVC_PINGS.items():
+        service = _sections(SVC_UNITS[unit])["Service"]
+        assert entries[unit]["healthchecks"] == [check], unit                                     # the period is read from this timer
+        assert ("WorkingDirectory", "%h/pgdt/repo") in service, unit                               # the script's relative path resolves in the clone
+        pre = [v for k, v in service if k == "ExecStartPre"]
+        post = [v for k, v in service if k == "ExecStopPost"]
+        assert pre == [f"-{py} {script} {check} start"], unit                                      # `-`: a failed start ping never stops the run
+        assert post == [f"/bin/sh -c 'if [ \"$SERVICE_RESULT\" = success ]; then {py} {script} {check}; "
+                        f"else {py} {script} {check} fail; fi; exit 0'"], unit                      # by the result; the ping never fails the unit
+        keys = [k for k, _ in service]
+        assert keys.index("ExecStartPre") < keys.index("ExecStart") < keys.index("ExecStopPost"), unit
+    assert "pgdt-pub-backup-wsl.service" in {u for u, _ in ht.units(DECLARED).items()}            # the pattern they follow
 
 
 def test_the_svc_pitr_units_exec_pgbackrest_in_the_warehouse_container_as_postgres_niced_and_check_then_judges_freshness():

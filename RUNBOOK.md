@@ -840,10 +840,12 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-docker-engine` | the same run | 300 s, 600 s | `docker info` exited 0 within 20 s |
 | `pgdt-pub-database` | the same run | 300 s, 600 s | `docker exec pgdt_pub pg_isready` (the container, role and database of `db/pub/apply_pub.py`) exited 0 within 20 s: `pgdt_pub` accepts connections. No credential is used |
 | the three daily checks of the host jobs pinged from outside the job (`pgdt-pub-backup-wsl`, `pgdt-seal-backups` and `pgdt-retention`) | the job's last step, once the job runs `liveness_ping.py <name>` | 1 day, 1 to 1.5 h | the job finished |
-| `pgdt-warehouse-backup-wsl` | `db/archive_warehouse.py --healthcheck warehouse-backup-wsl`, the systemd user timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account (02:00), the warehouse backup, through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the warehouse archive (the dump and the roles) is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_warehouse.log` there; "The nightly backup"). Since to-do E13's cut-over the copy it backs up is the frozen Windows warehouse; the warehouse of record's backup on ESI pings no check |
-| `pgdt-airflow-db-backup-wsl` | `db/archive_warehouse.py --healthcheck airflow-db-backup-wsl`, the systemd user timer `pgdt-airflow-db-backup-wsl` of the Ubuntu (WSL) account (03:15), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the archive of Airflow's metadata database is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_airflow.log` there). **Paused**: the WSL timer is disabled and the ESI timer `pgdt-airflow-db-backup` that took its place pings no check ("The data platform on ESI"); the row says what a ping meant |
+| `pgdt-warehouse-backup-wsl` | `db/archive_warehouse.py --healthcheck warehouse-backup-wsl`, the systemd user timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account (02:00), the warehouse backup, through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the warehouse archive (the dump and the roles) is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_warehouse.log` there; "The nightly backup"). Since to-do E13's cut-over the copy it backs up is the frozen Windows warehouse; the warehouse of record's backup on ESI pings `pgdt-warehouse-backup-svc` |
+| `pgdt-airflow-db-backup-wsl` | `db/archive_warehouse.py --healthcheck airflow-db-backup-wsl`, the systemd user timer `pgdt-airflow-db-backup-wsl` of the Ubuntu (WSL) account (03:15), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the archive of Airflow's metadata database is in place in the WSL account's own `DT_BACKUP_DIR` and opens with the key, or a `/fail` ping whose body names the step (the reason is in `archive_airflow.log` there). **Paused**: the WSL timer is disabled and the ESI timer `pgdt-airflow-db-backup` that took its place pings `pgdt-airflow-db-backup-svc` ("The data platform on ESI"); the row says what a ping meant |
 | `pgdt-keycloak-backup-wsl` | `db/archive_keycloak.py lan --healthcheck keycloak-backup-wsl`, the systemd user timer `pgdt-keycloak-backup-wsl` of the Ubuntu (WSL) account (01:45), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the members' site Keycloak archive is in place in the WSL account's own `DT_KEYCLOAK_BACKUP_DIR`, opens with the key and the retention ran, or a `/fail` ping whose body names the step (the reason is in `archive_keycloak.log` there; "The Keycloak backup") |
 | `pgdt-offsite-backup-wsl` | `db/archive_warehouse.py offsite --healthcheck offsite-backup-wsl`, the WSL timer `pgdt-offsite-backup-wsl` (04:00), through `liveness_ping.ping`; no wrapper | 1 day, 3.5 h (past the unit's 3-hour limit) | start at the beginning; then the newest encrypted archive of each kind it copies (`pub` and `keycloak`, its `PGDT_OFFSITE_KINDS`) is on the OneDrive remote and verified, or a `/fail` ping whose body names each kind and step that failed (the reason is in `archive_offsite.log` in `DT_BACKUP_DIR`; "Off-site copy (OneDrive)") |
+| `pgdt-warehouse-backup-svc`, `pgdt-airflow-db-backup-svc`, `pgdt-offsite-backup-svc` | the units of the systemd user timers `pgdt-warehouse-backup` (02:00), `pgdt-airflow-db-backup` (03:15) and `pgdt-offsite-backup` (04:00) of the ESI account `pgdt-svc`: `liveness_ping.py <key> start` (`ExecStartPre`), then success or `fail` by `$SERVICE_RESULT` (`ExecStopPost`), as `pgdt-pub-backup-wsl` | 1 day, 1 h (the off-site copy 3.5 h) | the backup of record (the warehouse, Airflow's metadata database, the off-site copy of the kinds `warehouse` and `airflow`) began and ended clean; a `/fail` carries no reason, which is in its log in `~/pgdt/logs`. The URL files are a hand copy ("The record upgrade, as `pgdt-svc`") |
+| `pgdt-warehouse-pitr-svc` | the same, from all five pgBackRest units of `pgdt-svc`: `pgdt-warehouse-pitr-full`, `-diff`, `-incr`, `-check` (hourly at :20) and `pgdt-restore-drill` (the first Sunday 06:00) | 1 hour, 1 h (the `check` unit's hour, the shortest of the five) | each unit's run, start and end; a `/fail` names no unit (the journal does). The `check` unit's freshness judge is what catches a backup that never started; a drill that never starts is seen only in `systemctl --user list-timers`. One check for five keeps the account within its 20 |
 | `pgdt-verify` | `liveness_ping.py verify`, the last task (`ping_alive`) of the Airflow DAG `pgdt_verify`, 05:00 daily in Ubuntu | 1 day, 2 h | the night's contracts, golden check and `verify.py` all passed. The task reads its URL file under the state folder the host setting `PGDT_DAG_STATE_DIR` names, which every DAG task gets as `PGDT_STATE_DIR` (`orchestration/pgdt_pins.py`) |
 | `pgdt-check-results` | `liveness_ping.py check-results`, the last task (`ping_alive`) of the Airflow DAG `pgdt_check_results`, 04:00 daily in Ubuntu | 1 day, 1 h | both check-result producers ran and their rows are in `metadata.check_result` of `pgdt_pub`, and the restore check passed (docs/runbook/airflow_wsl.md, "Run `pgdt_check_results`") |
 | `pgdt-watchdog-databases`, `-exposure` | `governance/watchdog.py`, from `PGDT_DatabaseWatchdog` (declared in `host_tasks.yaml`, registered since 2026-11-27; "The database watchdog") | 600 s, 1,200 s | that check of the watchdog found nothing; a `/fail` ping carries what it found |
@@ -2535,8 +2537,24 @@ systemctl --user enable --now pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr
 systemctl --user enable --now pgdt-restore-drill.timer             # after the drill ended clean
 ```
 
-The timers are `Persistent=true`. They ping no Healthchecks check (the
-account has no state folder; E28): a failed run shows in `systemctl --user --failed`. The hourly `check` unit runs `pgbackrest check`,
+The timers are `Persistent=true`. The four units and the restore drill ping one Healthchecks check, `pgdt-warehouse-pitr-svc`:
+`start` before the run, then success or `/fail` by the unit's result (`ExecStartPre`, `ExecStopPost`), so a failed run alerts at once,
+and the hourly `check` unit sets the check's period. One check for five units keeps the account within its 20 checks; a `/fail` does
+not say which unit sent it, `systemctl --user --failed` and the unit's journal do. The three nightly backups of `pgdt-svc` ping
+`pgdt-warehouse-backup-svc`, `pgdt-airflow-db-backup-svc` and `pgdt-offsite-backup-svc` the same way ("The outside dead-man switch").
+
+The account has no state folder, so its ping URLs reach it by one hand step, the only one. `orchestration/healthchecks_sync.py --apply`,
+run by the Lead on the Lead's host, creates the checks and writes each URL as `healthchecks_<key>.url` in that host's state folder.
+The Lead then copies each of the four into `pgdt-svc`'s folder `~/.config/pgdt/healthchecks`, as `<key>.url`, mode 0600, and
+sets the host setting `PGDT_HEALTHCHECKS_DIR` to that folder in the account's host env file:
+
+```bash
+install -d -m 700 ~/.config/pgdt/healthchecks       # as pgdt-svc
+install -m 600 <copied file> ~/.config/pgdt/healthchecks/warehouse-pitr-svc.url   # one per check: warehouse-backup-svc, airflow-db-backup-svc, offsite-backup-svc, warehouse-pitr-svc
+```
+
+Until a file is there, `liveness_ping.py` prints `no url file (warning: ...)` in the unit's journal and exits 0: the backup runs on,
+and the check, never pinged, stays new on Healthchecks and raises nothing. The hourly `check` unit runs `pgbackrest check`,
 then the freshness judge, and ends failed on either's failure. A `check` that meets the lock of a running backup may fail while a full
 backup runs (up to six hours on Saturday evening); read the journal before treating that as a broken archive.
 
@@ -2675,8 +2693,10 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   unit is failed.
 - **Accepted risk: the frozen Windows copy's archives have no copy off the host.** The kind `warehouse` is ESI's, and the copy
   changes only by research writes to `exp_estimation`; its archives stay on `D:` and in the sealed folder.
-- **Healthchecks.** The ESI units ping no check (the account has no state folder for the ping URLs). `airflow-db-backup-wsl` is
-  paused, not deleted, until the pings move to ESI; `warehouse-backup-wsl` and `offsite-backup-wsl` keep their WSL senders.
+- **Healthchecks.** The ESI backup units ping `warehouse-backup-svc`, `airflow-db-backup-svc` and `offsite-backup-svc`, the
+  pgBackRest units and the drill `warehouse-pitr-svc`, from URL files the Lead copies into the account ("The record upgrade, as
+  `pgdt-svc`"). `airflow-db-backup-wsl` stays paused, not deleted, for the undo below; `warehouse-backup-wsl` and
+  `offsite-backup-wsl` keep their WSL senders.
 - **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
 
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the

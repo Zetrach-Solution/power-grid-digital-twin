@@ -27,7 +27,12 @@ success or fail, from the systemd user timer pgdt-airflow-db-backup-wsl of the W
 warehouse backup, the systemd user timer pgdt-warehouse-backup-wsl, and `keycloak-backup-wsl` by `db/archive_keycloak.py --healthcheck
 keycloak-backup-wsl`, the systemd user timer pgdt-keycloak-backup-wsl; `offsite-backup-wsl` by `db/archive_warehouse.py offsite
 --healthcheck offsite-backup-wsl`, the timer pgdt-offsite-backup-wsl. `pub-backup-wsl` is pinged by its timer's unit (ExecStartPre,
-ExecStopPost).
+ExecStopPost), and so are the four `-svc` checks of the ESI account pgdt-svc's units (svc_host_timers): one for each of its three backups,
+and `warehouse-pitr-svc`, which the four pgBackRest units and the restore drill share (one check for five keeps CHECKS within
+ACCOUNT_CHECK_LIMIT; the hourly check unit's freshness judge already fails when a backup is missing, and the check's period is that unit's
+hour). A period is the longest gap between two runs of a timer's OnCalendar= lines (check_result.calendar_gap), the shortest over the timers
+that ping the check. That account has no state folder: `--apply` writes their URL files here, in the Lead's state
+folder, and the Lead copies each, as `<key>.url`, into the account's PGDT_HEALTHCHECKS_DIR (RUNBOOK, "The record upgrade, as `pgdt-svc`").
 The four availability checks, `members-site`, `members-api`, `docker-engine` and `pub-database`, are pinged by `orchestration/availability_ping.py`, which
 probes each service and sends a success or a `/fail` ping. The two `watchdog-*` checks are pinged the same way by `governance/watchdog.py`, one per check it runs.
 The engine has one check, `docker-engine`, and the warehouse backup one, `warehouse-backup-wsl`: the watchdog pings neither.
@@ -75,6 +80,23 @@ CHECKS = {
                                                "encrypted archive of each backup is on the OneDrive remote and verified, or a fail "
                                                "ping naming each kind and step that failed (a plain archive, no room, the upload, the "
                                                "verification); the reason is in archive_offsite.log"),
+    "warehouse-backup-svc": ("pgdt-warehouse-backup-svc", "the warehouse of record's backup, the systemd user timer pgdt-warehouse-backup of "
+                                                         "the ESI account pgdt-svc, 02:00 daily, time limit 30 minutes: the unit pings start, "
+                                                         "then success or fail by its result; the reason is in archive_warehouse.log"),
+    "airflow-db-backup-svc": ("pgdt-airflow-db-backup-svc", "Airflow's metadata database backup, the systemd user timer "
+                                                           "pgdt-airflow-db-backup of the ESI account pgdt-svc, 03:15 daily, time limit 30 "
+                                                           "minutes: the unit pings start, then success or fail by its result; the reason "
+                                                           "is in archive_airflow.log"),
+    "offsite-backup-svc": ("pgdt-offsite-backup-svc", "the off-site copy of the kinds warehouse and airflow, the systemd user timer "
+                                                     "pgdt-offsite-backup of the ESI account pgdt-svc, 04:00 daily, time limit 3 hours: "
+                                                     "the unit pings start, then success or fail by its result; the reason is in "
+                                                     "archive_offsite.log"),
+    "warehouse-pitr-svc": ("pgdt-warehouse-pitr-svc", "the warehouse of record's pgBackRest units of the ESI account pgdt-svc, one check for "
+                                                     "five: pgdt-warehouse-pitr-full, -diff and -incr (the backups), -check (hourly at "
+                                                     ":20, pgbackrest check and the repository's freshness) and pgdt-restore-drill (the "
+                                                     "first Sunday 06:00, a point-in-time restore). Each unit pings start, then success "
+                                                     "or fail by its result; a fail names no unit, `systemctl --user --failed` and the "
+                                                     "unit's journal do"),
     "retention": ("pgdt-retention", "PGDT_Retention, 03:40 daily"),
     "verify": ("pgdt-verify", "Airflow DAG pgdt_verify (Ubuntu), 05:00 JST daily, about 35 minutes: its last task ping_alive pings only "
                             "when sync_clone, check_contracts, golden_check and verify.py all passed. Silence means a red night, or a night "
@@ -105,6 +127,7 @@ GRACE = {
     "seal-backups": 5400,  # pings after the copy of the night's archives ends
     "verify": 7200,  # more than pgdt_verify's five task limits together (10+45+20+30+2 = 107 min)
     "offsite-backup-wsl": 12600,  # pings start, then the end: past the unit's 3-hour limit, so a killed run alarms as a failed one, not a late one
+    "offsite-backup-svc": 12600,  # the same unit limit, on the ESI account
 }
 # Checks that already exist and whose ping URL is in use: only their period, grace and description are kept in line. Never created here (a new check
 # would have a new URL and the pingers would go quiet), and their URL file is never rewritten.

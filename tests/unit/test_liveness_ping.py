@@ -56,20 +56,63 @@ def test_a_service_error_or_a_network_failure_is_reported_and_never_raised(tmp_p
 
 def test_the_exit_code_says_whether_the_ping_went_out_and_the_url_is_never_printed(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PGDT_STATE_DIR", str(state_with(tmp_path, "verify", URL)))
-    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(boom=OSError("down")), "", ""))    # ping() bound urlopen as its default at definition, so patching urllib.request.urlopen reached nothing: this test sent a real request
+    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(boom=OSError("down")), "", "", None))    # ping() bound urlopen as its default at definition, so patching urllib.request.urlopen reached nothing: this test sent a real request
     assert lp.main(["verify"]) == 1
     out = capsys.readouterr().out
     assert out.strip() == "ping verify: failed" and "secret-uuid" not in out
-    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(), "", ""))
+    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(), "", "", None))
     assert lp.main(["verify"]) == 0 and capsys.readouterr().out.strip() == "ping verify: ok"
     monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path / "empty"))
+    assert lp.main(["verify"]) == 1 and capsys.readouterr().out.strip() == "ping verify: no url file"
+
+
+# ---- an account with no state folder (the ESI account pgdt-svc, issue #740): the URL files in the folder PGDT_HEALTHCHECKS_DIR names
+
+def test_with_no_state_folder_the_url_is_read_from_the_accounts_folder_named_by_the_host_setting(tmp_path, monkeypatch):
+    monkeypatch.delenv("PGDT_STATE_DIR", raising=False)
+    folder = tmp_path / ".config" / "pgdt" / "healthchecks"
+    folder.mkdir(parents=True)
+    (folder / "warehouse-pitr-svc.url").write_text(URL + "\n", encoding="utf-8")
+    asked = []
+    monkeypatch.setattr(lp, "_host_setting", lambda name: asked.append(name) or str(folder))
+    assert lp.url_file("warehouse-pitr-svc") == folder / "warehouse-pitr-svc.url" and asked == ["PGDT_HEALTHCHECKS_DIR"]
+    o = opener_with()
+    assert lp.ping("warehouse-pitr-svc", opener=o, signal="start") == "ok" and o.seen == [(URL + "/start", 10)]
+    # a state folder, where there is one, comes first: the WSL and Windows accounts keep reading theirs
+    assert lp.url_file("verify", state=tmp_path) == tmp_path / "secrets" / "healthchecks_verify.url"
+    monkeypatch.setattr(lp, "_host_setting", lambda name: None)
+    assert lp.url_file("warehouse-pitr-svc") is None
+    monkeypatch.setattr(lp, "_host_setting", lambda name: (_ for _ in ()).throw(OSError("host env unreadable")))
+    assert lp.account_dir() is None                                     # an unreadable host env file never stops the job
+
+
+def test_a_url_file_missing_from_the_accounts_folder_warns_in_one_line_and_exits_0(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("PGDT_STATE_DIR", raising=False)
+    monkeypatch.setattr(lp, "_host_setting", lambda name: str(tmp_path))
+    o = opener_with()
+    monkeypatch.setattr(lp.ping, "__defaults__", (None, o, "", "", None))
+    for argv in (["warehouse-backup-svc", "start"], ["warehouse-backup-svc"], ["warehouse-backup-svc", "fail"]):
+        assert lp.main(argv) == 0
+        out = capsys.readouterr().out
+        assert out.count("\n") == 1 and out.startswith("ping warehouse-backup-svc: no url file (warning:") and "exit 0" in out, out
+    assert o.seen == []
+    # with the file in place the ping goes out, and a failed ping still says so by its exit code
+    (tmp_path / "warehouse-backup-svc.url").write_text(URL, encoding="utf-8")
+    assert lp.main(["warehouse-backup-svc"]) == 0 and capsys.readouterr().out.strip() == "ping warehouse-backup-svc: ok"
+    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(status=500), "", "", None))
+    assert lp.main(["warehouse-backup-svc"]) == 1 and capsys.readouterr().out.strip() == "ping warehouse-backup-svc: failed"
+
+
+def test_a_url_file_missing_from_a_state_folder_still_exits_1(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path))
+    monkeypatch.setattr(lp, "_host_setting", lambda name: str(tmp_path))   # set or not, a state folder wins and keeps its exit code
     assert lp.main(["verify"]) == 1 and capsys.readouterr().out.strip() == "ping verify: no url file"
 
 
 def test_an_error_whose_text_holds_the_url_prints_no_part_of_it(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PGDT_STATE_DIR", str(state_with(tmp_path, "verify", URL)))
     for argv, said in ((["verify"], URL), (["verify", "fail"], f"{URL}/fail")):
-        monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(boom=OSError(said)), "", ""))
+        monkeypatch.setattr(lp.ping, "__defaults__", (None, opener_with(boom=OSError(said)), "", "", None))
         assert lp.main(argv) == 1
         printed = capsys.readouterr()
         text = printed.out + printed.err
@@ -126,7 +169,8 @@ def mutant(old, new):
     ('NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups",\n'
      '         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",\n'
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
-     '         "check-results", "offsite-backup-wsl")',
+     '         "check-results", "offsite-backup-wsl",\n'
+     '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc", "warehouse-pitr-svc")',
      'NAMES = ("t0",)'),
     ('if not url.startswith("https://"):', 'if not url:'),
     ('return "ok" if 200 <= r.status < 300 else "failed"', 'return "ok"'),
@@ -245,7 +289,7 @@ def run_t0(monkeypatch, tmp_path, judged, argv=("t0",)):
     def opener(req, timeout):
         seen.append((req.full_url, req.get_method(), req.data))
         yield types.SimpleNamespace(status=200)
-    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener, "", ""))
+    monkeypatch.setattr(lp.ping, "__defaults__", (None, opener, "", "", None))
     calls = []
     code = lp.main(list(argv), report=lambda: calls.append(1) or judged)
     return code, seen, calls
