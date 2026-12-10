@@ -58,6 +58,8 @@ jobs:
       # hosts of GitHub's meta). The model needs the OAuth token to call the model, as the action does; denied every command but the allow
       # list, it can reach only these hosts. That narrows the token's way out, it does not close it: the allowed Python can still speak HTTPS
       # to GitHub, the package indexes and the artifact storage.
+      # releases.astral.sh: astral-sh/setup-uv reads its version manifest and the uv binary there (Astral's own release host, T0 of
+      # 0066, 2026-12-10); its fallback raw.githubusercontent.com stays blocked, since it serves any public repository.
       - uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab   # v2.24.0
         with:
           egress-policy: block
@@ -66,6 +68,7 @@ jobs:
             api.anthropic.com:443
             github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443
             release-assets.githubusercontent.com:443
+            releases.astral.sh:443
             pypi.org:443 files.pythonhosted.org:443 registry.npmjs.org:443
             results-receiver.actions.githubusercontent.com:443
             productionresultssa0.blob.core.windows.net:443 productionresultssa1.blob.core.windows.net:443
@@ -134,7 +137,7 @@ jobs:
             --allowedTools "Read,Grep,Glob,TodoWrite,Edit,Write,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git add:*),Bash(git commit:*),Bash(git rm:*),Bash(git mv:*),Bash(git restore:*),Bash(.venv/bin/python:*),Bash(npm --prefix web:*),Bash(uv pip compile:*),Bash(ls:*)"
             --disallowedTools "WebFetch,WebSearch,Bash(git push:*),Bash(git remote:*),Bash(git config:*),Bash(gh:*),Bash(curl:*),Bash(wget:*),Bash(sudo:*),Bash(docker:*),Bash(ssh:*),Edit(/${{ github.workspace }}/.github/**),Edit(/${{ github.workspace }}/.claude/**),Edit(**/.gitattributes),Edit(**/*.pyc),Edit(**/*.pyo),Edit(**/*.pyd),Edit(**/*.so),Edit(**/*.dll),Edit(**/*.exe),Edit(**/__pycache__/**),Edit(/${{ github.workspace }}/governance/firewall_scope.py),Edit(/${{ github.workspace }}/governance/firewall_scope_selftest.py),Edit(/${{ github.workspace }}/dbt/firewall_check.py),Edit(/${{ github.workspace }}/dbt/grants.yml),Edit(/${{ github.workspace }}/docs/HOLDOUT_CONTRACT.md)"
       - name: the commits as a git bundle, and the pull request's text (no secret in this step)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.task.outcome == 'success' }}
         env:
           BASE_SHA: ${{ steps.task.outputs.base }}
         run: |
