@@ -1,0 +1,230 @@
+"""pgdt_loaders: the public-data loaders Airflow runs, one DAG per source family (issue #743, data-platform plan P1), declared once, here.
+
+Not a DAG file (orchestration/, not dags/) and it imports no Airflow, like pgdt_pins.py: each family's DAG file, orchestration/dags/pgdt_load_<family>.py,
+builds its tasks from FAMILIES, and pgdt_dbt builds its asset schedule from DBT_FEEDS, so a table, a loader or a feed of dbt is written in one place.
+
+**A family's DAG**, every day at CLOCK (15:00 Tokyo time) and by hand:
+1. **sync_clone**: the Linux clone fast-forwarded, as in every DAG here (pgdt_pins.sync_command), so a loader never runs stale code.
+2. **due**: whether this run loads, from the publication cadence the catalogue records for the tables the family writes
+   (`metadata.table_catalog.update_freq`, read by dt/ingest/cadence.py; migrate_076 wrote the words). A manual run always loads; a scheduled run
+   loads on the days its cadence names and is skipped (exit 99) on the others; it is red when the cadence cannot be judged. No cadence is typed in a
+   DAG file or here: the DAG looks every day, and the catalogue says which days load.
+3. **one task per loader**, in the order FAMILIES lists them: the loader's module as it is run by hand, with the arguments that make it write.
+   Each declares its tables as Airflow asset outlets (asset_name, asset_uri) and the family's published files as its inlet (source_asset), so the
+   asset graph reads source -> loader -> table -> pgdt_dbt. A green loader task records an asset event for each table it declares.
+
+**The database lock and the pool.** Every loader command first asks `dt.db.lock --status` for FREE, as pgdt_pipeline's writers do: a gate, a
+migration or another writer that holds it makes the task red. The loaders that take the lock themselves still do; the older loaders that do not
+(ingest's census, climate, economic-census, METI, MSM and register loaders) are covered by the check alone, so they run only while nothing else
+writes. Every sync, loader and pgdt_dbt's dbt_build runs in the Airflow pool POOL, one slot: two families due on one day queue instead of meeting
+at the lock, and a build never starts while a loader writes. orchestration/wsl/start_airflow.sh sets the pool on every start.
+
+**Which writes are unlocked.** The environment is pgdt_pins.ENV (ALLOW_DB_WRITE pinned empty). ALLOW_DB_WRITE=1 is set on the command line of the
+loaders whose write is gated by it (`gated`), and of no other.
+
+**What is not here, and why** (the inventory of docs/runbook/airflow_wsl.md, "The loader DAGs", lists every writer):
+- dt/ingest/ingest_official_syscapa.py: its --apply is the project lead's to run (pgdt_platform has no write on the seven tables, migrate_018), and
+  it is refused without --ack-iwa-109, an acknowledgement a person gives, until the roster's row order is fixed.
+- dt/ingest/ingest_chugoku_capacity.py: a second writer of Chugoku's rows of public_data.haihen_capacity, beside ingest_chugoku_syscapa.py; with
+  both scheduled, the order of the two would decide the rows. Which one holds them is the data engineer's call.
+- dt/ingest/ingest_landuse_mesh_national.py and ingest_dwelling_mesh.py: superseded by dt/grid/rebuild_mesh_1km.py; the land-use loader's own
+  docstring says it must not run again (it would double the counts).
+- dt/ingest/ingest_area_jukyu.py, ingest_egc_voltage.py and ingest_matsuo_capacity.py: a person names the file, and the area or month, on each run.
+- The fetchers (fetch_flow_sources.py, fetch_flow_fy2024.py) write files, not the warehouse; db/apply_migrations.py, db/e13_freeze.py,
+  db/tuning.py and db/dev_database.py change the server, not public data; db/pub/ writes the publication database.
+"""
+import datetime
+import re
+from dataclasses import dataclass
+
+from lineage_datasets import FORBIDDEN
+from pgdt_pins import ENV, OWNER, PYTHON, REFUSED, SYNC_MINUTES, call, in_repo, sync_command
+
+# The one Airflow pool every writer of the warehouse here runs in (the docstring's "The database lock and the pool").
+POOL = "pgdt_warehouse_write"
+POOL_SLOTS = 1
+# The time each family's DAG looks, Tokyo time (start_date's zone): after pgdt_pipeline's latest end (13:27, its docstring's "Why 07:00") and long
+# before pgdt_check_results at 04:00. It is when the DAG asks the catalogue, not a cadence: the catalogue decides which days load.
+CLOCK = "0 15 * * *"
+SKIPPED = 99
+DUE_MINUTES = 5
+WAREHOUSE = "postgres://pgdt-db:5432/lab_database"  # the development database by its pgdt name (a name, not an address), as lineage_datasets.py
+SOURCE_SCHEME = "pgdt-source"  # a family's published files, as the loaders read them from the private data root
+
+# dt.db.lock --status exits 0 only for FREE (1 held, 2 stale, 3 unusable): anything else stops the task before it writes.
+CHECK_LOCK = (
+    f'"{PYTHON}" -m dt.db.lock --status >&2 || '
+    '{ echo "the development database lock is not FREE; refusing to write" >&2; exit 1; }'
+)
+CADENCE = "dt.ingest.cadence:main"
+TABLE = re.compile(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*")
+
+
+@dataclass(frozen=True)
+class Loader:
+    """One loader: `run` is pgdt_pins.call's (a module that is an entry point, or pkg.mod:name), `args` what makes it write, `writes` the tables it
+    replaces or adds rows to (its asset outlets; the side records metadata.raw_ingestion, source_catalog and canonical.correction_log are not
+    listed), `gated` whether its write needs ALLOW_DB_WRITE=1, `minutes` its time limit."""
+
+    task_id: str
+    run: str
+    minutes: int
+    writes: tuple[str, ...]
+    args: str = ""
+    gated: bool = False
+
+
+@dataclass(frozen=True)
+class Family:
+    """One source family: its DAG's id is `pgdt_load_<key>`; `source` names the published files its loaders read."""
+
+    key: str
+    source: str
+    loaders: tuple[Loader, ...]
+
+    @property
+    def dag_id(self):
+        return f"pgdt_load_{self.key}"
+
+    @property
+    def tables(self):
+        return tuple(dict.fromkeys(t for loader in self.loaders for t in loader.writes))
+
+
+FLOW = "public_data.flow_measured"
+FAMILIES = {
+    f.key: f
+    for f in (
+        Family("flow", "the ten utilities' published power-flow files (data/flow_sources.yaml)", (
+            Loader("flow_fy2024", "dt.ingest.ingest_flow_measured_fy2024", 120, (FLOW,)),
+            Loader("flow_rest", "dt.ingest.ingest_flow_measured_rest", 120, (FLOW,)),
+            Loader("flow_tepco", "dt.ingest.ingest_flow_measured_tepco", 90, (FLOW,)),
+        )),
+        Family("jepx", "JEPX's spot market summary files", (
+            Loader("jepx_spot", "dt.ingest.jepx_spot", 30, ("public_data.jepx_spot",), args="--load", gated=True),
+        )),
+        Family("holidays", "the Cabinet Office's national-holiday list", (
+            Loader("national_holidays", "dt.ingest.national_holidays", 10, ("public_data.national_holiday",), args="--load", gated=True),
+        )),
+        Family("fit_area", "ANRE's FIT/FIP area tables", (
+            Loader("fit_area_tables", "dt.ingest.fit_area_tables", 30, ("public_data.fit_area_pv",), args="--load", gated=True),
+        )),
+        Family("fit_facilities", "ANRE's FIT per-facility certification lists", (
+            Loader("fit_setsubi", "dt.ingest.ingest_fit_setsubi_national", 120, ("public_data.fit_setsubi_pv",)),
+        )),
+        Family("meti", "METI's electric power survey statistics, tables 6-1 and 6-2", (
+            Loader("meti_demand", "dt.ingest.ingest_meti_fy2024", 20, ("public_data.meti_demand_stats",)),
+        )),
+        Family("mesh", "the national 1 km mesh statistics (e-Stat census and economic census, MLIT climate normals)", (
+            Loader("census_mesh", "dt.ingest.ingest_census_mesh_national", 120, ("public_data.census_mesh_1km",)),
+            Loader("econ_mesh", "dt.ingest.ingest_econ_mesh_national", 120, ("public_data.econ_census_mesh_1km",)),
+            Loader("climate_mesh", "dt.ingest.ingest_climate_mesh_national", 120, ("public_data.climate_mesh_1km",)),
+        )),
+        Family("msm", "JMA MSM-GPV files held from the RISH archive", (
+            Loader("msm_weather", "dt.ingest.etl_msm_gpv", 180, ("public_data.msm_weather",)),
+        )),
+        Family("registers", "the utilities' published capacity lists and rosters", (
+            Loader("chugoku_syscapa", "dt.ingest.ingest_chugoku_syscapa", 15, ("public_data.chugoku_syscapa", "public_data.haihen_capacity")),
+            Loader("tepco_yosochoryu", "dt.ingest.ingest_tepco_yosochoryu", 30,
+                   ("public_data.tepco_yosochoryu_ss", "public_data.tepco_yosochoryu_line")),
+            Loader("kansai_roster", "dt.ingest.ingest_kansai_official_roster", 30, ("public_data.official_haihen_roster",)),
+        )),
+    )
+}
+
+# The warehouse tables a loader writes that a dbt source reads, and that source's selector: an event of the table starts pgdt_dbt, which builds
+# what reads them (`source:<name>+`). public_data.flow_estimation_input is the view over flow_measured that dbt reads (flow_measured itself is
+# outside dbt, usage source); the other two are the tables themselves.
+DBT_FEEDS = {
+    FLOW: "public_data.flow_estimation_input",
+    "public_data.census_mesh_1km": "public_data_fit_census.census_mesh_1km",
+    "public_data.climate_mesh_1km": "public_data_climate.climate_mesh_1km",
+}
+
+
+def asset_name(table):
+    """The asset's name: the warehouse table, schema.table. Refuses a name of the answer key (lineage_datasets.FORBIDDEN)."""
+    if not TABLE.fullmatch(table) or FORBIDDEN.search(table):
+        raise ValueError(f"{table!r} is not a warehouse table a loader asset may name")
+    return table
+
+
+def asset_uri(table):
+    """The asset's URI: the table in the warehouse, postgres://<host>:<port>/<database>/<schema>/<table>, the form Airflow's postgres provider takes."""
+    schema, _, name = asset_name(table).partition(".")
+    return f"{WAREHOUSE}/{schema}/{name}"
+
+
+def source_asset(family):
+    """(name, uri) of the family's published files, the loaders' inlet."""
+    return f"source.{family.key}", f"{SOURCE_SCHEME}://{family.key}"
+
+
+def dbt_selection():
+    """What an asset-triggered run of pgdt_dbt builds: everything downstream of each dbt source a loader feeds."""
+    return " ".join(f"source:{s}+" for s in DBT_FEEDS.values())
+
+
+def _bash(task_id, body, minutes, skip=None, pool=None):
+    kw = {
+        "task_id": task_id,
+        "bash_command": in_repo(body),
+        "env": ENV,
+        "append_env": True,  # keep PATH and HOME; ENV's values win over the caller's
+        "skip_on_exit_code": skip,  # None: every non-zero exit fails
+        "execution_timeout": datetime.timedelta(minutes=minutes),
+    }
+    if pool:
+        kw["pool"] = pool
+    return kw
+
+
+def sync_task():
+    """The keyword arguments of sync_clone, in the pool so the clone never moves under a running loader."""
+    kw = _bash("sync_clone", "", SYNC_MINUTES, pool=POOL)
+    if not REFUSED:
+        kw["bash_command"] = sync_command()  # the lock wait and a possible environment rebuild (pgdt_pins)
+    return kw
+
+
+def due_task(family):
+    """The keyword arguments of `due`: dt/ingest/cadence.py for the family's tables and this run's id; exit 99 skips the loaders."""
+    tables = " ".join(family.tables)
+    return _bash("due", call(CADENCE, f'--run-id "${{AIRFLOW_CTX_DAG_RUN_ID:-}}" {tables}'), DUE_MINUTES, skip=SKIPPED)
+
+
+def loader_task(loader):
+    """The keyword arguments of one loader's task: the lock must be FREE, then the loader as it runs by hand; ALLOW_DB_WRITE=1 on its command
+    alone when its write is gated by it."""
+    unlock = "ALLOW_DB_WRITE=1 " if loader.gated else ""
+    return _bash(loader.task_id, f"{CHECK_LOCK}; {unlock}{call(loader.run, loader.args)}", loader.minutes, pool=POOL)
+
+
+def dag_kwargs(family, doc):
+    """The DAG's own arguments; `doc` is the DAG file's docstring. start_date and the clock are Tokyo time; catchup runs a day Airflow missed, so
+    a due day is never lost, and max_active_runs 1 keeps those runs one after another."""
+    return {
+        "dag_id": family.dag_id,
+        "description": f"Load {family.source} into {', '.join(family.tables)}, on the cadence the catalogue records (metadata.table_catalog)",
+        "schedule": CLOCK,
+        "catchup": True,
+        "max_active_runs": 1,
+        "default_args": {"owner": OWNER},
+        "tags": ["pgdt", "data-platform", "loader"],
+        "doc_md": doc,
+    }
+
+
+def build(family, operator, asset):
+    """The family's tasks, built inside its `with DAG(...)` from Airflow's BashOperator and Asset, which the DAG file passes in (this module imports
+    no Airflow): sync_clone >> due >> each loader in order, each loader with the family's source as its inlet and its tables as its outlets.
+    Returns the tasks in that order."""
+    name, uri = source_asset(family)
+    source = asset(name=name, uri=uri)
+    tasks = [operator(**sync_task()), operator(**due_task(family))]
+    for loader in family.loaders:
+        outlets = [asset(name=asset_name(t), uri=asset_uri(t)) for t in loader.writes]
+        tasks.append(operator(**loader_task(loader), inlets=[source], outlets=outlets))
+    for upstream, downstream in zip(tasks, tasks[1:]):
+        upstream >> downstream
+    return tasks

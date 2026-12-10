@@ -29,7 +29,7 @@ def test_judge_fresh_stale_empty_and_never_loaded():
     assert "holds no row" in cr.judge("0||2026-11-23 09:00:00+09|t") and cr.REBUILD in cr.judge("0||2026-11-23 09:00:00+09|t")
     assert cr.judge("12|2026-11-23 08:00:00+09||t") is None                                                # no recorded batch at all: nothing newer than the summary
     assert cr.judge("garbage") and "cannot be judged" in cr.judge("garbage")                                 # an unreadable answer is not fresh
-    assert "the Airflow DAG pgdt_dbt " in cr.REBUILD and "every 15 minutes" in cr.REBUILD
+    assert "the Airflow DAG pgdt_dbt " in cr.REBUILD and "after each flow load that Airflow runs" in cr.REBUILD and "every 15 minutes" not in cr.REBUILD
 
 
 def test_check_gives_the_exit_code_the_dag_builds_on_and_reads_only():

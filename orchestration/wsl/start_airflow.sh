@@ -84,6 +84,10 @@ if [ -e "$AIRFLOW_HOME/airflow.db" ]; then
   exit 1
 fi
 airflow db migrate > "$logs/db-migrate.log" 2>&1
+# The pool every writer of the warehouse runs in, one slot (orchestration/pgdt_loaders.py POOL and POOL_SLOTS): the loader DAGs' tasks and pgdt_dbt's
+# build queue there instead of meeting at the database lock. Set on every start, so a pool removed by hand comes back; a task whose pool does not
+# exist is never scheduled.
+airflow pools set pgdt_warehouse_write 1 "the warehouse writers, one at a time (orchestration/pgdt_loaders.py)" > "$logs/pools.log" 2>&1
 
 # airflow.cfg carries Airflow's defaults, and three name every address: [api] host, the
 # scheduler's health-check server and Celery's flower. The environment overrides the

@@ -1,0 +1,254 @@
+"""The loader DAGs (orchestration/dags/pgdt_load_*.py, declared in orchestration/pgdt_loaders.py; issue #743), without Airflow.
+
+CI has no Airflow, so each DAG file is loaded against stand-ins for the names it imports, and what it builds is read: one DAG per family and one
+family per DAG file; sync_clone >> due >> the loaders in order; each loader's tables as its asset outlets and the family's source as its inlet;
+every writer in the one pool, which start_airflow.sh sets; the lock checked before each loader; ALLOW_DB_WRITE=1 on the gated loaders alone; the
+cadence read from the catalogue, every table of a family given one cadence by migrate_076 and no cadence typed in the DAG files; pgdt_dbt
+scheduled on the tables a dbt source reads. The due task and a loader task are also run in bash against a stand-in Python.
+"""
+import ast
+import importlib.util
+import pathlib
+import re
+import subprocess
+import sys
+import types
+
+import pytest
+
+REPO = pathlib.Path(__file__).resolve().parents[2]
+ORCH = REPO / "orchestration"
+DAGS = ORCH / "dags"
+MIGRATION = (REPO / "db" / "migrate_076_loader_cadence.sql").read_text(encoding="utf-8")
+sys.path.insert(0, str(REPO))
+from dt.ingest import cadence  # noqa: E402
+
+
+class _Dag:
+    made: list = []
+
+    def __init__(self, **kw):
+        self.kw = kw
+        _Dag.made.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _Op:
+    made: list = []
+    edges: list = []
+
+    def __init__(self, task_id, **kw):
+        self.task_id, self.kw = task_id, kw
+        _Op.made.append(self)
+
+    def __rshift__(self, other):
+        _Op.edges.append((self.task_id, other.task_id))
+        return other
+
+
+class _Asset:
+    def __init__(self, name, uri):
+        self.name, self.uri = name, uri
+
+
+def _load(monkeypatch, path, repo=None):
+    """The DAG file at `path`, loaded against the stand-ins: (its DAG's arguments, {task_id: task}, edges, the pgdt_loaders it read). `repo`, when
+    given, is the checkout the tasks run in (PGDT_REPO): a test that runs a command passes a throwaway one, never this checkout."""
+    stubs = {
+        "airflow": {}, "airflow.providers": {}, "airflow.providers.standard": {}, "airflow.providers.standard.operators": {},
+        "airflow.providers.standard.operators.bash": {"BashOperator": _Op},
+        "airflow.sdk": {"DAG": _Dag, "Asset": _Asset},
+        "pendulum": {"datetime": lambda *a, **k: ("start", a, k)},
+    }
+    for name, attrs in stubs.items():
+        mod = types.ModuleType(name)
+        for k, v in attrs.items():
+            setattr(mod, k, v)
+        monkeypatch.setitem(sys.modules, name, mod)
+    for name in ("PGDT_REPO", "PGDT_PYTHON"):
+        monkeypatch.delenv(name, raising=False)
+    if repo is not None:
+        monkeypatch.setenv("PGDT_REPO", pathlib.Path(repo).as_posix())
+    monkeypatch.setenv("PGDT_DAG_STATE_DIR", "/srv/pgdt_state")
+    for name in ("pgdt_pins", "pgdt_loaders"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.syspath_prepend(str(ORCH))
+    _Dag.made, _Op.made, _Op.edges = [], [], []
+    spec = importlib.util.spec_from_file_location(f"{path.stem}_under_test", path)
+    spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    (dag,) = _Dag.made
+    import pgdt_loaders
+    return dag.kw, {t.task_id: t for t in _Op.made}, list(_Op.edges), pgdt_loaders
+
+
+@pytest.fixture
+def loaders(monkeypatch):
+    monkeypatch.setenv("PGDT_DAG_STATE_DIR", "/srv/pgdt_state")
+    monkeypatch.delitem(sys.modules, "pgdt_pins", raising=False)
+    monkeypatch.delitem(sys.modules, "pgdt_loaders", raising=False)
+    monkeypatch.syspath_prepend(str(ORCH))
+    import pgdt_loaders
+    return pgdt_loaders
+
+
+def _cadences():
+    """{table: cadence} from migrate_076's VALUES list."""
+    return {f"{s}.{t}": c for s, t, c in re.findall(r"\('(\w+)', '(\w+)',\s*'([^']+)',", MIGRATION)}
+
+
+def test_there_is_one_dag_file_per_family_and_one_family_per_loader_dag_file(loaders):
+    files = sorted(p.stem for p in DAGS.glob("pgdt_load_*.py"))
+    assert files == sorted(f.dag_id for f in loaders.FAMILIES.values())
+    for key, family in loaders.FAMILIES.items():
+        text = (DAGS / f"{family.dag_id}.py").read_text(encoding="utf-8")
+        assert f'pgdt_loaders.FAMILIES["{key}"]' in text and "pgdt_loaders.build(FAMILY, BashOperator, Asset)" in text
+
+
+@pytest.mark.parametrize("dag_file", sorted(p.name for p in DAGS.glob("pgdt_load_*.py")))
+def test_each_loader_dag_runs_sync_then_due_then_its_loaders_in_order(monkeypatch, dag_file):
+    kw, tasks, edges, loaders = _load(monkeypatch, DAGS / dag_file)
+    family = loaders.FAMILIES[kw["dag_id"].removeprefix("pgdt_load_")]
+    order = ["sync_clone", "due"] + [loader.task_id for loader in family.loaders]
+    assert list(tasks) == order and edges == list(zip(order, order[1:]))
+    assert kw["schedule"] == loaders.CLOCK == "0 15 * * *" and kw["catchup"] is True and kw["max_active_runs"] == 1
+    assert kw["start_date"][2] == {"tz": "Asia/Tokyo"} and kw["default_args"] == {"owner": "platform"}
+    assert "loader" in kw["tags"] and kw["doc_md"]
+    assert tasks["due"].kw["skip_on_exit_code"] == 99 and "pool" not in tasks["due"].kw              # due only reads; its 99 skips the loaders
+    assert "dt.ingest.cadence import main" in tasks["due"].kw["bash_command"]
+    assert tasks["due"].kw["bash_command"].endswith(f'--run-id "${{AIRFLOW_CTX_DAG_RUN_ID:-}}" {" ".join(family.tables)}')
+    assert "sync_clone.sh" in tasks["sync_clone"].kw["bash_command"] and tasks["sync_clone"].kw["pool"] == loaders.POOL
+
+
+@pytest.mark.parametrize("dag_file", sorted(p.name for p in DAGS.glob("pgdt_load_*.py")))
+def test_each_loader_declares_its_tables_as_outlets_and_its_source_as_inlet_and_writes_in_the_pool(monkeypatch, dag_file):
+    kw, tasks, _, loaders = _load(monkeypatch, DAGS / dag_file)
+    family = loaders.FAMILIES[kw["dag_id"].removeprefix("pgdt_load_")]
+    for loader in family.loaders:
+        t = tasks[loader.task_id]
+        assert [(a.name, a.uri) for a in t.kw["outlets"]] == [(n, f"postgres://pgdt-db:5432/lab_database/{n.replace('.', '/')}") for n in loader.writes]
+        assert [(a.name, a.uri) for a in t.kw["inlets"]] == [(f"source.{family.key}", f"pgdt-source://{family.key}")]
+        assert t.kw["pool"] == loaders.POOL and t.kw["skip_on_exit_code"] is None
+        cmd = t.kw["bash_command"]
+        lock, run = cmd.index("-m dt.db.lock --status"), cmd.index(f"-m {loader.run}")
+        assert lock < cmd.index("refusing to write") < run                                          # the lock is FREE before the loader starts
+        assert ("ALLOW_DB_WRITE=1 " in cmd) is loader.gated and cmd.count("ALLOW_DB_WRITE=1") <= 1
+        assert t.kw["env"]["ALLOW_DB_WRITE"] == "" and t.kw["execution_timeout"].total_seconds() == loader.minutes * 60
+        assert cmd.rstrip().endswith(f"-m {loader.run} {loader.args}".rstrip())
+
+
+def test_every_loader_is_a_module_of_the_checkout_that_runs_with_dash_m(loaders):
+    for family in loaders.FAMILIES.values():
+        for loader in family.loaders:
+            path = REPO / (loader.run.replace(".", "/") + ".py")
+            text = path.read_text(encoding="utf-8")
+            assert 'if __name__ == "__main__"' in text, loader.run
+            if loader.gated:
+                assert "ALLOW_DB_WRITE" in text and loader.args == "--load", loader.run    # the three loaders whose write is gated by it
+
+
+def test_every_writing_ingest_module_is_a_loader_here_or_named_with_its_reason(loaders):
+    """The inventory: each dt/ingest module that writes the warehouse runs in a family, or the module's docstring says why it does not."""
+    run = {loader.run.rsplit(".", 1)[-1] for f in loaders.FAMILIES.values() for loader in f.loaders}
+    writers = {p.stem for p in (REPO / "dt" / "ingest").glob("*.py")
+               if re.search(r"\b(INSERT INTO|COPY) (public_data|lab_data)\.", p.read_text(encoding="utf-8"))
+               or p.stem.startswith("ingest_flow_measured")}
+    doc = ast.get_docstring(ast.parse((ORCH / "pgdt_loaders.py").read_text(encoding="utf-8")))
+    # the modules each bullet of "What is not here" excludes: the names before the bullet's first colon
+    heads = [line[2:].split(":", 1)[0] for line in doc.split("What is not here", 1)[1].splitlines() if line.startswith("- dt/ingest/")]
+    excluded = {name for head in heads for name in re.findall(r"(\w+)\.py", head)}
+    assert excluded == writers - run                                                             # every writer is run or excluded, with its reason
+    assert not run & excluded                                                                    # and none is both
+
+
+def test_every_table_a_loader_writes_has_one_cadence_in_migrate_076_and_its_words_are_read(loaders):
+    cadences = _cadences()
+    tables = {t for f in loaders.FAMILIES.values() for t in f.tables}
+    assert set(cadences) == tables
+    for family in loaders.FAMILIES.values():
+        assert len({cadences[t] for t in family.tables}) == 1, family.key                     # one DAG loads on one cadence
+    for word in set(cadences.values()):
+        cadence.is_due(word, __import__("datetime").date(2027, 1, 1))                          # raises for a word the reader does not know
+
+
+def test_no_cadence_is_typed_in_a_dag_file_or_in_the_declarations(loaders):
+    words = set(_cadences().values()) | {"weekly", "@daily", "@monthly", "@yearly", "@quarterly"}
+    for path in [ORCH / "pgdt_loaders.py", *DAGS.glob("pgdt_load_*.py")]:
+        code = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines()
+                         if not line.lstrip().startswith(('"""', "'''")))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        strings = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)} - {ast.get_docstring(tree)}
+        assert not {s for s in strings if s in words}, path.name
+        assert "cron" not in code.lower() or path.name == "pgdt_loaders.py"
+    assert loaders.CLOCK == "0 15 * * *"                                                       # the one clock: when the DAG asks the catalogue
+
+
+def test_the_pool_is_set_on_every_airflow_start_with_its_one_slot(loaders):
+    start = (ORCH / "wsl" / "start_airflow.sh").read_text(encoding="utf-8")
+    assert f"airflow pools set {loaders.POOL} {loaders.POOL_SLOTS} " in start
+    assert start.index("airflow db migrate") < start.index("airflow pools set") < start.index("start scheduler")
+
+
+def test_asset_names_refuse_the_answer_key_and_anything_but_schema_table(loaders):
+    for bad in ("validation.station_key_map", "public_data.flow_truth", "flow_measured", "a.b; drop"):
+        with pytest.raises(ValueError):
+            loaders.asset_uri(bad)
+    assert loaders.asset_uri("public_data.jepx_spot") == "postgres://pgdt-db:5432/lab_database/public_data/jepx_spot"
+
+
+def test_pgdt_dbt_is_fed_by_tables_the_loaders_write(loaders):
+    written = {t for f in loaders.FAMILIES.values() for t in f.tables}
+    assert set(loaders.DBT_FEEDS) <= written and loaders.FLOW in loaders.DBT_FEEDS
+    assert loaders.dbt_selection().split() == [f"source:{s}+" for s in loaders.DBT_FEEDS.values()]
+    text = (DAGS / "pgdt_dbt.py").read_text(encoding="utf-8")
+    assert "schedule=AssetAny(*FEEDS)" in text and "*/15" not in text and "pool=pgdt_loaders.POOL" in text
+
+
+def test_the_flow_family_never_runs_the_kansai_apply_or_the_project_leads_syscapa_load(loaders):
+    runs = {loader.run: loader.args for f in loaders.FAMILIES.values() for loader in f.loaders}
+    assert runs["dt.ingest.ingest_kansai_official_roster"] == ""                               # without `apply`: lab_data.substation_master untouched
+    assert "dt.ingest.ingest_official_syscapa" not in runs
+    assert not any("lab_data." in t for f in loaders.FAMILIES.values() for t in f.tables)
+
+
+# ---- the commands, run in bash against a stand-in Python ---------------------------------------------------------------------------------------
+
+def _fake_repo(tmp_path, lock):
+    """A checkout whose .venv/bin/python records its arguments, exits `lock` for `-m dt.db.lock --status`, and runs the real cadence module."""
+    py = tmp_path / ".venv" / "bin" / "python"
+    py.parent.mkdir(parents=True)
+    py.write_text(
+        "#!/bin/bash\n"
+        'echo "$*" >> "$SEEN"\n'
+        f'case "$*" in *dt.db.lock*) exit {lock} ;; esac\n'
+        f'exec "{sys.executable}" "$@"\n', encoding="utf-8")
+    py.chmod(0o755)
+    return py
+
+
+def _run(task, tmp_path, extra=None):
+    cmd = task.kw["bash_command"]
+    assert f'cd "{tmp_path.as_posix()}"' in cmd and str(REPO) + '"' not in cmd                  # the throwaway checkout, never this one
+    env = {"PATH": "/usr/bin:/bin", "SEEN": str(tmp_path / "seen"), "PYTHONPATH": str(REPO), **task.kw["env"], **(extra or {})}
+    return subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, env=env, cwd=tmp_path)
+
+
+def test_a_loader_does_not_start_unless_the_lock_is_free(monkeypatch, tmp_path):
+    _fake_repo(tmp_path, lock=1)
+    _, tasks, _, _ = _load(monkeypatch, DAGS / "pgdt_load_jepx.py", repo=tmp_path)
+    r = _run(tasks["jepx_spot"], tmp_path)
+    assert r.returncode == 1 and "lock is not FREE" in r.stderr
+    assert "jepx_spot" not in (tmp_path / "seen").read_text()                                   # the loader never started
+
+
+def test_a_manual_run_is_due_and_a_run_that_names_no_day_is_red(monkeypatch, tmp_path):
+    _fake_repo(tmp_path, lock=0)
+    _, tasks, _, _ = _load(monkeypatch, DAGS / "pgdt_load_holidays.py", repo=tmp_path)
+    r = _run(tasks["due"], tmp_path, {"AIRFLOW_CTX_DAG_RUN_ID": "manual__2026-12-11T05:00:00+00:00"})
+    assert r.returncode == 0 and "a manual run loads" in r.stdout
+    r = _run(tasks["due"], tmp_path, {"AIRFLOW_CTX_DAG_RUN_ID": ""})
+    assert r.returncode == 1 and "cannot be judged" in r.stderr

@@ -1,40 +1,40 @@
-"""pgdt_dbt: PGDT's dbt project, by hand (IWA-123), and after each flow load for what reads the flow input (migrate_058).
+"""pgdt_dbt: PGDT's dbt project, by hand (IWA-123), and after each load Airflow runs for what reads the loaded tables (issue #743).
 
 **The prod target.** Every dbt command of this DAG runs with `--target prod`, so it builds the schema `dbt_prod`, the one production
 objects read (`public_data.input_coverage` is a view over `dbt_prod.input_coverage`, migrate_062). It is the only caller of that target:
 `dbt/macros/guards.sql` refuses prod unless AIRFLOW_CTX_DAG_ID, which Airflow sets for each task, is this DAG's id. An agent's manual
 run takes the profile's default target, dev, and builds `dbt_dev` (dbt/profiles.yml).
 
-Three tasks, in order; a red task skips the ones after it, and so does a skipped `due`:
+Two tasks, in order; a red task skips the one after it:
 
-0. **due**: whether this run builds. A manual run always does. A scheduled run (every 15 minutes) builds
-   only when `dt/ingest/coverage_refresh.py --check` says `public_data.input_coverage` is stale, that is
-   when a successful flow load is newer than its `refreshed_at`, and is skipped (exit 99) when it is fresh
-   or while the development database lock is held (a load or a migration is running; the next run looks
-   again). It is red when the lock is stale or unusable, or when the coverage cannot be read (a build would
-   not repair a missing view).
 1. **dbt_build**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the build needs), then
-   `dbt build` in `dbt/`: the models, then their tests. A
-   scheduled run selects only what reads the flow input, `source:public_data.flow_estimation_input+`
-   (today the model input_coverage: a materialized view that dbt refreshes in place and never replaces, so
-   the view `public_data.input_coverage` over it survives). The models write the `dbt_prod` schema and
-   nothing else. There is no proof task after it: every hand-built table a model was compared with is
-   a view over that model now (the last, canonical.substation_pv, since migrate_070).
-2. **confirm_fresh**: `dt/ingest/coverage_refresh.py --check` again: red unless the coverage is fresh now.
+   `dbt build` in `dbt/`: the models, then their tests, only while the development database lock is FREE
+   (a gate, a migration or a writer outside Airflow that holds it makes the task red). A run started by a
+   load selects what reads the loaded sources, pgdt_loaders.dbt_selection(): `source:<name>+` for each dbt
+   source of DBT_FEEDS (the flow input among them, so the model input_coverage, a materialized view that dbt
+   refreshes in place and never replaces, so the view `public_data.input_coverage` over it survives). The
+   models write the `dbt_prod` schema and nothing else. There is no proof task after it: every hand-built
+   table a model was compared with is a view over that model now (the last, canonical.substation_pv, since
+   migrate_070). It runs in the Airflow pool of the loaders (pgdt_loaders.POOL), so it never starts while a
+   loader writes.
+2. **confirm_fresh**: `dt/ingest/coverage_refresh.py --check`: red unless the coverage is fresh now.
 
-**Why a schedule and not a trigger.** The flow loaders run by hand, outside Airflow, so no asset event
-tells Airflow that a load happened (decision 0049, slice 7, schedules on one once the loaders emit it).
-The load record in `metadata.raw_ingestion` does, and `due` reads it. The loaders call nothing: a loader
-holds the database lock until it exits, so one build follows a load of several utilities. A run's kind is
-read from `AIRFLOW_CTX_DAG_RUN_ID`, which Airflow gives every task: only `manual__...` is manual, and an
-unknown value is treated as scheduled, so a run never builds the whole project by surprise. Two dbt runs
-at once can exceed dbt_runner's connection limit; the later one fails red, and the next scheduled run
-builds again if the coverage is still stale.
+**Scheduled on the loaders' assets, not a clock** (decision 0049, slice 7; issue #743). The public-data
+loaders run as Airflow DAGs, `pgdt_load_<family>` (orchestration/pgdt_loaders.py), and each loader task
+declares the tables it writes as asset outlets. This DAG's schedule is any update of a table a dbt source
+reads (pgdt_loaders.DBT_FEEDS: public_data.flow_measured, the census and the climate mesh tables), so a
+green load starts a build; events that arrive while a run is queued or running start one more run after it
+(max_active_runs 1). A run's kind is read from `AIRFLOW_CTX_DAG_RUN_ID`, which Airflow gives every task:
+only `manual__...` is manual and builds the whole project; any other value, an asset-triggered run or an
+unknown one, builds the selection, so a run never builds the whole project by surprise. A load run by hand,
+outside Airflow, records no asset event: `public_data.input_coverage` is then stale (contract C15 and the
+freshness check say so) until a manual run of this DAG. Two dbt runs at once can exceed dbt_runner's
+connection limit; the pool keeps this DAG's builds one at a time.
 
 **Its own environment.** dbt is not in `requirements_lock.txt` (dbt-adapters needs protobuf<7, the
 engine's lock has protobuf 7). It has its own uv project, `dbt/pyproject.toml` + `dbt/uv.lock`,
 built with `cd dbt && uv sync --frozen`, and the dbt tasks call that venv's `dbt`, never the
-engine's Python; `due` and `confirm_fresh` run the engine's Linux Python, which reads pgdt-db through
+engine's Python; `confirm_fresh` runs the engine's Linux Python, which reads pgdt-db through
 dt/db as the default read-only role (DT_DB_CONTAINER pinned to it). Like pgdt_verify, no task runs
 through Windows interop (decision 0009).
 
@@ -53,8 +53,7 @@ unreadable or empty file stops the task before dbt starts (fail closed). Reading
 running Windows code through interop (decision 0009 is about programs). The state folder the lock is read
 in is the host setting `PGDT_DAG_STATE_DIR`, the one orchestration/pgdt_pins.py pins; unset, the tasks refuse.
 
-**How a task is judged.** By its exit code alone: 0 succeeds, anything else fails, except `due`'s 99,
-which skips the run.
+**How a task is judged.** By its exit code alone: 0 succeeds, anything else fails.
 """
 
 import datetime
@@ -64,10 +63,12 @@ import sys
 
 import pendulum
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import DAG
+from airflow.sdk import DAG, Asset, AssetAny
 
-# The host settings (dt/paths.py), loaded once by orchestration/pgdt_pins.py, which is not a DAG file.
+# The host settings (dt/paths.py), loaded once by orchestration/pgdt_pins.py, and the loaders' assets, declared in orchestration/pgdt_loaders.py:
+# neither is a DAG file.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import pgdt_loaders  # noqa: E402
 from pgdt_pins import ENV as PINS_ENV  # noqa: E402
 from pgdt_pins import OWNER, paths, read_secret_file
 from pgdt_pins import PINNED as PINS_PINNED
@@ -91,7 +92,7 @@ REFUSED = _interop(REPO) or _interop(DBT)
 
 PYTHON = (
     os.environ.get("PGDT_PYTHON") or f"{REPO}/.venv/bin/python"
-)  # the engine's, for `due` and `confirm_fresh`
+)  # the engine's, for the lock check and `confirm_fresh`
 
 STATE_DIR = (
     paths.setting("PGDT_DAG_STATE_DIR", required=False) or ""
@@ -112,7 +113,7 @@ PINNED = tuple(
         ("DT_DSN", "ALLOW_DB_WRITE", "DBT_PROFILES_DIR", "DBT_ENV_SECRET_PASSWORD") + PINS_PINNED
     )
 )
-# DT_DB_CONTAINER and DT_DB_SUPERUSER are the pins of the dt/db route (orchestration/pgdt_pins.py): `due` and `confirm_fresh` read pgdt-db through it as the
+# DT_DB_CONTAINER and DT_DB_SUPERUSER are the pins of the dt/db route (orchestration/pgdt_pins.py): `confirm_fresh` reads pgdt-db through it as the
 # default read-only role. dbt does not read them.
 ENV = {
     "DT_DSN": "",
@@ -142,18 +143,18 @@ CHECK_LOCK = (
     f'cd "{DBT_DIR}"'
 )
 
-# A run's kind, from the run id Airflow gives every task: manual=1 for `manual__...` only; anything else, an empty value included, is a scheduled run.
+# A run's kind, from the run id Airflow gives every task: manual=1 for `manual__...` only; anything else, an empty value included, is a run a load started.
 RUN_KIND = 'case "${AIRFLOW_CTX_DAG_RUN_ID:-}" in manual__*) manual=1 ;; *) manual=0 ;; esac'
-SCHEDULE = "*/15 * * * *"
+# The schedule: an update of any table a dbt source reads, recorded by a loader task's outlet (the docstring's "Scheduled on the loaders' assets").
+FEEDS = [Asset(name=pgdt_loaders.asset_name(t), uri=pgdt_loaders.asset_uri(t)) for t in pgdt_loaders.DBT_FEEDS]
 TARGET = "prod"  # dbt/profiles.yml: the prod target, schema dbt_prod; this DAG is its only caller (dbt/macros/guards.sql)
-AFTER_LOAD = "source:public_data.flow_estimation_input+"  # what a scheduled run builds: every node downstream of the flow input
+AFTER_LOAD = pgdt_loaders.dbt_selection()  # what a run a load started builds: every node downstream of each dbt source a loader feeds
 COVERAGE_CHECK = "dt/ingest/coverage_refresh.py --check"  # exit 0 fresh, 1 stale, 2 cannot be judged (its FRESH, STALE, UNREADABLE)
-SKIPPED = 99
 
 
 def dbt_step(task_id, args, minutes, scheduled=None):
-    """`dbt deps`, then one dbt command, from the dbt project's folder, judged by its exit code. `scheduled`, when given, is the command a scheduled
-    run runs instead."""
+    """`dbt deps`, then one dbt command, from the dbt project's folder, judged by its exit code, in the loaders' pool. `scheduled`, when given, is the
+    command a run that is not manual runs instead."""
     if REFUSED:
         command = (
             f'echo "refusing to run: {REFUSED}. dbt runs in its own Linux venv, never through '
@@ -185,11 +186,12 @@ def dbt_step(task_id, args, minutes, scheduled=None):
         append_env=True,
         skip_on_exit_code=None,
         execution_timeout=datetime.timedelta(minutes=minutes),
+        pool=pgdt_loaders.POOL,  # one at a time with the loaders: a build never starts while a loader writes
     )
 
 
-def engine_step(task_id, body, minutes, skip=None):
-    """A command of the engine's Linux Python from the checkout's root (the dt/db route to pgdt-db); `skip` is the exit code Airflow reads as skipped."""
+def engine_step(task_id, body, minutes):
+    """A command of the engine's Linux Python from the checkout's root (the dt/db route to pgdt-db)."""
     refused = REFUSED or _interop(PYTHON)
     if refused:
         command = f'echo "refusing to run: {refused}. Tasks run in the Linux clone and its .venv, never through interop (decision 0009)" >&2; exit 1'
@@ -210,30 +212,15 @@ def engine_step(task_id, body, minutes, skip=None):
         bash_command=command,
         env=ENV,
         append_env=True,
-        skip_on_exit_code=skip,
+        skip_on_exit_code=None,
         execution_timeout=datetime.timedelta(minutes=minutes),
     )
 
 
-# Whether this run builds (the docstring's task 0). The lock is read first: a manual run is refused while a load holds it, as dbt_build would refuse it.
-DUE = (
-    f"{RUN_KIND}; "
-    f'PGDT_STATE_DIR="{STATE_DIR}" "{PYTHON}" -m dt.db.lock --status >&2; lock=$?; '
-    'if [ "$lock" = 1 ] && [ "$manual" = 1 ]; then echo "the development database lock is held; refusing to run dbt" >&2; exit 1; fi; '
-    f'if [ "$lock" = 1 ]; then echo "the development database lock is held (a load or a migration): the next run looks again"; exit {SKIPPED}; fi; '
-    'if [ "$lock" != 0 ]; then echo "the development database lock is stale or unusable (exit $lock); refusing to run dbt" >&2; exit 1; fi; '
-    'if [ "$manual" = 1 ]; then echo "a manual run: the whole project"; exit 0; fi; '
-    f'"{PYTHON}" {COVERAGE_CHECK}; c=$?; '
-    f'if [ "$c" = 0 ]; then exit {SKIPPED}; fi; '
-    f'if [ "$c" = 1 ]; then echo "stale: building {AFTER_LOAD}"; exit 0; fi; '
-    'echo "the coverage cannot be judged (exit $c); a build would not repair it" >&2; exit 1'
-)
-
-
 with DAG(
     dag_id="pgdt_dbt",
-    description="dbt build into dbt_prod (the prod target), models and their tests: the whole project by hand, and what reads the flow input after each load (IWA-123, migrate_058)",
-    schedule=SCHEDULE,
+    description="dbt build into dbt_prod (the prod target), models and their tests: the whole project by hand, and what reads the loaded sources after each load Airflow runs (IWA-123, #743)",
+    schedule=AssetAny(*FEEDS),
     start_date=pendulum.datetime(2026, 11, 28, tz="Asia/Tokyo"),
     catchup=False,
     max_active_runs=1,
@@ -241,7 +228,6 @@ with DAG(
     tags=["pgdt", "data-platform", "dbt"],
     doc_md=__doc__,
 ):
-    due = engine_step("due", DUE, 5, skip=SKIPPED)
     build = dbt_step("dbt_build", "build", 20, scheduled=f"build --select {AFTER_LOAD}")
     confirm = engine_step("confirm_fresh", f'"{PYTHON}" {COVERAGE_CHECK}', 5)
-    due >> build >> confirm
+    build >> confirm

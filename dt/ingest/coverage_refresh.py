@@ -6,8 +6,9 @@
 input_coverage is stored: the freshness figures of the key numbers (contract C15) read it instead of scanning every loaded row on every run. A stored summary that
 went stale would let a wrong figure pass, so it carries `refreshed_at`, and it is stale when that is older than the newest successful public_data.flow_measured batch
 in metadata.raw_ingestion (or when it holds no row at all). `stale()` is that test. The rows are dbt's (dbt/models/input_coverage.sql, a materialized view in dbt_prod, the prod target's schema, migrate_062),
-and `refreshed_at` is the time of the build that made them. The rebuild is Airflow's: the DAG pgdt_dbt runs `--check` every 15 minutes and builds the model when
-it exits 1 and the database lock is free (orchestration/dags/pgdt_dbt.py). No loader and nothing here rebuilds it.
+and `refreshed_at` is the time of the build that made them. The rebuild is Airflow's: the DAG pgdt_dbt builds the model after each flow load that Airflow runs
+(the asset event of public_data.flow_measured, orchestration/pgdt_loaders.py) and runs `--check` after the build (orchestration/dags/pgdt_dbt.py). No loader and
+nothing here rebuilds it; a load run by hand, outside Airflow, leaves it stale until a manual run of that DAG.
 
 A load that changes what the input holds without a flow_measured batch (a change of public_data.flow_input_hold or of the answer-key membership) is not seen by this test;
 the nightly full tier compares the stored rows with a fresh aggregate: dt/publish/gen_key_numbers.py --check calls `drift()` whenever `live_compare_due()`
@@ -16,10 +17,10 @@ holds (on every run but a pull request's run in CI, unless PGDT_CONTRACTS_FULL=1
 
 import sys
 
-FRESH, STALE, UNREADABLE = 0, 1, 2  # the exit codes of --check; the DAG builds on STALE alone
+FRESH, STALE, UNREADABLE = 0, 1, 2  # the exit codes of --check; the DAG's run ends red unless FRESH
 REBUILD = (
-    "the Airflow DAG pgdt_dbt rebuilds it: every 15 minutes it builds the dbt model when a flow load is newer and the database lock is free, "
-    "and a manual run of that DAG always builds"
+    "the Airflow DAG pgdt_dbt rebuilds it: after each flow load that Airflow runs (pgdt_load_flow) it builds the dbt model while the database lock is free, "
+    "and a manual run of that DAG always builds (a load run by hand needs one)"
 )
 STALE_SQL = (
     "WITH c AS (SELECT count(*) AS n, max(refreshed_at) AS r FROM public_data.input_coverage), "
