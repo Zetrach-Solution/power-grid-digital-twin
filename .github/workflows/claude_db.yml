@@ -56,7 +56,7 @@ jobs:
       DT_DB_ROLE: pgdt_ci_ro
       ISSUE: ${{ inputs.issue }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -115,7 +115,7 @@ jobs:
           if [ "$(git rev-list --count "${BASE_SHA}..HEAD")" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
           title="$(head -n 1 "$f" 2>/dev/null || true)"; body="$(tail -n +3 "$f" 2>/dev/null || true)"
           jq -n --argjson n "$ISSUE" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}' > "$out/result.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02   # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: agent-${{ github.run_id }}
