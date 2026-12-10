@@ -767,7 +767,7 @@ import datetime  # noqa: E402
 
 WH_LIVE = "pgdt-db"
 WH_STANZA = "pgdt-warehouse"
-WH_IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.54.2"
+WH_IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2-pgbackrest2.59.1"
 WH_REPO_VOLUME = "pgdt-db-pgbackrest"
 WH_KEY = "the-repository-key"
 GIB = 2 ** 30
