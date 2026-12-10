@@ -1,5 +1,6 @@
 """The agent job's workflows (decision 0066; RUNBOOK.md, "Agent jobs"): who may start one, and what publish refuses. Read as YAML; nothing runs."""
 import pathlib
+import re
 
 import yaml
 
@@ -30,7 +31,7 @@ def test_a_comment_starts_a_run_only_when_it_begins_with_the_trigger_and_only_on
 
 
 def test_admit_reads_the_trust_list_of_merge_gate_yaml_and_the_author_s_association():
-    run = _load("claude_admit.yml")["jobs"]["admit"]["steps"][-1]["run"]
+    run = next(s for s in _load("claude_admit.yml")["jobs"]["admit"]["steps"] if s.get("id") == "who")["run"]
     assert "governance/policies/merge_gate.yaml" in run and ".project_lead_login" in run and ".bot_login" in run
     assert "OWNER|MEMBER|COLLABORATOR" in run
     gate = yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
@@ -76,3 +77,88 @@ def test_publish_refuses_the_token_s_value_and_only_its_check_step_holds_the_sec
     # The model's job holds no App token: only publish mints one.
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         assert "create-github-app-token" not in str(_load(name)["jobs"][job]), name
+
+
+def test_publish_is_a_workflow_run_workflow_of_both_agent_workflows_and_neither_calls_it():
+    doc = _load("claude_publish.yml")
+    on = doc.get("on", doc.get(True))
+    assert set(on) == {"workflow_run"}                                       # no workflow_call: main's copy, by construction
+    assert sorted(on["workflow_run"]["workflows"]) == sorted(_load(n)["name"] for n in ("claude.yml", "claude_db.yml"))
+    assert on["workflow_run"]["types"] == ["completed"]
+    job = doc["jobs"]["publish"]
+    cond = " ".join(job["if"].split())
+    assert "github.event.workflow_run.conclusion == 'success'" in cond and " || " not in cond
+    assert job["environment"] == "agent-job" and job["runs-on"] == "ubuntu-latest"
+    assert job["permissions"] == {"actions": "read", "contents": "read", "pull-requests": "read"}
+    get = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@"))["with"]
+    assert get["run-id"] == "${{ github.event.workflow_run.id }}" and get["github-token"] == "${{ github.token }}"
+    # Every step after the artifact's lookup runs only when the triggering run made one: a run with no agent job ends green.
+    assert job["steps"][0]["id"] == "artifact" and all(s["if"] == "steps.artifact.outputs.found == 'true'" for s in job["steps"][1:])
+    for name in ("claude.yml", "claude_db.yml"):
+        text = (WF / name).read_text(encoding="utf-8")
+        assert "publish" not in _load(name)["jobs"] and "claude_publish.yml" not in str(_load(name)["jobs"]), name
+        assert "secrets:" not in text, name                                  # the token's value no longer passes to a called workflow
+
+
+def test_admit_records_the_number_and_the_revision_flag_from_the_event_before_the_model_runs():
+    admit = _load("claude_admit.yml")
+    steps = admit["jobs"]["admit"]["steps"]
+    upload = steps[-1]
+    assert upload["uses"].startswith("actions/upload-artifact@") and upload["with"]["name"] == "admit-${{ github.run_id }}"
+    assert "overwrite" not in upload["with"]                                 # a name is unique in a run: no later upload replaces it
+    record = steps[-2]
+    assert record["env"] == {"N": "${{ inputs.number }}", "REVISION": "${{ inputs.revision }}"}
+    assert "'{number: $n, revision: $r}'" in record["run"]
+    on = admit.get("on", admit.get(True))["workflow_call"]["inputs"]
+    assert on["revision"]["type"] == "boolean" and on["revision"]["default"] is False
+    assert _load("claude.yml")["jobs"]["admit"]["with"] == {"number": "${{ github.event.issue.number }}", "sender": "${{ github.event.sender.login }}",
+                                                           "revision": "${{ github.event.issue.pull_request != null }}"}
+    assert _load("claude_db.yml")["jobs"]["admit"]["with"] == {"number": "${{ inputs.issue }}"}        # a dispatch is never a revision
+    # The model's jobs write no revision flag: result.json holds the number (cross-checked) and the pull request's text.
+    for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
+        bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))["run"]
+        assert "'{number: $n, title: $t, body: $b}'" in bundle and "revision" not in bundle, name
+
+
+def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_from_result_json():
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    gets = [s["with"] for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+    assert [(g.get("name"), g.get("artifact-ids"), g["path"]) for g in gets] == [
+        ("agent-${{ github.event.workflow_run.id }}", None, "${{ runner.temp }}/agent"),
+        (None, "${{ steps.admit.outputs.id }}", "${{ runner.temp }}/admit")]               # two folders: the model's cannot stand in for admit's
+    result = next(s for s in steps if s.get("id") == "result")
+    assert result["env"]["ADMIT"] == "${{ runner.temp }}/admit/admit.json"
+    run = result["run"]
+    assert '(.number | type == "number" and . == floor' in run and '(.revision | type == "boolean")' in run
+    assert """n="$(jq -r '.number' "$ADMIT")"; r="$(jq -r '.revision' "$ADMIT")\"""" in run
+    assert "'.number' \"$A/result.json\"" not in run and "'.revision' \"$A/result.json\"" not in run
+    assert "names another issue than admit's" in run                         # a number of the model's that differs is refused
+    readers = [s for s in steps if "N" in (s.get("env") or {})]
+    assert [s.get("id") for s in readers] == ["check", None]                  # the check step, then the push step
+    for s in readers:
+        assert s["env"]["N"] == "${{ steps.result.outputs.number }}" and s["env"]["REVISION"] == "${{ steps.result.outputs.revision }}"
+    push = readers[-1]["run"]
+    assert ".number" not in push and ".revision" not in push                  # the push step takes only the title and body from result.json
+    assert "inputs." not in str(_load("claude_publish.yml"))
+
+
+def test_publish_dates_admit_s_record_before_the_model_s_job_and_downloads_it_by_that_id_before_reading_it():
+    """The model's job may hold the run's artifact token: a replaced admit-<run id> has a new id and a later created_at, and is refused."""
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    at = {s.get("id"): i for i, s in enumerate(steps)}
+    download = next(i for i, s in enumerate(steps) if "artifact-ids" in (s.get("with") or {}))
+    assert at["admit"] < download < at["result"]                              # dated, then downloaded by id, then read
+    check = steps[at["admit"]]
+    run = check["run"]
+    assert 'artifacts?name=${name}' in run and "-eq 1 ] || fail" in run and ".expired | not" in run           # exactly one, not expired
+    assert "actions/runs/${RUN}/jobs" in run and '[ "$c" -lt "$s" ] || fail' in run                           # created strictly before the job started
+    assert 'echo "id=${id}" >> "$GITHUB_OUTPUT"' in run and "refused, nothing pushed" in run
+    # The model's job of each workflow, by its name: claude.yml's `agent`, and claude_db.yml's `work` as the scaler knows it.
+    scaler = (ROOT / "orchestration" / "runners" / "scaler.py").read_text(encoding="utf-8")
+    prefix = re.search(r'^AGENT_WORK_JOB_PREFIX = "(.+)"$', scaler, re.M).group(1)
+    assert check["env"]["AGENT_JOB"] == "agent" and "name" not in _load("claude.yml")["jobs"]["agent"]
+    assert check["env"]["DB_JOB_PREFIX"] == prefix
+    assert _load("claude_db.yml")["jobs"]["work"]["name"] == prefix + "${{ inputs.issue }}"
+    assert ".github/workflows/claude.yml)" in run and ".github/workflows/claude_db.yml)" in run
+    # Nothing before the dating step reads admit's record.
+    assert all("admit.json" not in str(s) and "admit-" not in str(s.get("with", "")) for s in steps[: at["admit"]])

@@ -163,6 +163,7 @@ This record's subject is the mainstream choice: the vendor's own GitHub action f
 - The security posture changes as the project lead directed. The token is in the model's environment; a model can push a workflow edit once `workflows` is granted, and that workflow runs on a same-repository branch before the merge gate sees it. The merge gate is then the only guard of what reaches `main`, which is why step 3 comes first and why the firewall's required check stays.
 - The loop between the reviewer and the action is the new failure mode, bounded by one condition and measured in T2.
 - Claude Approvals is open. If it does not fit, `review_decision.py` stays and the saving is smaller.
+- 2026-12-10: publish runs as a workflow_run workflow (#729)
 
 ## Evidence
 

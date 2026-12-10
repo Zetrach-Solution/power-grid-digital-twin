@@ -6,8 +6,9 @@
 # `proprietary` (db/migrate_072_ci_ro_role.sql). The scaler starts an esi-db runner for the job `work` only by its name
 # (orchestration/runners/scaler.py, AGENT_WORKFLOW and AGENT_WORK_JOB_PREFIX) and mounts the role's DSN file; the job's first step stops it
 # unless the session is that role. As in claude.yml ("safe outputs"), `work` holds the job's read-only token and no other secret but the
-# model's own; after the model only the bundle and its upload run there. The job `publish` (claude_publish.yml) is GitHub-hosted: it needs no
-# database.
+# model's own; after the model only the bundle and its upload run there. When this run succeeds, claude_publish.yml (a `workflow_run`
+# workflow, GitHub-hosted: it needs no database) downloads the bundle and `admit`'s record of the issue (its number, from the dispatch input;
+# never a revision), checks the commits and publishes.
 #
 # Egress: the job runs inside the ESI runners' allowlist (.devcontainer/egress-allowlist.sh), so it needs no Harden-Runner; claude_args deny by
 # default as in claude.yml.
@@ -122,15 +123,3 @@ jobs:
           path: ${{ runner.temp }}/out/
           if-no-files-found: warn
           retention-days: 7
-
-  publish:
-    needs: [admit, work]
-    if: ${{ needs.work.result == 'success' }}
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: ./.github/workflows/claude_publish.yml
-    with:
-      number: ${{ inputs.issue }}
-    secrets:
-      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}   # only to refuse a diff that holds its value

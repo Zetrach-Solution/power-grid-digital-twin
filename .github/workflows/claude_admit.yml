@@ -4,6 +4,10 @@
 # must be one of them too, or an owner, member or collaborator of the repository: its title and body become the model's task, and this
 # repository is public. An issue must carry `agent:work`; a pull request must be an agent pull request of this repository (branch claude/...),
 # whose head branch is the output `ref`. For an issue `ref` is the default branch.
+#
+# Once admitted, the job uploads the artifact admit-<run id>: {"number": N, "revision": true|false}, built from the caller's inputs, which the
+# caller takes from its event (claude.yml) or its dispatch input (claude_db.yml), before the model runs. claude_publish.yml reads the number and
+# the revision flag from it alone, never from the model's own result.json.
 
 name: claude admit
 
@@ -19,6 +23,11 @@ on:
         required: false
         type: string
         default: ""
+      revision:
+        description: true when the run revises an agent pull request (the caller's event is a comment on a pull request)
+        required: false
+        type: boolean
+        default: false
     outputs:
       ref:
         description: the branch the model starts from
@@ -75,3 +84,19 @@ jobs:
             fail "#${N} does not carry the label agent:work"
           fi
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+      - name: what publish may act on, from the caller's event and before the model runs
+        env:
+          N: ${{ inputs.number }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/admit"
+          jq -n --argjson n "$N" --argjson r "$REVISION" '{number: $n, revision: $r}' > "$RUNNER_TEMP/admit/admit.json"
+      # An artifact's name is unique within a run (upload-artifact v4 and later): a second upload under this name fails unless it first deletes
+      # this one (`overwrite: true`), which no later step of claude.yml or claude_db.yml does. The model's job uploads agent-<run id> only.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: admit-${{ github.run_id }}
+          path: ${{ runner.temp }}/admit/admit.json
+          if-no-files-found: error
+          retention-days: 7
