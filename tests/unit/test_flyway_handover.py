@@ -9,8 +9,12 @@ pg_control_system(), proprietary); and every closing assertion the issue names i
 
 import pathlib
 import re
+import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from dt.db.client import ESTIMATES_SCHEMA  # noqa: E402
 FLYWAY = REPO / "db" / "flyway"
 WAREHOUSE = (FLYWAY / "handover_warehouse.sql").read_text(encoding="utf-8")
 PUB = (FLYWAY / "handover_pub.sql").read_text(encoding="utf-8")
@@ -49,7 +53,15 @@ def _created_in(paths):
 def test_the_warehouse_hands_over_exactly_the_schemas_the_migrations_from_060_on_create_objects_in():
     files = [p for p in (REPO / "db").glob("migrate_*.sql") if int(p.name.split("_")[1]) >= 60]
     assert files
-    assert set(_schemas(WAREHOUSE)) == _created_in(files) - NEVER
+    # the estimates schema is not written in the file (a retired name, docs/architecture/model.yaml `names`): it joins the list as the schema of the
+    # run register that carries migrate_072's policy, which is where dt/db's ESTIMATES_SCHEMA names it
+    assert set(_schemas(WAREHOUSE)) | {ESTIMATES_SCHEMA} == _created_in(files) - NEVER
+    assert ESTIMATES_SCHEMA not in _schemas(WAREHOUSE)
+    m072 = _flat((REPO / "db" / "migrate_072_ci_ro_role.sql").read_text(encoding="utf-8"))
+    assert f"CREATE POLICY p_run_pgdt_ci_ro_read ON {ESTIMATES_SCHEMA}.estimation_run" in m072
+    flat = _flat(WAREHOUSE)
+    assert "WHERE p.polname = 'p_run_pgdt_ci_ro_read' AND c.relname = 'estimation_run'), ''), true);" in flat
+    assert "cardinality(string_to_array(current_setting('pgdt.handover_schemas'), ',')) <> 6" in flat        # stops if it was not found
     assert _created_in(files) & NEVER <= {"dbt_prod"}                                    # migrate_061 makes dbt_prod's schema, which is dbt's: never handed over
     header = WAREHOUSE.split("-- Never:")[0]
     for s in _schemas(WAREHOUSE):

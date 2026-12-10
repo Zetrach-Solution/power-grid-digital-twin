@@ -9,9 +9,11 @@
 -- The schemas it hands over: every schema a migration from 060 on creates objects in, read from the files.
 --   canonical    063, 064, 070, 071 (the views over dbt_prod), 065 (canonical.v_demand_values, canonical.v_estimation_run_published), 066 (mesh_city_map)
 --   grid         067 and 069 (the views over dbt_prod)
---   lab_data     072 (the row-level security policies on lab_data.estimation_run and lab_data.substation_master); and 065's view
---                canonical.v_estimation_run_published reads lab_data.estimation_run, whose row-level security has no policy for pgdt_migrator: as a view
---                owner that does not own the table, it would show no row
+--   the estimates schema (dt/db's ESTIMATES_SCHEMA, a retired name until stage 3: docs/architecture/model.yaml, `names`)
+--                072 (the row-level security policies on its run register, estimation_run, and its station register, substation_master); and
+--                065's view canonical.v_estimation_run_published reads that run register, whose row-level security has no policy for
+--                pgdt_migrator: as a view owner that does not own the table, it would show no row. The file does not write the schema's name:
+--                it finds it as the schema of the table that carries 072's policy p_run_pgdt_ci_ro_read, so the stage-3 rename does not break it
 --   metadata     077 (the view metadata.schema_migrations, its trigger function, the renamed table); 076 writes metadata.table_catalog
 --   public_data  062 (input_coverage), 066 (pv_mesh_1km), 074 (the partitions of flow_measured)
 --   staging      066 (fit_pv_city_solar)
@@ -53,7 +55,11 @@
 --   REVOKE dbt_runner, pgdt_ci_ro FROM pgdt_migrator;  DROP ROLE pgdt_migrator;
 -- (DROP OWNED BY also removes its grants on dbt_prod, on pg_control_system() and on the database, and its default privileges.)
 
-SELECT set_config('pgdt.handover_schemas', 'canonical,grid,lab_data,metadata,public_data,staging', true);
+SELECT set_config('pgdt.handover_schemas', 'canonical,grid,metadata,public_data,staging', true);
+-- the estimates schema joins the list by its role, not its name: the schema of the run register, which carries migrate_072's policy
+SELECT set_config('pgdt.handover_schemas', current_setting('pgdt.handover_schemas') || coalesce(',' || (
+         SELECT DISTINCT n.nspname FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+          WHERE p.polname = 'p_run_pgdt_ci_ro_read' AND c.relname = 'estimation_run'), ''), true);
 
 -- 0. the refusals: one transaction, a superuser, the warehouse of record
 DO $$
@@ -84,6 +90,9 @@ BEGIN
   IF missing IS NOT NULL THEN
     RAISE EXCEPTION 'handover_warehouse: these schemas do not exist: %', missing;
   END IF;
+  IF cardinality(string_to_array(current_setting('pgdt.handover_schemas'), ',')) <> 6 THEN
+    RAISE EXCEPTION 'handover_warehouse: the estimates schema was not found (no estimation_run carries migrate_072''s policy p_run_pgdt_ci_ro_read)';
+  END IF;
   IF string_to_array(current_setting('pgdt.handover_schemas'), ',') && ARRAY['proprietary', 'dbt_dev', 'dbt_prod', 'exp_estimation'] THEN
     RAISE EXCEPTION 'handover_warehouse: a schema that is never handed over is on the list';
   END IF;
@@ -102,7 +111,7 @@ BEGIN
 END $$;
 ALTER ROLE pgdt_migrator LOGIN NOSUPERUSER CREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS;
 COMMENT ON ROLE pgdt_migrator IS
-  'The migration role: Flyway applies the merged migrations as it (decision 0064). Owns canonical, grid, lab_data, metadata, public_data and staging; never proprietary, dbt_dev, dbt_prod or exp_estimation. No password in the repository. db/flyway/handover_warehouse.sql.';
+  'The migration role: Flyway applies the merged migrations as it (decision 0064). Owns canonical, grid, the estimates schema, metadata, public_data and staging; never proprietary, dbt_dev, dbt_prod or exp_estimation. No password in the repository. db/flyway/handover_warehouse.sql.';
 
 -- 3. a SECURITY DEFINER function would change the rights it runs with: a person decides, so the handover stops
 DO $$

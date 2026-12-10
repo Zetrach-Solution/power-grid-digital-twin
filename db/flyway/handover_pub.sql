@@ -64,7 +64,7 @@ BEGIN
   IF string_to_array(current_setting('pgdt.handover_schemas'), ',') && ARRAY['proprietary', 'dbt_dev', 'dbt_prod', 'exp_estimation'] THEN
     RAISE EXCEPTION 'handover_pub: a schema that is never handed over is on the list';
   END IF;
-  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('proprietary', 'dbt_dev', 'dbt_prod', 'exp_estimation', 'validation', 'lab_data')) THEN
+  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname IN ('proprietary', 'dbt_dev', 'dbt_prod', 'exp_estimation', 'validation', 'grid', 'canonical')) THEN
     RAISE EXCEPTION 'handover_pub: this database holds a schema of the warehouse; it is not a publication database';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pub_owner') THEN
