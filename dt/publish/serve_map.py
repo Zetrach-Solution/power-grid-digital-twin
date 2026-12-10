@@ -2,7 +2,8 @@
 """Serve the current map to the project lead's own devices, over Tailscale only (IWA-73).
 
 A stopgap until the web product exists. Retired: PGDT does not use the tailnet (2026-11-25), so no task runs it;
-the members reach the product on the members' site. Three rules made it safe to leave running.
+the members reach the product on the members' site. Two rules made it safe to leave running (1 and 2 below); 3 to 5
+say what it serves and how.
 
 1. It binds one address inside Tailscale's range, 100.64.0.0/10, and nothing else.
    Asked for 0.0.0.0, ::, a LAN or a public address, it refuses to start. On

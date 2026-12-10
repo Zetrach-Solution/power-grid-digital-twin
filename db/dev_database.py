@@ -203,7 +203,6 @@ FILE_NAME = re.compile(r"^[\w.]+$")                # the dump's and the roles' n
 # The table of contents of `pg_restore -l`: `<id>; <catalog oid> <oid> <kind> <schema> <name> <owner>`; `;` lines are comments.
 TOC_ENTRY = re.compile(r"^\d+;\s+\d+\s+\d+\s+(.*)$")
 TOC_TABLE = re.compile(r"^TABLE (?!DATA |ATTACH )\S+ ")   # TABLE ATTACH attaches a partition: the partition has its own TABLE entry
-
 TOC_ANY_TABLE = re.compile(r"^TABLE (?:DATA |ATTACH )?(\S+) ")   # a table, its data or a partition's attachment, and its schema
 # The roles file's attributes line of a role, as pg_dumpall writes it after its CREATE ROLE: `ALTER ROLE <role> WITH ... NOLOGIN ...;`.
 ROLE_ATTRIBUTES = re.compile(r"^ALTER ROLE (\w+) WITH ")

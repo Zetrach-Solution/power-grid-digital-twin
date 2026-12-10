@@ -339,7 +339,6 @@ relations:
   dbt_builds: {from: dbt, to: warehouse_db, verb: Builds models, protocol: SQL}
   airflow_lineage: {from: airflow, to: marquez, verb: Sends run events, protocol: OpenLineage}
   checks_warehouse: {from: checks, to: warehouse_db, verb: "Checks contracts, goldens", protocol: "SQL, read-only"}
-
   airflow_dbt: {from: airflow, to: dbt, verb: Runs dbt build, protocol: CLI, to_be: {protocol: "CLI, dbt-ol"}}
   airflow_checks: {from: airflow, to: checks, verb: Runs verify daily, protocol: process,
                    to_be: {verb: Runs the contracts daily}}
@@ -506,7 +505,6 @@ deployment:
       technology: OpenTelemetry
       binds: ["127.0.0.1:4317", "127.0.0.1:4318"]
       defined_by: {outside: "outside this repository (ARCHITECTURE.md section 5)"}
-
     airflow_wsl:
       name: Airflow
       node: ubuntu
@@ -1232,7 +1230,6 @@ names:
     - {name: "the lab, the lab database, lab schemas, lab stack (prose)", kind: prose, target: "the warehouse database, the warehouse schemas, the database stack", stage: 1}
   unchanged:
     names:
-
       - {name: "the host's Windows account domain", kind: host, why: "not PGDT's (the ruling)"}
       - {name: IWA-NNN, kind: issue key, why: "Linear keys in history; renamed only by changing the Linear team key"}
       - {name: "lab_database_history, _pre_migrate_069, _pre_migrate_070, _wsl (folders under the Windows backup root)", kind: folder,

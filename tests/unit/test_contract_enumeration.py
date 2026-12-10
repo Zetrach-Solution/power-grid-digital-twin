@@ -45,11 +45,15 @@ def test_the_count_is_the_same_for_the_owner_and_for_the_default_role():
     c = os.environ["PGDT_THROWAWAY_CONTAINER"]
     q28 = "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='canonical' AND c.relkind IN ('r','p');"
     tok = uuid.uuid4().hex[:8]                  # two copies of this test must not share a name (test_db_test_isolation)
+    # migrate_018's default privileges give pgdt_platform SELECT on every new table in canonical, so the grant is taken back by name too:
+    # the planted table is one the default role holds no privilege on, the case the information schema hides
     plant = (f"BEGIN; CREATE TABLE canonical.zz_planted_{tok} (x int); "
-             f"REVOKE ALL ON canonical.zz_planted_{tok} FROM PUBLIC; ")
+             f"REVOKE ALL ON canonical.zz_planted_{tok} FROM PUBLIC, pgdt_platform; ")
+    before = _psql(c, "BEGIN; " + q28 + "ROLLBACK;")
     owner = _psql(c, plant + q28 + "ROLLBACK;")
     default = _psql(c, plant + "SET LOCAL ROLE pgdt_platform; " + q28 + "ROLLBACK;")
-    assert owner == default and int(owner[0]) >= 1, (owner, default)
+    assert int(owner[0]) == int(before[0]) + 1, (before, owner)       # the owner's count holds the planted table
+    assert default == owner, (owner, default)                         # and the default role's count is the same
     # and the old query is what hid it: the information schema, run as the default role, does not see the planted table
     old = _psql(c, plant + "SET LOCAL ROLE pgdt_platform; SELECT count(*) FROM information_schema.tables "
                 f"WHERE table_schema='canonical' AND table_name='zz_planted_{tok}'; ROLLBACK;")
