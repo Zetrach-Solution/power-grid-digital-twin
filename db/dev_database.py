@@ -601,11 +601,13 @@ def empty_slot(docker, profile):
 
 
 def wait_initialised(docker, target=NEXT, sleep=time.sleep, clock=time.monotonic):
-    """Until `target` answers on TCP, which its server does only after every init file passed; an exited container is a failure."""
+    """Until `target` answers on TCP, which its server does only after every init file passed; an exited container is a failure. A container
+    still `created` is starting: `systemctl --user start` returns before `docker start -a` has run it (the record upgrade of 2026-12-10 stopped
+    on that state while its server came up a second later)."""
     end = clock() + TIMEOUT["restore"]
     while True:
         status = docker("container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", target).split()
-        if status[:1] != ["running"]:
+        if status[:1] not in (["running"], ["created"]):
             w.stop(f"the restore in {target} ended ({' '.join(status) or 'no state'}) before its server answered")
         if docker.ok("exec", target, "pg_isready", "-q", "-h", "127.0.0.1", "-p", "5432"):
             return
