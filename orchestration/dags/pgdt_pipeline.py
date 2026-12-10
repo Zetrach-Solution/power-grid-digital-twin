@@ -105,6 +105,7 @@ from pgdt_pins import ENV as PINS_ENV  # noqa: E402
 from pgdt_pins import (
     OWNER,
     PUB_CONTAINER,
+    PUB_DSN,
     PYTHON,
     REFUSED,
     SYNC_MINUTES,
@@ -126,12 +127,14 @@ SCHEDULE = "0 7 * * *"
 # The DSN key_numbers reads the publication database with (role pub_api_ro), from a file by path: the host setting PGDT_PUB_DSN_RO_FILE. Pinned empty in every
 # task's environment and listed in WSLENV, so an inherited value cannot be used; only the key_numbers command reads the file.
 PUB_DSN_FILE = paths.setting("PGDT_PUB_DSN_RO_FILE", required=False) or ""
-# DT_PUB_CONTAINER is pinned to the publication database for hand_back's load of its check result, as in pgdt_check_results.
-PINNED = tuple(dict.fromkeys(PINS_PINNED + ("PGDT_PUB_DSN_RO", "DT_PUB_CONTAINER")))
+# DT_PUB_CONTAINER is pinned to the publication database for hand_back's load of its check result, as in pgdt_check_results; PGDT_PUB_DSN is pinned
+# empty, so the loader's DSN, when the account has one, comes from its host env file alone (pgdt_pins.PUB_DSN).
+PINNED = tuple(dict.fromkeys(PINS_PINNED + ("PGDT_PUB_DSN_RO", "DT_PUB_CONTAINER", PUB_DSN)))
 ENV = {
     **PINS_ENV,
     "PGDT_PUB_DSN_RO": "",
     "DT_PUB_CONTAINER": PUB_CONTAINER,
+    PUB_DSN: "",
     "WSLENV": ":".join(PINNED),
 }
 READ_PUB_DSN = (

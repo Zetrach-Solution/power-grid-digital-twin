@@ -9,6 +9,7 @@ The input is JSON lines made by dt/publish/check_result.py (a producer writes th
 and one the table cannot see: a member row whose check family dt/core/disclosure_rules.py holds back from members, such as `freshness`, stops the load).
 The table is append-only: this loader inserts and nothing else. Each row has its own result_id, so loading the same file twice adds nothing (ON CONFLICT DO NOTHING); the output says
 how many rows were added and how many of the file are present. A check-result row belongs to no run, so a sealed run does not stop it. It refuses any container not named pgdt_pub*.
+With the host setting PGDT_PUB_DSN set it connects over that DSN instead of docker exec (db/pub/apply_pub.py, target()).
 Its normal route is the nightly Airflow DAG pgdt_check_results (orchestration/dags/pgdt_check_results.py), which runs each producer and then this loader with --apply.
 """
 
@@ -84,8 +85,8 @@ def main(argv=None):
     rows = read_rows(args.inputs)
     if not rows:
         sys.exit("no rows in the input")
-    name = apply_pub.container()
-    out = apply_pub.psql(name, data=sql_text(rows, commit=args.apply).encode("utf-8"))
+    name = apply_pub.target()                                                   # the DSN of PGDT_PUB_DSN when it is set, else the container
+    out =apply_pub.psql(name, data=sql_text(rows, commit=args.apply).encode("utf-8"))
     got = counts(out)
     if got.get("present") != len(rows):
         sys.exit(f"the load did not read back {len(rows)} rows (counts {got})")

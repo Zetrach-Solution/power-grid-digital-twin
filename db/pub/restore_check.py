@@ -3,8 +3,11 @@
 
     DT_PUB_CONTAINER=pgdt_pub python db/pub/restore_check.py [--run-id RUN] [--require-key-numbers] [--results-jsonl PATH]
 
+The source is the container DT_PUB_CONTAINER names, or, when the host setting PGDT_PUB_DSN is set, the database that DSN names (apply_pub.target()): then the dump is the
+account's own pg_dump over the DSN, the source is read in read-only sessions, and the throwaway's image is the host setting PGDT_PUB_RESTORE_IMAGE.
+
 Steps (each prints one line):
-  1. pg_dump -Fc of the schemas pub, metadata and tenancy of database pgdt_pub from the source container (read-only; the image adds PostGIS schemas of its own, which are not content).
+  1. pg_dump -Fc of the schemas pub, metadata and tenancy of database pgdt_pub from the source (read-only; the image adds PostGIS schemas of its own, which are not content).
   2. a throwaway container (pgdt_pub_restore_check, 127.0.0.1:55498, no volume, removed at the end) is started from the source container's image.
   3. the four roles are created from db/pub/grants.yml (roles live outside a database dump), then the dump is restored.
   4. the restored copy is compared with the source: the same migrations recorded (names and hashes) and the same table privileges for every pub_* role.
@@ -39,7 +42,8 @@ import apply_pub  # noqa: E402
 def run(cmd, **kw):
     r = subprocess.run(cmd, capture_output=True, timeout=kw.pop("timeout", 900), **kw)
     if r.returncode != 0:
-        sys.exit(f"failed: {' '.join(cmd[:6])} ...\n{r.stderr.decode('utf-8', 'replace')[-1500:]}")
+        shown = [apply_pub.DSN_ROUTE if i and cmd[i - 1] == "-d" and a != DATABASE else a for i, a in enumerate(cmd[:6])]   # the DSN is never printed
+        sys.exit(f"failed: {' '.join(shown)} ...\n{r.stderr.decode('utf-8', 'replace')[-1500:]}")
     return r.stdout
 
 
@@ -81,18 +85,35 @@ def compare(published, stored):
     return missing, differing, extra
 
 
+IMAGE_SETTING = "PGDT_PUB_RESTORE_IMAGE"
+
+
+def pg_dump_argv(source):
+    """pg_dump of the publication database, up to its own options: in the source container, or the account's own pg_dump over the DSN."""
+    cmd = apply_pub.client("pg_dump", source)
+    return cmd if source == apply_pub.DSN_ROUTE else ["docker", "exec"] + cmd
+
+
 def image_of(source):
+    """The image the throwaway starts from: the source container's own, or on the DSN route (where the source is another account's container,
+    which this account's Docker cannot inspect) the host setting PGDT_PUB_RESTORE_IMAGE."""
+    if source == apply_pub.DSN_ROUTE:
+        from dt import paths
+        try:
+            return paths.setting(IMAGE_SETTING)
+        except paths.Unset as e:
+            sys.exit(str(e))
     return run(["docker", "inspect", "--format", "{{.Config.Image}}", source]).decode().strip()
 
 
 def psql_in(container, sql=None, data=None, variables=None):
-    """Run SQL in the container. A -c string is sent on stdin so psql variables work in it; values go in as -v name=value and are used as :'name' (quoted
-    by psql), never written into the SQL text."""
-    cmd = ["docker", "exec", "-i", container, "psql", "-U", apply_pub.ADMIN, "-d", DATABASE, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
+    """Run SQL in the container, or over the DSN when `container` is apply_pub.DSN_ROUTE (read-only there: the source is only read). A -c string is sent on
+    stdin so psql variables work in it; values go in as -v name=value and are used as :'name' (quoted by psql), never written into the SQL text."""
+    cmd, env = apply_pub.psql_argv(container, read_only=container == apply_pub.DSN_ROUTE)
     for k, v in (variables or {}).items():
         cmd += ["-v", f"{k}={v}"]
     cmd += ["-f", "-"]
-    return run(cmd, input=sql.encode("utf-8") if sql is not None else data).decode("utf-8")
+    return run(cmd, input=sql.encode("utf-8") if sql is not None else data, **({"env": env} if env else {})).decode("utf-8")
 
 
 def newest_run_with_key_numbers(container):
@@ -132,11 +153,11 @@ def _write(args, steps):
 
 def _run(args, steps):
     """The five steps; each appends its (check, status, detail, run_id) to `steps` (the caller's list: it is never rebound here). Returns the exit code."""
-    source = apply_pub.container()
+    source = apply_pub.target()                                                     # the DSN of PGDT_PUB_DSN when it is set, else the container
     spec = yaml.safe_load((HERE / "grants.yml").read_text(encoding="utf-8"))["roles"]
     with tempfile.TemporaryDirectory() as tmp:
         dump = pathlib.Path(tmp) / "pub.dump"
-        data = run(["docker", "exec", source, "pg_dump", "-U", apply_pub.ADMIN, "-d", DATABASE, "-Fc", "-Z", "6", "-n", "pub", "-n", "pub_internal", "-n", "metadata", "-n", "tenancy"])
+        data = run(pg_dump_argv(source) +["-Fc", "-Z", "6", "-n", "pub", "-n", "pub_internal", "-n", "metadata", "-n", "tenancy"])
         dump.write_bytes(data)
         print(f"1. dumped {DATABASE} from {source}: {len(data):,} bytes")
         steps.append(("dump", "pass", f"dumped {len(data):,} bytes", None))

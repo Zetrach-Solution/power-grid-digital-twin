@@ -124,12 +124,14 @@ def test_the_producers_are_the_ones_check_result_lists(dag):
 def test_the_targets_are_pinned_and_only_the_loader_is_given_the_write_opt_in(dag, monkeypatch):
     monkeypatch.setenv("ALLOW_DB_WRITE", "1")
     monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_restore_check")
+    monkeypatch.setenv("PGDT_PUB_DSN", "host=elsewhere dbname=pgdt_pub user=someone")
     module, tasks = _load(monkeypatch)
     for t in tasks.values():
         merged = {**os.environ, **t.kw["env"]}                    # what append_env=True hands the task
         assert merged["ALLOW_DB_WRITE"] == "" and merged["DT_DSN"] == "" and merged["DT_DB_SUPERUSER"] == "", t.task_id
         assert merged["DT_DB_CONTAINER"] == "pgdt-db" and merged["DT_PUB_CONTAINER"] == "pgdt_pub", t.task_id
-        assert {"DT_PUB_CONTAINER", "ALLOW_DB_WRITE", "DT_DSN"} <= set(merged["WSLENV"].split(":")), t.task_id
+        assert merged["PGDT_PUB_DSN"] == "", t.task_id                # the loader's DSN comes from the account's host env file alone
+        assert {"DT_PUB_CONTAINER", "PGDT_PUB_DSN", "ALLOW_DB_WRITE", "DT_DSN"} <= set(merged["WSLENV"].split(":")), t.task_id
         assert t.kw["skip_on_exit_code"] is None and t.kw["append_env"] is True and t.kw["execution_timeout"].total_seconds() > 0, t.task_id
         cmd = t.kw["bash_command"]
         assert cmd.count("ALLOW_DB_WRITE=1") == (1 if t.task_id in ("freshness", "restore_check") else 0), t.task_id

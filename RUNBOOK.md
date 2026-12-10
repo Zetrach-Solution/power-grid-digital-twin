@@ -526,6 +526,43 @@ Record per run: the archive (name, size, written time), the time of each step (o
 
 **What is left on the host for the project lead to decide** (the Operator deletes none of it): Docker holds 339 local volumes, 319.6 GB, of which 108.9 GB is reclaimable (34%); four of them carry the label `pgdt.throwaway=true` and date from 2026-10-16 (`1eb0fa2c8fe7`, `7bdd46f817a1`, `28ede7b020db`, `f59250cd70bd`), left by earlier rehearsals and not by the drill above, whose container and `D:` folders were removed and re-listed empty. `docker_data.vhdx` is 383 GB on `C:`.
 
+## The publication database over a DSN
+
+On ESI `pgdt_pub` runs in the rootless Docker of the production account `pgdt-prd`, and each account's rootless daemon sees only
+its own containers: the data platform account `pgdt-svc` gets `No such container: pgdt_pub` from `docker exec`. So the tasks its
+DAGs run against `pgdt_pub` take a DSN when the host setting **`PGDT_PUB_DSN`** names one (`db/pub/apply_pub.py`, `target()`):
+
+- `db/pub/load_check_results.py`, the loader of `pgdt_check_results` (after `freshness` and `restore_check`) and of `pgdt_pipeline`'s
+  `hand_back`, runs the account's own `psql -d <DSN>`;
+- `db/pub/restore_check.py` dumps with the account's own `pg_dump -d <DSN>` and reads the source in read-only sessions; its throwaway
+  stays a container of the account's own Docker, started from the image the host setting `PGDT_PUB_RESTORE_IMAGE` names, because
+  another account's container cannot be inspected for its image.
+
+Unset, both use `docker exec` in `DT_PUB_CONTAINER` as before. Both DAGs pin `PGDT_PUB_DSN` empty in the task environment, so the
+value comes from the account's host env file alone. The DSN carries no password: one that does, or that names a database other than
+`pgdt_pub`, is refused. The password is in the account's pgpass file, as for `DT_DSN`. A DSN route with no `psql` or `pg_dump` on
+`PATH` stops; it never falls back to `docker exec`.
+
+**Which role.** The DSN's role must append to `metadata.check_result` and read the four schemas the restore check dumps. Today only
+the administrative role does both (`DT_PUB_ADMIN_USER`, the container's superuser `postgres` by default): migrate_pub_011 grants no
+`pub_*` role a write on that table. A narrower role needs a migration and is a later change.
+
+**Installing it on `pgdt-svc`, by the Lead, once:**
+
+1. The production unit `pgdt-prd-pubdb.service` (`conf/deploy/host_tasks.yaml`) publishes no port, so nothing outside `pgdt-prd`'s
+   network can connect yet. Publishing one on `127.0.0.1` is a change to that unit and comes first.
+2. As `pgdt-svc`: a PostgreSQL client (`psql`, `pg_dump`) whose major version is at least the server's, on `PATH`.
+3. The password, in `pgdt-svc`'s `~/.pgpass`, mode 0600: `127.0.0.1:<port>:pgdt_pub:<role>:<password>`.
+4. In `pgdt-svc`'s host env file: `PGDT_PUB_DSN=host=127.0.0.1 port=<port> dbname=pgdt_pub user=<role>`, and
+   `PGDT_PUB_RESTORE_IMAGE=<the pgdt-pubdb image by digest>`, loaded into `pgdt-svc`'s Docker.
+5. Check, as `pgdt-svc`, from its clone: `psql "$(.venv/bin/python -I dt/paths.py PGDT_PUB_DSN)" -XAtc 'SELECT current_user'`
+   prints the role and asks for no password. Then trigger `pgdt_check_results` once and read its two producer tasks.
+
+Undo: remove the two lines from the host env file (and the pgpass line); the tasks are back on `docker exec`.
+
+Still `docker exec` only: the loaders and tools run by hand on the production account (`apply_pub.py`, the other `load_*.py`,
+`seal_run.py`, `archive_pub.py`, `make_snapshot.py`, `restore_drill.py`, `set_api_passwords.py`) and `restore_check.py`'s throwaway.
+
 ## The publication database backup
 
 `pgdt_pub` is not in the lab_database backup (that script names `pgdt-db`). Its own is

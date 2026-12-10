@@ -9,11 +9,13 @@ Each migration runs with psql -1 (one transaction) and its schema_migrations rec
 tables nor the record, and the re-run starts clean.
 It never touches the development database: it refuses the warehouse container by either of its names (dt/db/retired_names.py), and each
 migration also refuses to run in a database that is not called pgdt_pub. The administrative role is DT_PUB_ADMIN_USER (default: the container's own superuser).
+The tasks the DAGs run (load_check_results.py, restore_check.py) take target(), which is the DSN of the host setting PGDT_PUB_DSN when it is set.
 """
 import argparse
 import hashlib
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -65,6 +67,51 @@ def container():
     return name
 
 
+# The DSN route. An account that cannot reach the container by `docker exec` (pgdt_pub runs in the rootless Docker of pgdt-prd, which
+# pgdt-svc's daemon does not see) names a DSN in the host setting PGDT_PUB_DSN (dt/paths.py). target() then gives DSN_ROUTE in place of a
+# container name, and psql() and client() run the account's own client programs against that DSN. The password is never in the DSN: libpq
+# reads it from the account's pgpass file, as for DT_DSN (RUNBOOK, "The publication database over a DSN").
+DSN_SETTING = "PGDT_PUB_DSN"
+DSN_ROUTE = "dsn:" + DSN_SETTING
+
+
+def dsn():
+    """The DSN the host setting PGDT_PUB_DSN names, or None when it is unset. One that is not a libpq connection string, carries a password,
+    or names a database other than pgdt_pub stops the process; the DSN itself is never printed."""
+    from dt import paths
+    value = paths.setting(DSN_SETTING, required=False)
+    if not value:
+        return None
+    import psycopg
+    from psycopg.conninfo import conninfo_to_dict
+    try:
+        parts = conninfo_to_dict(value)
+    except psycopg.Error:
+        sys.exit(f"{DSN_SETTING} is not a libpq connection string. Refusing.")
+    if parts.get("password"):
+        sys.exit(f"{DSN_SETTING} carries a password. Remove it: the password belongs in the account's pgpass file. Refusing.")
+    if parts.get("dbname") != DATABASE:
+        sys.exit(f"{DSN_SETTING} names the database {parts.get('dbname')!r}, not {DATABASE}. Refusing.")
+    return value
+
+
+def target():
+    """Where a task reaches the publication database: DSN_ROUTE when PGDT_PUB_DSN is set, else the container (container())."""
+    return DSN_ROUTE if dsn() else container()
+
+
+def client(program, name):
+    """The command line that starts the client program `program` against `name`, up to its own options: the local program with -d <DSN> on
+    the DSN route, else the program in the container as ADMIN (the caller puts docker exec before it). A DSN route with no such program on
+    PATH stops; it never falls back to docker exec."""
+    if name != DSN_ROUTE:
+        return [name, program, "-U", ADMIN, "-d", DATABASE]
+    exe = shutil.which(program)
+    if not exe:
+        sys.exit(f"{DSN_SETTING} is set but no {program} client is on PATH. Install one; not falling back to docker exec.")
+    return [exe, "-d", dsn()]
+
+
 def refuse_if_sealed(run, name=None):
     """Stop if `run` is sealed (dt/core/seal.py). A sealed run is the one the API serves and never changes, its words included; every loader calls this before it writes or
     rolls back, so a load into a sealed run is refused. Unseal first with `seal_run.py --rollback`, which also takes the run out of service. A dry run may read a sealed run."""
@@ -80,8 +127,17 @@ READ_ONLY_ENV = "PGDT_PUB_READ_ONLY"                                           #
 READ_ONLY_OPTIONS = "PGOPTIONS=-c default_transaction_read_only=on"             # given to the container with -e: `docker exec` does not pass the host's PGOPTIONS (2026-10-28)
 
 
+def psql_argv(name, read_only=False):
+    """(command line up to the SQL, environment or None) of psql against `name`: a container through docker exec, or DSN_ROUTE through the local
+    client. A read-only session is PGOPTIONS on either route: given to the container with -e, or set in the local client's own environment."""
+    cmd = client("psql", name) +["-X", "-At", "-v", "ON_ERROR_STOP=1"]
+    if name == DSN_ROUTE:
+        return cmd, dict(os.environ, PGOPTIONS=READ_ONLY_OPTIONS.split("=", 1)[1]) if read_only else None
+    return ["docker", "exec", "-i"] + (["-e", READ_ONLY_OPTIONS] if read_only else []) + cmd, None
+
+
 def psql(name, sql=None, data=None, single_transaction=False, read_only=None, params=None):
-    """Run SQL in the container. `sql` is a -c string; `data` is bytes sent on stdin (-f -); with single_transaction the whole stdin is one transaction.
+    """Run SQL in the container, or over the DSN when `name` is DSN_ROUTE (target()). `sql` is a -c string; `data` is bytes sent on stdin (-f -); with single_transaction the whole stdin is one transaction.
     `params` (a sequence for %s, a mapping for %(name)s) are bound into `sql` by dt.db.bind, the binding dt/db uses for its own routes; a value is never written into the SQL by hand.
     `read_only` True starts the session read-only INSIDE the container (default_transaction_read_only = on, set through PGOPTIONS given to `docker exec -e`), so the server refuses
     an INSERT, UPDATE, DELETE or DDL in it; None (the default) follows PGDT_PUB_READ_ONLY=1 in the environment, which an Operator sets for a slot whose GO says read-only. It stops an
@@ -93,12 +149,12 @@ def psql(name, sql=None, data=None, single_transaction=False, read_only=None, pa
             raise ValueError("params are bound into a -c statement, not into stdin")
         from dt import db
         sql = db.bind(sql, params)
-    cmd = ["docker", "exec", "-i"] + (["-e", READ_ONLY_OPTIONS] if read_only else []) + [name, "psql", "-U", ADMIN, "-d", DATABASE, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
+    cmd, env = psql_argv(name, read_only)
     if sql is not None:
         cmd += ["-c", sql]
     else:
         cmd += (["-1"] if single_transaction else []) + ["-f", "-"]
-    r = subprocess.run(cmd, input=data, capture_output=True, timeout=600)
+    r = subprocess.run(cmd, input=data, capture_output=True, timeout=600, **({"env": env} if env else {}))
     if r.returncode != 0:
         sys.exit(f"psql failed ({r.returncode}): {r.stderr.decode('utf-8', 'replace')[-2000:]}")
     return r.stdout.decode("utf-8")

@@ -253,6 +253,7 @@ def test_the_targets_are_pinned_and_only_the_estimate_and_the_check_result_load_
     monkeypatch.setenv("ALLOW_DB_WRITE", "1")
     monkeypatch.setenv("DT_DSN", "host=localhost port=55432")
     monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_restore_check")
+    monkeypatch.setenv("PGDT_PUB_DSN", "host=elsewhere dbname=pgdt_pub user=someone")
     module, tasks = _load(monkeypatch)
     writes = {"estimate": 1, "hand_back": 1}
     for t in tasks.values():
@@ -262,6 +263,7 @@ def test_the_targets_are_pinned_and_only_the_estimate_and_the_check_result_load_
         assert merged["ALLOW_DB_WRITE"] == "" and merged["DT_DSN"] == "" and merged["DT_DB_SUPERUSER"] == "", t.task_id
         assert merged["DT_DB_CONTAINER"] == "pgdt-db" and merged["PGDT_STATE_DIR"] == "/srv/pgdt_state", t.task_id
         assert merged["DT_PUB_CONTAINER"] == "pgdt_pub" and "DT_PUB_CONTAINER" in merged["WSLENV"].split(":"), t.task_id
+        assert merged["PGDT_PUB_DSN"] == "" and "PGDT_PUB_DSN" in merged["WSLENV"].split(":"), t.task_id
         assert t.kw["append_env"] is True and t.kw["execution_timeout"].total_seconds() > 0, t.task_id
         if t.task_id != "estimate":
             assert t.kw["skip_on_exit_code"] is None, t.task_id

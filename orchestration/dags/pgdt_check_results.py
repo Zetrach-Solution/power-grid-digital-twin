@@ -32,6 +32,8 @@ longest path is the sum of its task limits: sync_clone 12, restore_check 30, pin
 **How it runs.** In Ubuntu, in the Linux clone and its Linux project environment, from the checkout's root; never through WSL interop (decision 0009). Both
 producers and the loader reach their database through `docker exec` (Docker Desktop's WSL integration). The publication container is pinned to `pgdt_pub`
 (`DT_PUB_CONTAINER`); the development database to `pgdt-db`, with DT_DSN, ALLOW_DB_WRITE, DT_DB_SUPERUSER and BASH_ENV empty, as pgdt_pins.ENV gives them.
+On an account whose Docker cannot see `pgdt_pub` (pgdt-svc on ESI), restore_check and the loader reach it over the DSN of the host setting PGDT_PUB_DSN
+instead (db/pub/apply_pub.py `target()`; RUNBOOK, "The publication database over a DSN"). It is pinned empty here, so it comes from the account's host env file alone.
 """
 
 import datetime
@@ -48,6 +50,7 @@ from pgdt_pins import (
     OWNER,
     PINNED,
     PUB_CONTAINER,
+    PUB_DSN,
     PYTHON,
     REFUSED,
     REPO,
@@ -58,7 +61,8 @@ from pgdt_pins import (
 ENV = {
     **PINS_ENV,
     "DT_PUB_CONTAINER": PUB_CONTAINER,
-    "WSLENV": ":".join(PINNED + ("DT_PUB_CONTAINER",)),
+    PUB_DSN: "",  # from the account's host env file alone (pgdt_pins.PUB_DSN)
+    "WSLENV": ":".join(PINNED + ("DT_PUB_CONTAINER", PUB_DSN)),
 }
 LOADER = "db/pub/load_check_results.py"
 RESULTS_FLAG = "--results-jsonl"  # dt/publish/check_result.py RESULTS_FLAG: a producer writes rows only when it is given this file

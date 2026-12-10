@@ -97,6 +97,10 @@ def read_secret_file(var, path, what):
 # The publication database's container, where check results are appended (db/pub/load_check_results.py): pgdt_check_results' producers and
 # pgdt_pipeline's hand-back. A DAG that loads rows pins DT_PUB_CONTAINER to it and lists it in WSLENV, so an inherited value cannot move the load.
 PUB_CONTAINER = "pgdt_pub"
+# On an account whose Docker cannot see that container (pgdt-svc: pgdt_pub runs in pgdt-prd's rootless Docker), the loader connects over the DSN of
+# the host setting PGDT_PUB_DSN instead (db/pub/apply_pub.py target()). Such a DAG pins the variable empty and lists it in WSLENV, so the value
+# comes from the account's host env file alone (dt/paths.py reads an empty variable as unset) and never from whoever started Airflow.
+PUB_DSN = "PGDT_PUB_DSN"
 
 
 # Every DAG fast-forwards the same Linux clone as its first task. flock makes a second sync wait (up to 5 minutes, inside SYNC_MINUTES) for
