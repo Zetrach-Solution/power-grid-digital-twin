@@ -33,6 +33,8 @@ The period of each Healthchecks check of orchestration/healthchecks_sync.py is r
 
 import ast
 import datetime
+import functools
+import importlib.util
 import json
 import pathlib
 import re
@@ -458,19 +460,31 @@ def every(trigger: str) -> str | None:
     return None
 
 
-# The user-space host's timer sections of conf/deploy/host_tasks.yaml (the ESI accounts). Their schedules are prose, so their interval is read from
-# the .timer unit's OnCalendar= lines (calendar_gap()), not from `schedule`.
-HOST_TIMER_SECTIONS = ("user_host_timers", "svc_host_timers", "prd_host_timers")
+# The user-space host's timers of conf/deploy/host_tasks.yaml (the ESI accounts). Their schedules are prose, so their interval is read from the
+# calendar expressions of their .timer units. governance/host_tasks.py, the scheduling concern's canonical mechanism, reads those units
+# (HOST_TIMER_SECTIONS, timer_calendars()); calendar_gap() here only turns the expressions into a period.
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_ON_CALENDAR = re.compile(r"^OnCalendar=(.+)$", re.M)
 _GAP_WINDOW = (
     datetime.date(2027, 1, 1),
     731,
 )  # two whole years (2027-2028), a leap day among them: every month and weekday pattern recurs
 
 
+@functools.cache
+def _host_tasks() -> Any:
+    """governance/host_tasks.py, loaded by its file as it loads dt/paths.py: the one reader of the declared units."""
+    spec = importlib.util.spec_from_file_location(
+        "pgdt_host_tasks", ROOT / "governance" / "host_tasks.py"
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError("governance/host_tasks.py cannot be loaded")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def _calendar_set(field: str, lo: int, hi: int, names: tuple[str, ...] = ()) -> set[int]:
-    """The values one field of an OnCalendar= expression allows: `*`, a value, `a..b`, or a comma list of them; a weekday by its name."""
+    """The values one field of a calendar expression allows: `*`, a value, `a..b`, or a comma list of them; a weekday by its name."""
     if field == "*":
         return set(range(lo, hi + 1))
     out: set[int] = set()
@@ -481,23 +495,25 @@ def _calendar_set(field: str, lo: int, hi: int, names: tuple[str, ...] = ()) -> 
             for x in (a, b or a)
         ]
         if (dots and not b) or not all(lo <= v <= hi for v in ends) or ends[0] > ends[1]:
-            raise ValueError(f"OnCalendar field {field!r} is not one this reader takes")
+            raise ValueError(f"the calendar field {field!r} is not one this reader takes")
         out.update(range(ends[0], ends[1] + 1))
     return out
 
 
 def _calendar_runs(expression: str, start: datetime.date, days: int) -> list[datetime.datetime]:
-    """Every run one OnCalendar= expression starts in the `days` from `start`, in its own time zone. Reads `[weekdays] *-M-D H:M[:S] [zone]`; a
+    """Every run one calendar expression starts in the `days` from `start`, in its own time zone. Reads `[weekdays] *-M-D H:M[:S] [zone]`; a
     zone is taken as it is (the declared timers all name Asia/Tokyo, which has no daylight saving). Anything else raises ValueError."""
     tokens = expression.split()
     if tokens and ("/" in tokens[-1] or tokens[-1] == "UTC"):
         tokens = tokens[:-1]
     weekdays = _calendar_set(tokens.pop(0), 0, 6, _WEEKDAYS) if len(tokens) == 3 else set(range(7))
     if len(tokens) != 2 or tokens[0].count("-") != 2 or tokens[1].count(":") not in (1, 2):
-        raise ValueError(f"OnCalendar={expression} is not one this reader takes")
+        raise ValueError(f"the calendar expression {expression!r} is not one this reader takes")
     year, month, day = tokens[0].split("-")
     if year != "*":
-        raise ValueError(f"OnCalendar={expression}: a timer pinned to a year has no period")
+        raise ValueError(
+            f"the calendar expression {expression!r} is pinned to a year, so it has no period"
+        )
     months, mdays = _calendar_set(month, 1, 12), _calendar_set(day, 1, 31)
     hms = (tokens[1].split(":") + ["0"])[:3]
     times = [
@@ -514,16 +530,19 @@ def _calendar_runs(expression: str, start: datetime.date, days: int) -> list[dat
     return out
 
 
-def calendar_gap(timer_text: str) -> str | None:
-    """The longest time between two runs that the OnCalendar= lines of a systemd .timer unit start, as an ISO 8601 duration: a dead-man check's
-    period, so a schedule with uneven gaps (Sunday to Friday, the first Sunday of a month) never alarms on a run it did not miss. None when the
-    text has no OnCalendar= line. Raises ValueError for an expression calendar_runs() does not read: a period is never guessed."""
-    expressions = _ON_CALENDAR.findall(timer_text)
+def calendar_gap(expressions: Iterable[str]) -> str | None:
+    """The longest time between two runs that the calendar expressions of a systemd .timer unit start (governance/host_tasks.py
+    timer_calendars() reads them from the unit), as an ISO 8601 duration: a dead-man check's period, so a schedule with uneven gaps (Sunday to
+    Friday, the first Sunday of a month) never alarms on a run it did not miss. None when there is no expression. Raises ValueError for an
+    expression _calendar_runs() does not read: a period is never guessed."""
+    expressions = [e.strip() for e in expressions]
     if not expressions:
         return None
-    runs = sorted({t for e in expressions for t in _calendar_runs(e.strip(), *_GAP_WINDOW)})
+    runs = sorted({t for e in expressions for t in _calendar_runs(e, *_GAP_WINDOW)})
     if len(runs) < 2:
-        raise ValueError(f"OnCalendar={expressions[0]} runs fewer than twice in two years")
+        raise ValueError(
+            f"the calendar expression {expressions[0]!r} runs fewer than twice in two years"
+        )
     gap = int(max(b - a for a, b in zip(runs, runs[1:], strict=False)).total_seconds())
     d, rest = divmod(gap, 86400)
     h, rest = divmod(rest, 3600)
@@ -548,7 +567,7 @@ def _shortest(
     dag_runs: Callable[[str], bool],
 ) -> tuple[str | None, str | None]:
     """(the shortest interval, the task, timer or DAG that sets it) among the enabled tasks, the WSL timers and the user-space host's timers (by their
-    OnCalendar= lines, calendar_gap()) of the declared file and the DAGs of `dags` (read_dags()) that the three predicates accept (a host timer by
+    .timer units' calendar lines, governance/host_tasks.py timer_calendars() and calendar_gap()) of the declared file and the DAGs of `dags` (read_dags()) that the three predicates accept (a host timer by
     timer_runs); (None, None) when none does, or when the ones that do fire only once or are run by hand."""
     found: list[tuple[int, str, str]] = []
     for name, task in (declared.get("tasks") or {}).items():
@@ -563,15 +582,17 @@ def _shortest(
             e = every(str(timer.get("schedule", "")))
             if e:
                 found.append((seconds(e) or 0, e, str(name)))
-    for section in HOST_TIMER_SECTIONS:
-        for name, timer in (declared.get(section) or {}).items():
-            if isinstance(timer, dict) and timer_runs(timer):
-                units = timer.get("units") or {}
-                e = calendar_gap(
-                    "".join(str(t) for u, t in units.items() if str(u).endswith(".timer"))
-                )
-                if e:
-                    found.append((seconds(e) or 0, e, str(name)))
+    host_tasks = _host_tasks()
+    host_timers = [
+        (name, timer)
+        for section in host_tasks.HOST_TIMER_SECTIONS
+        for name, timer in (declared.get(section) or {}).items()
+        if isinstance(timer, dict) and timer_runs(timer)
+    ]
+    for name, timer in host_timers:
+        e = calendar_gap(host_tasks.timer_calendars(timer))
+        if e:
+            found.append((seconds(e) or 0, e, str(name)))
     for name, dag in dags.items():
         e = cron_every(dag.get("schedule"))
         if e and dag_runs(str(dag.get("code", ""))):

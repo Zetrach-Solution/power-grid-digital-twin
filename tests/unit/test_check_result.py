@@ -387,14 +387,17 @@ def test_a_hand_back_row_that_names_no_kept_patch_or_a_path_outside_the_state_fo
     ],
 )
 def test_a_timers_period_is_the_longest_gap_between_two_of_its_runs(lines, gap):
-    text = "[Timer]\n" + "".join(f"OnCalendar={line}\n" for line in lines) + "Persistent=true\n"
-    assert cr.calendar_gap(text) == gap and cr.seconds(gap)
+    assert cr.calendar_gap(lines) == gap and cr.seconds(gap)
+
+
+def test_a_timer_with_no_calendar_expression_has_no_period():
+    assert cr.calendar_gap([]) is None
 
 
 @pytest.mark.parametrize("line", ["daily", "*-*-* 02:00:00/5", "2027-01-01 02:00:00", "Sun..Fri *-*-* 00:30:00", "Mon *-*-* 25:00:00"])
 def test_an_oncalendar_line_the_reader_does_not_take_raises_and_is_never_guessed(line):
     with pytest.raises(ValueError):
-        cr.calendar_gap(f"[Timer]\nOnCalendar={line}\n")
+        cr.calendar_gap([line])
 
 
 def test_a_host_timer_that_lists_a_check_sets_its_period_by_its_timer_unit():

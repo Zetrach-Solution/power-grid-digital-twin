@@ -1370,6 +1370,18 @@ def test_an_environment_line_with_more_than_one_plain_assignment_is_refused():
         ht.unit_environment('Environment="A=1" B=2\n')
 
 
+def test_a_host_timers_calendar_lines_are_read_from_its_timer_units_only():
+    entry = {"units": {"pgdt-a.service": "[Service]\nOnCalendar=not a timer\n",
+                       "pgdt-a.timer": "[Timer]\nOnCalendar=*-*-* 08:30:00 Asia/Tokyo \nOnCalendar=Sat *-*-* 20:00\nPersistent=true\n"}}
+    assert ht.timer_calendars(entry) == ["*-*-* 08:30:00 Asia/Tokyo", "Sat *-*-* 20:00"]
+    assert ht.timer_calendars({"units": {"pgdt-b.service": "[Service]\n"}}) == [] and ht.timer_calendars({}) == []
+
+
+def test_every_declared_svc_timer_has_a_calendar_line():
+    d = ht.load(DECLARED)
+    assert d[ht.SVC_HOST_SECTION] and all(ht.timer_calendars(entry) for entry in d[ht.SVC_HOST_SECTION].values())
+
+
 # ---- the system form (render --system-units): the same units, and wsl_services, as system units of the service account pgdt
 
 SAMPLE_SERVICES = """\

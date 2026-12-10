@@ -30,7 +30,7 @@ keycloak-backup-wsl`, the systemd user timer pgdt-keycloak-backup-wsl; `offsite-
 ExecStopPost), and so are the four `-svc` checks of the ESI account pgdt-svc's units (svc_host_timers): one for each of its three backups,
 and `warehouse-pitr-svc`, which the four pgBackRest units and the restore drill share (one check for five keeps CHECKS within
 ACCOUNT_CHECK_LIMIT; the hourly check unit's freshness judge already fails when a backup is missing, and the check's period is that unit's
-hour). A period is the longest gap between two runs of a timer's OnCalendar= lines (check_result.calendar_gap), the shortest over the timers
+hour). A period is the longest gap between two runs of a timer's OnCalendar= lines (read by host_tasks.timer_calendars, measured by check_result.calendar_gap), the shortest over the timers
 that ping the check. That account has no state folder: `--apply` writes their URL files here, in the Lead's state
 folder, and the Lead copies each, as `<key>.url`, into the account's PGDT_HEALTHCHECKS_DIR (RUNBOOK, "The record upgrade, as `pgdt-svc`").
 The four availability checks, `members-site`, `members-api`, `docker-engine` and `pub-database`, are pinged by `orchestration/availability_ping.py`, which
