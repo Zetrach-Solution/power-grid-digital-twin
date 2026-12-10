@@ -21,7 +21,7 @@ use became a view over the model. That strangler phase is over: no hand-built ta
 | `macros/scaffold.sql` | `scaffold_model` and `scaffold_source`: the starting files of a new model or a new declared source, printed for pasting (below, "Adding a model or a source") |
 | `grants.yml` | the database role's privileges, kept equal to `sources.yml` by a unit test |
 | `firewall_check.py` | the validation firewall's second line (below) |
-| `pyproject.toml`, `uv.lock` | dbt's own environment: dbt-core 1.12.5, dbt-postgres 1.11.0 |
+| `pyproject.toml`, `uv.lock` | dbt's own environment: dbt-core and dbt-postgres, pinned exactly (the versions are in `pyproject.toml`) |
 
 dbt has its own environment because `dbt-adapters` needs `protobuf<7` and the engine's
 `requirements_lock.txt` has protobuf 7. The engine environment does not move for a tool.

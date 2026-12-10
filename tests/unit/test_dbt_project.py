@@ -142,7 +142,8 @@ def test_no_strangler_proof_is_left_and_the_build_runs_every_test():
 
 def test_dbt_has_its_own_pinned_environment_not_the_engine_lock():
     pyproject = _text("pyproject.toml")
-    assert "dbt-core==1.12.5" in pyproject and "dbt-postgres==1.11.0" in pyproject
+    # Exact pins (Dependabot moves the versions; this checks the form, not which version)
+    assert re.search(r'"dbt-core==\d+\.\d+\.\d+"', pyproject) and re.search(r'"dbt-postgres==\d+\.\d+\.\d+"', pyproject)
     lock = _text("uv.lock")
     assert 'name = "dbt-core"' in lock and 'name = "dbt-postgres"' in lock
     engine_lock = (REPO / "requirements_lock.txt").read_text(encoding="utf-8")
