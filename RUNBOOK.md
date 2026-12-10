@@ -2495,13 +2495,15 @@ pg pgbackrest --stanza=pgdt-rehearsal --type=incr backup
 pg /usr/lib/postgresql/16/bin/pgbench -T 30 "$DB"                              # writes after the last backup: what the drill replays
 pg pgbackrest --stanza=pgdt-rehearsal check                                   # switches the WAL segment, so the writes are in the archive
 pg pgbackrest --stanza=pgdt-rehearsal info
-sleep 1000                                                                    # the drill restores to its start minus 15 minutes: that time must be after the writes above
 (umask 077; printf 'BACKUP_ENCRYPT_PASSWORD=%s\n' "$PGBACKREST_REPO1_CIPHER_PASS" > "$HOME/rehearsal.env")   # the drill reads its key from a .env file
 python db/pub/restore_drill.py --pgbackrest pgdt-rehearsal --container pgdt_pitr_rehearsal --env-file "$HOME/rehearsal.env"
 rm -f "$HOME/rehearsal.env"
 ```
 
-The drill's last lines are `RTO: restore ... s, recovery ... s, checks ... s, total ... s; RPO: ...` and `warehouse restore drill of
+The drill restores the newest backup and replays the archive to its end (`--type=default`), as a disaster restore does, then promotes
+the copy. The RPO it prints is the drill's start minus the copy's last replayed transaction: on a quiet database, the time since its
+last write. Should a psql call in the copy fail, the drill prints the last 30 lines of the copy's server log first. The drill's last
+lines are `RTO: restore ... s, recovery ... s, checks ... s, total ... s; RPO: ...` and `warehouse restore drill of
 pgdt-rehearsal clean`; record both lines in the pull request that applies the record. Then remove the throwaway and its volume:
 `docker rm -f -v pgdt_pitr_rehearsal` and `docker volume rm pgdt-pitr-rehearsal-repo` (both carry the label; check it first with
 `docker inspect`), and `unset PGBACKREST_REPO1_CIPHER_PASS`. A drill that does not end `clean` is a stop: nothing below is done
@@ -2559,7 +2561,7 @@ prints the stanza's `status: ok`, the repository's size, and each backup's label
 
 ### A point-in-time restore by hand, to a named time
 
-Never over the record's data volume. Restore into a new volume, look at it, and only then decide with the Lead what replaces what
+A manual procedure: the monthly drill recovers to the end of the archive, never to a named time. Never over the record's data volume. Restore into a new volume, look at it, and only then decide with the Lead what replaces what
 (deleting the record's volume is a one-way door):
 
 ```bash
@@ -2612,7 +2614,7 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-mlflow.service` | `orchestration/wsl/start_mlflow.sh` | written, never enabled |
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
 | `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
-| `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly point-in-time restore into `pgdt_wh_drill` | written disabled until the Lead has run it once |
+| `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly restore to the end of the archive into `pgdt_wh_drill` | written disabled until the Lead has run it once |
 
 **What an administrator does, once**: the account, then the lines `install_user_env.sh --role svc --check` prints (subordinate ids,
 linger).
@@ -2673,7 +2675,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   | off-site copy, 04:00 | WSL, `pgdt-offsite-backup-wsl` | the kinds `pub` and `keycloak` |
   | publication database, 02:50 | WSL, `pgdt-pub-backup-wsl` | `pgdt_pub` |
   | members' site Keycloak, 01:45 | WSL, `pgdt-keycloak-backup-wsl` | the `lan` identity |
-  | restore drill, the first Sunday 06:00 | ESI, `pgdt-restore-drill` of `pgdt-svc`, written disabled until the Lead has run it once | the warehouse of record's pgBackRest repository, restored to a point in time into `pgdt_wh_drill` |
+  | restore drill, the first Sunday 06:00 | ESI, `pgdt-restore-drill` of `pgdt-svc`, written disabled until the Lead has run it once | the warehouse of record's pgBackRest repository, restored to the end of its archive into `pgdt_wh_drill` |
 
 - **Each off-site kind has exactly one writer on the remote**: `PGDT_OFFSITE_KINDS=warehouse,airflow` in `pgdt-svc`'s host env file
   and `PGDT_OFFSITE_KINDS=pub,keycloak` in the WSL account's, which is the RUNBOOK's one-writer rule per kind ("Off-site copy

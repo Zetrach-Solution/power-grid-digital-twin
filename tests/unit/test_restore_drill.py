@@ -761,9 +761,7 @@ def test_the_newest_keycloak_archive_is_the_stacks_by_the_stamp_in_its_name(tmp_
         d.newest_archive(tmp_path / "missing", d.akc.archive_pattern("prd"))
 
 
-# ---- the warehouse of record's point-in-time drill (--pgbackrest, decision 0062) ---------------------------------------------------------------
-
-import datetime  # noqa: E402
+# ---- the warehouse of record's restore drill from pgBackRest (--pgbackrest, decision 0062) ------------------------------------------------------
 
 WH_LIVE = "pgdt-db"
 WH_STANZA = "pgdt-warehouse"
@@ -774,22 +772,26 @@ GIB = 2 ** 30
 WH_INFO = [{"name": WH_STANZA, "status": {"code": 0, "message": "ok"}, "cipher": "aes-256-cbc",
             "backup": [{"label": "20261205-200000F", "type": "full", "timestamp": {"start": 1, "stop": 2}, "info": {"size": 100 * GIB, "repository": {"size": 30 * GIB}}},
                        {"label": "20261206-003000F_20261206-003000D", "type": "diff", "timestamp": {"start": 3, "stop": 4}, "info": {"size": 100 * GIB, "repository": {"size": 3 * GIB}}}]}]
-WH_COPY = {"proprietary": "0", "policies": "14", "replay": "1000.0", "now": "1.0", "registers": "1", "register_rows": "6378"}
-WH_RUNNING = {"proprietary": "0", "policies": "14", "replay": "", "now": "1900.0", "registers": "1", "register_rows": "6378"}
+WH_COPY = {"proprietary": "0", "policies": "14", "replay": "1000.0", "registers": "1", "register_rows": "6378"}
+WH_RUNNING = {"proprietary": "0", "policies": "14", "replay": "", "registers": "1", "register_rows": "6378"}
+WH_SERVER_LOG = b"LOG:  redo done at 0/B1B6430\nFATAL:  recovery ended before configured recovery target was reached\n"
 WH_COUNTS = {"canonical.substation_master": 6378, "public_data.flow_measured": 1000}
 
 
 class WhDocker(Daemon):
     """subprocess.run for the warehouse drill: Docker, pgBackRest and psql in the running warehouse and in the drill copy, all faked, every command recorded."""
 
-    def __init__(self, copy=None, counts_copy=None, counts_live=None, containers=None):
+    def __init__(self, copy=None, counts_copy=None, counts_live=None, containers=None, copy_down=False):
         super().__init__(containers)
         self.copy, self.counts_copy, self.counts_live = copy or WH_COPY, counts_copy or WH_COUNTS, counts_live or WH_COUNTS
+        self.copy_down = copy_down                        # the copy's server stopped after pg_ctl returned: every psql in it fails
 
     def psql(self, cmd, data):
         container, sql = container_of(cmd), (data or b"").decode("utf-8")
         if container != d.WH_DRILL:
             assert container == WH_LIVE and apply_pub.READ_ONLY_OPTIONS in cmd, f"a write-capable session in {container}"
+        elif self.copy_down:
+            return ok(stderr=b'psql: error: connection to server on socket "/var/run/postgresql/.s.PGSQL.5432" failed: No such file or directory', code=2)
         counts = self.counts_copy if container == d.WH_DRILL else self.counts_live
         if sql == d.WH_FACTS_SQL:
             facts = self.copy if container == d.WH_DRILL else WH_RUNNING
@@ -814,6 +816,9 @@ class WhDocker(Daemon):
             return ok((WH_IMAGE + "\n").encode())
         if cmd[:2] == ["docker", "inspect"] and any("{{range .Mounts}}" in c for c in cmd):
             return ok((WH_REPO_VOLUME + "\n").encode())
+        if cmd[:2] == ["docker", "exec"] and "tail" in cmd:
+            assert cmd[cmd.index("tail") - 1] == d.WH_DRILL and cmd[-1] == d.WH_SERVER_LOG, "only the copy's server log is read"
+            return ok(WH_SERVER_LOG)
         return self.lifecycle(cmd) or ok()
 
 
@@ -837,21 +842,21 @@ def test_the_drill_container_is_throwaway_without_network_or_port_with_the_repos
     assert argv[-2:] == [WH_IMAGE, "infinity"] and argv[argv.index("--entrypoint") + 1] == "sleep"
 
 
-def test_the_restore_is_to_a_time_promotes_and_keeps_archive_mode_off_in_the_copy():
-    start = datetime.datetime(2026, 12, 6, 6, 0, 0, tzinfo=datetime.UTC)
-    target = d.target_time(start)
-    assert target == "2026-12-06 05:45:00+00"
-    argv = d.restore_argv(d.WH_DRILL, WH_STANZA, target)
+def test_the_restore_recovers_to_the_end_of_the_archive_promotes_and_keeps_archive_mode_off_in_the_copy():
+    argv = d.restore_argv(d.WH_DRILL, WH_STANZA)
     assert argv[:5] == ["docker", "exec", "-u", "postgres", "pgdt_wh_drill"] and argv[-1] == "restore"
-    assert {"--type=time", f"--target={target}", "--target-action=promote", "--archive-mode=off", f"--stanza={WH_STANZA}"} <= set(argv)
+    assert {"--type=default", "--archive-mode=off", f"--stanza={WH_STANZA}"} <= set(argv)
+    assert not any(a.startswith("--target-action") for a in argv)   # pgBackRest refuses it without a target type (exit 31)
+    assert not [a for a in argv if a.startswith(("--target=", "--type=time"))], "no recovery target: a quiet archive never reaches one"
     assert "max_connections=200" in d.server_options() and "shared_buffers=2GB" in d.server_options() and "archive_mode=off" in d.server_options()
 
 
 def test_a_clean_drill_runs_only_in_its_own_container_reads_the_running_one_read_only_and_prints_rto_and_rpo(monkeypatch, tmp_path, capsys):
-    docker = WhDocker()
+    docker = WhDocker(copy=dict(WH_COPY, replay=str(time.time() - 900)))       # the copy's last transaction 15 minutes before the drill's start
     assert wh_drill(monkeypatch, tmp_path, docker) == 0
     out = capsys.readouterr().out
-    assert re.search(r"RTO: restore \d+ s, recovery \d+ s, checks \d+ s, total \d+ s \(.* min\); RPO: 15\.0 min", out), out
+    assert re.search(r"RTO: restore \d+ s, recovery \d+ s, checks \d+ s, total \d+ s \(.* min\); RPO: 15\.0 min \(the drill's start minus", out), out
+    assert "recovery to the end of the archive" in out and not [c for c, _ in docker.calls if "tail" in c], "no log is read on a clean run"
     assert "warehouse restore drill of pgdt-warehouse clean: 7,378 rows in 2 tables" in out and WH_KEY not in out
     calls = [c for c, _ in docker.calls]
     run = next(c for c in calls if c[:2] == ["docker", "run"])
@@ -893,17 +898,35 @@ def test_more_rows_in_the_copy_a_missing_table_or_a_wrong_policy_count_fail_and_
     assert "13 row-security policies on substation_master and estimation_run in the copy, not 14" in capsys.readouterr().out
 
 
-def test_the_judge_fails_on_proprietary_a_register_that_differs_and_a_replay_later_than_the_target():
+def test_the_judge_fails_on_proprietary_a_register_that_differs_and_a_replay_later_than_the_drills_start():
     live = WH_RUNNING
-    assert d.judge_warehouse(WH_COPY, live, 1000.0, WH_COUNTS, WH_COUNTS) == ([], [])
-    failures, _ = d.judge_warehouse(dict(WH_COPY, proprietary="1"), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    assert d.judge_warehouse(WH_COPY, live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS) == ([], [])
+    failures, _ = d.judge_warehouse(dict(WH_COPY, proprietary="1"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
     assert failures == ["the schema proprietary exists in the copy"]
-    failures, _ = d.judge_warehouse(dict(WH_COPY, register_rows="6377"), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    failures, _ = d.judge_warehouse(dict(WH_COPY, register_rows="6377"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
     assert failures == ["the register has 6377 rows in the copy and 6378 in the running warehouse"]
-    failures, _ = d.judge_warehouse(dict(WH_COPY, replay="1000.5"), live, 1000.0, WH_COUNTS, WH_COUNTS)
-    assert failures == ["the copy's last replayed transaction is later than the recovery target"]
-    failures, notes = d.judge_warehouse(dict(WH_COPY, replay=""), live, 1000.0, WH_COUNTS, WH_COUNTS)
+    # recovery to the end of the archive may replay what the warehouse archived during the drill: a note, never a failure
+    failures, notes = d.judge_warehouse(dict(WH_COPY, replay="1000.5"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
+    assert failures == [] and notes == ["the copy replayed a transaction the warehouse archived during the drill"]
+    failures, _ = d.judge_warehouse(dict(WH_COPY, replay="1100.5"), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
+    assert failures == ["the copy's last replayed transaction is later than its promotion"]
+    failures, notes = d.judge_warehouse(dict(WH_COPY, replay=""), live, 1000.0, 1100.0, WH_COUNTS, WH_COUNTS)
     assert failures == [] and "no transaction was replayed" in notes[0]
+
+
+def test_a_failed_psql_in_the_copy_prints_the_tail_of_its_server_log_then_fails_and_removes_the_copy(monkeypatch, tmp_path, capsys):
+    docker = WhDocker(copy_down=True)                 # pg_ctl -w returned, then the server stopped (recovery ended early)
+    assert wh_drill(monkeypatch, tmp_path, docker) == 1
+    lines = capsys.readouterr().out.splitlines()
+    calls = [c for c, _ in docker.calls]
+    tails = [c for c in calls if "tail" in c]
+    assert tails == [["docker", "exec", "-u", "postgres", d.WH_DRILL, "tail", "-n", "30", d.WH_SERVER_LOG]]
+    assert calls.index(tails[0]) > next(i for i, c in enumerate(calls) if "pg_ctl" in c)
+    log = lines.index(f"   the last 30 lines of {d.WH_SERVER_LOG} in {d.WH_DRILL}:")
+    assert lines[log + 2] == "   | FATAL:  recovery ended before configured recovery target was reached"
+    assert lines[-1].startswith(f"FAIL: psql failed in {d.WH_DRILL}: ") and "No such file or directory" in lines[-1] and log < len(lines) - 1
+    assert [c for c in calls if c[:2] == ["docker", "rm"]] == [["docker", "rm", "-f", "-v", "pgdt_wh_drill"]] and docker.containers == {}
+    assert not any(WH_KEY in line for line in lines)
 
 
 def test_the_options_of_the_warehouse_drill_are_checked_before_anything_runs(capsys):
