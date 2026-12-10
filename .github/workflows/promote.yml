@@ -61,16 +61,16 @@ permissions:
 defaults:
   run:
     # The record job runs on the Windows host, which has Windows PowerShell 5.1, and its execution policy refuses the runner's generated scripts. The status job
-    # runs on the runner pool on ESI and declares bash for itself.
+    # runs on a GitHub-hosted runner and declares bash for itself.
     shell: powershell -NoProfile -ExecutionPolicy Bypass -Command ". '{0}'"
 
 jobs:
   status:
     name: recorded production deployments (read-only)
     # Only a dispatch from main runs: a dispatch from another branch would run that branch's promote.py.
-    if: ${{ (github.ref == 'refs/heads/main' && inputs.action == 'status') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    # A read of GitHub's deployment records needs no image record and no host: the runner pool on ESI (RUNBOOK, "Runner pool on ESI").
-    runs-on: [self-hosted, linux, x64, esi]
+    if: ${{ github.ref == 'refs/heads/main' && inputs.action == 'status' }}
+    # A read of GitHub's deployment records needs no image record and no host: a GitHub-hosted runner.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
       run:

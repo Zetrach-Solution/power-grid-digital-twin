@@ -2,8 +2,9 @@ name: setup-pgdt
 description: >-
   The Python environment of a PGDT CI job: a venv from requirements_lock.txt with uv, and the repository installed into it
   (`-e . --no-deps --no-build-isolation`). One recipe for every workflow, so a runner label or a service account cannot make one workflow differ from
-  another: orchestration/setup_pgdt_env.ps1 on a Windows runner, and the same three uv steps in bash on a Linux runner (the runner pool on ESI, whose
-  image carries uv, Python 3.12 and the environment of the lock it was built from, used when the checkout's lock is that one). Run after actions/checkout.
+  another: orchestration/setup_pgdt_env.ps1 on a Windows runner, and the same three uv steps in bash on a Linux runner: on a GitHub-hosted one with uv from
+  astral-sh/setup-uv (its cache keyed on the lock), on the runner pool on ESI with the image's uv, Python 3.12 and the environment of the lock it was built
+  from, used when the checkout's lock is that one. Run after actions/checkout.
 
 inputs:
   directory:
@@ -29,11 +30,18 @@ runs:
         & "$env:GITHUB_WORKSPACE\orchestration\setup_pgdt_env.ps1" -Directory $env:DIRECTORY @extra
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-    # On the runner pool the image already holds the locked environment (.devcontainer/Dockerfile: VIRTUAL_ENV=/opt/venv, built from requirements_lock.txt with every
-    # hash checked, and that lock's sha256 in /opt/venv/.pgdt-lock-sha256). When this checkout's lock has the same sha256, .venv is a link to it and only the
-    # repository's editable install runs here (seconds, not the 40 s a build from the lock took). Any other lock, or no such environment, builds .venv from the lock
-    # as before, so the lock stays the only dependency truth: an image not yet rebuilt after a lock change costs time and a warning, never a wrong package. The
-    # container is the job's own and is removed with it, so the editable install never reaches another job.
+    # A GitHub-hosted runner has no uv: Astral's action installs it and keeps uv's cache between runs, keyed on the lock. Pinned by commit (v10.1.0).
+    - name: uv, with its cache keyed on the lock (GitHub-hosted runners)
+      if: ${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}
+      uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4   # v10.1.0
+      with:
+        enable-cache: true
+        cache-dependency-glob: requirements_lock.txt
+
+    # On the runner pool on ESI the image already holds the locked environment (.devcontainer/Dockerfile: VIRTUAL_ENV=/opt/venv, built from requirements_lock.txt with
+    # every hash checked, and that lock's sha256 in /opt/venv/.pgdt-lock-sha256). When this checkout's lock has the same sha256, .venv is a link to it and only the
+    # repository's editable install runs here. Any other lock, or no such environment (a GitHub-hosted runner), builds .venv from the lock, so the lock stays the
+    # only dependency truth: an image not yet rebuilt after a lock change costs time and a warning, never a wrong package.
     - name: build the environment from the lock file (Linux)
       if: ${{ runner.os == 'Linux' }}
       shell: bash

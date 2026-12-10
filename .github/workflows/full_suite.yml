@@ -1,9 +1,9 @@
 # The whole unit suite on main: on every push to main that touches code or what the tests read, every night and on demand. A pull request runs the whole suite
 # too (gates.yml, job `unit`), but on its own merge with the main of that moment; this run tests main as merged, so two pull requests that each pass alone and
 # fail together are found here, and it is the run that measures coverage. It reads and tests only: no database, no writes. So it runs where the pull request's
-# unit job runs, on the runner pool on ESI (RUNBOOK, "Runner pool on ESI"), in bash, in the same image. The few tests that run only on Windows (they skip
-# themselves elsewhere: the database lock's file-sharing rules, the secrets file's ACL, the database stack's start script under Windows PowerShell, the exposure
-# check's failed read) are skipped here as in the pull request's job: no CI job runs them, only a run of the suite on Windows by hand.
+# unit job runs, on a GitHub-hosted runner, in bash. The few tests that run only on Windows (they skip themselves elsewhere: the database lock's file-sharing
+# rules, the secrets file's ACL, the database stack's start script under Windows PowerShell, the exposure check's failed read) are skipped here as in the pull
+# request's job: no CI job runs them, only a run of the suite on Windows by hand.
 #
 # Why on push to main: GitHub's scheduler dropped or delayed this workflow's nightly run (the last one fired 5 h late, the 2026-11-23 one not at all), and a test
 # added after the last full run turned main red for 11 h (2026-11-23, Zetrach-Solution/power-grid-dt-history#1762). A push run says so about 7 minutes after the merge that caused it. A burst of
@@ -45,8 +45,7 @@ defaults:
 jobs:
   full:
     name: unit tests, whole suite (no database)
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -63,8 +62,8 @@ jobs:
           PYTHONUTF8: "1"
           DT_DB_CONTAINER: none-no-db
           DT_DSN: ""
-        # PGDT_CPUS is the pool scaler's CPU allotment for the container, as in the pull request's unit job; the step fails if it is unset rather than guess.
-        run: .venv/bin/python -m pytest tests -q -n "${PGDT_CPUS:?the ESI pool scaler sets it}" -p no:cacheprovider --cov --cov-report=xml --cov-report=json
+        # One worker per CPU of the runner, as in the pull request's unit job.
+        run: .venv/bin/python -m pytest tests -q -n "$(nproc)" -p no:cacheprovider --cov --cov-report=xml --cov-report=json
       # Coverage is reported, never a gate: no threshold, and neither step below can fail the job.
       - name: coverage per package, in the log and the step summary
         if: ${{ !cancelled() }}

@@ -4,10 +4,11 @@
 # (capped at DIFF_LINES lines; above the cap the first part is reviewed and the comment says so), gives it to one pass of the model, and posts:
 #   - one pull request comment, the review;
 #   - one review of the reviewer App at the head: an approval (a thumbs-up) when the findings' `blocking` list is empty and no changed path is a
-#     firewall_widening path (governance/review_decision.py), otherwise changes requested, which the relay (agent_job_trigger.yml) turns into the
-#     agent's revision.
+#     firewall_widening path (governance/review_decision.py), otherwise changes requested; a revision is started by an `@claude` comment on the
+#     pull request (claude.yml).
 # The model has no tools, no checkout of the head and no credential: the diff is in its prompt, and the token that writes (the reviewer App's) is made
-# after the model step. Nothing here builds an environment, installs anything or runs the pull request's code. The ruleset of main still requires the
+# after the model step. Nothing here builds an environment or runs the pull request's code; the one install is Claude Code itself, at the version
+# .devcontainer/Dockerfile pins (CLAUDE_CODE_VERSION), on a GitHub-hosted runner. The ruleset of main still requires the
 # checks and the code owners, so the approval does not wait for them. One review per head: a push cancels the superseded review, and a head the App has
 # reviewed already is left alone.
 #
@@ -40,14 +41,14 @@ env:
 jobs:
   review:
     name: "review: the model reads the diff"
-    # The first condition is one parenthesised group, so that the same-repository clause comes after it (governance/runner_labels.py).
+    # A fork's pull request starts no review: the job holds the reviewer App's key, so its head must be a branch of this repository.
     if: >-
       (github.event.pull_request.user.login == 'pgdt-agents[bot]' && github.event.pull_request.draft == false &&
       github.event.pull_request.base.ref == github.event.repository.default_branch) &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
       (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, linux, x64, esi]
-    timeout-minutes: 3
+    runs-on: ubuntu-latest
+    # The model's two minutes, the install of Claude Code and the reads and posts around them.
+    timeout-minutes: 4
     concurrency:
       # One review per pull request. A push cancels the review of the head it superseded.
       group: reviewer-review-${{ github.event.pull_request.number }}
@@ -103,21 +104,23 @@ jobs:
           jq -c . .github/onloop/reviewer.schema.json > "$t/schema.json"
           echo "the diff has ${total} lines"
 
-      # The pool's image carries Claude Code at the version the agent jobs use (.devcontainer/Dockerfile); the action's own installer reaches a host the
-      # egress allowlist does not hold.
-      - name: the image's Claude Code
+      # Claude Code at the version the agent jobs' image pins (.devcontainer/Dockerfile, CLAUDE_CODE_VERSION, read from main's copy): one npm package, no action.
+      - name: Claude Code, at the version the image pins
         id: claude
         if: ${{ steps.pr.outputs.pr != '' }}
         run: |
           set -euo pipefail
-          path="$(command -v claude)" || { echo "::error::the runner image has no claude on PATH"; exit 1; }
+          version="$(sed -n 's/^ARG CLAUDE_CODE_VERSION=\([0-9][0-9.]*\)$/\1/p' .devcontainer/Dockerfile)"
+          [ -n "$version" ] || { echo "::error::.devcontainer/Dockerfile names no CLAUDE_CODE_VERSION"; exit 1; }
+          npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${version}"
+          path="$(command -v claude)" || { echo "::error::no claude on PATH after the install"; exit 1; }
           echo "path=${path}" >> "$GITHUB_OUTPUT"
           echo "claude at ${path}: $("$path" --version)"
 
-      # The image's Claude Code, called directly: no action and nothing installed. The marketplace action installed its own JavaScript packages on
-      # every review, through the egress allowlist, and on PR #688 that alone outlasted the job's three minutes. The prompt and the diff are a file; the model
-      # gets no tools and no GitHub token, and answers once in the schema's shape (--json-schema: the result's structured_output).
-      - name: review (the image's Claude Code, one pass, no tools, nothing installed, no GitHub token)
+      # Claude Code, called directly: no action. The marketplace action installed its own JavaScript packages on every review, and on PR #688 that alone
+      # outlasted the job's three minutes. The prompt and the diff are a file; the model gets no tools and no GitHub token, and answers once in the schema's
+      # shape (--json-schema: the result's structured_output).
+      - name: review (Claude Code, one pass, no tools, no GitHub token)
         id: model
         if: ${{ steps.pr.outputs.pr != '' }}
         timeout-minutes: 2

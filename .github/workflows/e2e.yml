@@ -2,17 +2,14 @@
 #
 # What they run against: three Vite development servers that web/playwright.config.ts starts, which serve the synthetic fixtures (web/src/data/fixture.ts). No database,
 # no publication API, nothing off the machine: a spec that needs a basemap tile or a PMTiles file answers it itself. The dev server reads the product copy through the
-# locked Python environment (web/scripts/publishedCopy.ts), so the job links or builds it, without installing the repository.
+# locked Python environment (web/scripts/publishedCopy.ts), so the job builds it, without installing the repository.
 #
 # When: on request only (workflow_dispatch), in no tier of the gates (the project lead's ruling of 2026-12-08, issue #610). The product is not live yet, and front-end
-# changes are checked by hand in the UI inner loop, so the specs left CI: no pull_request, no merge_group and no push trigger, and no `changes` job. A manual run runs
-# every shard, whatever changed. The PR gate (T1) and the merge queue (T2) of gates.yml do not wait for this workflow, and the ruleset requires none of its checks.
-# This stays its own workflow, not jobs of gates.yml, so that a run on request cannot hold the reviewer, which starts on gates.yml's success (reviewer.yml).
+# changes are checked by hand in the UI inner loop, so the specs left CI: no pull_request and no push trigger, and no `changes` job. A manual run runs every shard,
+# whatever changed. The pull request gate of gates.yml does not wait for this workflow, and the ruleset requires none of its checks.
 #
-# Where: the runner pool on ESI (RUNBOOK, "Runner pool on ESI"), one new container per job. The runner image carries Node.js and the headless shell of the Playwright
-# version web/package-lock.json locks, with the system libraries and fonts it needs (.devcontainer/Dockerfile, PLAYWRIGHT_VERSION): the runner's egress allowlist
-# does not reach Playwright's download hosts, so the job checks the version and downloads no browser. Each job has its own network namespace, so the three servers
-# keep their fixed ports.
+# Where: GitHub-hosted runners (the project lead, 2026-12-09), one new virtual machine per job, so the three servers keep their fixed ports. actions/setup-node
+# installs the Node.js web/.nvmrc names, and Playwright installs the headless shell of the version web/package-lock.json locks, with its system libraries.
 #
 # How: eight shards (2026-12-03; one container took 1,409-1,489 s). Each runs `npx playwright test` with PGDT_E2E_SHARD=I/8, which web/e2e/shard.ts turns into the
 # spec files whose path hashes to shard I by the unit tests' rule (tests/ci_shard.py). A spec file is the unit, not Playwright's --shard, which splits a file's three
@@ -37,8 +34,7 @@ concurrency:
 jobs:
   e2e:
     name: "end-to-end (web/e2e), shard ${{ matrix.shard }} of ${{ strategy.job-total }}"
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false        # every shard reports
@@ -53,15 +49,15 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4.4.0
 
-      - name: node is the major version web/ pins
-        run: |
-          want="$(tr -d '[:space:]' < .nvmrc)"; want="${want%%.*}"
-          have="$(node --version)"; have="${have#v}"; have="${have%%.*}"
-          if [ "$have" != "$want" ]; then echo "::error::node $have is installed, web/.nvmrc names $want"; exit 1; fi
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020   # v4.4.0
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
 
       # Python, for one reader: the product copy goes into the build and the tests through the copy loader's own rule (web/scripts/publishedCopy.ts runs
       # web/scripts/bundle_rows.py, whose dt.core imports numpy). Those scripts run isolated (-I) and put the repository on sys.path themselves, so the locked
-      # packages are all they need: no repository install, and on the runner pool the image's environment is linked as it is (2026-12-03: 25 s before).
+      # packages are all they need: no repository install.
       - name: the Python environment from the lock file, for the product copy's reader (no repository install)
         uses: ./.github/actions/setup-pgdt
         with:
@@ -70,19 +66,13 @@ jobs:
       - name: install from the lock file
         run: npm ci --no-audit --no-fund
 
+      # The headless shell the config names (see web/playwright.config.ts for why not the installed Chrome), at the version the lock installed, with its system
+      # libraries (--with-deps).
       - name: the browser of the locked Playwright version
-        run: |
-          # The headless shell the config names (see web/playwright.config.ts for why not the installed Chrome), from the runner image. A lock that moves Playwright
-          # needs the image rebuilt at the same version first: the egress allowlist does not reach Playwright's download hosts, so this stops by name instead.
-          locked="$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")"
-          if [ "$locked" != "${PGDT_PLAYWRIGHT_VERSION:-}" ]; then
-            echo "::error::web/package-lock.json locks Playwright $locked, the runner image carries '${PGDT_PLAYWRIGHT_VERSION:-none}': raise PLAYWRIGHT_VERSION and PLAYWRIGHT_CORE_INTEGRITY in .devcontainer/Dockerfile and rebuild the image (RUNBOOK, \"Runner pool on ESI\")"
-            exit 1
-          fi
-          npx playwright install --only-shell chromium     # present in the image: a check, it downloads nothing
+        run: npx playwright install --with-deps --only-shell chromium
 
       - name: the specs of this shard
-        # The job's container is its own network namespace, so the servers take web/e2e/ports.ts's fixed ports (18950, 18951, 18953); nothing else binds them.
+        # The job's virtual machine is its own, so the servers take web/e2e/ports.ts's fixed ports (18950, 18951, 18953); nothing else binds them.
         env:
           PGDT_E2E_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
         run: npx playwright test
@@ -102,8 +92,8 @@ jobs:
     name: end-to-end (web/e2e)
     # Passes only when every shard passed; runs whatever they concluded, so a failed shard fails it rather than skipping it. It checks out and runs nothing.
     needs: [e2e]
-    if: ${{ (!cancelled()) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    runs-on: [self-hosted, linux, x64, esi]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: every shard of the end-to-end specs passed

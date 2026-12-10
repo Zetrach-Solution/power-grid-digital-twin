@@ -62,9 +62,9 @@ def test_the_declared_runners_cover_every_selected_label_set_and_no_deploy_runne
     assert rl.runner_findings(runners, ROOT) == []
 
 
-# The jobs that stay on the Windows host's runners, and why (to-do row E8). Every other self-hosted job runs on the runner pool on ESI, in bash:
-# the database job on the runners labelled esi-db (E10), the only ones that reach the development database, and every other on those labelled esi.
-POOL = ["self-hosted", "linux", "x64", "esi"]
+# The jobs that stay on self-hosted runners, and why (the project lead, 2026-12-09): every job that needs no database runs on GitHub-hosted runners. The jobs that
+# need the development database run on the runner pool on ESI, in bash, on the runners labelled esi-db (E10), the only ones that reach it; the jobs that need
+# the Windows host stay on its runners (to-do row E8).
 DATABASE_POOL = ["self-hosted", "linux", "x64", "esi-db"]
 DATABASE_JOBS = {("gates.yml", "gates"), ("claude_db.yml", "work")}      # the database agent job (decision 0066)
 WINDOWS_HOST_JOBS = {
@@ -74,7 +74,7 @@ WINDOWS_HOST_JOBS = {
 }
 
 
-def test_every_self_hosted_job_runs_on_the_pool_in_bash_except_the_ones_the_windows_host_holds():
+def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_database_job_runs_on_the_pool_in_bash():
     seen, on_database, bad = set(), set(), []
     for f in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         wf = yaml.safe_load(f.read_text(encoding="utf-8"))
@@ -85,15 +85,15 @@ def test_every_self_hosted_job_runs_on_the_pool_in_bash_except_the_ones_the_wind
                 continue
             if (f.name, name) in WINDOWS_HOST_JOBS:
                 seen.add((f.name, name))
-                assert labels != POOL, f"{f.name}:{name} is listed as held by the Windows host but runs on the pool"
+                assert labels != DATABASE_POOL, f"{f.name}:{name} is listed as held by the Windows host but runs on the pool"
                 continue
             shell = ((job.get("defaults") or {}).get("run") or {}).get("shell", default_shell)
             runs = [s for s in job.get("steps", []) if "run" in s]
             text = yaml.safe_dump(job.get("steps", []))
             if labels == DATABASE_POOL:
                 on_database.add((f.name, name))
-            elif labels != POOL:
-                bad.append(f"{f.name}:{name} runs on {labels}")
+            else:
+                bad.append(f"{f.name}:{name} runs on {labels}: a job that needs neither the database nor the Windows host runs on ubuntu-latest")
             if runs and any(s.get("shell", shell) != "bash" for s in runs):
                 bad.append(f"{f.name}:{name} has a step whose shell is not bash")
             if ".venv/Scripts" in text or "$env:" in text or "$LASTEXITCODE" in text:
@@ -110,7 +110,7 @@ def test_every_self_hosted_job_runs_on_the_pool_in_bash_except_the_ones_the_wind
 
 def test_every_self_hosted_job_runs_for_a_fork_s_event_only_when_its_head_is_this_repository():
     found, seen = rl.fork_findings(ROOT)
-    assert found == [] and seen >= 14, (found, seen)
+    assert found == [] and seen >= 5, (found, seen)                                            # the database jobs and the Windows host's
     review = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]
     assert rl.SAME_REPOSITORY["pull_request_target"] in rl.condition(review)                # a fork's pull request starts no review
     base_copy = {wf for wf, doc in rl.load_workflows(ROOT).items() if rl.triggers(doc) & rl.BASE_COPY_EVENTS}

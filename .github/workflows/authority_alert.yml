@@ -30,9 +30,9 @@ defaults:
 jobs:
   alert:
     name: open the alert issue
-    if: ${{ (github.event.pull_request.merged == true) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    # The runner pool on ESI (RUNBOOK, "Runner pool on ESI"): the job reads and writes GitHub's REST API with curl and jq from the runner image, and reaches nothing else.
-    runs-on: [self-hosted, linux, x64, esi]
+    if: ${{ github.event.pull_request.merged == true }}
+    # GitHub-hosted: the job reads and writes GitHub's REST API with the runner's curl and jq, and reaches nothing else.
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read

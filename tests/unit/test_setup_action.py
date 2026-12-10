@@ -5,6 +5,7 @@ could not find uv. One recipe, `.github/actions/setup-pgdt` over `orchestration/
 Python without it.
 """
 import pathlib
+import re
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 ACTION = "./.github/actions/setup-pgdt"
 # jobs that run Python without the action, with the reason
 EXEMPT = {
-    ("gates.yml", "changes"): "runs only the base's contract_scope.py, which reads the standard library, with the runner image's own python3 -I -S",
+    ("gates.yml", "changes"): "runs only the base's contract_scope.py, which reads the standard library, with the runner's own python3 -I -S",
 }
 
 
@@ -70,6 +71,18 @@ def test_there_is_one_recipe_for_the_environment():
 def test_the_action_manifest_is_a_valid_mapping_with_its_steps():
     m = yaml.safe_load((ROOT / ".github" / "actions" / "setup-pgdt" / "action.yml").read_text(encoding="utf-8"))
     assert isinstance(m, dict) and m["runs"]["using"] == "composite" and m["runs"]["steps"][0]["shell"]
+
+
+def test_a_github_hosted_runner_gets_uv_from_astrals_action_with_its_cache_before_the_linux_step():
+    """A GitHub-hosted runner has no uv; the runner pool's image has one, so the action runs there only on a hosted runner (2026-12-09)."""
+    m = yaml.safe_load((ROOT / ".github" / "actions" / "setup-pgdt" / "action.yml").read_text(encoding="utf-8"))
+    steps = m["runs"]["steps"]
+    uv = [i for i, s in enumerate(steps) if str(s.get("uses", "")).startswith("astral-sh/setup-uv@")]
+    assert len(uv) == 1 and uv[0] < steps.index(_linux_step())
+    step = steps[uv[0]]
+    assert re.fullmatch(r"astral-sh/setup-uv@[0-9a-f]{40}", step["uses"])                                    # pinned by commit
+    assert step["if"] == "${{ runner.os == 'Linux' && runner.environment == 'github-hosted' }}"
+    assert step["with"] == {"enable-cache": True, "cache-dependency-glob": "requirements_lock.txt"}
 
 
 def _linux_step():
