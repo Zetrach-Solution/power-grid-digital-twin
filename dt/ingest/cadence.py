@@ -11,6 +11,9 @@ written once, in the catalogue; neither a DAG file nor this module holds a sourc
   1   cannot be judged: a table has no catalogue row, a cadence outside the words below, the tables disagree, the catalogue cannot be read,
       or the run id names no day. A red task, never a load on a guess.
 
+The run's day is read from its run id, `scheduled__<time>`: for a cron schedule Airflow 3 names the run by the time it fires (its default
+timetable, CronTriggerTimetable), so the 15:00 Tokyo run of 1 April is `scheduled__<1 April, 06:00 UTC>`, and its day in Tokyo is 1 April.
+
 The words of `update_freq` this module reads (CADENCES), and the day of a scheduled run that is due, in Tokyo time:
   daily               every day
   monthly             the 1st of each month
