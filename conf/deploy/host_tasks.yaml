@@ -247,11 +247,13 @@ wsl_timers:
         WantedBy=timers.target
   Airflow database backup:
     schedule: daily 03:15, Persistent=true (a missed run starts when the account's systemd next runs)
-    command: db/archive_warehouse.py on pgdt_airflow_db, the WSL clone's copy, pinging the check itself (--healthcheck)
-    healthchecks: [airflow-db-backup-wsl]
+    command: db/archive_warehouse.py on pgdt_airflow_db, the WSL clone's copy, with --healthcheck naming a retired check
+    healthchecks: []
     enabled: false
     # Disabled at to-do E13's cut-over: Airflow's metadata database of record is pgdt_airflow_db of the ESI account pgdt-svc, backed up by
-    # svc_host_timers' Airflow database backup. The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's; it
+    # svc_host_timers' Airflow database backup, whose check is airflow-db-backup-svc. The check airflow-db-backup-wsl is retired from
+    # orchestration/healthchecks_sync.py CHECKS (the free plan's limit); the unit is left as it is, and its --healthcheck names a check
+    # liveness_ping no longer knows, so a run would log `failed` for the ping and keep its own exit code. The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's; it
     # shares it with the warehouse backup (below). Inside the container each run's dump is named by its own start second.
     units:
       pgdt-airflow-db-backup-wsl.service: |
@@ -313,10 +315,14 @@ wsl_timers:
         WantedBy=timers.target
   warehouse backup:
     schedule: daily 02:00, Persistent=true (a missed run starts when the account's systemd next runs)
-    command: db/archive_warehouse.py on the deployment's database container, the WSL clone's copy, pinging the check itself (--healthcheck)
-    healthchecks: [warehouse-backup-wsl]
+    command: db/archive_warehouse.py on the deployment's database container, the WSL clone's copy, with --healthcheck naming a retired check
+    healthchecks: []
     enabled: true
     # The frozen Windows warehouse's backup (to-do E13: the warehouse of record is backed up on ESI by svc_host_timers' warehouse backup).
+    # Its check warehouse-backup-wsl is retired from orchestration/healthchecks_sync.py CHECKS: its subject is frozen and read-only since T0
+    # (2026-12-04) and archived, and the record's backup has its own check, warehouse-backup-svc. The unit is left as it is: its
+    # --healthcheck names a check liveness_ping no longer knows, so each run logs `ping warehouse-backup-wsl: failed` in archive_warehouse.log
+    # without a call, and the backup's exit code is its own.
     # The copy is read-only from T0 but keeps exp_estimation, which research may write, so it is still backed up and
     # sealed. Its archives have no off-site copy: the kind warehouse is ESI's (the off-site copy below names pub and keycloak). The only
     # writer of this folder's warehouse archives since 2026-12-01 (lane G, step 5; the Windows task ${PGDT_LEGACY_TASK_PREFIX}Backup is disabled).
@@ -715,13 +721,19 @@ user_host_services:
 # would each prune the other's copies; the WSL off-site copy names pub and keycloak). The WSL Airflow database backup is disabled in the
 # same change; the WSL warehouse backup stays, for the frozen Windows copy. The four pgdt-warehouse-pitr timers (pgBackRest, decision
 # 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
-# one run by hand. No Healthchecks check pings them: the account has no state folder for the ping URLs, so the WSL check airflow-db-backup-wsl
-# stays declared on its timer and is paused (RUNBOOK, "The data platform on ESI") until the pings move here.
+# one run by hand. Each backup unit, the pgBackRest check unit and the drill unit pings its Healthchecks check (the `-svc` checks of
+# orchestration/healthchecks_sync.py) as pgdt-pub-backup-wsl does: start before the run (ExecStartPre, `-` so a failed ping never stops it),
+# then success or fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). Each job class has its own check, so a success of one job
+# never clears another job's failure: the three backups, the pgBackRest repository (warehouse-pitr-check-svc) and the drill
+# (restore-drill-svc). The full, diff and incr backups ping nothing: their outcome is monitored, not each run. The hourly check unit's
+# freshness judge fails when the newest backup is over 26 h old, the newest full over 8 days or WAL archiving fails, so a failed or missing
+# backup of any type shows on warehouse-pitr-check-svc (the free plan's check limit). The account has no state folder: orchestration/liveness_ping.py reads each URL from the folder the host setting PGDT_HEALTHCHECKS_DIR names, and a file not
+# there yet warns and exits 0 (RUNBOOK, "The record upgrade, as `pgdt-svc`"). Each check's period is read from its timer's OnCalendar= lines.
 svc_host_timers:
   warehouse backup:
     schedule: daily 02:00 Tokyo time, Persistent=true
-    command: db/archive_warehouse.py on pgdt-db, the clone ~/pgdt/repo's copy; the folder (DT_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
-    healthchecks: []
+    command: db/archive_warehouse.py on pgdt-db, the clone ~/pgdt/repo's copy; the folder (DT_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file; the Healthchecks start and end pings in the unit
+    healthchecks: [warehouse-backup-svc]
     enabled: true
     # The WSL timer pgdt-warehouse-backup-wsl's run, on this account's warehouse (the deployment's container, pgdt-db). 7-Zip is 7zz of
     # ~/.local/bin (install_user_env.sh --role svc), on the PATH environment.d gives the account's systemd. Its log is in ~/pgdt/logs,
@@ -736,7 +748,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-backup-svc start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --log %h/pgdt/logs/archive_warehouse.log
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-backup-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-backup-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=30min
@@ -753,8 +767,8 @@ svc_host_timers:
         WantedBy=timers.target
   Airflow database backup:
     schedule: daily 03:15 Tokyo time, Persistent=true
-    command: db/archive_warehouse.py on pgdt_airflow_db, the clone ~/pgdt/repo's copy, into the same folder as the warehouse backup
-    healthchecks: []
+    command: db/archive_warehouse.py on pgdt_airflow_db, the clone ~/pgdt/repo's copy, into the same folder as the warehouse backup; the Healthchecks start and end pings in the unit
+    healthchecks: [airflow-db-backup-svc]
     enabled: true
     # The WSL timer pgdt-airflow-db-backup-wsl's run: the database, container, role and floor of pgdt_airflow_db (svc_host_services,
     # pgdt-airflow-db.service). Its archives share DT_BACKUP_DIR with the warehouse's, each kind's retention by its own <db>_ name; the
@@ -769,7 +783,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py airflow-db-backup-svc start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py --container pgdt_airflow_db --database airflow --user airflow --min-bytes 4096 --log %h/pgdt/logs/archive_airflow.log
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py airflow-db-backup-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py airflow-db-backup-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=30min
@@ -786,8 +802,8 @@ svc_host_timers:
         WantedBy=timers.target
   off-site copy:
     schedule: daily 04:00 Tokyo time, Persistent=true
-    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the clone ~/pgdt/repo's copy, with rclone of ~/.local/bin to the remote the host settings PGDT_OFFSITE_REMOTE and PGDT_RCLONE_CONFIG_FILE name
-    healthchecks: []
+    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the clone ~/pgdt/repo's copy, with rclone of ~/.local/bin to the remote the host settings PGDT_OFFSITE_REMOTE and PGDT_RCLONE_CONFIG_FILE name; the Healthchecks start and end pings in the unit
+    healthchecks: [offsite-backup-svc]
     enabled: true
     # The WSL timer pgdt-offsite-backup-wsl's run (RUNBOOK, "Off-site copy (OneDrive)"): the newest encrypted archive of each backup folder
     # of this account's host env file to the remote. Each kind has one writer: this account's host env file sets
@@ -804,7 +820,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-svc start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py offsite --log %h/pgdt/logs/archive_offsite.log
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-svc fail; fi; exit 0'
         TimeoutStartSec=3h
       pgdt-offsite-backup.timer: |
         [Unit]
@@ -823,9 +841,9 @@ svc_host_timers:
     healthchecks: []
     enabled: false
     # Written disabled: the Lead enables the four pgdt-warehouse-pitr timers after the first full backup, by hand (RUNBOOK, "Point-in-time
-    # recovery of the warehouse (pgBackRest)"). No Healthchecks check: this account has no state folder for the ping URLs (E28 moves the
-    # reporting); the unit ends failed on any problem, and governance/check_backup_fresh.py --pgbackrest judges the repository every
-    # hour. The tool's own retention (`expire`) runs with each backup: two fulls with their differentials, incrementals and WAL. The limit,
+    # recovery of the warehouse (pgBackRest)"). No Healthchecks check of its own: the unit ends failed on any problem, and the hourly
+    # check unit's governance/check_backup_fresh.py --pgbackrest fails warehouse-pitr-check-svc when the newest full is over 8 days old.
+    # The tool's own retention (`expire`) runs with each backup: two fulls with their differentials, incrementals and WAL. The limit,
     # 6 h, is a hung run's, not a normal one's; the nice and idle I/O class keep it from the warehouse's own work.
     units:
       pgdt-warehouse-pitr-full.service: |
@@ -856,8 +874,8 @@ svc_host_timers:
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup; the differential backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
-    # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). The 90-minute limit ends
-    # it before the 7-Zip dump of 02:00 (pgdt-warehouse-backup).
+    # Written disabled, as the full backup's timer, and with no check of its own for the same reason: warehouse-pitr-check-svc fails when
+    # the newest backup is over 26 h old. The 90-minute limit ends it before the 7-Zip dump of 02:00 (pgdt-warehouse-backup).
     units:
       pgdt-warehouse-pitr-diff.service: |
         [Unit]
@@ -887,8 +905,8 @@ svc_host_timers:
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup; the incremental backup of the warehouse of record's pgBackRest repository (decision 0062)
     healthchecks: []
     enabled: false
-    # Written disabled, as the full backup's timer, and without a Healthchecks check for the same reason (E28). Saturday's 20:30 is left
-    # out because the full backup starts at 20:00 that evening and holds its own lock.
+    # Written disabled, as the full backup's timer, and with no check of its own for the same reason (warehouse-pitr-check-svc judges the
+    # outcome). Saturday's 20:30 is left out because the full backup starts at 20:00 that evening and holds its own lock.
     units:
       pgdt-warehouse-pitr-incr.service: |
         [Unit]
@@ -917,12 +935,16 @@ svc_host_timers:
         WantedBy=timers.target
   warehouse PITR check:
     schedule: hourly at :20 Tokyo time, Persistent=true
-    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check, then governance/check_backup_fresh.py --pgbackrest pgdt-db; the clone ~/pgdt/repo's copy
-    healthchecks: []
+    command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check, then governance/check_backup_fresh.py --pgbackrest pgdt-db; the clone ~/pgdt/repo's copy; the Healthchecks start and end pings in the unit
+    healthchecks: [warehouse-pitr-check-svc]
     enabled: false
     # `pgbackrest check` forces a WAL switch and proves the archive path end to end; the freshness judge then reads the repository and
-    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, so it shows in `systemctl --user --failed` until E28
-    # reports it; no Healthchecks check, as the backups' timers. Written disabled with them.
+    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, which pings warehouse-pitr-check-svc fail; the judge
+    # fails when the newest backup is over 26 h old, the newest full over 8 days or WAL archiving fails, so this one check carries the
+    # outcome of the full, diff and incr backups, which ping nothing. While pgdt-warehouse-pitr-full.service runs (`systemctl --user
+    # is-active` says active or activating, a oneshot's state during its run) it holds the backup lock, so `pgbackrest check` is skipped
+    # with a one-line note in the journal and that step exits 0: the hourly check does not page on the full backup's lock, and a full that
+    # fails or never ends shows once the newest full passes 8 days. Written disabled with them.
     units:
       pgdt-warehouse-pitr-check.service: |
         [Unit]
@@ -933,8 +955,10 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc start
+        ExecStart=/bin/sh -c 'if systemctl --user is-active pgdt-warehouse-pitr-full.service | grep -qx -e active -e activating; then echo "pgdt-warehouse-pitr-full.service is running and holds the backup lock: pgbackrest check skipped"; else exec %h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check; fi'
         ExecStart=%h/pgdt/repo/.venv/bin/python governance/check_backup_fresh.py --pgbackrest pgdt-db
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=30min
@@ -951,13 +975,14 @@ svc_host_timers:
         WantedBy=timers.target
   restore drill:
     schedule: monthly, the first Sunday 06:00 Tokyo time, Persistent=true
-    command: db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db, the clone ~/pgdt/repo's copy; a point-in-time restore of the warehouse of record into its throwaway pgdt_wh_drill, checked against the running container read-only; written, disabled until the Lead has run it once by hand (RUNBOOK, "Point-in-time recovery of the warehouse (pgBackRest)")
-    healthchecks: []
+    command: db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db, the clone ~/pgdt/repo's copy; a point-in-time restore of the warehouse of record into its throwaway pgdt_wh_drill, checked against the running container read-only; written, disabled until the Lead has run it once by hand (RUNBOOK, "Point-in-time recovery of the warehouse (pgBackRest)"); the Healthchecks start and end pings in the unit
+    healthchecks: [restore-drill-svc]
     enabled: false
     # The drill the to-do E13 carries (gap S4), now the pgBackRest repository's: a restore to the end of the archive, which measures the
     # recovery time (RTO) and the recovery point (RPO) and prints them in the journal. A failed ExecStart= ends the unit failed. No Nice= or
     # idle I/O class: the time measured is the time a recovery would take. The first Sunday at 06:00 is after the night's backups, the
     # off-site copy (04:00), the Docker hygiene (04:30) and the disk budget (05:30). The key file comes from the account's host env file.
+    # Its own check, restore-drill-svc, has the timer's longest gap as its period: a failed drill and a drill that never starts both alarm.
     units:
       pgdt-restore-drill.service: |
         [Unit]
@@ -968,7 +993,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc fail; fi; exit 0'
         TimeoutStartSec=8h
       pgdt-restore-drill.timer: |
         [Unit]

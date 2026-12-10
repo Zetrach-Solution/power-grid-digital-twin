@@ -22,15 +22,23 @@ would take the account past the limit says so too.
 Exit code: 0 when every check is in the wanted state, 1 otherwise. The hand-made check `pgdt-host-liveness` (file key `t0`) is in the table as update-only: its
 period, grace and description are kept in line, it is never created here and its URL file is never rewritten.
 This program does not add ping lines to the jobs themselves; each job's owner does that, with `liveness_ping.py <name>` (and `start` or `fail` as a second argument).
-`airflow-db-backup-wsl` is pinged by `db/archive_warehouse.py --healthcheck airflow-db-backup-wsl` itself, through `liveness_ping.ping`: start, then
-success or fail, from the systemd user timer pgdt-airflow-db-backup-wsl of the WSL account; `warehouse-backup-wsl` the same way by the
-warehouse backup, the systemd user timer pgdt-warehouse-backup-wsl, and `keycloak-backup-wsl` by `db/archive_keycloak.py --healthcheck
-keycloak-backup-wsl`, the systemd user timer pgdt-keycloak-backup-wsl; `offsite-backup-wsl` by `db/archive_warehouse.py offsite
---healthcheck offsite-backup-wsl`, the timer pgdt-offsite-backup-wsl. `pub-backup-wsl` is pinged by its timer's unit (ExecStartPre,
-ExecStopPost).
+`keycloak-backup-wsl` is pinged by `db/archive_keycloak.py --healthcheck keycloak-backup-wsl` itself, through `liveness_ping.ping`: start, then
+success or fail, from the systemd user timer pgdt-keycloak-backup-wsl of the WSL account; `offsite-backup-wsl` the same way by `db/archive_warehouse.py
+offsite --healthcheck offsite-backup-wsl`, the timer pgdt-offsite-backup-wsl. `pub-backup-wsl` is pinged by its timer's unit (ExecStartPre,
+ExecStopPost), and so are the five `-svc` checks of the ESI account pgdt-svc's units (svc_host_timers), one per job class so that a
+success of one job never clears another's failure: one for each of its three backups, `warehouse-pitr-check-svc` for the pgBackRest
+repository and `restore-drill-svc` for the restore drill. The pgBackRest backups (full, diff, incr) have no check of their own: the check
+monitors their outcome, not each run. Its hourly unit runs check_backup_fresh.py --pgbackrest, which fails when the newest backup is over 26 h
+old, the newest full over 8 days or WAL archiving fails, so a failed or missing backup of any type shows on that one check. A period is the
+longest gap between two runs of a timer's OnCalendar= lines (read by host_tasks.timer_calendars, measured by check_result.calendar_gap), the
+shortest over the timers that ping the check. That account has no state folder: `--apply` writes their URL files here, in the Lead's state
+folder, and the Lead copies each, as `<key>.url`, into the account's PGDT_HEALTHCHECKS_DIR (RUNBOOK, "The record upgrade, as `pgdt-svc`").
 The four availability checks, `members-site`, `members-api`, `docker-engine` and `pub-database`, are pinged by `orchestration/availability_ping.py`, which
 probes each service and sends a success or a `/fail` ping. The two `watchdog-*` checks are pinged the same way by `governance/watchdog.py`, one per check it runs.
-The engine has one check, `docker-engine`, and the warehouse backup one, `warehouse-backup-wsl`: the watchdog pings neither.
+The engine has one check, `docker-engine`, and the warehouse of record's backup one, `warehouse-backup-svc`: the watchdog pings neither.
+Retired from the table, its check deleted by hand (this program never deletes one): `warehouse-backup-wsl`, the frozen Windows warehouse's
+backup (frozen and read-only since T0, 2026-12-04), and `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
+watches. The table holds at most ACCOUNT_CHECK_LIMIT - 1 checks, so one slot of the free plan stays free.
 """
 import json
 import os
@@ -54,18 +62,10 @@ TOKEN_CHARS = 8  # a ping URL path segment this long or longer is taken out of a
 # file key (healthchecks_<key>.url) -> check name, what a ping means. No period is typed here: periods() reads each check's from the task, WSL timer
 # or Airflow DAG that pings it (conf/deploy/host_tasks.yaml `healthchecks`, a DAG's schedule), as GET /v1/checks reads its intervals.
 CHECKS = {
-    "warehouse-backup-wsl": ("pgdt-warehouse-backup-wsl", "the warehouse backup, the WSL systemd user timer pgdt-warehouse-backup-wsl, "
-                                                       "02:00 daily, the warehouse database into the WSL account's backup folder, time "
-                                                       "limit 30 minutes: db/archive_warehouse.py --healthcheck pings start, then success "
-                                                       "or a fail ping by its exit code; the reason is in archive_warehouse.log"),
     "pub-backup-wsl": ("pgdt-pub-backup-wsl", "the publication database's backup, the WSL systemd user timer pgdt-pub-backup-wsl, 02:50 daily: "
                                            "db/pub/archive_pub.py, with the start and end pings in the unit"),
     "seal-backups": ("pgdt-seal-backups", "PGDT_SealBackups, 02:30 daily, copies the WSL warehouse backup's new archives to the sealed "
                                          "folder; pings after the copy ends"),
-    "airflow-db-backup-wsl": ("pgdt-airflow-db-backup-wsl", "the WSL systemd user timer pgdt-airflow-db-backup-wsl, 03:15 daily, Airflow's "
-                                                         "metadata database (pgdt_airflow_db) into the WSL account's backup folder, time "
-                                                         "limit 30 minutes: db/archive_warehouse.py --healthcheck pings start, then success "
-                                                         "or a fail ping by its exit code; the reason is in archive_airflow.log"),
     "keycloak-backup-wsl": ("pgdt-keycloak-backup-wsl", "the WSL systemd user timer pgdt-keycloak-backup-wsl, 01:45 daily, the members' "
                                                      "site Keycloak (stack lan) into the WSL account's backup folder, time limit 15 "
                                                      "minutes: db/archive_keycloak.py --healthcheck pings start, then success or a fail "
@@ -75,6 +75,29 @@ CHECKS = {
                                                "encrypted archive of each backup is on the OneDrive remote and verified, or a fail "
                                                "ping naming each kind and step that failed (a plain archive, no room, the upload, the "
                                                "verification); the reason is in archive_offsite.log"),
+    "warehouse-backup-svc": ("pgdt-warehouse-backup-svc", "the warehouse of record's backup, the systemd user timer pgdt-warehouse-backup of "
+                                                         "the ESI account pgdt-svc, 02:00 daily, time limit 30 minutes: the unit pings start, "
+                                                         "then success or fail by its result; the reason is in archive_warehouse.log"),
+    "airflow-db-backup-svc": ("pgdt-airflow-db-backup-svc", "Airflow's metadata database backup, the systemd user timer "
+                                                           "pgdt-airflow-db-backup of the ESI account pgdt-svc, 03:15 daily, time limit 30 "
+                                                           "minutes: the unit pings start, then success or fail by its result; the reason "
+                                                           "is in archive_airflow.log"),
+    "offsite-backup-svc": ("pgdt-offsite-backup-svc", "the off-site copy of the kinds warehouse and airflow, the systemd user timer "
+                                                     "pgdt-offsite-backup of the ESI account pgdt-svc, 04:00 daily, time limit 3 hours: "
+                                                     "the unit pings start, then success or fail by its result; the reason is in "
+                                                     "archive_offsite.log"),
+    "warehouse-pitr-check-svc": ("pgdt-warehouse-pitr-check-svc", "the outcome of the warehouse of record's pgBackRest backups: pgbackrest "
+                                                                 "check and repository freshness (check_backup_fresh.py --pgbackrest), the "
+                                                                 "systemd user timer pgdt-warehouse-pitr-check of the ESI account pgdt-svc, "
+                                                                 "hourly at :20: the unit pings start, then success or fail by its result. It "
+                                                                 "fails when the newest backup is over 26 h old, the newest full over 8 days or "
+                                                                 "WAL archiving fails, so a failed or missing full, diff or incr backup shows "
+                                                                 "here; while the full backup runs, pgbackrest check is skipped and the run "
+                                                                 "stays green; the reason is in the unit's journal"),
+    "restore-drill-svc": ("pgdt-restore-drill-svc", "the warehouse of record's monthly restore drill, the systemd user timer pgdt-restore-drill "
+                                                   "of the ESI account pgdt-svc, the first Sunday 06:00, time limit 8 hours: a point-in-time "
+                                                   "restore into pgdt_wh_drill; the unit pings start, then success or fail by its result; "
+                                                   "the reason and the measured RTO and RPO are in the unit's journal"),
     "retention": ("pgdt-retention", "PGDT_Retention, 03:40 daily"),
     "verify": ("pgdt-verify", "Airflow DAG pgdt_verify (Ubuntu), 05:00 JST daily, about 35 minutes: its last task ping_alive pings only "
                             "when sync_clone, check_contracts, golden_check and verify.py all passed. Silence means a red night, or a night "
@@ -105,6 +128,9 @@ GRACE = {
     "seal-backups": 5400,  # pings after the copy of the night's archives ends
     "verify": 7200,  # more than pgdt_verify's five task limits together (10+45+20+30+2 = 107 min)
     "offsite-backup-wsl": 12600,  # pings start, then the end: past the unit's 3-hour limit, so a killed run alarms as a failed one, not a late one
+    "offsite-backup-svc": 12600,  # the same unit limit, on the ESI account
+    "warehouse-pitr-check-svc": 7200,  # two of its hourly runs
+    "restore-drill-svc": 36000,  # the drill's run, up to its unit's 8-hour limit, plus margin
 }
 # Checks that already exist and whose ping URL is in use: only their period, grace and description are kept in line. Never created here (a new check
 # would have a new URL and the pingers would go quiet), and their URL file is never rewritten.

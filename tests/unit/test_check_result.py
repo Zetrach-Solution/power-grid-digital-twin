@@ -369,3 +369,44 @@ def test_a_hand_back_row_carries_its_outcome_as_a_status_and_names_a_kept_patch(
 def test_a_hand_back_row_that_names_no_kept_patch_or_a_path_outside_the_state_folder_is_refused(outcome, patch, files):
     with pytest.raises(ValueError):
         cr.hand_back_result(outcome, "pgdt_pipeline.hand_back", files=files, patch=patch)
+
+
+# ---- the user-space host's timers (issue #740): a dead-man period read from a .timer unit's OnCalendar= lines
+
+
+@pytest.mark.parametrize(
+    "lines,gap",
+    [
+        (["*-*-* 02:00:00 Asia/Tokyo"], "P1D"),
+        (["Sat *-*-* 20:00:00 Asia/Tokyo"], "P7D"),
+        (["Sun,Mon..Fri *-*-* 00:30:00 Asia/Tokyo"], "P2D"),  # Friday to Sunday
+        (["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun,Mon..Fri *-*-* 20:30:00 Asia/Tokyo"], "PT18H"),  # Sat 14:30 to Sun 08:30
+        (["*-*-* *:20:00 Asia/Tokyo"], "PT1H"),
+        (["Sun *-*-01..07 06:00:00 Asia/Tokyo"], "P35D"),  # five weeks between two first Sundays
+        (["*-*-* 06:00"], "P1D"),
+    ],
+)
+def test_a_timers_period_is_the_longest_gap_between_two_of_its_runs(lines, gap):
+    assert cr.calendar_gap(lines) == gap and cr.seconds(gap)
+
+
+def test_a_timer_with_no_calendar_expression_has_no_period():
+    assert cr.calendar_gap([]) is None
+
+
+@pytest.mark.parametrize("line", ["daily", "*-*-* 02:00:00/5", "2027-01-01 02:00:00", "Sun..Fri *-*-* 00:30:00", "Mon *-*-* 25:00:00"])
+def test_an_oncalendar_line_the_reader_does_not_take_raises_and_is_never_guessed(line):
+    with pytest.raises(ValueError):
+        cr.calendar_gap([line])
+
+
+def test_a_host_timer_that_lists_a_check_sets_its_period_by_its_timer_unit():
+    unit = "[Timer]\nOnCalendar=*-*-* *:20:00 Asia/Tokyo\n"
+    declared = {
+        "svc_host_timers": {
+            "a": {"healthchecks": ["c"], "units": {"pgdt-a.service": "[Service]\n", "pgdt-a.timer": unit}},
+            "b": {"healthchecks": ["c"], "units": {"pgdt-b.timer": "[Timer]\nOnCalendar=Sat *-*-* 20:00:00\n"}},
+            "x": {"healthchecks": [], "units": {"pgdt-x.timer": "[Timer]\nOnCalendar=not read\n"}},  # read only when it pings the check
+        }
+    }
+    assert cr.ping_schedule("c", declared) == ("PT1H", "a") and cr.ping_schedule("d", declared) == (None, None)

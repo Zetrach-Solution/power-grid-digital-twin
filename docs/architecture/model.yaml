@@ -542,14 +542,17 @@ deployment:
 # scheduler: Task Scheduler (the default; the deployment view lists the class in its box) or Airflow (a DAG in Ubuntu; listed under
 # the Airflow instance), so a class is drawn where it runs.
 host_jobs:
-  # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, and ping no check (E28),
-  # so they are listed in `tasks` and add nothing to the drawn line.
+  # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, so they are listed in
+  # `tasks` and add nothing to the drawn line. The check unit, the restore drill and pgdt-svc's three backups each ping their own -svc check;
+  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). The WSL warehouse and
+  # Airflow database backups' checks are retired (the free plan's check limit).
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
             off-site copy WSL timer, pgdt-warehouse-pitr-full (ESI), pgdt-warehouse-pitr-diff (ESI), pgdt-warehouse-pitr-incr (ESI),
             pgdt-warehouse-pitr-check (ESI)]
-    checks: [keycloak-backup-wsl, warehouse-backup-wsl, seal-backups, pub-backup-wsl, airflow-db-backup-wsl, offsite-backup-wsl]
+    checks: [keycloak-backup-wsl, seal-backups, pub-backup-wsl, offsite-backup-wsl,
+             warehouse-backup-svc, airflow-db-backup-svc, offsite-backup-svc, warehouse-pitr-check-svc, restore-drill-svc]
   housekeeping:
     line: "retention 03:40"
     tasks: [PGDT_Retention]

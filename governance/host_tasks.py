@@ -144,6 +144,7 @@ UNIT_DIR = (".config", "systemd", "user")                                       
 UNIT_WANTS = "timers.target.wants"                                                # an enabled timer is linked here
 UNIT_HOST_ENV = (".config", "pgdt", "host.env")                                   # dt/paths.py's default host env file, under that home
 UNIT_ENVIRONMENT = re.compile(r"^Environment=(.*)$", re.M)
+UNIT_CALENDAR = re.compile(r"^OnCalendar=(.+)$", re.M)                           # a .timer unit's calendar line
 UNIT_SCRIPT = re.compile(r"(?<![\w./-])((?:[\w-]+/)+[\w-]+\.py)(?![\w.])")      # a repository script an Exec line runs, by its relative path
 UNIT_END = "PGDT_UNIT_END"                                                        # the heredoc delimiter of render --units
 
@@ -446,6 +447,13 @@ def enabled_host_timers(declared, role):
     """The .timer file names the account of `role` enables: each timer of its sections whose entry is declared enabled, in order."""
     return [u for section in HOST_ROLES[role] if section in HOST_TIMER_SECTIONS
             for entry in (declared.get(section) or {}).values() if entry["enabled"] for u in entry["units"] if u.endswith(".timer")]
+
+
+def timer_calendars(entry):
+    """The calendar expressions of one timer entry of a user-space host section: the value of every OnCalendar= line of its .timer units, in
+    order (dt/publish/check_result.py's calendar_gap() reads a dead-man check's period from them)."""
+    return [m.group(1).strip() for u, text in (entry.get("units") or {}).items() if str(u).endswith(".timer")
+            for m in UNIT_CALENDAR.finditer(str(text))]
 
 
 def unit_environment(text):

@@ -96,7 +96,8 @@ def test_the_smoke_import_covers_every_script_the_jobs_run():
 def test_every_healthchecks_check_is_pinged_by_a_declared_task_or_timer_or_is_pending():
     d = ht.load(DECLARED)
     checks = ht.check_names()
-    assert {"warehouse-backup-wsl", "pub-backup-wsl", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
+    assert {"warehouse-backup-svc", "pub-backup-wsl", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
+    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl"} & checks                    # retired: the free plan's limit
     pinged = ({k for t in d["tasks"].values() for k in t.get("healthchecks", [])} | {k for t in d["wsl_timers"].values() for k in t["healthchecks"]}
               | {k for s in ht.HOST_TIMER_SECTIONS for t in d[s].values() for k in t["healthchecks"]})
     assert pinged <= checks, sorted(pinged - checks)
@@ -212,7 +213,7 @@ def test_every_environment_name_a_declared_unit_sets_is_one_the_code_it_runs_rea
 
 def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accounts_folder():
     """The Airflow database backup is the WSL timer pgdt-airflow-db-backup-wsl (lane G, step 3; its Windows task retired on 2026-12-01): the
-    database, container, role and floor of pgdt_airflow_db, its own Healthchecks check and log, and a folder that is the WSL account's
+    database, container, role and floor of pgdt_airflow_db, its own log, and a folder that is the WSL account's
     DT_BACKUP_DIR (never a Windows placeholder)."""
     d = ht.load(DECLARED)
     timer_entry = d["wsl_timers"]["Airflow database backup"]
@@ -221,8 +222,10 @@ def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accoun
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert "--container pgdt_airflow_db --database airflow --user airflow --min-bytes 4096" in exec_line
     assert ht.unit_scripts(service) == ["db/archive_warehouse.py"] and "PGDT_AirflowDbBackup" not in d["tasks"]
-    assert timer_entry["healthchecks"] == ["airflow-db-backup-wsl"]
-    assert re.findall(r"--healthcheck (\S+)", exec_line) == timer_entry["healthchecks"]
+    # its check is retired (the free plan's limit; airflow-db-backup-svc watches the job): the unit is left as it is, so its --healthcheck
+    # names a check that the table and liveness_ping no longer hold, and the declaration lists none
+    assert timer_entry["healthchecks"] == [] and re.findall(r"--healthcheck (\S+)", exec_line) == ["airflow-db-backup-wsl"]
+    assert "airflow-db-backup-wsl" not in ht.check_names()
     assert "--log ${DT_BACKUP_DIR}/archive_airflow.log" in exec_line and "Environment=DT_BACKUP_DIR=${DT_BACKUP_DIR}" in service
     assert not set(ht.PLACEHOLDER.findall(service)) & ht.WINDOWS_VARIABLES
     assert "ExecStartPre" not in service and "ExecStopPost" not in service, "the script pings itself; a ping in the unit would be a second sender"
@@ -260,7 +263,7 @@ def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_
 
 def test_the_warehouse_backup_is_its_wsl_timer_and_the_seal_copies_its_archive_the_same_night():
     """The warehouse backup is the WSL timer pgdt-warehouse-backup-wsl (lane G, step 5; the database stack's own backup task is disabled since
-    2026-12-01; since to-do E13's cut-over it backs up the frozen Windows copy): the deployment's container and the .env's database (no --container, --database or --user), its own Healthchecks check and
+    2026-12-01; since to-do E13's cut-over it backs up the frozen Windows copy): the deployment's container and the .env's database (no --container, --database or --user), its own
     log, a folder that is the WSL account's DT_BACKUP_DIR (never a Windows placeholder), and a window of its own. It shares that folder with
     the Airflow database backup, so its log is not that backup's. At 02:00 a run of about 7 minutes ends more than PGDT_SealBackups's 10
     minutes before 02:30, so the seal copies that night's archive; the 30-minute limit ends it before the publication backup's 02:50."""
@@ -271,8 +274,10 @@ def test_the_warehouse_backup_is_its_wsl_timer_and_the_seal_copies_its_archive_t
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert ht.unit_scripts(service) == ["db/archive_warehouse.py"]
     assert exec_line.endswith("db/archive_warehouse.py --log ${DT_BACKUP_DIR}/archive_warehouse.log --healthcheck warehouse-backup-wsl")
-    assert twin["healthchecks"] == ["warehouse-backup-wsl"] and task["enabled"] is False and not task.get("healthchecks")
-    assert re.findall(r"--healthcheck (\S+)", exec_line) == twin["healthchecks"]
+    # its check is retired: the frozen Windows warehouse is read-only since T0 and archived. The unit is left as it is, so its
+    # --healthcheck names a check that the table no longer holds, and the declaration lists none
+    assert twin["healthchecks"] == [] and task["enabled"] is False and not task.get("healthchecks")
+    assert "warehouse-backup-wsl" not in ht.check_names()
     assert "Environment=DT_BACKUP_DIR=${DT_BACKUP_DIR}" in service
     assert not set(ht.PLACEHOLDER.findall(service)) & ht.WINDOWS_VARIABLES
     assert "ExecStartPre" not in service and "ExecStopPost" not in service, "the script pings itself; a ping in the unit would be a second sender"
@@ -1208,14 +1213,16 @@ def test_the_prd_quarantine_expiry_timer_renders_and_is_declared_disabled(monkey
 
 
 def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_disabled(monkeypatch, capsys):
-    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled, each with no Healthchecks check; the Lead
-    enables them. Each unit renders as declared."""
+    """Decision 0062: the four pgBackRest timers and the restore drill of pgdt-svc are written disabled; the Lead enables them. The check unit
+    and the drill ping their own Healthchecks check; the full, diff and incr backups ping none, their outcome judged by the check unit's
+    freshness judge. Each unit renders as declared."""
     d = ht.load(DECLARED)
     section = d[ht.SVC_HOST_SECTION]
-    names = ["warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill"]
+    names = {"warehouse PITR full": [], "warehouse PITR differential": [], "warehouse PITR incremental": [],
+             "warehouse PITR check": ["warehouse-pitr-check-svc"], "restore drill": ["restore-drill-svc"]}
     units = ht.user_host_units(d, "svc")
-    for name in names:
-        assert section[name]["enabled"] is False and section[name]["healthchecks"] == [], name
+    for name, checks in names.items():
+        assert section[name]["enabled"] is False and section[name]["healthchecks"] == checks, name
         for unit in section[name]["units"]:
             assert unit in units
             rc, out = _run(monkeypatch, capsys, ["render", unit])
@@ -1368,6 +1375,18 @@ def test_an_environment_line_with_more_than_one_plain_assignment_is_refused():
     assert ht.unit_environment("Environment=A=1\nEnvironment=B_2=\n") == ["A", "B_2"]
     with pytest.raises(ValueError, match="one NAME=value per line"):
         ht.unit_environment('Environment="A=1" B=2\n')
+
+
+def test_a_host_timers_calendar_lines_are_read_from_its_timer_units_only():
+    entry = {"units": {"pgdt-a.service": "[Service]\nOnCalendar=not a timer\n",
+                       "pgdt-a.timer": "[Timer]\nOnCalendar=*-*-* 08:30:00 Asia/Tokyo \nOnCalendar=Sat *-*-* 20:00\nPersistent=true\n"}}
+    assert ht.timer_calendars(entry) == ["*-*-* 08:30:00 Asia/Tokyo", "Sat *-*-* 20:00"]
+    assert ht.timer_calendars({"units": {"pgdt-b.service": "[Service]\n"}}) == [] and ht.timer_calendars({}) == []
+
+
+def test_every_declared_svc_timer_has_a_calendar_line():
+    d = ht.load(DECLARED)
+    assert d[ht.SVC_HOST_SECTION] and all(ht.timer_calendars(entry) for entry in d[ht.SVC_HOST_SECTION].values())
 
 
 # ---- the system form (render --system-units): the same units, and wsl_services, as system units of the service account pgdt

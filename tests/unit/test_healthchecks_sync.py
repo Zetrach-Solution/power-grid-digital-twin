@@ -67,27 +67,59 @@ WATCHDOG = {"watchdog-databases", "watchdog-exposure"}   # pinged every 10 minut
 PLAN = hs.plan()                                                   # each check's name, period, grace and description, the periods read from the declarations
 NEW = len(hs.CHECKS) - len(hs.UPDATE_ONLY)                         # the checks sync creates: all but the hand-made one
 T0_OLD = {"name": "pgdt-host-liveness", "timeout": 300, "grace": 36000, "ping_url": HOST + "uuid-t0"}   # the hand-made check as it was: grace 10 h
+# pgdt-svc's checks, one per job class (#740): (period read from the timer's longest gap between two runs, grace). The pgBackRest backups (full,
+# diff, incr) have no check of their own: warehouse-pitr-check-svc's hourly freshness judge carries their outcome. The drill's period is the
+# first Sundays' 35 days apart.
+SVC_PERIOD_GRACE = {"warehouse-backup-svc": (86400, 3600), "airflow-db-backup-svc": (86400, 3600), "offsite-backup-svc": (86400, 12600),
+                    "warehouse-pitr-check-svc": (3600, 2 * 3600), "restore-drill-svc": (35 * 86400, 10 * 3600)}
+# Retired from the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup and the disabled WSL
+# Airflow database backup. healthchecks_sync never deletes a check; the Lead deletes these by hand.
+RETIRED = {"warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-backup-wsl", "airflow-db-backup-wsl"}
 
 
-def test_the_table_is_the_seven_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
-    assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-warehouse-backup-wsl", "pgdt-pub-backup-wsl",
-                                                  "pgdt-seal-backups", "pgdt-airflow-db-backup-wsl",
-                                                  "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl", "pgdt-retention",
+def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_timers(tmp_path):
+    """Issue #740: the backups of pgdt-svc have checks, their periods read from the timers' OnCalendar= lines, and the plan would create them."""
+    svc = set(SVC_PERIOD_GRACE)
+    assert svc <= set(PLAN) and all(PLAN[k][0] == f"pgdt-{k}" for k in svc)
+    assert {k: PLAN[k][1:3] for k in svc} == SVC_PERIOD_GRACE
+    out = hs.sync(state(tmp_path), apply=False, opener=FakeApi(preset=[T0_OLD]))
+    assert all(out[k] == "would create" for k in svc)
+    assert not RETIRED & set(hs.CHECKS) and not RETIRED & set(PLAN)
+
+
+def test_the_declared_checks_leave_one_free_slot_on_the_plan():
+    """The account is on Healthchecks' free plan (ACCOUNT_CHECK_LIMIT) and the project spends nothing extra: the table keeps one slot free."""
+    assert len(hs.CHECKS) <= hs.ACCOUNT_CHECK_LIMIT - 1 and hs.declared_over_limit() == ""
+
+
+def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
+    assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-pub-backup-wsl",
+                                                  "pgdt-seal-backups",
+                                                  "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl",
+                                                  "pgdt-warehouse-backup-svc", "pgdt-airflow-db-backup-svc", "pgdt-offsite-backup-svc",
+                                                  "pgdt-warehouse-pitr-check-svc", "pgdt-restore-drill-svc",
+                                                  "pgdt-retention",
                                                   "pgdt-verify",
                                                   "pgdt-check-results", "pgdt-host-liveness",
                                                   "pgdt-members-site", "pgdt-docker-engine", "pgdt-members-api", "pgdt-pub-database",
                                                   "pgdt-watchdog-databases", "pgdt-watchdog-exposure"]
-    assert len(hs.CHECKS) <= hs.ACCOUNT_CHECK_LIMIT and hs.declared_over_limit() == ""
+    # one check per job class of pgdt-svc (#740), the pgBackRest backups monitored by their outcome: 19 checks, one slot of the free plan free
+    assert len(hs.CHECKS) == 19 and hs.declared_over_limit() == ""
     # a daily job's grace is an hour unless its run may last longer: the sealed copy pings after the night's copy ends, and pgdt_verify's five task
     # limits add up to 107 minutes (the warehouse backup's timer stops a run at 30 minutes), and the off-site copy's upload may take its
-    # unit's 3 hours
-    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200), "offsite-backup-wsl": (86400, 12600)}
+    # unit's 3 hours; pgdt-svc's pgBackRest check and drill checks cover their units' runs with margin
+    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200), "offsite-backup-wsl": (86400, 12600),
+                                                   **{k: v for k, v in SVC_PERIOD_GRACE.items() if k in hs.GRACE}}
+    assert set(hs.GRACE) >= set(SVC_PERIOD_GRACE) - {"warehouse-backup-svc", "airflow-db-backup-svc"}
     assert all(PLAN[k][1:3] == (86400, 3600) for k in hs.CHECKS if k not in FIVE_MINUTE | WATCHDOG | set(hs.GRACE))
     assert all(PLAN[k][1:3] == (600, 1200) for k in WATCHDOG)
     assert all(PLAN[k][1:3] == (300, 600) for k in FIVE_MINUTE) and hs.UPDATE_ONLY == {"t0"}
-    for key, job in [("airflow-db-backup-wsl", "pgdt-airflow-db-backup-wsl"), ("keycloak-backup-wsl", "pgdt-keycloak-backup-wsl"),
-                     ("pub-backup-wsl", "pgdt-pub-backup-wsl"), ("warehouse-backup-wsl", "pgdt-warehouse-backup-wsl"), ("verify", "pgdt_verify"),
+    for key, job in [("keycloak-backup-wsl", "pgdt-keycloak-backup-wsl"),
+                     ("pub-backup-wsl", "pgdt-pub-backup-wsl"), ("verify", "pgdt_verify"),
                      ("offsite-backup-wsl", "pgdt-offsite-backup-wsl"),
+                     ("warehouse-backup-svc", "pgdt-warehouse-backup"), ("airflow-db-backup-svc", "pgdt-airflow-db-backup"),
+                     ("offsite-backup-svc", "pgdt-offsite-backup"),
+                     ("warehouse-pitr-check-svc", "pgdt-warehouse-pitr-check"), ("restore-drill-svc", "pgdt-restore-drill"),
                      ("check-results", "pgdt_check_results")]:
         assert job in PLAN[key][3], key
 
@@ -171,7 +203,10 @@ def test_main_prints_one_line_per_check_and_exits_by_the_outcome(tmp_path, monke
     monkeypatch.setattr(hs, "sync", bound)
     assert hs.main([]) == 1                                  # a plan with work pending: not yet in the wanted state, so a drift check can use the exit code
     plan = capsys.readouterr().out
-    assert plan.count("would create") == NEW and plan.count("would update") == 1 and KEY not in plan and "uuid" not in plan
+    lines = plan.splitlines()
+    assert sum(line.endswith(": would create") for line in lines) == NEW and plan.count("would update") == 1 and KEY not in plan and "uuid" not in plan
+    # the table fits the account with one slot free: neither the declared count nor the listing's count gives a line of its own
+    assert not any(line.startswith(("account:", "*:")) for line in lines)
     assert hs.main(["--apply"]) == 0
     applied = capsys.readouterr().out
     assert applied.count("created") == NEW and applied.count("updated") == 1 and KEY not in applied and "uuid" not in applied and "hc-ping" not in applied
@@ -253,7 +288,7 @@ def test_any_other_error_keeps_its_status_and_body_with_the_key_urls_and_uuids_t
 
 
 def test_the_declared_count_past_the_limit_is_said_before_any_call(tmp_path, monkeypatch, capsys):
-    extra = {f"extra-{i}": (f"pgdt-extra-{i}", "x") for i in range(hs.ACCOUNT_CHECK_LIMIT - len(hs.CHECKS) + 3)}     # three past the limit
+    extra = {f"extra-{i}": (f"pgdt-extra-{i}", "x") for i in range(max(0, hs.ACCOUNT_CHECK_LIMIT - len(hs.CHECKS)) + 3)}   # at least three past it
     monkeypatch.setattr(hs, "CHECKS", {**hs.CHECKS, **extra})
     monkeypatch.setattr(hs, "plan", dict)
     assert hs.declared_over_limit() == f"declared {len(hs.CHECKS)}, limit 20, {len(hs.CHECKS) - 20} cannot exist; free a check or change the plan"
