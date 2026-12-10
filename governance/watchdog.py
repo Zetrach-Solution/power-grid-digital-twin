@@ -17,7 +17,7 @@ Each run checks, every call with a time limit:
   - exposure   no service port is open to any address (check_exposure).
 The engine and the warehouse backup are not checked here: each has one Healthchecks
 check of its own, `docker-engine` (orchestration/availability_ping.py, every 5
-minutes) and `warehouse-backup-wsl` (pinged by the backup job, the WSL timer).
+minutes) and `warehouse-backup-svc` (pinged by the backup unit of the ESI account pgdt-svc).
 
 Each check has its own Healthchecks check, `watchdog-<check>` in the table of
 orchestration/healthchecks_sync.py, and every run pings both through

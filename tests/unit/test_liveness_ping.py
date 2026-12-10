@@ -166,12 +166,12 @@ def mutant(old, new):
 
 
 @pytest.mark.parametrize("old,new", [
-    ('NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups",\n'
-     '         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",\n'
+    ('NAMES = ("t0", "verify", "pub-backup-wsl", "seal-backups",\n'
+     '         "keycloak-backup-wsl", "retention",\n'
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
      '         "check-results", "offsite-backup-wsl",\n'
      '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",\n'
-     '         "warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-pitr-check-svc", "restore-drill-svc")',
+     '         "warehouse-pitr-check-svc", "restore-drill-svc")',
      'NAMES = ("t0",)'),
     ('if not url.startswith("https://"):', 'if not url:'),
     ('return "ok" if 200 <= r.status < 300 else "failed"', 'return "ok"'),

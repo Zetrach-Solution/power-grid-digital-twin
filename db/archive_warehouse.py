@@ -76,8 +76,8 @@ otherwise, so any other character would make an archive that the same key typed 
 and it is cut out of any 7-Zip error text.
 
 The dead-man ping. With --healthcheck <name> (a file key of orchestration/healthchecks_sync.py CHECKS; the systemd user timers
-pgdt-airflow-db-backup-wsl and pgdt-warehouse-backup-wsl (02:00, the warehouse backup since 2026-12-01) give airflow-db-backup-wsl
-and warehouse-backup-wsl) the run pings that check through
+pgdt-airflow-db-backup-wsl and pgdt-warehouse-backup-wsl still give airflow-db-backup-wsl and warehouse-backup-wsl, two retired checks
+that liveness_ping answers `failed` without a call) the run pings that check through
 orchestration/liveness_ping.py's ping, the one ping function: `start` before
 anything else, then a success ping after the `ok:` line or a `fail` ping after the FAILED line, as the state folder's ping wrappers do
 for the jobs that do not ping themselves. The fail ping's body is the exit code and the step, never the failure text (a command's

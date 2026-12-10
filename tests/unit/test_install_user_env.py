@@ -607,6 +607,7 @@ def _svc_exec(unit):
 
 PITR = ("pgdt-warehouse-pitr-full", "pgdt-warehouse-pitr-diff", "pgdt-warehouse-pitr-incr", "pgdt-warehouse-pitr-check")
 WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill")
+PER_RUN = WRITTEN_DISABLED[:3]   # the pgBackRest backups: no check of their own; warehouse-pitr-check-svc's freshness judge carries their outcome
 
 
 def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers_and_the_drill_are_written_disabled():
@@ -615,7 +616,7 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
     # database backup is disabled: the warehouse one backs up the frozen Windows copy, and the off-site copies split the kinds by host.
     wsl_entries = {u: entry for entry in DECLARED["wsl_timers"].values() for u in entry["units"]}
     for name, entry in DECLARED[ht.SVC_HOST_SECTION].items():
-        assert entry["enabled"] is (name not in WRITTEN_DISABLED) and len(entry["healthchecks"]) == 1, name
+        assert entry["enabled"] is (name not in WRITTEN_DISABLED) and len(entry["healthchecks"]) == (0 if name in PER_RUN else 1), name
     assert {twin: wsl_entries[twin]["enabled"] for twin in BACKUPS.values()} == {
         "pgdt-warehouse-backup-wsl.service": True, "pgdt-airflow-db-backup-wsl.service": False, "pgdt-offsite-backup-wsl.service": True}
     calendar = {}
@@ -672,10 +673,12 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
     assert ht.unit_scripts(drill) == ["orchestration/liveness_ping.py", "db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
 
 
-# Issue #740: every backup, pgBackRest and drill unit of pgdt-svc pings its own Healthchecks check for the whole run, as pgdt-pub-backup-wsl
-# does: one check per job class, so a success of one job never clears another's failure.
+# Issue #740: every backup unit, the pgBackRest check unit and the drill unit of pgdt-svc ping their own Healthchecks check for the whole run, as
+# pgdt-pub-backup-wsl does: one check per job class, so a success of one job never clears another's failure. The pgBackRest full, diff and incr
+# backups ping nothing: the check unit's freshness judge fails on a newest backup over 26 h old or a newest full over 8 days (the outcome, not
+# each run), within the free plan's check limit.
 SVC_PINGS = {"pgdt-warehouse-backup.service": "warehouse-backup-svc", "pgdt-airflow-db-backup.service": "airflow-db-backup-svc",
-             "pgdt-offsite-backup.service": "offsite-backup-svc", **{f"{p}.service": f"{p.removeprefix('pgdt-')}-svc" for p in PITR},
+             "pgdt-offsite-backup.service": "offsite-backup-svc", "pgdt-warehouse-pitr-check.service": "warehouse-pitr-check-svc",
              "pgdt-restore-drill.service": "restore-drill-svc"}
 
 
@@ -684,8 +687,9 @@ def test_each_svc_unit_pings_exactly_its_own_check_and_no_two_units_share_one():
     ping = re.compile(r"orchestration/liveness_ping\.py\s+([\w-]+)")
     for unit, check in SVC_PINGS.items():
         assert set(ping.findall(SVC_UNITS[unit])) == {check}, unit                                # every ping line of the unit names its check
-    assert SVC_PINGS["pgdt-warehouse-pitr-full.service"] == "warehouse-pitr-full-svc"
-    assert SVC_PINGS["pgdt-warehouse-pitr-check.service"] == "warehouse-pitr-check-svc"
+    for stem in PITR[:3]:                                                                         # the per-run backups ping nothing
+        text = SVC_UNITS[stem + ".service"]
+        assert "liveness_ping" not in text and "ExecStartPre" not in text and "ExecStopPost" not in text, stem
 
 
 def _run_check_step(tmp_path, full_state):
@@ -715,7 +719,7 @@ def _run_check_step(tmp_path, full_state):
 @pytest.mark.parametrize("state", ["activating", "active"])
 def test_the_pitr_check_unit_skips_pgbackrest_check_with_one_line_while_the_full_backup_runs(tmp_path, state):
     """A oneshot's state during its run is `activating`: either state means the full backup holds the lock, so the step exits 0 with one note
-    and never calls pgbackrest; the check's own Healthchecks check stays green and the full backup's covers that window."""
+    and never calls pgbackrest; the check's own Healthchecks check stays green, and a full that fails shows once the newest full passes 8 days."""
     rc, out, docker = _run_check_step(tmp_path, state)
     assert rc == 0 and docker is None
     assert out.splitlines() == ["pgdt-warehouse-pitr-full.service is running and holds the backup lock: pgbackrest check skipped"]
@@ -730,7 +734,8 @@ def test_the_pitr_check_unit_runs_pgbackrest_check_when_the_full_backup_is_not_r
 
 def test_each_svc_backup_unit_pings_start_then_success_or_fail_by_its_result_and_never_fails_on_the_ping():
     entries = {u: entry for entry in DECLARED[ht.SVC_HOST_SECTION].values() for u in entry["units"]}
-    assert set(SVC_PINGS) == {u for u in SVC_UNITS if u.endswith(".service") and u in entries}      # every timer's service of the section
+    per_run = {f"{stem}.service" for stem in PITR[:3]}
+    assert set(SVC_PINGS) == {u for u in SVC_UNITS if u.endswith(".service") and u in entries} - per_run   # every other timer's service
     py, script = "%h/pgdt/repo/.venv/bin/python", "orchestration/liveness_ping.py"
     for unit, check in SVC_PINGS.items():
         service = _sections(SVC_UNITS[unit])["Service"]

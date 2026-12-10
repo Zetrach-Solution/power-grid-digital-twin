@@ -599,10 +599,9 @@ it runs `db/archive_warehouse.py` on this container at 03:15:
 the dump and the roles in one encrypted `airflow_<stamp>.7z` in this account's backup folder
 (`DT_BACKUP_DIR`), opened with the key before it counts, under the same retention as the
 warehouse backup's archives there, counted apart by name. Its log is `archive_airflow.log` in that
-folder. The run pings the Healthchecks check `pgdt-airflow-db-backup-wsl` itself
-(`--healthcheck airflow-db-backup-wsl`): start, then success or `/fail` by its exit code, so a
-failed or missed night alerts (RUNBOOK, "The outside dead-man switch"); the reason stays in the
-log. `governance/check_backup_fresh.py` judges the folder while the timer is enabled (RUNBOOK, "The WSL backup folders").
+folder. Its `--healthcheck airflow-db-backup-wsl` names a retired check (RUNBOOK, "The outside dead-man
+switch"): the run logs that ping as `failed` and sends nothing; the ESI job's check is
+`pgdt-airflow-db-backup-svc`. `governance/check_backup_fresh.py` judges the folder while the timer is enabled (RUNBOOK, "The WSL backup folders").
 
 **Restore,** with Airflow stopped: open the archive with 7-Zip and the key (`7z e`, which
 asks for it), copy `airflow_<stamp>.dump` into the container with `docker cp`, restore it
