@@ -6,6 +6,33 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.4.0] - 2026-12-10
+
+PGDT holds open data only from this release. The frozen Paper A baseline and the NDA smart-meter schema `proprietary` leave the system,
+with the code that reached them. The ESI service account's backups gain dead-man alerts, and two defects found at the record upgrade are fixed.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Added
+- **Dead-man alerts for the ESI service account's backups** (#740, #741). The units of `pgdt-svc` ping Healthchecks.io:
+  - the three nightly backups (warehouse, Airflow metadata database, off-site copy), each with its own check;
+  - the hourly pgBackRest check, whose freshness judge carries the outcome of the full, differential and incremental backups;
+  - the monthly restore drill.
+
+  `orchestration/healthchecks_sync.py` declares 19 checks, one under the free plan's 20. Two WSL checks whose subjects moved to ESI are retired.
+
+### Removed
+- **The frozen Paper A baseline and the `proprietary` schema leave PGDT** (#728, #737, #739; the project lead's ruling of 2026-12-10). This removes:
+  - the code, settings, contracts and documents that reached the frozen database or the NDA smart-meter data;
+  - the schema itself, from the warehouse of record.
+
+  Archives made before 2026-12-10 still hold `proprietary`. Restore them with `--exclude-schema=proprietary` (RUNBOOK).
+
+### Fixed
+- **Timer calendars run forwards** (#738). `OnCalendar=Sun..Fri` is not a range systemd accepts, which kept the differential backup timer
+  from loading. The declarations now read `Sun,Mon..Fri`, and a unit test refuses a backwards weekday range.
+- **The record upgrade waits for a container that is still being created** (#736). `db/dev_database.py` treated the state `created` as an end
+  and reported a failed restore while the server was starting.
+
 ## [data-platform-0.3.0] - 2026-12-10
 
 The warehouse of record moved to the ESI server at T0 (2026-12-04). This release ships what it needs for point-in-time recovery: pgBackRest
