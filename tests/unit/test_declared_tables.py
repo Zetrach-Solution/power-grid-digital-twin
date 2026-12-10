@@ -229,7 +229,7 @@ def test_a_baseline_line_of_a_withheld_schema_is_set_aside_on_the_copy_alone():
 def test_the_runner_reads_the_copy_s_mark_before_it_sets_anything_aside():
     src = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
     c43 = src[src.index("# C43 "):src.index("# C44 ")]
-    assert "_c43_copy = q(_dtb.COPY_SQL, (_c43_setting,))[0][0] == _c43_value" in c43
+    assert "_c43_copy = _dtb.on_copy(q(_dtb.COPY_SQL, (_c43_setting,)), _c43_value)" in c43
     assert c43.index("_c43_copy = ") < c43.index("if _c43_copy:") < c43.index("_dtb.PRESENT_SQL") < c43.index("_dtb.unheld(_c43_base, _c43_absent, _c43_copy)")
 
 
@@ -330,3 +330,14 @@ def test_the_runner_section_is_a_database_contract_that_bites_first_and_sits_bef
     assert "C43" in cs.DB_CONTRACTS and "C43" not in cs.STATE_CONTRACTS
     assert sec.index("_dtb.self_test()") < sec.index("q(_dtb.CATALOGUE_SQL, _dtb.CATALOGUE_PARAMS)") and "not _c43_st_ok" in sec
     assert "_dtb.first_version(" in sec and "_dtb.roles()" in sec and "a set is empty" in sec
+
+
+def test_a_server_without_the_copys_mark_is_not_the_copy():
+    """The warehouse of record has no mark: COPY_SQL answers NULL, which reaches C43 as no row at all (2026-12-11, IndexError on pgdt-svc)."""
+    setting, value = dtb.copy_setting()
+    assert setting and value
+    assert dtb.on_copy([], value) is False
+    assert dtb.on_copy([[]], value) is False
+    assert dtb.on_copy([["something else"]], value) is False
+    assert dtb.on_copy([[value]], value) is True
+

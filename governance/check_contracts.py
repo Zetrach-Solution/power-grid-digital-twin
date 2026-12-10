@@ -1029,7 +1029,7 @@ else:
     # On the development copy (the database job's server, told by the mark check.sql sets on it and nowhere else), a baseline line of a schema the copy withholds
     # and lacks cannot be judged gone: those lines are set aside and named below. Any other server, the warehouse among them, is judged as before (declared_tables).
     _c43_setting, _c43_value = _dtb.copy_setting()
-    _c43_copy = q(_dtb.COPY_SQL, (_c43_setting,))[0][0] == _c43_value
+    _c43_copy = _dtb.on_copy(q(_dtb.COPY_SQL, (_c43_setting,)), _c43_value)
     _c43_absent = []
     if _c43_copy:
         _c43_withheld = list(_dtb.withheld_schemas())

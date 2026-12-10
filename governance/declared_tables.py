@@ -232,6 +232,13 @@ def copy_setting():
     return _dev_database().COPY_SETTING, _dev_database().COPY_VALUE
 
 
+def on_copy(rows, value):
+    """True when COPY_SQL's rows say the server carries the copy's mark. On a server without it, current_setting(.., true) answers NULL, which
+    psql prints as an empty line and the contracts' q() drops, so no row at all means "not the copy" (the warehouse of record, whose
+    pgdt_verify crashed here with IndexError on 2026-12-11)."""
+    return bool(rows) and bool(rows[0]) and rows[0][0] == value
+
+
 def unheld(baseline, absent, on_copy):
     """The baseline lines set aside: on the copy alone (`on_copy`, its mark read), the lines of the warehouse database (not the publication
     database's) in a schema of `absent`, the withheld schemas it does not have; sorted. Off the copy, none."""
