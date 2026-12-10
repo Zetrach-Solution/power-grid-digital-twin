@@ -15,6 +15,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from dt.db.client import ESTIMATES_SCHEMA  # noqa: E402
+
 FLYWAY = REPO / "db" / "flyway"
 WAREHOUSE = (FLYWAY / "handover_warehouse.sql").read_text(encoding="utf-8")
 PUB = (FLYWAY / "handover_pub.sql").read_text(encoding="utf-8")
