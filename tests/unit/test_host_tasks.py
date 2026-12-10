@@ -2155,3 +2155,16 @@ def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(cl
     monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: (_ for _ in ()).throw(ht.MoveFailed("import failed")))
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
     assert rc == 1 and out.startswith("failed:") and _head(clone["path"]) == clone["c2"]
+
+
+def test_every_oncalendar_weekday_range_runs_forwards():
+    """systemd orders weekdays Mon..Sun and refuses a reversed range: `Sun..Fri` left pgdt-warehouse-pitr-diff.timer unstartable on ESI
+    (systemd 249, 2026-12-10) and silently dropped one line of pgdt-warehouse-pitr-incr.timer. Sunday plus a range is `Sun,Mon..Fri`."""
+    import re
+
+    order = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    text = (ROOT / "conf" / "deploy" / "host_tasks.yaml").read_text(encoding="utf-8")
+    ranges = re.findall(r"OnCalendar=\S*?\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\.\.(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b", text)
+    assert ranges, "the yaml has weekday ranges in its OnCalendar lines"
+    reversed_ = [f"{a}..{b}" for a, b in ranges if order.index(a) > order.index(b)]
+    assert not reversed_, f"reversed weekday ranges systemd refuses: {reversed_}"
