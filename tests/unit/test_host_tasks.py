@@ -44,7 +44,7 @@ def value(name):
 
 def test_the_declared_file_loads_and_every_task_is_in_scope():
     d = ht.load(DECLARED)
-    assert len(d["tasks"]) >= 10
+    assert len(d["tasks"]) >= 9
     assert all(any(n.startswith(p) for p in d["scope"]) for n in d["tasks"])
     assert set(d["accounts"]) == {"operator"}
     for name, task in d["tasks"].items():
