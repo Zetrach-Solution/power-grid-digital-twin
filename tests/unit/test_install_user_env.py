@@ -672,10 +672,60 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
     assert ht.unit_scripts(drill) == ["orchestration/liveness_ping.py", "db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
 
 
-# Issue #740: every backup, pgBackRest and drill unit of pgdt-svc pings its Healthchecks check for the whole run, as pgdt-pub-backup-wsl does.
+# Issue #740: every backup, pgBackRest and drill unit of pgdt-svc pings its own Healthchecks check for the whole run, as pgdt-pub-backup-wsl
+# does: one check per job class, so a success of one job never clears another's failure.
 SVC_PINGS = {"pgdt-warehouse-backup.service": "warehouse-backup-svc", "pgdt-airflow-db-backup.service": "airflow-db-backup-svc",
-             "pgdt-offsite-backup.service": "offsite-backup-svc", **{f"{p}.service": "warehouse-pitr-svc" for p in PITR},
-             "pgdt-restore-drill.service": "warehouse-pitr-svc"}
+             "pgdt-offsite-backup.service": "offsite-backup-svc", **{f"{p}.service": f"{p.removeprefix('pgdt-')}-svc" for p in PITR},
+             "pgdt-restore-drill.service": "restore-drill-svc"}
+
+
+def test_each_svc_unit_pings_exactly_its_own_check_and_no_two_units_share_one():
+    assert len(set(SVC_PINGS.values())) == len(SVC_PINGS)                                         # one check per unit
+    ping = re.compile(r"orchestration/liveness_ping\.py\s+([\w-]+)")
+    for unit, check in SVC_PINGS.items():
+        assert set(ping.findall(SVC_UNITS[unit])) == {check}, unit                                # every ping line of the unit names its check
+    assert SVC_PINGS["pgdt-warehouse-pitr-full.service"] == "warehouse-pitr-full-svc"
+    assert SVC_PINGS["pgdt-warehouse-pitr-check.service"] == "warehouse-pitr-check-svc"
+
+
+def _run_check_step(tmp_path, full_state):
+    """Runs the PITR check unit's first ExecStart= (its pgbackrest check step) with %h set to tmp_path, a fake `systemctl` that reports
+    `full_state` for pgdt-warehouse-pitr-full.service, and a fake docker that records its arguments. (exit code, stdout, docker's arguments)."""
+    sh = shutil.which("sh")
+    if sh is None:
+        pytest.skip("no POSIX shell")
+    bin_dir, fake = tmp_path / "bin", tmp_path / "fakes"
+    bin_dir.mkdir()
+    fake.mkdir()
+    called = tmp_path / "docker_args"
+    (bin_dir / "docker").write_text(f'#!/bin/sh\necho "$@" > {called}\nexit 0\n', encoding="utf-8")
+    (fake / "systemctl").write_text(
+        f'#!/bin/sh\n[ "$*" = "--user is-active pgdt-warehouse-pitr-full.service" ] || exit 2\necho {full_state}\n'
+        f'[ {full_state} = active ]\n', encoding="utf-8")
+    for f in (bin_dir / "docker", fake / "systemctl"):
+        f.chmod(0o755)
+    line = [v for k, v in _sections(SVC_UNITS["pgdt-warehouse-pitr-check.service"])["Service"] if k == "ExecStart"][0]
+    argv = shlex.split(line.replace("%h", str(tmp_path)))
+    env = {**os.environ, "PATH": f"{fake}{os.pathsep}{os.environ.get('PATH', '')}"}
+    r = subprocess.run(argv, capture_output=True, text=True, env=env, check=False)
+    return r.returncode, r.stdout, called.read_text(encoding="utf-8").strip() if called.exists() else None
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the unit's shell line runs on a POSIX host")
+@pytest.mark.parametrize("state", ["activating", "active"])
+def test_the_pitr_check_unit_skips_pgbackrest_check_with_one_line_while_the_full_backup_runs(tmp_path, state):
+    """A oneshot's state during its run is `activating`: either state means the full backup holds the lock, so the step exits 0 with one note
+    and never calls pgbackrest; the check's own Healthchecks check stays green and the full backup's covers that window."""
+    rc, out, docker = _run_check_step(tmp_path, state)
+    assert rc == 0 and docker is None
+    assert out.splitlines() == ["pgdt-warehouse-pitr-full.service is running and holds the backup lock: pgbackrest check skipped"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the unit's shell line runs on a POSIX host")
+@pytest.mark.parametrize("state", ["inactive", "failed"])
+def test_the_pitr_check_unit_runs_pgbackrest_check_when_the_full_backup_is_not_running(tmp_path, state):
+    rc, out, docker = _run_check_step(tmp_path, state)
+    assert rc == 0 and out == "" and docker == "exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check"
 
 
 def test_each_svc_backup_unit_pings_start_then_success_or_fail_by_its_result_and_never_fails_on_the_ping():
@@ -705,7 +755,9 @@ def test_the_svc_pitr_units_exec_pgbackrest_in_the_warehouse_container_as_postgr
     assert limits == {"pgdt-warehouse-pitr-full": "6h", "pgdt-warehouse-pitr-diff": "90min", "pgdt-warehouse-pitr-incr": "60min",
                       "pgdt-warehouse-pitr-check": "30min"}
     check = [v for k, v in _sections(SVC_UNITS["pgdt-warehouse-pitr-check.service"])["Service"] if k == "ExecStart"]
-    assert check == ["%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check",
+    assert check == ["/bin/sh -c 'if systemctl --user is-active pgdt-warehouse-pitr-full.service | grep -qx -e active -e activating; then "
+                     "echo \"pgdt-warehouse-pitr-full.service is running and holds the backup lock: pgbackrest check skipped\"; "
+                     "else exec %h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check; fi'",
                      "%h/pgdt/repo/.venv/bin/python governance/check_backup_fresh.py --pgbackrest pgdt-db"]
     assert (REPO / "governance" / "check_backup_fresh.py").is_file()
     for stem in PITR:

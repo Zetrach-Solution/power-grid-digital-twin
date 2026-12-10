@@ -72,16 +72,16 @@ def test_with_no_state_folder_the_url_is_read_from_the_accounts_folder_named_by_
     monkeypatch.delenv("PGDT_STATE_DIR", raising=False)
     folder = tmp_path / ".config" / "pgdt" / "healthchecks"
     folder.mkdir(parents=True)
-    (folder / "warehouse-pitr-svc.url").write_text(URL + "\n", encoding="utf-8")
+    (folder / "warehouse-pitr-check-svc.url").write_text(URL + "\n", encoding="utf-8")
     asked = []
     monkeypatch.setattr(lp, "_host_setting", lambda name: asked.append(name) or str(folder))
-    assert lp.url_file("warehouse-pitr-svc") == folder / "warehouse-pitr-svc.url" and asked == ["PGDT_HEALTHCHECKS_DIR"]
+    assert lp.url_file("warehouse-pitr-check-svc") == folder / "warehouse-pitr-check-svc.url" and asked == ["PGDT_HEALTHCHECKS_DIR"]
     o = opener_with()
-    assert lp.ping("warehouse-pitr-svc", opener=o, signal="start") == "ok" and o.seen == [(URL + "/start", 10)]
+    assert lp.ping("warehouse-pitr-check-svc", opener=o, signal="start") == "ok" and o.seen == [(URL + "/start", 10)]
     # a state folder, where there is one, comes first: the WSL and Windows accounts keep reading theirs
     assert lp.url_file("verify", state=tmp_path) == tmp_path / "secrets" / "healthchecks_verify.url"
     monkeypatch.setattr(lp, "_host_setting", lambda name: None)
-    assert lp.url_file("warehouse-pitr-svc") is None
+    assert lp.url_file("warehouse-pitr-check-svc") is None
     monkeypatch.setattr(lp, "_host_setting", lambda name: (_ for _ in ()).throw(OSError("host env unreadable")))
     assert lp.account_dir() is None                                     # an unreadable host env file never stops the job
 
@@ -170,7 +170,8 @@ def mutant(old, new):
      '         "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",\n'
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
      '         "check-results", "offsite-backup-wsl",\n'
-     '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc", "warehouse-pitr-svc")',
+     '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",\n'
+     '         "warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-pitr-check-svc", "restore-drill-svc")',
      'NAMES = ("t0",)'),
     ('if not url.startswith("https://"):', 'if not url:'),
     ('return "ok" if 200 <= r.status < 300 else "failed"', 'return "ok"'),

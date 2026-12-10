@@ -717,9 +717,9 @@ user_host_services:
 # 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
 # one run by hand. Each backup, pgBackRest and drill unit pings its Healthchecks check (the `-svc` checks of orchestration/healthchecks_sync.py)
 # as pgdt-pub-backup-wsl does: start before the run (ExecStartPre, `-` so a failed ping never stops it), then success or fail by
-# $SERVICE_RESULT (ExecStopPost, which always exits 0). The four pgBackRest units and the restore drill share one check, warehouse-pitr-svc,
-# which keeps the account within Healthchecks' 20 checks (healthchecks_sync.py ACCOUNT_CHECK_LIMIT). The account has no
-# state folder: orchestration/liveness_ping.py reads each URL from the folder the host setting PGDT_HEALTHCHECKS_DIR names, and a file not
+# $SERVICE_RESULT (ExecStopPost, which always exits 0). Each job class has its own check, so a success of one job never clears another
+# job's failure: the three backups, the four pgdt-warehouse-pitr units (warehouse-pitr-full-svc, -diff-svc, -incr-svc, -check-svc) and the
+# drill (restore-drill-svc). The account has no state folder: orchestration/liveness_ping.py reads each URL from the folder the host setting PGDT_HEALTHCHECKS_DIR names, and a file not
 # there yet warns and exits 0 (RUNBOOK, "The record upgrade, as `pgdt-svc`"). Each check's period is read from its timer's OnCalendar= lines.
 svc_host_timers:
   warehouse backup:
@@ -830,11 +830,12 @@ svc_host_timers:
   warehouse PITR full:
     schedule: Saturday 20:00 Tokyo time, Persistent=true
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup; the full backup of the warehouse of record's pgBackRest repository (decision 0062); the Healthchecks start and end pings in the unit
-    healthchecks: [warehouse-pitr-svc]
+    healthchecks: [warehouse-pitr-full-svc]
     enabled: false
     # Written disabled: the Lead enables the four pgdt-warehouse-pitr timers after the first full backup, by hand (RUNBOOK, "Point-in-time
-    # recovery of the warehouse (pgBackRest)"). The four share the Healthchecks check warehouse-pitr-svc; the unit ends failed on any
-    # problem, which pings fail, and governance/check_backup_fresh.py --pgbackrest judges the repository every hour. The tool's own retention (`expire`) runs with each backup: two fulls with their differentials, incrementals and WAL. The limit,
+    # recovery of the warehouse (pgBackRest)"). Its Healthchecks check is warehouse-pitr-full-svc; the unit ends failed on any problem, which
+    # pings fail, and governance/check_backup_fresh.py --pgbackrest judges the repository every hour. The tool's own retention (`expire`)
+    # runs with each backup: two fulls with their differentials, incrementals and WAL. The limit,
     # 6 h, is a hung run's, not a normal one's; the nice and idle I/O class keep it from the warehouse's own work.
     units:
       pgdt-warehouse-pitr-full.service: |
@@ -846,9 +847,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc start
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-full-svc start
         ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=full backup
-        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc fail; fi; exit 0'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-full-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-full-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=6h
@@ -866,9 +867,9 @@ svc_host_timers:
   warehouse PITR differential:
     schedule: Sunday to Friday 00:30 Tokyo time, Persistent=true
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup; the differential backup of the warehouse of record's pgBackRest repository (decision 0062); the Healthchecks start and end pings in the unit
-    healthchecks: [warehouse-pitr-svc]
+    healthchecks: [warehouse-pitr-diff-svc]
     enabled: false
-    # Written disabled, as the full backup's timer, and pinging the same check. The 90-minute limit ends
+    # Written disabled, as the full backup's timer; its own check is warehouse-pitr-diff-svc. The 90-minute limit ends
     # it before the 7-Zip dump of 02:00 (pgdt-warehouse-backup).
     units:
       pgdt-warehouse-pitr-diff.service: |
@@ -880,9 +881,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc start
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-diff-svc start
         ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=diff backup
-        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc fail; fi; exit 0'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-diff-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-diff-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=90min
@@ -900,9 +901,9 @@ svc_host_timers:
   warehouse PITR incremental:
     schedule: 08:30, 14:30 and 20:30 Tokyo time, but not Saturday 20:30 (the full backup's start), Persistent=true
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup; the incremental backup of the warehouse of record's pgBackRest repository (decision 0062); the Healthchecks start and end pings in the unit
-    healthchecks: [warehouse-pitr-svc]
+    healthchecks: [warehouse-pitr-incr-svc]
     enabled: false
-    # Written disabled, as the full backup's timer, and pinging the same check. Saturday's 20:30 is left
+    # Written disabled, as the full backup's timer; its own check is warehouse-pitr-incr-svc. Saturday's 20:30 is left
     # out because the full backup starts at 20:00 that evening and holds its own lock.
     units:
       pgdt-warehouse-pitr-incr.service: |
@@ -914,9 +915,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc start
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-incr-svc start
         ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse --type=incr backup
-        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc fail; fi; exit 0'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-incr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-incr-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=60min
@@ -936,11 +937,14 @@ svc_host_timers:
   warehouse PITR check:
     schedule: hourly at :20 Tokyo time, Persistent=true
     command: docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check, then governance/check_backup_fresh.py --pgbackrest pgdt-db; the clone ~/pgdt/repo's copy; the Healthchecks start and end pings in the unit
-    healthchecks: [warehouse-pitr-svc]
+    healthchecks: [warehouse-pitr-check-svc]
     enabled: false
     # `pgbackrest check` forces a WAL switch and proves the archive path end to end; the freshness judge then reads the repository and
-    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, which pings warehouse-pitr-svc fail; its hourly run is
-    # that check's period, and its freshness judge is what catches a backup unit that never started. Written disabled with them.
+    # pg_stat_archiver (decision 0062). A failure of either ends the unit failed, which pings warehouse-pitr-check-svc fail. While
+    # pgdt-warehouse-pitr-full.service runs (`systemctl --user is-active` says active or activating, a oneshot's state during its run) it
+    # holds the backup lock, so `pgbackrest check` is skipped with a one-line note in the journal and that step exits 0: the hourly check
+    # does not page on the full backup's lock, and the full backup's own check, warehouse-pitr-full-svc, covers that window. Written disabled
+    # with them.
     units:
       pgdt-warehouse-pitr-check.service: |
         [Unit]
@@ -951,10 +955,10 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc start
-        ExecStart=%h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc start
+        ExecStart=/bin/sh -c 'if systemctl --user is-active pgdt-warehouse-pitr-full.service | grep -qx -e active -e activating; then echo "pgdt-warehouse-pitr-full.service is running and holds the backup lock: pgbackrest check skipped"; else exec %h/bin/docker exec -u postgres pgdt-db pgbackrest --stanza=pgdt-warehouse check; fi'
         ExecStart=%h/pgdt/repo/.venv/bin/python governance/check_backup_fresh.py --pgbackrest pgdt-db
-        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc fail; fi; exit 0'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-check-svc fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=30min
@@ -972,14 +976,13 @@ svc_host_timers:
   restore drill:
     schedule: monthly, the first Sunday 06:00 Tokyo time, Persistent=true
     command: db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db, the clone ~/pgdt/repo's copy; a point-in-time restore of the warehouse of record into its throwaway pgdt_wh_drill, checked against the running container read-only; written, disabled until the Lead has run it once by hand (RUNBOOK, "Point-in-time recovery of the warehouse (pgBackRest)"); the Healthchecks start and end pings in the unit
-    healthchecks: [warehouse-pitr-svc]
+    healthchecks: [restore-drill-svc]
     enabled: false
     # The drill the to-do E13 carries (gap S4), now the pgBackRest repository's: a restore to the end of the archive, which measures the
     # recovery time (RTO) and the recovery point (RPO) and prints them in the journal. A failed ExecStart= ends the unit failed. No Nice= or
     # idle I/O class: the time measured is the time a recovery would take. The first Sunday at 06:00 is after the night's backups, the
     # off-site copy (04:00), the Docker hygiene (04:30) and the disk budget (05:30). The key file comes from the account's host env file.
-    # It pings warehouse-pitr-svc, the pgBackRest units' check: a failed drill alarms there, while a drill that never starts is seen
-    # only in `systemctl --user list-timers`, as the check's hourly period is the PITR check unit's.
+    # Its own check, restore-drill-svc, has the timer's longest gap as its period: a failed drill and a drill that never starts both alarm.
     units:
       pgdt-restore-drill.service: |
         [Unit]
@@ -990,9 +993,9 @@ svc_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc start
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db
-        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py warehouse-pitr-svc fail; fi; exit 0'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py restore-drill-svc fail; fi; exit 0'
         TimeoutStartSec=8h
       pgdt-restore-drill.timer: |
         [Unit]

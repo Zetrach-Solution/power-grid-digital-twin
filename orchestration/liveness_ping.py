@@ -15,8 +15,8 @@ The exit code is 0 when the ping went out and 1 when it did not (`failed` or `no
 is a URL file missing from that account folder, which prints `no url file` with a warning and exits 0, since the copy is a hand step that must never
 fail a backup. A job that must not be broken by a missing ping runs this as its last, separate step. The ESI account's backup, pgBackRest and drill
 units ping their checks themselves, as pgdt-pub-backup-wsl does: `start` before the run (ExecStartPre), then success or `fail` by
-$SERVICE_RESULT (ExecStopPost); `warehouse-pitr-svc` is pinged by all four pgBackRest units (full, differential, incremental, check) and
-the restore drill.
+$SERVICE_RESULT (ExecStopPost), each its own check: `warehouse-pitr-full-svc`, `-diff-svc`, `-incr-svc` and `-check-svc` for the four
+pgBackRest units, `restore-drill-svc` for the restore drill.
 The silence is the alarm: Healthchecks raises it when no ping arrives within the check's period plus its grace time (see RUNBOOK, "The outside dead-man switch").
 A caller may send a short body with the ping (`ping(..., body=...)`, a POST): Healthchecks keeps it with the event, so a `fail` can say why. The body is the caller's
 own words (a status code, an exit code); it never carries a URL or a command's output.
@@ -49,7 +49,8 @@ NAMES = ("t0", "verify", "warehouse-backup-wsl", "pub-backup-wsl", "seal-backups
          "airflow-db-backup-wsl", "keycloak-backup-wsl", "retention",
          "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",
          "check-results", "offsite-backup-wsl",
-         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc", "warehouse-pitr-svc")
+         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",
+         "warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-pitr-check-svc", "restore-drill-svc")
 SIGNALS = ("start", "fail")
 ACCOUNT_SETTING = "PGDT_HEALTHCHECKS_DIR"     # the host setting naming the URL folder of an account with no state folder
 BODY_MAX = 200
