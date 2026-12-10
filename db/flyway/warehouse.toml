@@ -1,0 +1,18 @@
+# Flyway's configuration for the warehouse, baselined at 072: the newest version metadata.schema_migrations records as applied on the
+# warehouse of record, read there on 2026-12-10. 073, 074 and 075 are in db/ but not applied, so they stay above the baseline and
+# Flyway's first migrate applies them in order. Read by db/flyway/migrate.py, which adds the connection and the location (a temporary
+# folder of the files above the baseline) on the command line. No URL, user or secret belongs in this file.
+[flyway]
+sqlMigrationPrefix = "migrate_"
+sqlMigrationSeparator = "_"
+sqlMigrationSuffixes = [".sql"]
+validateMigrationNaming = true
+
+baselineVersion = "072"
+baselineOnMigrate = false      # the operator baselines once, by hand (migrate.py ... baseline)
+outOfOrder = false
+cleanDisabled = true
+createSchemas = false
+
+defaultSchema = "metadata"
+table = "flyway_schema_history"

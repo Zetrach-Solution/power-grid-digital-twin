@@ -1057,7 +1057,7 @@ concerns:
       ring: trial
       replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]      # decision 0064: a CI job applies them as pgdt_migrator
       row: "S2"
-    canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]
+    canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py, {path: db/flyway/, decision: "0064"}]
     owns: "the ordered, transactional application of the migrations of the warehouse and of pgdt_pub"
     check: manual
     allow: []
