@@ -146,9 +146,14 @@ CHECK_LOCK = (
 # A run's kind, from the run id Airflow gives every task: manual=1 for `manual__...` only; anything else, an empty value included, is a run a load started.
 RUN_KIND = 'case "${AIRFLOW_CTX_DAG_RUN_ID:-}" in manual__*) manual=1 ;; *) manual=0 ;; esac'
 # The schedule: an update of any table a dbt source reads, recorded by a loader task's outlet (the docstring's "Scheduled on the loaders' assets").
-FEEDS = [Asset(name=pgdt_loaders.asset_name(t), uri=pgdt_loaders.asset_uri(t)) for t in pgdt_loaders.DBT_FEEDS]
+FEEDS = [
+    Asset(name=pgdt_loaders.asset_name(t), uri=pgdt_loaders.asset_uri(t))
+    for t in pgdt_loaders.DBT_FEEDS
+]
 TARGET = "prod"  # dbt/profiles.yml: the prod target, schema dbt_prod; this DAG is its only caller (dbt/macros/guards.sql)
-AFTER_LOAD = pgdt_loaders.dbt_selection()  # what a run a load started builds: every node downstream of each dbt source a loader feeds
+AFTER_LOAD = (
+    pgdt_loaders.dbt_selection()
+)  # what a run a load started builds: every node downstream of each dbt source a loader feeds
 COVERAGE_CHECK = "dt/ingest/coverage_refresh.py --check"  # exit 0 fresh, 1 stale, 2 cannot be judged (its FRESH, STALE, UNREADABLE)
 
 

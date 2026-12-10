@@ -21,5 +21,8 @@ import pgdt_loaders  # noqa: E402
 
 FAMILY = pgdt_loaders.FAMILIES["holidays"]
 
-with DAG(**pgdt_loaders.dag_kwargs(FAMILY, __doc__), start_date=pendulum.datetime(2026, 12, 11, tz="Asia/Tokyo")):
+with DAG(
+    **pgdt_loaders.dag_kwargs(FAMILY, __doc__),
+    start_date=pendulum.datetime(2026, 12, 11, tz="Asia/Tokyo"),
+):
     pgdt_loaders.build(FAMILY, BashOperator, Asset)

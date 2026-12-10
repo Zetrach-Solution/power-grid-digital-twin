@@ -33,11 +33,13 @@ MANUAL_ONLY = ("irregular", "once")
 CADENCES = ("daily", "monthly", "quarterly", "yearly in <Month>") + MANUAL_ONLY
 MONTHS = {name: number for number, name in enumerate(calendar.month_name) if name}
 QUARTER_STARTS = (1, 4, 7, 10)
-TOKYO = ZoneInfo("Asia/Tokyo")
+TOKYO = "Asia/Tokyo"  # the zone of the DAGs' clock and start_date
 TABLE = re.compile(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*")
 YEARLY = re.compile(r"yearly in ([A-Z][a-z]+)")
 # The run ids Airflow gives: manual__<time>, scheduled__<time>, backfill__<time>; the time is ISO 8601 with its offset.
-RUN_ID = re.compile(r"(manual|scheduled|backfill)__(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:[+-]\d{2}:\d{2}|Z)?)")
+RUN_ID = re.compile(
+    r"(manual|scheduled|backfill)__(\d{4}-\d{2}-\d{2}T[0-9:.]+(?:[+-]\d{2}:\d{2}|Z)?)"
+)
 
 
 def is_due(cadence: str, day: dt.date) -> bool:
@@ -60,23 +62,31 @@ def run_kind(run_id: str) -> tuple[str, dt.date | None]:
     """("manual", None), or ("scheduled", the run's day in Tokyo time) for a scheduled or backfill run. ValueError for any other run id."""
     m = RUN_ID.fullmatch(run_id.strip())
     if not m:
-        raise ValueError(f"the run id {run_id!r} is not a manual, scheduled or backfill run of Airflow")
+        raise ValueError(
+            f"the run id {run_id!r} is not a manual, scheduled or backfill run of Airflow"
+        )
     if m.group(1) == "manual":
         return "manual", None
     when = dt.datetime.fromisoformat(m.group(2).replace("Z", "+00:00"))
     if when.tzinfo is None:
-        when = when.replace(tzinfo=dt.timezone.utc)  # Airflow's run ids are in UTC
-    return "scheduled", when.astimezone(TOKYO).date()
+        when = when.replace(tzinfo=dt.UTC)  # Airflow's run ids are in UTC
+    return "scheduled", when.astimezone(ZoneInfo(TOKYO)).date()
 
 
 def judge(cadences: Mapping[str, str | None], day: dt.date) -> tuple[int, str]:
     """(DUE, why), (NOT_DUE, why) or (CANNOT_JUDGE, why) for a scheduled run on `day`, from each table's catalogue cadence (None: no row)."""
     missing = sorted(t for t, c in cadences.items() if c is None)
     if missing:
-        return CANNOT_JUDGE, f"no catalogue row (metadata.table_catalog) for {', '.join(missing)}: apply migrate_076"
+        return (
+            CANNOT_JUDGE,
+            f"no catalogue row (metadata.table_catalog) for {', '.join(missing)}: apply migrate_076",
+        )
     words = sorted({str(c).strip() for c in cadences.values()})
     if len(words) != 1:
-        return CANNOT_JUDGE, f"the catalogue gives this family more than one cadence ({'; '.join(words)}); one DAG loads on one cadence"
+        return (
+            CANNOT_JUDGE,
+            f"the catalogue gives this family more than one cadence ({'; '.join(words)}); one DAG loads on one cadence",
+        )
     try:
         due = is_due(words[0], day)
     except ValueError as e:
@@ -84,30 +94,35 @@ def judge(cadences: Mapping[str, str | None], day: dt.date) -> tuple[int, str]:
     if due:
         return DUE, f"due: the cadence is {words[0]!r}, and {day.isoformat()} is a day it loads"
     if words[0] in MANUAL_ONLY:
-        return NOT_DUE, f"not due: the cadence is {words[0]!r}, which loads only in a manual run of this DAG"
-    return NOT_DUE, f"not due: the cadence is {words[0]!r}, and {day.isoformat()} is not a day it loads"
+        return (
+            NOT_DUE,
+            f"not due: the cadence is {words[0]!r}, which loads only in a manual run of this DAG",
+        )
+    return (
+        NOT_DUE,
+        f"not due: the cadence is {words[0]!r}, and {day.isoformat()} is not a day it loads",
+    )
 
 
-def cadence_sql(tables: Iterable[str]) -> str:
-    """The query for each table's update_freq; the names are checked to be schema.table before they are written into it."""
+# Each table's update_freq; the table names are bound as one text array by dt/db (params=), never written into the statement.
+CADENCE_SQL = (
+    "SELECT schema_name || '.' || table_name, coalesce(update_freq, '') FROM metadata.table_catalog "
+    "WHERE schema_name || '.' || table_name = ANY(%s::text[])"
+)
+
+
+def checked(tables: Iterable[str]) -> list[str]:
+    """The table names, sorted and each checked to be schema.table. ValueError for any other, or for none."""
     names = sorted(set(tables))
     bad = [t for t in names if not TABLE.fullmatch(t)]
     if bad or not names:
         raise ValueError(f"not a schema.table name: {bad or 'none given'}")
-    listed = ", ".join(f"'{t}'" for t in names)
-    return (
-        "SELECT schema_name || '.' || table_name, coalesce(update_freq, '') FROM metadata.table_catalog "
-        f"WHERE schema_name || '.' || table_name IN ({listed})"
-    )
+    return names
 
 
-def parse(tables: Iterable[str], out: str) -> dict[str, str | None]:
-    """{table: update_freq, or None when the catalogue has no row} from psql's unaligned rows `schema.table|update_freq`."""
-    found = {}
-    for line in out.splitlines():
-        if "|" in line:
-            name, _, freq = line.partition("|")
-            found[name.strip()] = freq.strip()
+def parse(tables: Iterable[str], rows: Iterable[list[str]]) -> dict[str, str | None]:
+    """{table: update_freq, or None when the catalogue has no row} from the rows [schema.table, update_freq]."""
+    found = {row[0].strip(): "|".join(row[1:]).strip() for row in rows if len(row) >= 2}
     return {t: found.get(t) for t in tables}
 
 
@@ -120,25 +135,30 @@ def _db() -> Any:
 
 def read(tables: Iterable[str], db: Any = None) -> dict[str, str | None]:
     """Each table's catalogue cadence, read through dt/db. RuntimeError when the catalogue cannot be read."""
-    tables = sorted(set(tables))
-    sql = cadence_sql(tables)
+    names = checked(tables)
     db = db or _db()
-    p = db.psql(["-v", "ON_ERROR_STOP=1", "-tA", "-F", "|", "-c", sql], capture_output=True)
-    if p.returncode:
-        raise RuntimeError(f"metadata.table_catalog could not be read ({p.stderr.decode('utf-8', 'replace').strip()[:160]})")
-    return parse(tables, p.stdout.decode("utf-8", "replace"))
+    try:
+        rows = db.rows(CADENCE_SQL, params=[names])
+    except SystemExit as e:  # dt/db exits with its message when a query fails
+        raise RuntimeError(
+            f"metadata.table_catalog could not be read ({str(e.code)[:200]})"
+        ) from None
+    return parse(names, rows)
 
 
 def main(argv: list[str] | None = None, db: Any = None) -> int:
     """`--run-id <Airflow run id> schema.table ...`: DUE, NOT_DUE or CANNOT_JUDGE, with one line saying why."""
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) < 3 or argv[0] != "--run-id":
-        print("usage: --run-id <Airflow run id> schema.table [schema.table ...]  (it only reads)", file=sys.stderr)
+        print(
+            "usage: --run-id <Airflow run id> schema.table [schema.table ...]  (it only reads)",
+            file=sys.stderr,
+        )
         return CANNOT_JUDGE
     run_id, tables = argv[1], argv[2:]
     try:
         kind, day = run_kind(run_id)
-        cadence_sql(tables)  # the names, before anything is read
+        checked(tables)  # the names, before anything is read
     except ValueError as e:
         print(f"cannot be judged: {e}", file=sys.stderr)
         return CANNOT_JUDGE

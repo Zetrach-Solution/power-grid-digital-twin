@@ -2,7 +2,6 @@
 import datetime as dt
 import pathlib
 import re
-import subprocess
 import sys
 
 import pytest
@@ -15,12 +14,16 @@ D = dt.date
 
 
 class FakeDb:
+    """dt/db's rows(): the rows it is given, or the exit dt/db makes when a query fails."""
+
     def __init__(self, out="", code=0):
         self.out, self.code, self.calls = out, code, []
 
-    def psql(self, args, capture_output=False):
-        self.calls.append(args)
-        return subprocess.CompletedProcess(args, self.code, self.out.encode(), b"permission denied")
+    def rows(self, sql, sep="|", options=None, *, params=None):
+        self.calls.append((sql, params))
+        if self.code:
+            raise SystemExit("[db] query failed: permission denied")
+        return [line.split(sep) for line in self.out.splitlines() if line]
 
 
 @pytest.mark.parametrize("word, day, due", [
@@ -71,20 +74,21 @@ def test_judge_needs_one_known_cadence_for_every_table():
     assert cadence.judge({"a.x": OLD_WORD}, D(2027, 1, 1))[0] == cadence.CANNOT_JUDGE                # the catalogue's old free text is not read as a cadence
 
 
-def test_the_query_reads_the_catalogue_alone_and_refuses_a_name_that_is_not_schema_table():
-    sql = cadence.cadence_sql(["public_data.jepx_spot", "public_data.national_holiday"])
-    assert "FROM metadata.table_catalog" in sql and "'public_data.jepx_spot', 'public_data.national_holiday'" in sql
+def test_the_query_reads_the_catalogue_alone_binds_the_names_and_refuses_a_name_that_is_not_schema_table():
+    sql = cadence.CADENCE_SQL
+    assert "FROM metadata.table_catalog" in sql and "= ANY(%s::text[])" in sql and "'" + "public_data" not in sql
     assert not re.search(r"\b(INSERT|UPDATE|DELETE|DROP|ALTER|GRANT)\b", sql)
+    assert cadence.checked(["public_data.b", "public_data.a", "public_data.a"]) == ["public_data.a", "public_data.b"]
     for bad in (["x"], ["a.b; DROP TABLE x"], ["a.b'"], []):
         with pytest.raises(ValueError):
-            cadence.cadence_sql(bad)
+            cadence.checked(bad)
 
 
 def test_main_reads_the_catalogue_for_a_scheduled_run_and_gives_the_exit_code(capsys):
     db = FakeDb("public_data.jepx_spot|yearly in April\n")
     assert cadence.main(["--run-id", "scheduled__2027-04-01T06:00:00+00:00", "public_data.jepx_spot"], db=db) == cadence.DUE
     assert cadence.main(["--run-id", "scheduled__2027-04-02T06:00:00+00:00", "public_data.jepx_spot"], db=db) == cadence.NOT_DUE
-    assert len(db.calls) == 2 and "ON_ERROR_STOP=1" in db.calls[0]
+    assert db.calls == [(cadence.CADENCE_SQL, [["public_data.jepx_spot"]])] * 2                       # the names bound by dt/db, never written in
     assert cadence.main(["--run-id", "scheduled__2027-04-01T06:00:00+00:00", "public_data.flow_measured"], db=db) == cadence.CANNOT_JUDGE   # no row
 
 
@@ -100,6 +104,16 @@ def test_an_unreadable_catalogue_a_bad_run_id_or_bad_arguments_cannot_be_judged(
     assert cadence.main(["--run-id", "", "public_data.jepx_spot"], db=FakeDb()) == cadence.CANNOT_JUDGE
     assert cadence.main(["--run-id", run, "not-a-table"], db=FakeDb()) == cadence.CANNOT_JUDGE
     assert cadence.main(["public_data.jepx_spot"], db=FakeDb()) == cadence.CANNOT_JUDGE
+
+
+def test_every_cadence_migrate_076_writes_is_a_word_this_module_reads():
+    sql = (REPO / "db" / "migrate_076_loader_cadence.sql").read_text(encoding="utf-8")
+    words = re.findall(r"\('public_data', '\w+',\s*'([^']+)',", sql)
+    assert len(words) == 15
+    for word in words:
+        cadence.is_due(word, D(2027, 4, 1))                                                   # raises ValueError for a word it does not read
+    assert "daily, monthly, quarterly, yearly in <Month>, irregular, once" in sql             # the column's comment names the same words
+    assert set(cadence.CADENCES) == {"daily", "monthly", "quarterly", "yearly in <Month>", "irregular", "once"}
 
 
 def test_the_exit_codes_are_the_ones_the_dags_read():

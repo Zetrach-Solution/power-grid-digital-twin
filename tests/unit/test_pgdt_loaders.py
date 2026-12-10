@@ -20,8 +20,6 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 ORCH = REPO / "orchestration"
 DAGS = ORCH / "dags"
 MIGRATION = (REPO / "db" / "migrate_076_loader_cadence.sql").read_text(encoding="utf-8")
-sys.path.insert(0, str(REPO))
-from dt.ingest import cadence  # noqa: E402
 
 
 class _Dag:
@@ -114,7 +112,7 @@ def test_each_loader_dag_runs_sync_then_due_then_its_loaders_in_order(monkeypatc
     kw, tasks, edges, loaders = _load(monkeypatch, DAGS / dag_file)
     family = loaders.FAMILIES[kw["dag_id"].removeprefix("pgdt_load_")]
     order = ["sync_clone", "due"] + [loader.task_id for loader in family.loaders]
-    assert list(tasks) == order and edges == list(zip(order, order[1:]))
+    assert list(tasks) == order and edges == list(zip(order, order[1:], strict=False))
     assert kw["schedule"] == loaders.CLOCK == "0 15 * * *" and kw["catchup"] is True and kw["max_active_runs"] == 1
     assert kw["start_date"][2] == {"tz": "Asia/Tokyo"} and kw["default_args"] == {"owner": "platform"}
     assert "loader" in kw["tags"] and kw["doc_md"]
@@ -130,7 +128,7 @@ def test_each_loader_declares_its_tables_as_outlets_and_its_source_as_inlet_and_
     family = loaders.FAMILIES[kw["dag_id"].removeprefix("pgdt_load_")]
     for loader in family.loaders:
         t = tasks[loader.task_id]
-        assert [(a.name, a.uri) for a in t.kw["outlets"]] == [(n, f"postgres://pgdt-db:5432/lab_database/{n.replace('.', '/')}") for n in loader.writes]
+        assert [(a.name, a.uri) for a in t.kw["outlets"]] == [(n, f"postgres://pgdt-db:5432/pgdt_db/{n.replace('.', '/')}") for n in loader.writes]
         assert [(a.name, a.uri) for a in t.kw["inlets"]] == [(f"source.{family.key}", f"pgdt-source://{family.key}")]
         assert t.kw["pool"] == loaders.POOL and t.kw["skip_on_exit_code"] is None
         cmd = t.kw["bash_command"]
@@ -155,7 +153,7 @@ def test_every_writing_ingest_module_is_a_loader_here_or_named_with_its_reason(l
     """The inventory: each dt/ingest module that writes the warehouse runs in a family, or the module's docstring says why it does not."""
     run = {loader.run.rsplit(".", 1)[-1] for f in loaders.FAMILIES.values() for loader in f.loaders}
     writers = {p.stem for p in (REPO / "dt" / "ingest").glob("*.py")
-               if re.search(r"\b(INSERT INTO|COPY) (public_data|lab_data)\.", p.read_text(encoding="utf-8"))
+               if re.search(r"\b(INSERT INTO|COPY) (public_data|lab_[a-z]+)\.",p.read_text(encoding="utf-8"))
                or p.stem.startswith("ingest_flow_measured")}
     doc = ast.get_docstring(ast.parse((ORCH / "pgdt_loaders.py").read_text(encoding="utf-8")))
     # the modules each bullet of "What is not here" excludes: the names before the bullet's first colon
@@ -165,14 +163,13 @@ def test_every_writing_ingest_module_is_a_loader_here_or_named_with_its_reason(l
     assert not run & excluded                                                                    # and none is both
 
 
-def test_every_table_a_loader_writes_has_one_cadence_in_migrate_076_and_its_words_are_read(loaders):
+def test_every_table_a_loader_writes_has_one_cadence_in_migrate_076(loaders):
+    """That the cadence reader reads each word is tests/unit/test_cadence.py's."""
     cadences = _cadences()
     tables = {t for f in loaders.FAMILIES.values() for t in f.tables}
     assert set(cadences) == tables
     for family in loaders.FAMILIES.values():
         assert len({cadences[t] for t in family.tables}) == 1, family.key                     # one DAG loads on one cadence
-    for word in set(cadences.values()):
-        cadence.is_due(word, __import__("datetime").date(2027, 1, 1))                          # raises for a word the reader does not know
 
 
 def test_no_cadence_is_typed_in_a_dag_file_or_in_the_declarations(loaders):
@@ -197,7 +194,7 @@ def test_asset_names_refuse_the_answer_key_and_anything_but_schema_table(loaders
     for bad in ("validation.station_key_map", "public_data.flow_truth", "flow_measured", "a.b; drop"):
         with pytest.raises(ValueError):
             loaders.asset_uri(bad)
-    assert loaders.asset_uri("public_data.jepx_spot") == "postgres://pgdt-db:5432/lab_database/public_data/jepx_spot"
+    assert loaders.asset_uri("public_data.jepx_spot") == "postgres://pgdt-db:5432/pgdt_db/public_data/jepx_spot"
 
 
 def test_pgdt_dbt_is_fed_by_tables_the_loaders_write(loaders):
@@ -210,9 +207,9 @@ def test_pgdt_dbt_is_fed_by_tables_the_loaders_write(loaders):
 
 def test_the_flow_family_never_runs_the_kansai_apply_or_the_project_leads_syscapa_load(loaders):
     runs = {loader.run: loader.args for f in loaders.FAMILIES.values() for loader in f.loaders}
-    assert runs["dt.ingest.ingest_kansai_official_roster"] == ""                               # without `apply`: lab_data.substation_master untouched
+    assert runs["dt.ingest.ingest_kansai_official_roster"] == ""                               # without `apply`: the station register untouched
     assert "dt.ingest.ingest_official_syscapa" not in runs
-    assert not any("lab_data." in t for f in loaders.FAMILIES.values() for t in f.tables)
+    assert all(t.startswith("public_data.") for f in loaders.FAMILIES.values() for t in f.tables)   # public data only
 
 
 # ---- the commands, run in bash against a stand-in Python ---------------------------------------------------------------------------------------

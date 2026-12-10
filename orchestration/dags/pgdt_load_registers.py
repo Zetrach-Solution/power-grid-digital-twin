@@ -2,7 +2,7 @@
 
 Loaders, each as it runs by hand: dt/ingest/ingest_chugoku_syscapa.py (public_data.chugoku_syscapa, and Chugoku's rows of haihen_capacity),
 ingest_tepco_yosochoryu.py (public_data.tepco_yosochoryu_ss and tepco_yosochoryu_line) and ingest_kansai_official_roster.py, run without `apply`,
-so it writes public_data.official_haihen_roster and does not touch lab_data.substation_master. None takes the database lock, so the task's lock
+so it writes public_data.official_haihen_roster and does not touch the station register. None takes the database lock, so the task's lock
 check alone keeps them from meeting another writer. The catalogue's cadence is `irregular` (migrate_076): only a manual run of this DAG loads.
 
 The family, its loaders and their tables are declared in orchestration/pgdt_loaders.py, whose docstring says how every loader DAG runs: daily at
@@ -24,5 +24,8 @@ import pgdt_loaders  # noqa: E402
 
 FAMILY = pgdt_loaders.FAMILIES["registers"]
 
-with DAG(**pgdt_loaders.dag_kwargs(FAMILY, __doc__), start_date=pendulum.datetime(2026, 12, 11, tz="Asia/Tokyo")):
+with DAG(
+    **pgdt_loaders.dag_kwargs(FAMILY, __doc__),
+    start_date=pendulum.datetime(2026, 12, 11, tz="Asia/Tokyo"),
+):
     pgdt_loaders.build(FAMILY, BashOperator, Asset)

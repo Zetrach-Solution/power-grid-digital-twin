@@ -1,22 +1,19 @@
 """migrate_076 (the publication cadence of each table a scheduled loader writes, in metadata.table_catalog; issue #743): what needs no database.
 
 The database side is not run here: applying the file on pgdt-db proves it. These tests keep the refusal before anything else, the lock timeout, the
-absence of transaction control, a write of update_freq alone on a row that exists, and every word one dt/ingest/cadence.py reads. Which tables it
-names, and that a family gets one cadence, is tests/unit/test_pgdt_loaders.py's.
+absence of transaction control, a write of update_freq alone on a row that exists, and the words in the form the comment names. Which tables it
+names, and that a family gets one cadence, is tests/unit/test_pgdt_loaders.py's; that the cadence reader reads every word is
+tests/unit/test_cadence.py's.
 """
-import datetime
 import pathlib
 import re
 import sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "db"))
 sys.path.insert(0, str(REPO / "governance"))
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
-
-from dt.ingest import cadence  # noqa: E402
 
 FILE = REPO / "db" / "migrate_076_loader_cadence.sql"
 SQL = FILE.read_text(encoding="utf-8")
@@ -61,11 +58,11 @@ def test_an_existing_row_keeps_everything_but_its_cadence():
     assert "RAISE EXCEPTION 'migrate_076: %.% does not carry its cadence" in code
 
 
-def test_every_cadence_it_writes_is_a_word_the_reader_knows():
+def test_every_cadence_it_writes_is_one_of_the_words_its_comment_names():
     words = re.findall(r"\('public_data', '\w+',\s*'([^']+)',", SQL)
     assert len(words) == 15
-    for word in words:
-        cadence.is_due(word, datetime.date(2027, 4, 1))                                     # raises ValueError for an unknown word
+    form = re.compile(r"daily|monthly|quarterly|yearly in (January|February|March|April|May|June|July|August|September|October|November|December)"
+                      r"|irregular|once")
+    assert [w for w in words if not form.fullmatch(w)] == []
     comment = SQL[SQL.index("COMMENT ON COLUMN metadata.table_catalog.update_freq") :]
     assert "daily, monthly, quarterly, yearly in <Month>, irregular, once" in comment
-    assert set(cadence.CADENCES) == {"daily", "monthly", "quarterly", "yearly in <Month>", "irregular", "once"}

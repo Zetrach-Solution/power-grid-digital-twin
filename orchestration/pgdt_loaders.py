@@ -33,6 +33,7 @@ loaders whose write is gated by it (`gated`), and of no other.
 - The fetchers (fetch_flow_sources.py, fetch_flow_fy2024.py) write files, not the warehouse; db/apply_migrations.py, db/e13_freeze.py,
   db/tuning.py and db/dev_database.py change the server, not public data; db/pub/ writes the publication database.
 """
+
 import datetime
 import re
 from dataclasses import dataclass
@@ -48,8 +49,10 @@ POOL_SLOTS = 1
 CLOCK = "0 15 * * *"
 SKIPPED = 99
 DUE_MINUTES = 5
-WAREHOUSE = "postgres://pgdt-db:5432/lab_database"  # the development database by its pgdt name (a name, not an address), as lineage_datasets.py
-SOURCE_SCHEME = "pgdt-source"  # a family's published files, as the loaders read them from the private data root
+WAREHOUSE = "postgres://pgdt-db:5432/pgdt_db"  # the warehouse container and database by their pgdt names (names, not an address; docs/architecture/model.yaml `names`)
+SOURCE_SCHEME = (
+    "pgdt-source"  # a family's published files, as the loaders read them from the private data root
+)
 
 # dt.db.lock --status exits 0 only for FREE (1 held, 2 stale, 3 unusable): anything else stops the task before it writes.
 CHECK_LOCK = (
@@ -95,40 +98,134 @@ FLOW = "public_data.flow_measured"
 FAMILIES = {
     f.key: f
     for f in (
-        Family("flow", "the ten utilities' published power-flow files (data/flow_sources.yaml)", (
-            Loader("flow_fy2024", "dt.ingest.ingest_flow_measured_fy2024", 120, (FLOW,)),
-            Loader("flow_rest", "dt.ingest.ingest_flow_measured_rest", 120, (FLOW,)),
-            Loader("flow_tepco", "dt.ingest.ingest_flow_measured_tepco", 90, (FLOW,)),
-        )),
-        Family("jepx", "JEPX's spot market summary files", (
-            Loader("jepx_spot", "dt.ingest.jepx_spot", 30, ("public_data.jepx_spot",), args="--load", gated=True),
-        )),
-        Family("holidays", "the Cabinet Office's national-holiday list", (
-            Loader("national_holidays", "dt.ingest.national_holidays", 10, ("public_data.national_holiday",), args="--load", gated=True),
-        )),
-        Family("fit_area", "ANRE's FIT/FIP area tables", (
-            Loader("fit_area_tables", "dt.ingest.fit_area_tables", 30, ("public_data.fit_area_pv",), args="--load", gated=True),
-        )),
-        Family("fit_facilities", "ANRE's FIT per-facility certification lists", (
-            Loader("fit_setsubi", "dt.ingest.ingest_fit_setsubi_national", 120, ("public_data.fit_setsubi_pv",)),
-        )),
-        Family("meti", "METI's electric power survey statistics, tables 6-1 and 6-2", (
-            Loader("meti_demand", "dt.ingest.ingest_meti_fy2024", 20, ("public_data.meti_demand_stats",)),
-        )),
-        Family("mesh", "the national 1 km mesh statistics (e-Stat census and economic census, MLIT climate normals)", (
-            Loader("census_mesh", "dt.ingest.ingest_census_mesh_national", 120, ("public_data.census_mesh_1km",)),
-            Loader("econ_mesh", "dt.ingest.ingest_econ_mesh_national", 120, ("public_data.econ_census_mesh_1km",)),
-            Loader("climate_mesh", "dt.ingest.ingest_climate_mesh_national", 120, ("public_data.climate_mesh_1km",)),
-        )),
-        Family("msm", "JMA MSM-GPV files held from the RISH archive", (
-            Loader("msm_weather", "dt.ingest.etl_msm_gpv", 180, ("public_data.msm_weather",)),
-        )),
-        Family("registers", "the utilities' published capacity lists and rosters", (
-            Loader("chugoku_syscapa", "dt.ingest.ingest_chugoku_syscapa", 15, ("public_data.chugoku_syscapa", "public_data.haihen_capacity")),
-            Loader("tepco_yosochoryu", "dt.ingest.ingest_tepco_yosochoryu", 30,
-                   ("public_data.tepco_yosochoryu_ss", "public_data.tepco_yosochoryu_line")),
-            Loader("kansai_roster", "dt.ingest.ingest_kansai_official_roster", 30, ("public_data.official_haihen_roster",)),
-        )),
+        Family(
+            "flow",
+            "the ten utilities' published power-flow files (data/flow_sources.yaml)",
+            (
+                Loader("flow_fy2024", "dt.ingest.ingest_flow_measured_fy2024", 120, (FLOW,)),
+                Loader("flow_rest", "dt.ingest.ingest_flow_measured_rest", 120, (FLOW,)),
+                Loader("flow_tepco", "dt.ingest.ingest_flow_measured_tepco", 90, (FLOW,)),
+            ),
+        ),
+        Family(
+            "jepx",
+            "JEPX's spot market summary files",
+            (
+                Loader(
+                    "jepx_spot",
+                    "dt.ingest.jepx_spot",
+                    30,
+                    ("public_data.jepx_spot",),
+                    args="--load",
+                    gated=True,
+                ),
+            ),
+        ),
+        Family(
+            "holidays",
+            "the Cabinet Office's national-holiday list",
+            (
+                Loader(
+                    "national_holidays",
+                    "dt.ingest.national_holidays",
+                    10,
+                    ("public_data.national_holiday",),
+                    args="--load",
+                    gated=True,
+                ),
+            ),
+        ),
+        Family(
+            "fit_area",
+            "ANRE's FIT/FIP area tables",
+            (
+                Loader(
+                    "fit_area_tables",
+                    "dt.ingest.fit_area_tables",
+                    30,
+                    ("public_data.fit_area_pv",),
+                    args="--load",
+                    gated=True,
+                ),
+            ),
+        ),
+        Family(
+            "fit_facilities",
+            "ANRE's FIT per-facility certification lists",
+            (
+                Loader(
+                    "fit_setsubi",
+                    "dt.ingest.ingest_fit_setsubi_national",
+                    120,
+                    ("public_data.fit_setsubi_pv",),
+                ),
+            ),
+        ),
+        Family(
+            "meti",
+            "METI's electric power survey statistics, tables 6-1 and 6-2",
+            (
+                Loader(
+                    "meti_demand",
+                    "dt.ingest.ingest_meti_fy2024",
+                    20,
+                    ("public_data.meti_demand_stats",),
+                ),
+            ),
+        ),
+        Family(
+            "mesh",
+            "the national 1 km mesh statistics (e-Stat census and economic census, MLIT climate normals)",
+            (
+                Loader(
+                    "census_mesh",
+                    "dt.ingest.ingest_census_mesh_national",
+                    120,
+                    ("public_data.census_mesh_1km",),
+                ),
+                Loader(
+                    "econ_mesh",
+                    "dt.ingest.ingest_econ_mesh_national",
+                    120,
+                    ("public_data.econ_census_mesh_1km",),
+                ),
+                Loader(
+                    "climate_mesh",
+                    "dt.ingest.ingest_climate_mesh_national",
+                    120,
+                    ("public_data.climate_mesh_1km",),
+                ),
+            ),
+        ),
+        Family(
+            "msm",
+            "JMA MSM-GPV files held from the RISH archive",
+            (Loader("msm_weather", "dt.ingest.etl_msm_gpv", 180, ("public_data.msm_weather",)),),
+        ),
+        Family(
+            "registers",
+            "the utilities' published capacity lists and rosters",
+            (
+                Loader(
+                    "chugoku_syscapa",
+                    "dt.ingest.ingest_chugoku_syscapa",
+                    15,
+                    ("public_data.chugoku_syscapa", "public_data.haihen_capacity"),
+                ),
+                Loader(
+                    "tepco_yosochoryu",
+                    "dt.ingest.ingest_tepco_yosochoryu",
+                    30,
+                    ("public_data.tepco_yosochoryu_ss", "public_data.tepco_yosochoryu_line"),
+                ),
+                Loader(
+                    "kansai_roster",
+                    "dt.ingest.ingest_kansai_official_roster",
+                    30,
+                    ("public_data.official_haihen_roster",),
+                ),
+            ),
+        ),
     )
 }
 
@@ -183,21 +280,33 @@ def sync_task():
     """The keyword arguments of sync_clone, in the pool so the clone never moves under a running loader."""
     kw = _bash("sync_clone", "", SYNC_MINUTES, pool=POOL)
     if not REFUSED:
-        kw["bash_command"] = sync_command()  # the lock wait and a possible environment rebuild (pgdt_pins)
+        kw["bash_command"] = (
+            sync_command()
+        )  # the lock wait and a possible environment rebuild (pgdt_pins)
     return kw
 
 
 def due_task(family):
     """The keyword arguments of `due`: dt/ingest/cadence.py for the family's tables and this run's id; exit 99 skips the loaders."""
     tables = " ".join(family.tables)
-    return _bash("due", call(CADENCE, f'--run-id "${{AIRFLOW_CTX_DAG_RUN_ID:-}}" {tables}'), DUE_MINUTES, skip=SKIPPED)
+    return _bash(
+        "due",
+        call(CADENCE, f'--run-id "${{AIRFLOW_CTX_DAG_RUN_ID:-}}" {tables}'),
+        DUE_MINUTES,
+        skip=SKIPPED,
+    )
 
 
 def loader_task(loader):
     """The keyword arguments of one loader's task: the lock must be FREE, then the loader as it runs by hand; ALLOW_DB_WRITE=1 on its command
     alone when its write is gated by it."""
     unlock = "ALLOW_DB_WRITE=1 " if loader.gated else ""
-    return _bash(loader.task_id, f"{CHECK_LOCK}; {unlock}{call(loader.run, loader.args)}", loader.minutes, pool=POOL)
+    return _bash(
+        loader.task_id,
+        f"{CHECK_LOCK}; {unlock}{call(loader.run, loader.args)}",
+        loader.minutes,
+        pool=POOL,
+    )
 
 
 def dag_kwargs(family, doc):
@@ -225,6 +334,6 @@ def build(family, operator, asset):
     for loader in family.loaders:
         outlets = [asset(name=asset_name(t), uri=asset_uri(t)) for t in loader.writes]
         tasks.append(operator(**loader_task(loader), inlets=[source], outlets=outlets))
-    for upstream, downstream in zip(tasks, tasks[1:]):
+    for upstream, downstream in zip(tasks, tasks[1:], strict=False):
         upstream >> downstream
     return tasks
