@@ -190,8 +190,8 @@ What each role does:
   any score, and writes up verdicts from the numbers the code produced. A change to
   the protocol needs the project lead. Its agent is started by CI, the lead assistant
   or a builder, never by the estimation scientist (decision 0016).
-- **Data scout.** Finds and assesses new public sources, which `CLAUDE.md` names as
-  the only permitted way to improve accuracy. Produces a source dossier (location,
+- **Data scout.** Finds and assesses new public sources, which improve accuracy
+  without letting the estimate learn from its own evaluation data. Produces a source dossier (location,
   format, licence, coverage, vintage) and a ticket for the data engineer.
   Several of this project's largest gains came from data that was published but
   hard to reach.
@@ -375,7 +375,8 @@ in `docs/charter/roles/estimation-scientist.md`, section 6.
   Codes go in parentheses, never as the subject. A decision is put as plain
   choices, each with what follows if it is chosen, and one recommendation.
 - **Hard stops.** A role stops and escalates when it:
-  1. suspects validation truth could reach the estimate;
+  1. suspects the published estimate reads data its model card does not name, or
+     learns from the evaluation set it is scored on;
   2. is about to do something irreversible or outward-facing: publish, force-push,
      delete data, download beyond an established pattern, send anything out.
      A deletion that a retention rule in this repository selects is not "delete

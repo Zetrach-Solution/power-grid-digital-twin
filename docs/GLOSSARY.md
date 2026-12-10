@@ -240,7 +240,7 @@ around the metrics.
 | 標定区域 | calibration area | Tokyo (TEPCO). On a card: 「標定区域:実測で標定済み。盲検の推計ではありません」 / "Calibration area: calibrated against measurements, not a blind estimate" (see 盲検) |
 | 負荷率 | load factor | Mean load over the capacity of the substations that carry load. Derived in the calibration area and carried to every area, scaled by a fixed adjustment for each area's industry and household mix, so every area's level rests on it |
 | 水準整合係数 (project term; no Japanese source term) | closure factor | `PLOAD_SCALE`: a factor on the level, derived on every run in the calibration area so that the summed level closes on the measured total; carried to every area with the load factor |
-| 真値 | ground truth | The answer key. Never an input to the estimate outside the calibration area |
+| 真値 | ground truth | The answer key: what a model is scored on. The published estimate does not learn from it outside the calibration area (its model card, decision 0069) |
 | 実測 | measured | As opposed to modelled. On a page, measured flow means a utility's published flow, which the estimate uses; measurements held back for checking are never shown |
 | 考官統計 | examiner statistic | Sales statistics, municipal statistics, area supply-demand — held back for checking, never for producing |
 | エリア需給実績 | area supply-and-demand record | A utility's published hourly record for its area. An examiner statistic, with one documented exception: its curtailment column is subtracted from PV (decision 0006) |

@@ -10,15 +10,15 @@ This document is the overview. The equations, the reasoning and the figures of e
 
 From public data alone, the estimate gives three hourly series for every distribution substation in Japan: net flow, total demand and PV generation. One engine serves all ten areas.
 
-It first sets the annual mean net flow through each substation (the net-flow level) from the substation's capacity and the net-flow load factor. It then separates the known PV physically, learns the hourly shape of demand in the total-demand space (net flow with PV added back), and applies that shape to every substation. Where a substation's published transmission lines balance, its measured flow replaces the model. No utility-internal record, examiner statistic or measured ground truth enters the estimate (the firewall); they are used for validation only.
+It first sets the annual mean net flow through each substation (the net-flow level) from the substation's capacity and the net-flow load factor. It then separates the known PV physically, learns the hourly shape of demand in the total-demand space (net flow with PV added back), and applies that shape to every substation. Where a substation's published transmission lines balance, its measured flow replaces the model. No utility-internal record, examiner statistic or measured ground truth enters the estimate; they are used for validation only (the method's input boundary, this method's research design under decision 0069, not a rule of the platform).
 
 ---
 
-## 1. The firewall
+## 1. The input boundary
 
-The estimate is built only from public quantities that can be observed from outside the distribution network. Utility-internal records, examiner statistics and measured ground truth do not enter it. The design shows how far a third party can get with public data alone, and it keeps the validation independent.
+The estimate is built only from public quantities that can be observed from outside the distribution network. Utility-internal records, examiner statistics and measured ground truth do not enter it. The design shows how far a third party can get with public data alone, and it keeps the validation independent. The boundary is this method's research design under decision 0069, not a rule of the platform; the model card (`docs/MODEL_CARD.md`) names the inputs.
 
-**Used by the estimate (inside the firewall)**, as "data → use":
+**Used by the estimate (inside the boundary)**, as "data → use":
 
 - Published power flow on transmission lines (flow through distribution transformers is not published) → the difference between inflow and outflow (the residual), and learning the demand shape
 - Nameplate and operating capacity (the register) → the net-flow level
@@ -26,7 +26,7 @@ The estimate is built only from public quantities that can be observed from outs
 - FIT PV capacity (the capacity tables by municipality and the per-facility records) → PV generation and its allocation to substations
 - PV generation from weather, plus the published curtailment → the hourly PV profile
 
-**Used for validation only (outside the firewall)**:
+**Used for validation only (outside the boundary)**:
 
 - Sales statistics / municipal statistics / hourly area records / measured transformer flow (ground truth) → comparison only
 
@@ -36,7 +36,7 @@ The estimate is built only from public quantities that can be observed from outs
 
 The estimate runs from step ⓪ to step ⑦. The point of each step is below; the companion document has the detail.
 
-- **⓪ The firewall**: inputs are limited to public data, and the answer is not looked at until validation.
+- **⓪ The input boundary**: inputs are limited to public data, and the answer is not looked at until validation.
 - **① Purifying the register**: upstream substations, stations serving large customers and switching stations are removed, leaving the 6.6 kV distribution substations.
 - **The residual method**: from the published transmission lines, Kirchhoff's current law gives each substation's net flow as a residual (inflow − outflow). A substation where this works is a "measured station"; measured stations are the basis of steps ④ and ⑥.
 - **② The net-flow level**: the annual mean net flow through a substation is set to capacity × net-flow load factor × load probability. The net-flow load factor is the annual mean net flow ÷ equipment capacity; it is fixed on TEPCO, which has measurements, and carried to every area.
