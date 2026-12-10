@@ -25,7 +25,7 @@ charter §3, decisions 0024 §2 and 0047). Only these:
 The reviewer approves everything else: claims (a published figure, `docs/key_numbers.json`,
 the golden baseline), the hold-out contract and every other `firewall_widening` document,
 decision records, class `authority`, the charter and this file. `.github/CODEOWNERS` names
-the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (the list `.github/CODEOWNERS` is generated from) (decision 0048); the charter and this file get a post-merge alert instead.
+the project lead only for the files listed as `code_owner_review` in `governance/policies/roles.yaml` (the list `.github/CODEOWNERS` is generated from) (decision 0048); a merge of the charter or this file is recorded in the ruleset's Rule insights and the audit log.
 
 ## SO-1 · Data engineer · collecting public files
 

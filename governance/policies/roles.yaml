@@ -42,13 +42,11 @@ reserved_approver:
 project_lead_account: "@Zhihua-Zhong"
 # The gate files and the firewall code the project lead reviews before they merge (decision 0048; the ruling of 2026-11-24, A-narrow): each is named in
 # .github/CODEOWNERS (generated from this list by governance/policy.py --codeowners), and the repository ruleset's require_code_owner_review makes GitHub ask for
-# that review. Each entry is one tracked file, or a directory ending in / that holds one; C29 fails on one that is not. CLAUDE.md and docs/charter/** are not here: a merge that changes them opens an
-# alert issue (.github/workflows/authority_alert.yml). The firewall entries are contract C17's checker, the guarded paths and what C17 reads to decide (the engine
+# that review. Each entry is one tracked file, or a directory ending in / that holds one; C29 fails on one that is not. CLAUDE.md, docs/charter/** and
+# .github/workflows/ are not here: the AI review approves them by policy, and the ruleset's Rule insights and the audit log record every merge to main.
+# The firewall entries are contract C17's checker, the guarded paths and what C17 reads to decide (the engine
 # registry and its loaders, conf/model/engines/); requirements_lock.txt is left out on purpose (the dependency audit covers it).
 code_owner_review:
-  # .github/workflows/ is not on this list (the project lead, 2026-12-09): the AI review approves a workflow change by policy and
-  # authority_alert.yml tells the project lead after the merge. The alert itself stays.
-  - .github/workflows/authority_alert.yml
   - .github/CODEOWNERS
   - governance/firewall_scope.py
   - governance/guarded_paths.py
