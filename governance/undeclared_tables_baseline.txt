@@ -33,14 +33,6 @@ lab_database.canonical.uncertainty_band                          estimation
 lab_database.canonical.v_flow_canon                              estimation
 lab_database.digital_twin.v_latest_demand                        platform
 lab_database.digital_twin.v_station_summary                      platform
-lab_database.exp_estimation.estimated_demand                     estimation
-lab_database.exp_estimation.h1240_b_mesh_allocation_unallocated  estimation
-lab_database.exp_estimation.h1240_b_mesh_substation_allocation   estimation
-lab_database.exp_estimation.h1240_b_substation_pv                estimation
-lab_database.exp_estimation.h1240_c_mesh_allocation_unallocated  estimation
-lab_database.exp_estimation.h1240_c_mesh_substation_allocation   estimation
-lab_database.exp_estimation.h1240_c_substation_master            estimation
-lab_database.exp_estimation.h1240_c_substation_pv                estimation
 lab_database.lab_data.champion                                   platform
 lab_database.lab_data.estimated_demand                           estimation
 lab_database.lab_data.estimated_demand_fy2024_ub                 estimation
