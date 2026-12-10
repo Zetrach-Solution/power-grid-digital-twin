@@ -967,7 +967,7 @@ svc_host_timers:
     command: db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db, the clone ~/pgdt/repo's copy; a point-in-time restore of the warehouse of record into its throwaway pgdt_wh_drill, checked against the running container read-only; written, disabled until the Lead has run it once by hand (RUNBOOK, "Point-in-time recovery of the warehouse (pgBackRest)")
     healthchecks: []
     enabled: false
-    # The drill the to-do E13 carries (gap S4), now the pgBackRest repository's: a restore to 15 minutes before its start, which measures the
+    # The drill the to-do E13 carries (gap S4), now the pgBackRest repository's: a restore to the end of the archive, which measures the
     # recovery time (RTO) and the recovery point (RPO) and prints them in the journal. A failed ExecStart= ends the unit failed. No Nice= or
     # idle I/O class: the time measured is the time a recovery would take. The first Sunday at 06:00 is after the night's backups, the
     # off-site copy (04:00), the Docker hygiene (04:30) and the disk budget (05:30). The key file comes from the account's host env file.
