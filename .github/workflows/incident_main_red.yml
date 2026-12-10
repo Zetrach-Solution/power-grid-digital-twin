@@ -1,0 +1,99 @@
+# Incident issues for red on main (issue #747; RUNBOOK.md, "Incident issues").
+#
+# A run of `gates` or `build images` that a push to main started and that ends red (failure, timed_out, startup_failure) opens one GitHub issue labelled
+# incident/main-red, titled "Red on main: <workflow name>", or adds a comment to that workflow's open one. The next green run of the same workflow on a push
+# to main closes it, with a comment naming the green run's commit. A cancelled or skipped run changes nothing. Apache DevLake reads the label as its DORA
+# incident source (orchestration/devlake/dora.yml, dora.incidents): change failure rate, and time to restore as the issue's closed time minus its created time.
+#
+# The standard workflow_run pattern. Main's copy of this file runs with a token of this repository, so nothing is checked out and nothing of the run's head
+# is executed. The event's values reach the script through `env:` only, never as an expression inside `run:` (script-injection hardening: the head branch
+# and the display title are set by whoever pushes). GitHub-hosted, no secret, no action: `gh` and `jq` are on the runner image.
+#
+# The job and log reads (`gh run view`) go through the same token, which holds `actions: read` for them. Should a read still fail, the issue is opened
+# or commented on all the same, and says that the jobs or the log could not be read.
+
+name: incident main red
+
+on:
+  workflow_run:
+    workflows: [gates, build images]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  issues: write
+  contents: read
+  actions: read                # gh run view: the failed jobs' names and the failed log, the incident's evidence
+
+concurrency:
+  # One at a time per watched workflow, so two red runs in a row comment on one issue rather than open two. The running one is never cancelled; GitHub
+  # keeps one pending run per group, so a third completion within the few seconds a run takes replaces the pending one (the newest state wins).
+  group: incident-main-red-${{ github.event.workflow_run.workflow_id }}
+  cancel-in-progress: false
+
+jobs:
+  incident:
+    name: open, comment on or close the workflow's incident issue
+    # Pushes to main only: a manual dispatch from main is not a change that reached main.
+    if: github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: open, comment on or close the incident issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          LABEL: incident/main-red
+          WORKFLOW: ${{ github.event.workflow_run.name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          title="Red on main: ${WORKFLOW}"
+          open="$(gh issue list --label "$LABEL" --state open --limit 200 --json number,title \
+                    | jq -r --arg t "$title" '[.[] | select(.title == $t) | .number] | min // empty')"
+
+          case "$CONCLUSION" in
+            success)
+              if [ -n "$open" ]; then
+                gh issue close "$open" --comment "Green again: ${WORKFLOW} passed on main at \`${HEAD_SHA}\` (${RUN_URL})."
+                echo "closed #${open}"
+              else
+                echo "no open incident for ${WORKFLOW}"
+              fi
+              ;;
+            failure|timed_out|startup_failure)
+              jobs="$(gh run view "$RUN_ID" --json jobs \
+                        | jq -r '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "startup_failure") | .name] | join(", ")')" \
+                || jobs="(the run's jobs could not be read)"
+              log="$(gh run view "$RUN_ID" --log-failed | tail -n 30 | cut -c1-400)" || log=""
+              [ -n "$log" ] || log="(the failed log could not be read)"
+              body="$RUNNER_TEMP/incident.md"
+              {
+                echo "**${WORKFLOW}** ended \`${CONCLUSION}\` on main."
+                echo
+                echo "- Run: ${RUN_URL}"
+                echo "- Head: \`${HEAD_SHA}\`"
+                echo "- Failed jobs: ${jobs:-(none named)}"
+                echo
+                echo "Last 30 lines of the failed log:"
+                echo
+                echo '````text'
+                printf '%s\n' "$log"
+                echo '````'
+              } > "$body"
+              if [ -n "$open" ]; then
+                gh issue comment "$open" --body-file "$body"
+                echo "commented on #${open}"
+              else
+                gh label create "$LABEL" --color B60205 --description "A delivery workflow is red on main (DevLake's DORA incident source)" || true
+                gh issue create --title "$title" --label "$LABEL" --body-file "$body"
+              fi
+              ;;
+            *)
+              echo "${WORKFLOW} ended ${CONCLUSION}: no change to its incident"
+              ;;
+          esac
