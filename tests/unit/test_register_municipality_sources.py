@@ -32,7 +32,7 @@ def test_the_query_is_read_only_goes_through_the_bridge_by_key_and_reads_no_esti
     sql = rm.SQL.lower()
     assert "select" in sql and not re.search(r"\b(insert|update|delete|drop|alter|create|truncate)\b", sql)
     assert "validation.station_key_map" in sql and "k.kind = 'master'" in sql and "k.src_name = cs.station_id" in sql
-    for forbidden in ("estimated_demand", "canonical.demand", "tier", "truth", "measured", "proprietary"):
+    for forbidden in ("estimated_demand", "canonical.demand", "tier", "truth", "measured"):
         assert forbidden not in sql, forbidden
     assert "order by" in sql
     assert sql.count("validation.") == 1                                         # no validation table other than the bridge (not a bank, a scalar or a tier table)

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The JIS regional mesh code (JIS X0410), pure arithmetic (decision 0019 §5.2, phase 1).
 
-Chosen as the platform's base grid because the inputs already are: the smart-meter and
-Zenrin data are both gridded at 500 m, which is exactly the JIS "half mesh" (4次メッシュ,  cjk-ok: source-term
+Chosen as the platform's base grid because the inputs already are: the
+Zenrin data are gridded at 500 m, which is exactly the JIS "half mesh" (4次メッシュ,  cjk-ok: source-term
 二分の一地域メッシュ) — the standard's own 1 km "kijun" mesh (3次メッシュ) split into four.  cjk-ok: source-term
 No geometry engine is needed to place a point in its cell or to find a cell's bounds:
 both directions are fixed fractions of a degree, so the whole hierarchy is closed-form.

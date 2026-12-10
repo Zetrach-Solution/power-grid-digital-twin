@@ -28,6 +28,21 @@ REPO = HERE.parent
 EXPOSURES = HERE / "models" / "exposures.yml"
 BLOCK = "api-routes"  # the name on the one marked block of exposures.yml
 PUB = "pgdt_pub"  # the publication database, as the published source files and governance/declared_tables.py name it
+# Every file that declares sources. A check that read only one of them would be blind to the other (#1585), so both are named here and a test
+# fails if a third file of sources appears under models/ without being added.
+SOURCE_FILES = ("sources.yml", "sources_inputs.yml")
+# The published datasets (decision 0049): one file per dataset under models/published, each a source in schema pub of the publication database.
+# dbt never connects there and no model reads them.
+PUBLISHED_DIR = "published"
+
+
+def source_documents(dbt_dir=HERE):
+    """(label, parsed YAML) for every file that declares sources: the two files above and each file of models/published."""
+    import yaml
+
+    models = pathlib.Path(dbt_dir) / "models"
+    paths = [models / name for name in SOURCE_FILES] + sorted((models / PUBLISHED_DIR).glob("*.yml"))
+    return [(p.relative_to(models).as_posix(), yaml.safe_load(p.read_text(encoding="utf-8"))) for p in paths]
 
 
 def routes():
@@ -66,11 +81,8 @@ def _meta_more(internal, files):
 def declared(dbt_dir=HERE):
     """{"schema.table": [(source name, table name), ...]} of every table dbt declares as served from the publication database. One table may be
     several sources: pub.station_series holds three datasets, each declared under its own name."""
-    sys.path.insert(0, str(HERE))
-    import firewall_check as fc
-
     out = {}
-    for _, doc in fc.source_documents(dbt_dir):
+    for _, doc in source_documents(dbt_dir):
         for s in doc.get("sources") or []:
             if s["name"] != PUB and (s.get("meta") or {}).get("served_from") != PUB:
                 continue

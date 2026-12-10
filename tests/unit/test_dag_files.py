@@ -179,7 +179,7 @@ def _gaps(t, pins):
 KNOWN_GAPS = {
     **{f"pgdt_verify.{t}": ("runs a script path",) for t in ("check_contracts", "golden_check", "verify", "ping_alive")},
     **{f"pgdt_check_results.{t}": ("runs a script path",) for t in ("freshness", "restore_check", "ping_alive")},
-    **{f"pgdt_dbt.{t}": ("runs a script path",) for t in ("due", "firewall_check", "confirm_fresh")},
+    **{f"pgdt_dbt.{t}": ("runs a script path",) for t in ("due", "confirm_fresh")},
     **{f"pgdt_pipeline.{t}": ("runs a script path",) for t in ("estimate", "sync_canonical", "publish_capture", "monthly_blend", "key_numbers",
                                                                 "claims_accounts", "check_contracts")},
     # built before `with DAG`, so not attached and never run; attaching it starts weekly Linear posts (Lead backlog row 58)

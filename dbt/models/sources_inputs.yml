@@ -5,8 +5,8 @@ version: 2
 # and every column described. The relations below are not public sources and have no place there: they are what the station features are computed from.
 # So they are internal inputs: not served, not in the catalogue, and no catalogue fact is made up for them (Zetrach-Solution/power-grid-dt-history#1585, the Lead's ruling).
 #
-# Every check that reads sources.yml reads this file too (dbt/firewall_check.py, the grants test, the catalogue tests' scan): a check that read only one
-# of the two files would be blind to the other. A relation named here is bound by the same NDA check and the same grants (dbt/grants.yml).
+# Every check that reads sources.yml reads this file too (C43, the grants test, the catalogue tests' scan): a check that read only one
+# of the two files would be blind to the other. A relation named here is bound by the same grants (dbt/grants.yml).
 sources:
   - name: canonical_inputs
     schema: canonical

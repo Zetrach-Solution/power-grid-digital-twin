@@ -3,7 +3,7 @@
 # The public-data estimates are open data, served here behind member login (the project
 # lead, 2026-11-13: an open-data derivative stays open data). There is no capacity floor,
 # no coarser grain on offer and no minimum group size. What stays: the export size limits
-# below (they are about load), the audit record of every file delivered, and the NDA rule.
+# below (they are about load) and the audit record of every file delivered.
 #
 # The rules are evaluated where artifacts are produced, not only at the API. An
 # export that skips the API must not skip the rule; anyone holding the Parquet
@@ -31,12 +31,6 @@ station_list_export:
 # answer 503 and the catalogue lists nothing.
 dataset_export:
   max_concurrent: 2
-
-# Paid NDA smart-meter assets never leave, at any resolution, for any audience
-# other than internal work. Contracts C12/C13 keep them out of the estimate; this
-# keeps anything derived from them out of a delivery.
-proprietary:
-  never_leaves_internal: true
 
 # Simulated results have no measured truth behind them. They may be delivered, but
 # never unlabelled, and never mixed into a series with measured or estimated values

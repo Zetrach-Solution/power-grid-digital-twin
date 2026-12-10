@@ -16,8 +16,8 @@ It builds (or, with --from-record, takes the images the build workflow recorded)
     README.md, RELEASE.txt                               how to use it; the tag, the commit, the run and the image ids it was built from
     MANIFEST.sha256                                      the sha256 of every other file, in `sha256sum -c` form
 
-The bundle is private: it holds the members' content (the `pub_internal` rows too), so it stays on hosts the project controls. It holds no password, no key and nothing from the NDA
-data: secrets live in the env file of each environment, outside the bundle. It is not encrypted at rest; that is a chosen policy, stated in its README.
+The bundle is private: it holds the members' content (the `pub_internal` rows too), so it stays on hosts the project controls. It holds no password and no key:
+secrets live in the env file of each environment, outside the bundle. It is not encrypted at rest; that is a chosen policy, stated in its README.
 
 Before it writes anything: the tag exists, the checkout is that tag with no change to a tracked file, and the destination is new. After it builds: the restore drill runs the pub image
 that was just built against the snapshot that was just made, on a throwaway container with no network, and the bundle is written only if the restore says "restored and verified".
@@ -154,7 +154,7 @@ def readme(tag, run_id, commit):
         "## Rules that hold",
         "",
         "- The bundle is private. It holds the members' content, including the rows behind the internal view. Keep it on hosts the project controls; do not publish or upload it.",
-        "- It holds no password, no key and nothing from the NDA data. The passwords of the database roles and of Keycloak are in each environment's own env file, which is not part of the bundle.",
+        "- It holds no password and no key. The passwords of the database roles and of Keycloak are in each environment's own env file, which is not part of the bundle.",
         "- It is not encrypted at rest. That is the chosen policy for a private bundle on controlled hosts; if it must travel somewhere else, encrypt that copy and keep MANIFEST.sha256 beside it.",
         "- Never `docker compose down -v` on a host that holds a stack: the volumes are the data.",
         "",

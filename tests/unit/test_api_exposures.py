@@ -20,7 +20,6 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "dbt"))
 import api_exposures as ax  # noqa: E402
 import catalogue_facts as cf  # noqa: E402
-import firewall_check as fc  # noqa: E402
 
 SOURCE_CALL = re.compile(r"source\('([a-z_]+)', '([a-z_]+)'\)")
 LEFT_OUT = re.compile(r"^# left out: GET (\S+) reads (.+), which dbt does not declare$")
@@ -38,7 +37,7 @@ def _file():
 def _relation_of_source():
     """(source name, table name) -> schema.table, read from the source files directly."""
     out = {}
-    for _, doc in fc.source_documents():
+    for _, doc in ax.source_documents():
         for s in doc.get("sources") or []:
             for t in s.get("tables") or []:
                 out[(s["name"], t["name"])] = (

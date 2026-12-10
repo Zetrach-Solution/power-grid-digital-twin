@@ -396,9 +396,9 @@ def test_an_empty_list_of_kinds_copies_all_four(world, value):
 
 
 def test_a_kind_that_is_not_one_is_refused_before_rclone_is_called(world, capsys):
-    assert world.run(**{oc.KINDS_SETTING: "warehouse,proprietary", "DT_PUB_BACKUP_DIR": None}) == 1
+    assert world.run(**{oc.KINDS_SETTING: "warehouse,research", "DT_PUB_BACKUP_DIR": None}) == 1
     err = capsys.readouterr().err
-    assert f"{oc.KINDS_SETTING} names proprietary, not a kind" in err and "DT_PUB_BACKUP_DIR is not set" not in err
+    assert f"{oc.KINDS_SETTING} names research, not a kind" in err and "DT_PUB_BACKUP_DIR is not set" not in err
     assert world.calls() == [] and world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: the preflight")
 
 

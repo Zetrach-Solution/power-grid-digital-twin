@@ -64,8 +64,7 @@
     Checks 1 to 3 and the schema run when dbt parses as well as when the hook runs, so a refused command stops before it connects (measured with
     dbt 1.12.5: every command above exits 2 with this message). A partial parse renders the hook again only when the project, the target or the vars
     changed, not the command, so CI passes --no-partial-parse; the hook itself runs, with checks 1 to 5, before the first test. The role adds its own
-    line under all of it: USAGE and SELECT grants (db/migrate_072_ci_ro_role.sql) and a read-only session. It can read schemas that dbt_runner
-    cannot, so the job runs firewall_check.py (no name of the NDA schema) over the project first. -#}
+    line under all of it: USAGE and SELECT grants (db/migrate_072_ci_ro_role.sql) and a read-only session. -#}
 {% macro pgdt_assert_ci_target() %}
   {% set ci = var('ci_target') %}
   {% if flags.WHICH != ci.command %}

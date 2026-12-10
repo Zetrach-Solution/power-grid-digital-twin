@@ -95,11 +95,6 @@ schemas:
           accident, and because if this ever grows to write anything with a value
           in it, that must fail rather than pass unnoticed.
 
-  proprietary:
-    role: restricted
-    means: paid NDA smart-meter assets
-    writers: []          # nothing in this repository writes here, by design
-
   grid:
     role: core
     means: >

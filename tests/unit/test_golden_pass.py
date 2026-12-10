@@ -135,9 +135,9 @@ def test_the_database_job_keeps_the_record_in_githubs_cache_around_the_check():
     assert save["if"] == "${{ !cancelled() && steps.golden.outputs.recorded == 'true' }}" and check["id"] == "golden"
 
 
-def _run_step(tmp_path, golden, contracts, env_extra=None, dbt="exit 0", firewall="exit 0", dsn='echo "pgdt-dev-db 5432 standin_db"', uv="exit 0"):
+def _run_step(tmp_path, golden, contracts, env_extra=None, dbt="exit 0", dsn='echo "pgdt-dev-db 5432 standin_db"', uv="exit 0"):
     """The database job's contracts-and-golden step, run by bash -e as GitHub runs it, in tmp_path, against stand-ins for .venv/bin/python, dbt/.venv/bin/dbt and uv.
-    `golden`, `contracts`, `dbt`, `firewall` (dbt/firewall_check.py), `dsn` (the python -c that reads the read-only role's DSN) and `uv` are the stand-ins' shell
+    `golden`, `contracts`, `dbt`, `dsn` (the python -c that reads the read-only role's DSN) and `uv` are the stand-ins' shell
     bodies. Every first argument the step hands the python stand-in is listed in runner_temp/calls; dbt's arguments and the connection settings it was given go to
     runner_temp/dbt_calls. None when no usable bash is there."""
     import os
@@ -158,7 +158,7 @@ def _run_step(tmp_path, golden, contracts, env_extra=None, dbt="exit 0", firewal
     stand_in(tmp_path / ".venv" / "bin" / "python",
              f'echo "$1" >> "$RUNNER_TEMP/calls"\n'
              f'case "$1" in\n  governance/golden.py) {golden} ;;\n  governance/check_contracts.py) {contracts} ;;\n'
-             f'  dbt/firewall_check.py) {firewall} ;;\n  -c) {dsn}; exit $? ;;\nesac\nexit 9\n')
+             f'  -c) {dsn}; exit $? ;;\nesac\nexit 9\n')
     stand_in(tmp_path / "dbt" / ".venv" / "bin" / "dbt",
              'echo "cwd=${PWD##*/} host=$DBT_HOST port=$DBT_PORT db=$DBT_DBNAME profiles=${DBT_PROFILES_DIR##*/} secret=${DBT_ENV_SECRET_PASSWORD-unset} $*" '
              '>> "$RUNNER_TEMP/dbt_calls"\n'
@@ -217,7 +217,7 @@ def test_golden_reads_beside_the_contracts_on_every_run(tmp_path, event):
     assert r.returncode == 0, r.stdout + r.stderr
     assert (tmp_path / "runner_temp" / "order").read_text(encoding="utf-8").strip() == "beside"
     calls = (tmp_path / "runner_temp" / "calls").read_text(encoding="utf-8").split()
-    assert sorted(calls) == ["-c", "dbt/firewall_check.py", "governance/check_contracts.py", "governance/golden.py"]
+    assert sorted(calls) == ["-c", "governance/check_contracts.py", "governance/golden.py"]
 
 
 def test_dbts_tests_run_beside_the_contracts_with_the_ci_target_and_the_read_only_roles_connection(tmp_path):
@@ -235,21 +235,18 @@ def test_dbts_tests_run_beside_the_contracts_with_the_ci_target_and_the_read_onl
         "cwd=dbt host=pgdt-dev-db port=5432 db=standin_db profiles=dbt secret=unset deps --quiet",
         "cwd=dbt host=pgdt-dev-db port=5432 db=standin_db profiles=dbt secret=unset "
         f"test --target ci --select path:tests/contracts --no-partial-parse --target-path {temp}/dbt-tests --log-path {temp}/dbt-tests"]
-    calls = _lines(tmp_path / "runner_temp" / "calls")
-    assert calls.index("-c") < calls.index("dbt/firewall_check.py")                     # the connection is read, then the firewall is checked, then dbt runs
     assert (tmp_path / "runner_temp" / "dbt-tests" / "run_results.json").is_file()       # where the artifact step picks it up
 
 
-@pytest.mark.parametrize("what, kw", [("the firewall check", {"firewall": "echo FIREWALL planted; exit 1"}),
-                                      ("the DSN reader", {"dsn": "echo '[FATAL] the DSN carries a password' >&2; exit 1"})])
-def test_a_failure_before_dbt_starts_fails_the_step_names_dbts_tests_and_runs_no_dbt(tmp_path, what, kw):
-    r = _run_step(tmp_path, "exit 0", "exit 0", {"PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()}, **kw)
+def test_a_failure_of_the_dsn_reader_fails_the_step_names_dbts_tests_and_runs_no_dbt(tmp_path):
+    r = _run_step(tmp_path, "exit 0", "exit 0", {"PGDT_GOLDEN_CACHE": (tmp_path / GOLDEN_CACHE).as_posix()},
+                  dsn="echo '[FATAL] the DSN carries a password' >&2; exit 1")
     if r is None:
         pytest.skip("no usable bash")
-    assert r.returncode != 0, what
-    assert "::error::dbt's tests of the contracts (or dbt's environment): exit 1" in r.stdout and "::error::contracts" not in r.stdout, what
-    assert not _lines(tmp_path / "runner_temp" / "dbt_calls"), what
-    assert ("FIREWALL planted" in r.stdout) == (what == "the firewall check")            # dbt's log is printed whole after the contracts
+    assert r.returncode != 0
+    assert "::error::dbt's tests of the contracts (or dbt's environment): exit 1" in r.stdout and "::error::contracts" not in r.stdout
+    assert not _lines(tmp_path / "runner_temp" / "dbt_calls")
+    assert "the DSN carries a password" in r.stdout                                      # dbt's log is printed whole after the contracts
 
 
 def test_dbts_environment_failing_fails_the_step_and_names_both_that_need_it(tmp_path):

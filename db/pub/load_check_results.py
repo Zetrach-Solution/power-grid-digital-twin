@@ -5,7 +5,7 @@
     ALLOW_DB_WRITE=1 python db/pub/load_check_results.py results.jsonl --apply               # commits, then reads the committed rows back
 
 The input is JSON lines made by dt/publish/check_result.py (a producer writes them: dt/publish/freshness_rows.py through `check_result.freshness_results`, db/pub/restore_check.py with
---results-jsonl). Every line is checked before anything is sent (the same rules as the table's constraints: a check that reads the validation or proprietary schemas carries a status only;
+--results-jsonl). Every line is checked before anything is sent (the same rules as the table's constraints: a check that reads the validation schema carries a status only;
 and one the table cannot see: a member row whose check family dt/core/disclosure_rules.py holds back from members, such as `freshness`, stops the load).
 The table is append-only: this loader inserts and nothing else. Each row has its own result_id, so loading the same file twice adds nothing (ON CONFLICT DO NOTHING); the output says
 how many rows were added and how many of the file are present. A check-result row belongs to no run, so a sealed run does not stop it. It refuses any container not named pgdt_pub*.

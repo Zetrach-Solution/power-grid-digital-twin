@@ -48,6 +48,6 @@ The files listed in `paths` are covered only for changes inside this scope. A ch
 These stay with the project lead:
 
 - making any part public, or sending files to anyone outside the members;
-- a column that reads validation, examiner or NDA data;
+- a column that reads validation or examiner data;
 - changing the licence or the terms line;
 - anything in decision 0042 §3.

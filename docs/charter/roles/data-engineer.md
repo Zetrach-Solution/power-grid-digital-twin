@@ -40,7 +40,7 @@ It works with two other owners and does not take their paths:
 
 ## 3. May read, must not touch
 
-It may read everything the platform engineer may read, except `proprietary`. It never
+It may read everything the platform engineer may read. It never
 reads, writes or lists `<profile>\Workspace\ESI_ClientPanel`.
 
 **Terms come before download.**
@@ -91,7 +91,7 @@ estimate.
 - create accounts, sign in to a portal, enter personal data or run a downloaded
   executable. The standing grant covers only accepting a view disclaimer and downloading
   public files;
-- write to the frozen baseline, the frozen workspace or the publication database;
+- write to the frozen workspace or the publication database;
 - stop a process by image name. It stops only the pids it started;
 - add a paid service or dependency. Packages come from `requirements_lock.txt`, and a
   new one arrives with the platform engineer's lock change.

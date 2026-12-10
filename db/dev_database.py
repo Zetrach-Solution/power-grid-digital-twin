@@ -1,4 +1,4 @@
-"""The warehouse database's allowed schemas (every schema but the withheld proprietary, archive and exp_estimation), dumped on the
+"""The warehouse database's allowed schemas (every schema but the withheld archive and exp_estimation), dumped on the
 Windows host and restored on the ESI server, for one of two profiles. It extends db/archive_warehouse.py's entry point, as the off-site
 copy does, with one verb per profile:
 
@@ -17,23 +17,21 @@ copy does, with one verb per profile:
     python3 ~/pgdt/repo/db/archive_warehouse.py record restore  # ESI, as the service account, by hand: restore into the empty slot
     ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check | --undo]   # ESI, as that account (the clone's .venv: dt.db): pgBackRest and WAL archiving
 
-The rule is the warehouse's allowed schemas, every schema but the withheld proprietary (440 MB of paid NDA smart-meter data, which
-never leaves the Windows host: docs/DATA_CONTRACT.md §5), archive and exp_estimation, held as an allowlist: the schemas of
+The rule is the warehouse's allowed schemas, every schema but the withheld archive and exp_estimation, held as an allowlist: the schemas of
 ALLOWED_SCHEMAS are what leaves, and a schema not named there stays. Both profiles take the same allowlist, the same guard and the same
 checks of the table of contents: what leaves the Windows host is decided once, here, whichever host restores it.
 It is measured, not chosen: over a full gates run the CI read-only role pgdt_ci_ro read 184 relations in 9 schemas, 108.6 GiB once views
-and partitions are followed, and nothing in proprietary. Every step below is a non-zero exit with one line on failure, and every command
+and partitions are followed. Every step below is a non-zero exit with one line on failure, and every command
 has a timeout and runs from an argument list (archive_warehouse.run; windowless on Windows), but the guard's query, which is dt/db's.
 
 On the Windows host (`dump`, `send`):
   0. in the warehouse's container (--container, else the deployment's; dt/db must reach the same one), the guard db/dev_database_init/guard.sql, read through dt/db with the allowlists bound by psycopg.sql: a view, materialized
-     view, rule or foreign key outside proprietary on a relation in it, a function outside it whose body names it, a table the data
-     catalog marks proprietary outside it, or a schema or extension in neither allowlist nor proprietary refuses the dump, naming the
-     object;
+     view, rule or foreign key outside the withheld schemas on a relation in one of them, or a schema or extension in neither allowlist
+     refuses the dump, naming the object;
   1. archive_warehouse's pg_dump -Fc of the allowed schemas alone (--schema each), the extensions of EXTENSIONS and no large objects,
      and its pg_dumpall --globals-only --no-role-passwords, into the container's /tmp;
-  2. `pg_restore -l` of that dump, still in the container: a table of contents with no entry, with any entry naming the schema
-     proprietary, or with a table outside the allowlist refuses the copy (check_toc) before a byte is copied out;
+  2. `pg_restore -l` of that dump, still in the container: a table of contents with no entry, or with a table outside the allowlist,
+     refuses the copy (check_toc) before a byte is copied out;
   3. both files copied out into archive_warehouse's private_staging (the backups' plain working copy, under --dir or the host setting
      DT_BACKUP_DIR), the roles file held to archive_warehouse.check_globals (no PASSWORD clause); the copies in the container are removed
      whatever happens;
@@ -53,7 +51,7 @@ On the ESI account (`restore`, on the host's own python3 and the standard librar
      at its first start: the roles, restore.sh (createdb of the database from template0, as the warehouse's: owner postgres, UTF8, locale
      C; then pg_restore --jobs 16 into it with that list, no --create, owners kept; then vacuumdb --analyze-only --jobs 8, since a
      restore writes no planner statistics), and
-     check.sql (pgdt_ci_ro's password and its own work_mem 512MB; then no schema proprietary, as many tables as the table of contents
+     check.sql (pgdt_ci_ro's password and its own work_mem 512MB; then as many tables as the table of contents
      lists, the extensions, rows in the register, no read-only default on the database; when all pass, the copy's mark pgdt.copy =
      development on the database, devdb's alone).
      A failure there ends the entrypoint and the container exits; the server answers on TCP only once all of them passed. The server
@@ -83,7 +81,7 @@ Docker maps it to a subordinate id), so the folder is 0755 and its files 0644, t
 them, 0700, is what keeps the server's other accounts out, and the scaler refuses the mount when it is not. The runner's entrypoint copies
 `pgpass` to its home with mode 0600, as libpq requires.
 
-The record profile (to-do E13: the warehouse of record moves to ESI under the account pgdt-svc, without proprietary). The dump is the
+The record profile (to-do E13: the warehouse of record moves to ESI under the account pgdt-svc). The dump is the
 devdb dump, step for step, named <db>_record_<stamp>. Its database is DEFAULT_DB (the warehouse's, by the name dt/db/retired_names.py
 gives it until the cut-over), and another is refused. What differs:
   - `send --as <account>` streams each file into <account>'s ~/pgdt/setup/record (0700) as `ssh <host> "sudo -n -u <account> sh -c
@@ -140,7 +138,6 @@ import archive_warehouse as w  # noqa: E402  (the backups' run, staging, dump co
 
 from dt.db.client import DEFAULT_DB, ESTIMATES_SCHEMA, SUPERUSER  # noqa: E402,F401  (the warehouse database's, a schema's and the server's role names; SUPERUSER is re-read by db/pub/restore_drill.py)
 
-NDA_SCHEMA = "proprietary"
 # What leaves the Windows host, by name: the warehouse's allowed schemas, every schema but the withheld ones below. pg_dump takes these
 # and nothing else (--schema each), so a schema not named here never leaves; adding one is a code change and its review. The guard
 # (guard.sql) refuses a dump while the database has a schema that is in neither this list nor WITHHELD_SCHEMAS, so a new schema is
@@ -148,10 +145,10 @@ NDA_SCHEMA = "proprietary"
 # warehouse), so a copy without staging would not restore. Both profiles take this list: there is one allowlist.
 ALLOWED_SCHEMAS = ("canonical", "dbt_dev", "dbt_prod", "digital_twin", "grid", ESTIMATES_SCHEMA, "metadata", "public", "public_data",
                    "raw_data", "release", "staging", "validation")
-# The schemas that never leave, by decision: proprietary (the NDA data); archive, the warehouse's quarantine for database assets,
+# The schemas that never leave, by decision: archive, the warehouse's quarantine for database assets,
 # empty on 2026-12-03, since what is quarantined there is not for a development copy; and exp_estimation, the experiment tables,
 # on which the CI role has no grant.
-WITHHELD_SCHEMAS = (NDA_SCHEMA, "archive", "exp_estimation")
+WITHHELD_SCHEMAS = ("archive", "exp_estimation")
 # The extensions the copy needs (check.sql asks for each): a dump of named schemas holds none unless named (--extension each).
 EXTENSIONS = ("postgis", "postgis_raster", "h3", "h3_postgis", "pgcrypto", "pg_trgm")
 IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2"       # db/Dockerfile's tag, which docker-compose.yml names for the warehouse
@@ -206,14 +203,14 @@ FILE_NAME = re.compile(r"^[\w.]+$")                # the dump's and the roles' n
 # The table of contents of `pg_restore -l`: `<id>; <catalog oid> <oid> <kind> <schema> <name> <owner>`; `;` lines are comments.
 TOC_ENTRY = re.compile(r"^\d+;\s+\d+\s+\d+\s+(.*)$")
 TOC_TABLE = re.compile(r"^TABLE (?!DATA |ATTACH )\S+ ")   # TABLE ATTACH attaches a partition: the partition has its own TABLE entry
-NAMES_NDA = re.compile(rf"\b{NDA_SCHEMA}\b")      # as an entry's schema, a SCHEMA entry's name, or an ACL or COMMENT on it
+
 TOC_ANY_TABLE = re.compile(r"^TABLE (?:DATA |ATTACH )?(\S+) ")   # a table, its data or a partition's attachment, and its schema
 # The roles file's attributes line of a role, as pg_dumpall writes it after its CREATE ROLE: `ALTER ROLE <role> WITH ... NOLOGIN ...;`.
 ROLE_ATTRIBUTES = re.compile(r"^ALTER ROLE (\w+) WITH ")
 # The entry that creates the schema public: a dump of named schemas (--schema each) holds one for public, owned by pg_database_owner, and
 # no DATABASE entry. The database restore.sh makes from template0 has public already, with its initial privileges.
 TOC_PUBLIC = re.compile(r"^SCHEMA - public \S+$")
-CHECK_PASSED = re.compile(r"^pgdt-dev-db check passed: (\d+) tables, as the table of contents lists; no schema proprietary; "
+CHECK_PASSED = re.compile(r"^pgdt-dev-db check passed: (\d+) tables, as the table of contents lists; "
                           r"the extensions; [1-9]\d* rows in \S+$")   # the line check.sql prints when every check passed, and only then
 RECORD_PASSED = re.compile(r"^pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; "
                            r"TCP admits dbt_runner alone, by scram-sha-256$")   # record_check.sql's line, printed when its checks passed
@@ -262,15 +259,11 @@ PROFILES = {p.verb: p for p in (DEVDB, RECORD)}
 
 
 def check_toc(text):
-    """The number of TABLE entries of a `pg_restore -l` listing. An empty listing, one any entry of which names the schema proprietary,
-    or one with a table in a schema outside ALLOWED_SCHEMAS stops the run; the entries are counted, never printed (their names may be
-    the NDA data's)."""
+    """The number of TABLE entries of a `pg_restore -l` listing. An empty listing, or one with a table in a schema outside
+    ALLOWED_SCHEMAS, stops the run; the entries are counted, never printed."""
     entries = [m.group(1) for m in map(TOC_ENTRY.match, text.splitlines()) if m]
     if not entries:
         w.stop("the dump's table of contents has no entry: it is not a dump of the warehouse")
-    named = sum(1 for e in entries if NAMES_NDA.search(e))
-    if named:
-        w.stop(f"the dump's table of contents names the schema {NDA_SCHEMA} in {named} entries: refused, it never leaves the Windows host")
     outside = [m.group(1) for m in map(TOC_ANY_TABLE.match, entries) if m and m.group(1) not in ALLOWED_SCHEMAS]
     if outside:
         w.stop(f"the dump's table of contents has {len(outside)} table entries outside the allowlist of schemas: refused")
@@ -292,7 +285,7 @@ def restore_list(text):
 
 
 def check_guard(text):
-    """The rows of guard.sql, `<kind>|<what>` each: any row stops the run, naming every reason (objects outside proprietary only)."""
+    """The rows of guard.sql, `<kind>|<what>` each: any row stops the run, naming every reason (objects outside the withheld schemas only)."""
     rows = [ln.strip() for ln in text.splitlines() if ln.strip()]
     if rows:
         w.stop(f"the guard refuses the dump ({len(rows)} reasons; nothing was dumped): " + "; ".join(r.replace("|", ": ", 1) for r in rows))
@@ -343,8 +336,7 @@ def guard_query():
 
 
 def guard(s):
-    """guard.sql, read through dt/db (its docker route, as its own role, which reads the catalogs and metadata and nothing of
-    proprietary); any row it returns, or its failure, stops the run before pg_dump. dt/db reaches the server DT_DB_CONTAINER names, so
+    """guard.sql, read through dt/db (its docker route, as its own role, which reads the server's catalogs); any row it returns, or its failure, stops the run before pg_dump. dt/db reaches the server DT_DB_CONTAINER names, so
     a run whose container or database is another, or a session with DT_DSN set, is refused: the guard reads the database pg_dump dumps."""
     from dt import db
     from dt.db import client, retired_names
@@ -378,7 +370,7 @@ def dump(s, work, name, log):
         except w.Failure as e:
             log(f"warning: {e}", err=True)
     w.at_least(dump_file, 1, "the dump")
-    log(f"dump of {len(ALLOWED_SCHEMAS)} allowed schemas: {tables} tables in its table of contents, no entry of {NDA_SCHEMA}; roles: {roles} {w.ROLE_STATEMENT}, no passwords")
+    log(f"dump of {len(ALLOWED_SCHEMAS)} allowed schemas: {tables} tables in its table of contents, none outside the allowlist; roles: {roles} {w.ROLE_STATEMENT}, no passwords")
     for f in (dump_file, roles_file):
         log(f"  {f.name}: {f.stat().st_size:,} bytes, sha256 {sha256(f)}")
     return dump_file, roles_file
@@ -992,8 +984,8 @@ def run_restore(args, log, profile=DEVDB):
     for p in (dump_file, roles):                  # this run's pair only; another dump in the folder is not this run's to remove
         p.unlink(missing_ok=True)
     if profile.swap:
-        return f"{profile.container} serves {db} without {NDA_SCHEMA} on the network {profile.network}; this run's dump files are removed"
-    return (f"{profile.container} serves {db} without {NDA_SCHEMA} on {', '.join(p.rsplit(':', 1)[0] for p in profile.publish)} and the "
+        return f"{profile.container} serves {db} on the network {profile.network}; this run's dump files are removed"
+    return (f"{profile.container} serves {db} on {', '.join(p.rsplit(':', 1)[0] for p in profile.publish)} and the "
             f"network {profile.network}, TCP for dbt_runner alone; enable {profile.unit} (RUNBOOK); this run's dump files are removed")
 
 

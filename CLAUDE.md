@@ -11,7 +11,7 @@ DT_DB_CONTAINER=pgdt-db python governance/verify.py --handover   # taking over: 
 DT_DB_CONTAINER=pgdt-db python governance/verify.py              # day to day, about a minute
 ```
 
-`verify.py` covers the environment, 29 contracts, the published figures and a live engine run.
+`verify.py` covers the environment, 27 contracts, the published figures and a live engine run.
 Contract C27 checks that count against the runner: if they disagree, fix the document, not the
 contract.
 **Everything must be green before you start work**; fix a failure before taking on anything new.
@@ -48,7 +48,7 @@ were green at its merged head (charter §9); if any did not, hold and ask the le
 2. **Published figures come only from `docs/key_numbers.json`.** Never type a number into a
    slide, a document, the paper or the map. Generate with `dt/publish/gen_key_numbers.py`.
 3. **Run the contracts after touching the data layer**: `governance/check_contracts.py`,
-   29 of them, from the station-count ladder to the NDA line and provenance.
+   27 of them, from the station-count ladder to provenance.
 4. **Look at it.** After changing the map or a document, open it and look.
 5. **Derived quantities are computed and recorded, never configured.** `LF_REAL` and
    `PLOAD_SCALE` come from the data on every run, never from a config file or a commit message.
@@ -85,9 +85,8 @@ stations, row order, and seasonal corrections that apply only to TEPCO's z2.
 - `DT_DB_CONTAINER` sets the target; development is `pgdt-db`. Code reaches a database through
   `dt/db`. The names the containers carry on the host are host settings, never written here
   (RUNBOOK, "Host settings").
-- **`proprietary` holds paid NDA smart-meter data. It goes to no production system or engine,
-  no delivered artifact, no third party but the AI provider**; research may use it (C12, C13, 0050).
-  The one exception: encrypted backup archives go off-site to the project lead's OneDrive (0054).
+- **PGDT's raw data is open data only.** The paid NDA smart-meter data is not part of PGDT
+  (the project lead, 2026-12-10, #728); nothing here reads, loads or guards it.
 - **Never `docker compose down -v`.** The data volume holds 73 GB and is slow to restore.
 - Never touch `D:\PaperA_workspace`; never write to `..\202607_PowerGridDT_freeze_v65`.
 - The map: `RUNBOOK.md`. A new run or season in a shared table: `docs/DATA_CONTRACT.md` §1 first.

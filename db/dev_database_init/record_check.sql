@@ -1,6 +1,6 @@
 -- The checks of the warehouse of record on ESI (db/dev_database.py, the profile record; RUNBOOK.md, "Warehouse of record on ESI").
 -- db/dev_database.py copies this file into the new container's /docker-entrypoint-initdb.d as 50_record_check.sql, so the postgres image's
--- entrypoint runs it at the first start, after check.sql (whose checks the record needs as well: no schema proprietary, as many tables as
+-- entrypoint runs it at the first start, after check.sql (whose checks the record needs as well: as many tables as
 -- the table of contents lists, the extensions, rows in the register), with psql and ON_ERROR_STOP. A failed check ends the entrypoint: the
 -- container exits, and db/dev_database.py removes the container and the volume it made, so the slot is empty again.
 --

@@ -32,7 +32,7 @@ the committed `.drawio` and `.svg` files, which must equal a fresh render of the
   component #85BBF0, external system #999999. Every relationship is labelled "verb phrase [protocol]". A dashed grey element or line
   is built but not running (status `parked` in the model), or not built yet (`planned`).
 - **Data flow view**: Bronze is `public_data`, Silver is `canonical`, Gold is the `lab_data` estimates plus the
-  sealed release in `pgdt_pub`. The fill shows the data class: Public, Internal, Restricted, Confidential NDA.
+  sealed release in `pgdt_pub`. The fill shows the data class: Public, Internal, Restricted.
   The published model's inputs (its model card) are drawn as a boundary, and the egress points E1 to E3 are numbered.
   Measured flows are drawn as member content, as decision 0039 rules; only the answer key is Restricted.
 - **Scorecard**: the six pillars of the AWS Well-Architected Framework. It is a self-assessment, not an audit.

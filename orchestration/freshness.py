@@ -4,7 +4,7 @@ One static page, `freshness.html`, with TWO columns that are never merged into o
 
 * **Loaded by the project** (counted from its database): rows, devices, first and last hour, last load time, from
   `public_data.input_coverage` (a view over the dbt model that counts `public_data.flow_estimation_input`, migration 058). Public data
-  only; no proprietary table, no truth-side table. Read through the view, never the physical table, so the Kyushu
+  only; no truth-side table. Read through the view, never the physical table, so the Kyushu
   January-March rows that sit in the FY2023 partition land in the right year.
 * **Published by the utility** (read by hand, with the date it was looked at): the year and the date from the dbt catalogue
   (`dbt/models/sources.yml`, `config.meta.published_through` of the flow source, read by `dt/publish/freshness_rows.py`), each utility's page

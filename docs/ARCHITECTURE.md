@@ -55,11 +55,10 @@ Where each box of the container and deployment views is drawn from:
 | Public data sources | the download URLs in `dt/ingest/fetch_*.py` and `ingest_*.py` |
 | Healthchecks.io, Linear | `orchestration/healthchecks_sync.py` (the checks, as code; where an alert goes is set on Healthchecks), `orchestration/liveness_ping.py` (the one ping function), `orchestration/post_to_linear.py` |
 
-Three rules shape everything:
+Two rules shape everything:
 
 1. **Each model declares its own data.** Its model card (`docs/MODEL_CARD.md`) names the inputs it learns from, its evaluation set is registered with it, and lineage (OpenLineage) shows what a run read (decision 0069). `dt/validate` is never imported by `dt/engine`: the scorer reads the estimate, never the reverse (see `dt/README.md`).
 2. **Published figures come only from `docs/key_numbers.json`.** No number is typed into a document, a slide or the map.
-3. **`proprietary` (paid NDA smart-meter data) goes to no third party, no production system and no delivered artifact.** Contracts C12 and C13 check the database; `dt/disclosure` checks exports; the publication database contains no such schema.
 
 ### 1.3 Containers, target (decision 0049)
 
@@ -139,7 +138,6 @@ Nine schemas, each projecting the one below it upward. Every number an artefact 
 | `lab_data` | the estimates: `estimated_demand` (partitioned by fiscal year and utility), `substation_master`, `estimation_run`, the run registry (`run_registration`, `champion`) |
 | `validation` | ground truth and comparison. **Must never enter the estimating formula** |
 | `canonical` | the canonical layer: `node`, `demand`, `haihen_roster`, the mesh allocation |
-| `proprietary` | paid, NDA-covered smart-meter statistics |
 | `raw_data`, `staging`, `release`, `metadata`, `public` | ingest scratch space, frozen snapshots, dictionaries and the migration ledger |
 
 Which run counts as current for an area is **`lab_data.champion`** (append-only; changed only through `dt/registry/runs.promote()`); the consumers that build what people look at read the champion, not a literal run id (`#793`, in progress: `sync_canonical.py` first). Station counts are published on one basis (5,968), described in `docs/DATA_CONTRACT.md` §2; do not compute on the engine's own ids.

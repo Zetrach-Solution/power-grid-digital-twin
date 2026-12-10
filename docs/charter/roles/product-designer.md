@@ -37,7 +37,7 @@ prototype. It never reads, writes or lists `<profile>\Workspace\ESI_ClientPanel`
 reaches the client panel only through the lead assistant.
 
 It must not:
-- read or show `proprietary.*`, validation truth or anything behind the NDA. A review,
+- read or show validation truth. A review,
   a mock-up or a record shows only what the served pages and the view artefacts carry;
 - write product code or tests in `web/`, or change data, schemas, copy or claims. It
   proposes, and the owners change;

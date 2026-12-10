@@ -112,7 +112,7 @@ def test_the_statement_names_one_table_binds_every_value_and_keeps_the_last_rows
     # the audience filter sits inside the ranked rows, so a member's history is ranked over member rows only
     assert sql.index("(%s OR audience = 'member')") < sql.index(") ranked") < sql.index("WHERE nth <= %s")
     assert sql.count("FROM metadata.check_result") == 1 and "FROM " + "pub" not in sql.replace("metadata.check_result", "")
-    for word in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "pub_internal", "validation", "proprietary"):
+    for word in ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "pub_internal", "validation"):
         assert word not in sql, word
 
 

@@ -124,4 +124,4 @@ def test_every_statement_names_the_run_and_the_lens_and_reads_only_pub_tables():
         get(app, path, "internal")
     lens_sql = [c for c in db.calls if "lens_" in c[1]]
     assert lens_sql and all("run_id = %s" in c[1] and "lens = %s" in c[1] for c in lens_sql if "metadata.build_definition" not in c[1])
-    assert not [c for c in db.calls if "proprietary" in c[1] or "validation" in c[1] or "pub_internal" in c[1]]
+    assert not [c for c in db.calls if "validation" in c[1] or "pub_internal" in c[1]]

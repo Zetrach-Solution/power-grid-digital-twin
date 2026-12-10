@@ -45,7 +45,6 @@
   "db/rehearsal/migration_touches.py",
   "db/tuning.py",
   "dbt/catalogue_facts.py",
-  "dbt/firewall_check.py",
   "docs/architecture/diagrams/make_diagrams.py",
   "dt/__main__.py",
   "dt/api/main.py",

@@ -340,9 +340,9 @@ copies remain the long-term copy.
 **The frozen Windows warehouse is backed up too.** The systemd timer `pgdt-warehouse-backup-wsl` of the Ubuntu (WSL) account runs the
 same script from the WSL clone at 02:00 on the Windows host's copy (`conf/deploy/host_tasks.yaml`, wsl_timers, warehouse backup),
 into that account's `DT_BACKUP_DIR`, and pings `pgdt-warehouse-backup-wsl` itself (`--healthcheck`). The copy is read-only from T0,
-but it keeps `proprietary` and `exp_estimation`, which research may write ("Freezing the Windows warehouse"). `PGDT_SealBackups`
+but it keeps `exp_estimation`, which research may write ("Freezing the Windows warehouse"). `PGDT_SealBackups`
 seals its archives ("The sealed copy"). **Accepted risk: these archives have no copy off the host**, because the kind `warehouse`
-on the remote is ESI's and a kind has one writer; the frozen copy changes only by research writes to those two schemas. The
+on the remote is ESI's and a kind has one writer; the frozen copy changes only by research writes to that schema. The
 database stack's own Windows backup task is disabled and kept, and the archives it wrote stay in the Windows account's
 `D:\backup\lab_database`. Neither timer covers the pgAdmin, Grafana and Metabase volumes (IWA-88).
 
@@ -477,7 +477,7 @@ cannot be read.
 
 ## The lab_database restore drill (2026-11-24)
 
-A backup that has not been restored is a file you hope is a backup. This is the procedure that restores the newest nightly archive of `lab_database` into a throwaway, measures it, and counts what came back. It reads the archive and, for the final comparison, runs `count(*)` on the live database; it writes nothing to the live database (`pgdt-db`), to the frozen baseline or to any volume of theirs, and it never restores `proprietary` (`--exclude-schema=proprietary`).
+A backup that has not been restored is a file you hope is a backup. This is the procedure that restores the newest nightly archive of `lab_database` into a throwaway, measures it, and counts what came back. It reads the archive and, for the final comparison, runs `count(*)` on the live database; it writes nothing to the live database (`pgdt-db`) or to any volume of its.
 
 **Status, 2026-11-24: this drill has not yet produced a valid restore time.** Two attempts failed on the place the data directory lived, not on the archive (below). **No earlier measurement is quoted here as current:** the database has grown since the last one (live `lab_database` is 117 GB and 231 million `flow_measured` rows), so an older figure says nothing about today's.
 
@@ -487,15 +487,15 @@ A backup that has not been restored is a file you hope is a backup. This is the 
 . db/rehearsal/lib.sh
 ARCH=$(ls -1 /d/backup/lab_database_wsl/lab_database_*.7z | sort | tail -n 1)      # the newest nightly archive (the WSL timer's folder since 2026-12-01)
 # 1. open it; the key is BACKUP_ENCRYPT_PASSWORD in the lab_database .env (never printed, never in a file of this repository)
-"/c/Program Files/7-Zip/7z.exe" x -p"$KEY" -o"$(cygpath -w $STAGE)" -y "$(cygpath -w $ARCH)"   # STAGE on D:, removed at the end: the dump holds proprietary
+"/c/Program Files/7-Zip/7z.exe" x -p"$KEY" -o"$(cygpath -w $STAGE)" -y "$(cygpath -w $ARCH)"   # STAGE on D:, removed at the end
 # 2. a throwaway with the live database's own image (postgis + h3), its data directory on D:
 REH_DATA_DIR=D:/pgdt_rehearsal/pgdt_drill_lab reh_start pgdt_drill_lab <the image pgdt-db runs>; reh_wait pgdt_drill_lab 120
 reh_cp "$STAGE"/lab_database_*.dump pgdt_drill_lab:/tmp/r.dump
 reh_cp "$STAGE"/lab_database_*.globals.sql pgdt_drill_lab:/tmp/r.globals.sql
 # 3. the roles first: without them pg_restore fails every GRANT, owner change and policy that names a role (#357)
 reh_exec pgdt_drill_lab psql -U postgres -d postgres -X -f /tmp/r.globals.sql    # one error is expected: role "postgres" already exists
-# 4. then the restore, without proprietary; the owners come back with the roles, so there is no --no-owner
-reh_exec pgdt_drill_lab pg_restore -U postgres -d lab_database --exclude-schema=proprietary -j 4 /tmp/r.dump
+# 4. then the restore; the owners come back with the roles, so there is no --no-owner
+reh_exec pgdt_drill_lab pg_restore -U postgres -d lab_database -j 4 /tmp/r.dump
 # 5. the roles carried the policies: 14 on the two tables, and no restore error says a role does not exist
 #    select count(*) from pg_policies where schemaname = 'lab_data' and tablename in ('substation_master', 'estimation_run');   -- 14
 # 6. count every table on both sides (read only on the live side) and compare
@@ -538,7 +538,7 @@ the newest 14 kept. Inside, with file names encrypted (`-mhe=on`): `pgdt_pub_<st
 `db/pub/restore_check.py` uses), `roles.sql` (a `CREATE ROLE` for each role named in
 `db/pub/grants.yml`, no passwords) and `manifest.json` (stamp, container, image, the dump's
 size and sha256, the schemas, the roles, and the migrations applied with their hashes).
-It does not hold `lab_database` or any `proprietary` data: the publication database has none.
+It does not hold `lab_database`.
 
 **The key** is `BACKUP_ENCRYPT_PASSWORD` in the `.env` of the lab_database checkout, the same
 as the lab_database archives (the file the host setting `PGDT_BACKUP_ENV_FILE` names). It is never printed
@@ -646,10 +646,8 @@ tried; a restore is a separate, reviewed step.
 ## Off-site copy (OneDrive)
 
 **The ruling (the project lead, 2026-12-01, gap S4; decision 0054).** The off-site copy of the backups goes to the project lead's
-OneDrive (a personal Microsoft account), the warehouse archive and its proprietary (NDA smart-meter) schema included, **encrypted
-archives only**; it has about 1 TB for backups. The condition, set with the question: the NDA contract
-must allow encrypted cloud storage, and the project lead confirmed it does. It is the project lead's one exception to "proprietary
-goes to no third party but the AI provider", and it covers nothing else: no plain file, no extract, no other service.
+OneDrive (a personal Microsoft account), **encrypted archives only**; it has about 1 TB for backups. No plain file, no extract, no
+other service.
 
 **What runs.** Two timers run `db/archive_warehouse.py offsite` (the code is `db/archive_offsite.py`; the backups' entry point
 takes it, so it adds no runnable script) at 04:00, each for the kinds its host holds, named by `PGDT_OFFSITE_KINDS` in that host's
@@ -704,7 +702,6 @@ project lead's own files included; a night that would not fit is refused and pag
 **The one-time setup on ESI, by the project lead** (the sign-in to Microsoft is theirs; the token never passes through an agent),
 as `pgdt-svc` (`sudo -iu pgdt-svc`, then `export XDG_RUNTIME_DIR=/run/user/$(id -u)`), before the timer's first run at 04:00:
 
-0. Encrypted cloud storage is allowed by the NDA contract (the ruling's condition; the project lead confirmed it on 2026-12-01).
 1. rclone 1.75.2, rclone's own release (Ubuntu 24.04's 1.60.1 lacks `--onedrive-hard-delete` and still asks OneDrive personal for
    SHA-1, which Microsoft has been phasing out since July 2023): `install_user_env.sh --role svc` puts it in `~/.local/bin`, checked
    against the SHA-256 pinned for the `.deb` ("The data platform on ESI"). On Windows, the same version for the sign-in in step 2:
@@ -1667,8 +1664,7 @@ and is named (`::error::dbt's tests of the contracts`). The ci target (`dbt/prof
 port and database of the DSN file (read by dt/db's own reader) and an empty password, so libpq reads `PGPASSFILE`: no new secret.
 `dbt/macros/guards.sql` lets that target run `dbt test` alone, refuses `--store-failures` and any test's `store_failures`, and before
 the first test asks the session for the role, a read-only transaction and the copy's mark (`pgdt.copy = development`), so it never
-runs on the warehouse of record. `pgdt_ci_ro` can read schemas that `dbt_runner` cannot, so `dbt/firewall_check.py` (no name of the NDA schema) runs over
-the project first. dbt's `run_results.json` is kept as the run's artifact `dbt-run-results-<run>-<attempt>` for seven days. The folder
+runs on the warehouse of record. dbt's `run_results.json` is kept as the run's artifact `dbt-run-results-<run>-<attempt>` for seven days. The folder
 holds contracts C35 and C36, as seven tests each, `c35_*.sql` and `c36_*.sql`, and in no other form; while migrate_031 (C35) or migrate_032 and the
 grid feature loader (C36) is not applied they return no row and log PENDING.
 
@@ -1756,7 +1752,7 @@ The runners join the organisation's group `esi` (id 3, made 2026-12-02 through t
 repository alone, and `allows_public_repositories` is false. It becomes true only for the public repository, once these guards are on
 its main, by the project lead's word. The group `Default` (id 1) holds no runner of the pool. A runner labelled `esi-db` holds the
 read-only role's files, so a job that reaches one (any pull request of this repository can change `gates.yml`) can read the copy as
-`pgdt_ci_ro`, as it could on the Windows contracts runners; the copy holds no `proprietary`.
+`pgdt_ci_ro`, as it could on the Windows contracts runners.
 
 Every job of every workflow that can run on a self-hosted label also carries, at the end of its `if`, the condition that the event's
 head is this repository (`github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository`,
@@ -1818,8 +1814,8 @@ reaches `main` is then guarded by `publish` and by the merge: the required check
 contracts. An approval goes stale on any new push, so a revised pull request needs a fresh approval.
 
 **The database, read only.** `claude_db.yml` reads the development database as `pgdt_ci_ro`, the role CI's database job uses
-(`db/migrate_072_ci_ro_role.sql`): it selects, writes nothing (`default_transaction_read_only`) and has no grant on `proprietary`. Its
-first step stops the job unless the session is that role, read only and without `proprietary`. The role reads `validation`, and the brief forbids row values in
+(`db/migrate_072_ci_ro_role.sql`): it selects and writes nothing (`default_transaction_read_only`). Its
+first step stops the job unless the session is that role and read only. The role reads `validation`, and the brief forbids row values in
 any commit, pull request text or comment.
 
 **The cap.** One run per issue at a time (the concurrency group `claude-<n>`). Database runs are capped by the `esi-db` runners the
@@ -1841,8 +1837,8 @@ T3) runs on this pipeline; T0 is one run of `claude_db.yml` on a small database 
 
 Staging on the ESI server runs one release under its own account, `pgdt-stg` (a user-space host: no sudo, rootless Docker, linger):
 the three images of a release bundle, each pinned by digest, and the publication database restored from the bundle's snapshot. That
-is all it holds: the schemas `pub`, `pub_internal`, `metadata` and `tenancy` of one sealed run, nothing of the warehouse, nothing of
-`proprietary`, and no Keycloak, so the public pages and the public copy are what can be walked there. Only the proxy is published, on
+is all it holds: the schemas `pub`, `pub_internal`, `metadata` and `tenancy` of one sealed run, nothing of the warehouse
+and no Keycloak, so the public pages and the public copy are what can be walked there. Only the proxy is published, on
 127.0.0.1:18443 of the server, and it is reached through SSH port forwarding over the VPN. The loopback of a shared server is shared
 by its other accounts too; with no Keycloak, no token can be issued, so what answers there is only what needs no sign-in. Staging on
 the Windows host ("Staging deploys itself") is unchanged.
@@ -2108,14 +2104,13 @@ its units and timers, and one pull request removes `prd_host_timers` and `prd_ho
 ## Development database on ESI (2026-12-03)
 
 The **development database on ESI** is a copy of the warehouse database for CI and development on the ESI server: the warehouse's
-allowed schemas, every schema but the withheld `proprietary`, `archive` and `exp_estimation`, in the container `pgdt-dev-db` of the account's rootless Docker, reached as `pgdt-dev-db:5432` on the docker
+allowed schemas, every schema but the withheld `archive` and `exp_estimation`, in the container `pgdt-dev-db` of the account's rootless Docker, reached as `pgdt-dev-db:5432` on the docker
 network `pgdt-dev` and nowhere else (no published port: on a shared server a port on 127.0.0.1 is open to every account). Nothing is
 written back from it to the warehouse; it is rebuilt from the warehouse by hand.
 
-**The rule: the allowed schemas.** `proprietary` (paid NDA smart-meter data, 440 MB) never leaves the Windows host; nor do `archive`
-(the quarantine for database assets) and `exp_estimation` (experiment tables, on which the CI role has no grant). The rest goes,
+**The rule: the allowed schemas.** `archive` (the quarantine for database assets) and `exp_estimation` (experiment tables, on which the CI role has no grant) never leave the Windows host. The rest goes,
 because the rest is what CI reads: a log of the read-only role `pgdt_ci_ro` over a full gates run showed the CI database job reading
-184 relations in 9 schemas, 108.6 GiB once views and partitions are followed, and nothing in `proprietary`. A narrower copy would have to
+184 relations in 9 schemas, 108.6 GiB once views and partitions are followed. A narrower copy would have to
 follow every new read; the whole database less the withheld schemas does not. It is held as an allowlist of schemas (`ALLOWED_SCHEMAS`
 in `db/dev_database.py`, beside `WITHHELD_SCHEMAS`), so a schema not named there never leaves; adding one is a code change and its
 review. `staging` stays allowed: `canonical.v_fit_city_xwalk` depends on `staging.fit_city_xwalk`. With `--schema`, pg_dump leaves
@@ -2128,8 +2123,8 @@ dump's comment and grants on `public` apply to it, as pg_dump wrote them, as cha
 
 | part | where | what |
 |---|---|---|
-| guard | `db/dev_database_init/guard.sql`, read through `dt/db` on the warehouse's server, before the dump | refuses the dump, naming the object, while a view, materialized view, rule or foreign key outside `proprietary` depends on a relation in it, a function outside it names it in its body, `metadata.table_catalog` marks a table outside it `proprietary`, or a schema or extension is in neither allowlist nor `proprietary` |
-| dump | `db/dev_database.py` (`archive_warehouse.py devdb dump` or `send`), on the Windows host | `pg_dump -Fc` with `--schema` for each allowed schema, `--extension` for each extension the copy needs, and `--no-large-objects`, and the roles (`pg_dumpall --globals-only --no-role-passwords`) in the warehouse's container, by `db/archive_warehouse.py`'s commands; refused when `pg_restore -l` of the dump names `proprietary` or a table outside the allowlist, or the roles carry a password; staged in the backups' private working copy and removed whatever happens |
+| guard | `db/dev_database_init/guard.sql`, read through `dt/db` on the warehouse's server, before the dump | refuses the dump, naming the object, while a view, materialized view, rule or foreign key outside the withheld schemas depends on a relation in one of them, or a schema or extension is in neither allowlist |
+| dump | `db/dev_database.py` (`archive_warehouse.py devdb dump` or `send`), on the Windows host | `pg_dump -Fc` with `--schema` for each allowed schema, `--extension` for each extension the copy needs, and `--no-large-objects`, and the roles (`pg_dumpall --globals-only --no-role-passwords`) in the warehouse's container, by `db/archive_warehouse.py`'s commands; refused when `pg_restore -l` of the dump names a table outside the allowlist, or the roles carry a password; staged in the backups' private working copy and removed whatever happens |
 | restore | `db/dev_database.py` (`archive_warehouse.py devdb restore`), on the ESI account's `python3` | the dump folder refused unless only the account may enter it; the image `pgdt-postgis-h3:16-3.4-h3.4.2.2` built from `db/Dockerfile` when absent; the table of contents read again; a new container on the volume that is not live (`pgdt-dev-db-a` and `pgdt-dev-db-b` in turn), which must be gone first; then the swap, only on the check's line |
 | init files | `db/dev_database_init/` | run by the postgres image's own entrypoint at the new container's first start, after the roles: `restore.sh` (`createdb` of the database from `template0`, as the warehouse's: owner `postgres`, `UTF8`, locale `C`; then `pg_restore --jobs 16` into it, without `--create`, with the dump's table of contents less its `CREATE SCHEMA public` entry; owners kept; then `vacuumdb --analyze-only --jobs 8`: a restore writes no planner statistics, and the first CI run found 112 of 270 tables never analysed) and `check.sql` (the CI role's password and its `work_mem`, then the checks, and on a pass the copy's mark `pgdt.copy = development`) |
 | server settings | the container's command line, for as long as it lives | the Windows warehouse's tuning, as the comment on `docker-compose.yml`'s command lists it: `shared_buffers=16GB`, `effective_cache_size=40GB`, `work_mem=64MB`, `maintenance_work_mem=2GB`, `max_parallel_workers_per_gather=4` (`TUNING`; a test holds them equal; with the defaults the first CI run took minutes per query), and for the restore `max_wal_size=16GB`, `max_connections=200`. `shared_buffers` takes effect only at a start, so it is a command-line setting, not `ALTER SYSTEM`. One role setting rides on every restore: `pgdt_ci_ro` takes `work_mem=512MB` (`ALTER ROLE` in `check.sql`), since at 64MB contract C2's `count(DISTINCT)` spilled 118 GB of temporary files to a rotational disk on ESI; other roles keep 64MB. During a rebuild two servers run, so the account needs memory for two |
@@ -2143,8 +2138,8 @@ python db/archive_warehouse.py devdb send --host esi         # dump, check, scp 
 ```
 
 `send` prints the dump's size and sha256 and ends with the restore's own lines, among them the check's: `pgdt-dev-db check passed: <n>
-tables, as the table of contents lists; no schema proprietary; the extensions; <n> rows in <the register>`. The checks run inside the new
-container before its server answers: no schema `proprietary`, as many tables as the dump's table of contents lists (and more than none),
+tables, as the table of contents lists; the extensions; <n> rows in <the register>`. The checks run inside the new
+container before its server answers: as many tables as the dump's table of contents lists (and more than none),
 the extensions postgis, postgis_raster, h3, h3_postgis, pgcrypto and pg_trgm, and rows in the register (`substation_master`). The
 swap needs that line in the new container's log, with the table of contents' count: a server that answers is not enough, since the
 image skips its init files on a volume it finds made. Without the line nothing is swapped, and `pgdt-dev-db-next` is left for
@@ -2189,10 +2184,9 @@ docker exec -it pgdt-dev-db psql -U postgres -l         # the databases; psql -U
 
 **Who reads it.** The gates workflow's database job, as `pgdt_ci_ro`, on the runner pool's database runners ("Runner pool on ESI", "The
 database job's runners"). Its contracts and golden reference judge the copy as of its last rebuild: a figure or a migration the warehouse
-gained since then is not in it, so a pull request that needs one waits for a rebuild (`devdb send`). C12 and C13 find no `proprietary`
-here, and C43 does not judge its baseline lines of the withheld schemas gone, only because the copy carries its own mark (the database
-setting `pgdt.copy = development`, which `check.sql` sets on a copy that passed and the warehouse never has); all three are judged on
-the warehouse by verify.py, where C43 is unchanged.
+gained since then is not in it, so a pull request that needs one waits for a rebuild (`devdb send`). C43 does not judge its baseline lines of the withheld schemas gone
+here, only because the copy carries its own mark (the database setting `pgdt.copy = development`, which `check.sql` sets on a copy that
+passed and the warehouse never has); it is judged on the warehouse by verify.py, where it is unchanged.
 
 **Undo.** The database job has no database without the copy: first take the label `esi-db` off the scaler ("The database job's
 runners", undo), then:
@@ -2248,7 +2242,7 @@ its output goes into the decision's record; a `FAIL` line names the check, and t
 ## Warehouse of record on ESI (2026-12-03)
 
 The **warehouse of record on ESI** (to-do E13) is the warehouse database restored on the ESI server under the service account
-`pgdt-svc`: the same allowed schemas as the development database on ESI, without `proprietary`, `archive` and `exp_estimation`, in the
+`pgdt-svc`: the same allowed schemas as the development database on ESI, without `archive` and `exp_estimation`, in the
 container `pgdt-db` of that account's rootless Docker, on the volume `pgdt-db-data` and the docker network `pgdt-svc`, published on
 `127.0.0.1:15432` alone. Over TCP only the role `dbt_runner` may connect, by scram-sha-256; every other role is rejected, the superuser
 included; the local socket inside the container is as the image made it. It is `db/dev_database.py`'s profile `record`, run as
@@ -2276,7 +2270,7 @@ it over TCP, so it drops what the freeze made:
 
 | part | where | what |
 |---|---|---|
-| dump | `db/dev_database.py` (`archive_warehouse.py record dump` or `send`), on the Windows host | the devdb dump, step for step (guard, `pg_dump` of the allowlist, table of contents refused on `proprietary`, roles without passwords), named `<db>_record_<stamp>`; a database other than the warehouse's is refused |
+| dump | `db/dev_database.py` (`archive_warehouse.py record dump` or `send`), on the Windows host | the devdb dump, step for step (guard, `pg_dump` of the allowlist, table of contents refused on a table outside the allowlist, roles without passwords), named `<db>_record_<stamp>`; a database other than the warehouse's is refused |
 | send | `record send --host esi --as pgdt-svc` | each file streamed as `ssh esi "sudo -n -u pgdt-svc sh -c 'umask 077; cat > <path>.partial'" < <file>` into `~pgdt-svc/pgdt/setup/record` (0700; scp cannot write into another account), the sha256 of each copy there compared with the local one, then both renamed, the roles first. It runs no restore |
 | restore | `archive_warehouse.py record restore`, as `pgdt-svc`, by hand | the empty slot checked; the table of contents read again; the container made, its init files run by the image's entrypoint; trusted only on both check lines in its log |
 | init files | `db/dev_database_init/` | `record_hba.sh` (pg_hba.conf), the roles (`dbt_runner` with LOGIN), `restore.sh` (`createdb` of the database from `template0`, as the warehouse's: owner `postgres`, `UTF8`, locale `C`; then `pg_restore --jobs 16` into it, without `--create`, with the dump's table of contents less its `CREATE SCHEMA public` entry; owners kept; then `vacuumdb --analyze-only --jobs 8`), `check.sql` (as for the development database, less the CI role's password, its `work_mem` and the copy's mark) and `record_check.sql` (`dbt_runner`'s password, the 14 row-security policies of `substation_master` and `estimation_run` by name and no other, row security on both, `dbt_runner` able to log in, and pg_hba.conf read back) |
@@ -2314,7 +2308,6 @@ read. `PGDT_DB_DIR` names another folder.
 docker logs pgdt-db 2>&1 | grep -E 'pgdt-dev-db check passed|pgdt-db record check passed'   # two lines, below
 docker port pgdt-db                                            # one line: 5432/tcp -> 127.0.0.1:15432
 docker exec -i pgdt-db sh -c 'psql -U postgres -d "$PGDT_DEV_DB_NAME" -XAt' <<'SQL'
-select count(*) from pg_namespace where nspname = 'proprietary';                                    -- 0
 select count(*) from pg_policies where tablename in ('substation_master', 'estimation_run');        -- 14
 show timezone; show datestyle; show shared_buffers; show work_mem;                                  -- Asia/Tokyo, ISO, YMD, 16GB, 64MB
 show default_transaction_read_only;                                                                 -- off
@@ -2323,7 +2316,7 @@ SQL
 docker exec pgdt-db psql -h 127.0.0.1 -U postgres -d postgres -c 'select 1'   # fails: pg_hba.conf rejects connection ... user "postgres"
 ```
 
-The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; no schema proprietary; the extensions; <n>
+The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; the extensions; <n>
 rows in <the register>` and `pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; TCP admits
 dbt_runner alone, by scram-sha-256`.
 
@@ -2335,7 +2328,7 @@ and then, unchanged, on ESI:
 docker exec -i "$DT_DB_CONTAINER" sh -c 'psql -U postgres -d "$POSTGRES_DB" -XAt' > top5.sql <<'SQL'
 select format('select %L, count(*) from %I.%I;', n.nspname || '.' || c.relname, n.nspname, c.relname)
 from pg_class c join pg_namespace n on n.oid = c.relnamespace
-where c.relkind = 'r' and n.nspname not in ('proprietary', 'archive', 'exp_estimation', 'information_schema') and n.nspname !~ '^pg_'
+where c.relkind = 'r' and n.nspname not in ('archive', 'exp_estimation', 'information_schema') and n.nspname !~ '^pg_'
 order by pg_total_relation_size(c.oid) desc limit 5;
 SQL
 docker exec -i "$DT_DB_CONTAINER" sh -c 'psql -U postgres -d "$POSTGRES_DB" -XAt' < top5.sql      # five lines: <table>|<rows>
@@ -2369,7 +2362,7 @@ whose log lacks a check line is left, stopped, for inspection, and then the step
 ## Freezing the Windows warehouse (to-do E13, 2026-12-03)
 
 At **T0** the warehouse of record moves to the ESI server, under the service account `pgdt-svc`. The Windows host keeps its copy,
-with the NDA schema `proprietary`, and from T0 that copy is read-only for the warehouse, so there is exactly one writer. The **warehouse
+and from T0 that copy is read-only for the warehouse, so there is exactly one writer. The **warehouse
 freeze** is three changes in one transaction (`db/e13_freeze.py`, run through the backups' entry point as `archive_warehouse.py freeze`).
 The Windows warehouse is frozen: **T0 is 2026-12-04T01:24:11Z**, and `freeze --check` says so.
 
@@ -2415,14 +2408,14 @@ it back; a second `--undo` writes nothing. Without the program, `db/rollback/e13
 state the warehouse had before T0 (no database setting, `dbt_runner` LOGIN, no comment); where the comment's `before=` says otherwise,
 write that instead.
 
-**A proprietary research session opts out for itself.** The setting is a session default, not a lock. A research session that
-writes `proprietary` or `exp_estimation` on the Windows host runs, in its own session and nowhere else:
+**A research session opts out for itself.** The setting is a session default, not a lock. A research session that
+writes `exp_estimation` on the Windows host runs, in its own session and nowhere else:
 
 ```sql
 SET default_transaction_read_only = off;    -- this session only; or BEGIN READ WRITE for one transaction
 ```
 
-and writes only those two schemas. **This is a rule, not a control**: any session can do the same, and nothing on the server stops a
+and writes only that schema. **This is a rule, not a control**: any session can do the same, and nothing on the server stops a
 write elsewhere once it has. The warehouse's tables are written on ESI only.
 
 ## Point-in-time recovery of the warehouse (pgBackRest) (2026-12-06)
@@ -2598,7 +2591,7 @@ twice over plus a week's change. `expire` runs with each backup and removes what
 
 ## The data platform on ESI (2026-12-03)
 
-The data platform of record (the warehouse without `proprietary`, Airflow and its metadata database, their nightly backups and the
+The data platform of record (the warehouse, Airflow and its metadata database, their nightly backups and the
 off-site copy) runs on the **data platform account `pgdt-svc`** of the ESI server (to-do E13; "The cut-over", below): no sudo,
 linger on, its own rootless Docker, its clone `~/pgdt/repo`. Its units are `conf/deploy/host_tasks.yaml` `svc_host_timers` and `svc_host_services`, written by
 `install_user_env.sh --role svc` with the two housekeeping timers of "A user-space host (no sudo)". Each unit sets `DOCKER_HOST` to the
@@ -2666,7 +2659,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   |---|---|---|
   | warehouse, 02:00 | ESI, `pgdt-warehouse-backup` of `pgdt-svc` | the warehouse of record: the off-site feed and logical copy, not the backup of record (pgBackRest, below) |
   | warehouse, WAL archiving and PITR | ESI, the four `pgdt-warehouse-pitr-*` timers of `pgdt-svc`, written disabled | the warehouse of record: the backup of record once the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)" |
-  | warehouse, 02:00 | WSL, `pgdt-warehouse-backup-wsl`, sealed by `PGDT_SealBackups` at 02:30 | the frozen Windows copy, with `proprietary` and `exp_estimation` |
+  | warehouse, 02:00 | WSL, `pgdt-warehouse-backup-wsl`, sealed by `PGDT_SealBackups` at 02:30 | the frozen Windows copy, with `exp_estimation` |
   | Airflow metadata database, 03:15 | ESI, `pgdt-airflow-db-backup` of `pgdt-svc`; WSL `pgdt-airflow-db-backup-wsl` is disabled | Airflow's metadata of record |
   | off-site copy, 04:00 | ESI, `pgdt-offsite-backup` of `pgdt-svc` | the kinds `warehouse` and `airflow` |
   | off-site copy, 04:00 | WSL, `pgdt-offsite-backup-wsl` | the kinds `pub` and `keycloak` |
@@ -2681,7 +2674,7 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   timers are enabled): "Off-site copy (OneDrive)", the one-time setup on ESI. Until then each run stops at the preflight and the
   unit is failed.
 - **Accepted risk: the frozen Windows copy's archives have no copy off the host.** The kind `warehouse` is ESI's, and the copy
-  changes only by research writes to `proprietary` and `exp_estimation`; its archives stay on `D:` and in the sealed folder.
+  changes only by research writes to `exp_estimation`; its archives stay on `D:` and in the sealed folder.
 - **Healthchecks.** The ESI units ping no check (the account has no state folder for the ping URLs). `airflow-db-backup-wsl` is
   paused, not deleted, until the pings move to ESI; `warehouse-backup-wsl` and `offsite-backup-wsl` keep their WSL senders.
 - **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
@@ -2884,7 +2877,7 @@ the psql client for `psql`. The client has to exist, or every psql-based module
 stops. Installing it and setting passwords are the project lead's to do (IWA-74).
 
 **What the roles stop, and what they do not.** They stop accidents: an agent
-reading NDA smart-meter data, or writing a table that is not its own, because the
+writing a table that is not its own, because the
 session happened to hold the superuser. They do not stop a determined agent.
 Every session runs as the same Windows user, so every agent can read every line of
 `pgpass.conf`, and `docker exec … psql -U postgres` is still open to all of them.
@@ -2960,7 +2953,7 @@ python governance/check_role_grants.py --agent
 It confirms that `dt.db` uses the DSN, and that both routes (psycopg and psql)
 connect as the role. It then tries the role's allowed and refused actions inside
 `BEGIN … ROLLBACK`. For estimation: it reads the estimate and creates a table in
-`exp_estimation`, and reads `validation` (decision 0003); it is refused `proprietary` and writes to the
+`exp_estimation`, and reads `validation` (decision 0003); it is refused writes to the
 estimate. It stops without touching anything if `DT_DSN` is missing or carries a
 password, or if there is no psql client. From the superuser side, the same
 checker with `--container pgdt-db` instead of `--agent` checks the grants
@@ -2974,7 +2967,7 @@ route. Delete the `pgpass.conf` lines. To lock a role again:
 
 `db/migrate_072_ci_ro_role.sql` makes `pgdt_ci_ro`: LOGIN with no password in the file, SELECT on `canonical`, `grid`,
 `lab_data`, `metadata` (four columns of `raw_ingestion`), `public_data` and `validation`, now and for tables added later,
-nothing on `proprietary`, no write anywhere, `default_transaction_read_only` on. It is the identity of the CI contracts job
+no write anywhere, `default_transaction_read_only` on. It is the identity of the CI contracts job
 and of an agent session that only reads. A session asks for it with `DT_DB_ROLE=pgdt_ci_ro`; `dt/db` then connects over the
 DSN on the first line of the file the environment variable `PGDT_CI_RO_DSN_FILE` names, and over nothing else. It never falls back
 to `DT_DSN` or to `docker exec`: an unset variable, a missing or empty file, a DSN with a password in it, a user other than

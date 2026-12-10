@@ -27,12 +27,6 @@ def test_no_estimation_probe_expects_a_validation_read_refused():
                 if sql.lstrip().startswith("SELECT") and "validation." in sql]
 
 
-def test_both_roles_are_refused_proprietary():
-    for role in (EST, PLAT):
-        assert any("proprietary." in sql for sql in _probes(role, "denied"))
-        assert not any("proprietary." in sql for sql in _probes(role, "ok"))
-
-
 def test_every_estimation_write_allowed_is_inside_exp_estimation_or_an_append():
     # The one exception is appending run registrations (migrate_019, option A):
     # INSERT into the tables in APPENDS, and nothing else.

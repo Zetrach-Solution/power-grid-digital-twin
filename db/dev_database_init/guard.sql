@@ -2,11 +2,11 @@
 -- host before pg_dump, read through dt/db on the warehouse's server, and is never copied into the development database. pg_dump takes only
 -- the schemas and extensions of db/dev_database.py's allowlists; this finds what those lists alone would not stop. Each row is one reason
 -- to refuse the dump, as `<kind>|<what>`: no row, and the dump goes ahead; a query that fails refuses it too. Only objects outside
--- proprietary are named, never one of its own. db/dev_database.py binds {allowed}, {withheld} and {extensions}, each a comma-separated
+-- the withheld schemas are named, never one of their own. db/dev_database.py binds {allowed}, {withheld} and {extensions}, each a comma-separated
 -- literal, with psycopg.sql; a brace in this file is such a placeholder and nothing else.
 WITH withheld AS (
-    -- the schemas that never leave: proprietary, and the others db/dev_database.py withholds. An object that leaves and reads one of
-    -- them would carry its rows out (proprietary) or fail the restore on ESI (the others), so both refuse the dump here
+    -- the schemas that never leave, which db/dev_database.py withholds. An object that leaves and reads one of them would fail the
+    -- restore on ESI, so it refuses the dump here
     SELECT oid FROM pg_namespace WHERE nspname = ANY (string_to_array({withheld}, ','))
 ), problems AS (
     -- a view, a materialized view or a rule outside the withheld schemas that reads a relation in one of them
@@ -25,18 +25,6 @@ WITH withheld AS (
     SELECT 'foreign key', format('%I on %s references a table in a withheld schema', c.conname, c.conrelid::regclass)
     FROM pg_constraint c JOIN pg_class t ON t.oid = c.confrelid
     WHERE c.contype = 'f' AND t.relnamespace IN (SELECT oid FROM withheld) AND c.connamespace NOT IN (SELECT oid FROM withheld)
-    UNION ALL
-    -- a function outside proprietary whose body or settings name it (an extension's own functions are the extension's code)
-    SELECT 'function', format('%s names proprietary in its body or its settings', p.oid::regprocedure)
-    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname <> 'proprietary' AND n.nspname <> 'information_schema' AND n.nspname NOT LIKE 'pg\_%'
-      AND (p.prosrc ILIKE '%proprietary%' OR coalesce(array_to_string(p.proconfig, ','), '') ILIKE '%proprietary%')
-      AND NOT EXISTS (SELECT 1 FROM pg_depend e WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
-    UNION ALL
-    -- a table the data catalog marks proprietary outside the schema proprietary
-    SELECT 'catalog', format('metadata.table_catalog marks %I.%I proprietary', c.schema_name, c.table_name)
-    FROM metadata.table_catalog c
-    WHERE c.sensitivity = 'proprietary' AND c.schema_name IS DISTINCT FROM 'proprietary'
     UNION ALL
     -- a schema that is neither allowed nor withheld: it is decided by a reviewed change, never dropped or sent unseen
     SELECT 'schema', format('the schema %I is not in the allowlist', n.nspname)

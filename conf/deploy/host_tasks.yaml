@@ -317,7 +317,7 @@ wsl_timers:
     healthchecks: [warehouse-backup-wsl]
     enabled: true
     # The frozen Windows warehouse's backup (to-do E13: the warehouse of record is backed up on ESI by svc_host_timers' warehouse backup).
-    # The copy is read-only from T0 but keeps proprietary and exp_estimation, which research may write, so it is still backed up and
+    # The copy is read-only from T0 but keeps exp_estimation, which research may write, so it is still backed up and
     # sealed. Its archives have no off-site copy: the kind warehouse is ESI's (the off-site copy below names pub and keycloak). The only
     # writer of this folder's warehouse archives since 2026-12-01 (lane G, step 5; the Windows task ${PGDT_LEGACY_TASK_PREFIX}Backup is disabled).
     # The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's, which keeps the Windows task's archives. It
@@ -681,13 +681,13 @@ user_host_services:
         [Install]
         WantedBy=default.target
   development database:
-    command: docker start -a pgdt-dev-db, the container `archive_warehouse.py devdb restore` made (db/dev_database.py; the warehouse's allowed schemas, all but the withheld proprietary, archive and exp_estimation, on the docker network pgdt-dev); docker stop on stop (RUNBOOK, "Development database on ESI")
+    command: docker start -a pgdt-dev-db, the container `archive_warehouse.py devdb restore` made (db/dev_database.py; the warehouse's allowed schemas, all but the withheld archive and exp_estimation, on the docker network pgdt-dev); docker stop on stop (RUNBOOK, "Development database on ESI")
     # The container has no restart policy: this unit is what starts it after a restart of the server. A rebuild stops the unit
     # before it swaps a new copy in and starts it again after, when it is enabled; with the unit stopped, the database is stopped.
     units:
       pgdt-dev-db.service: |
         [Unit]
-        Description=PGDT development database: the container pgdt-dev-db, the warehouse's allowed schemas (all but proprietary, archive and exp_estimation)
+        Description=PGDT development database: the container pgdt-dev-db, the warehouse's allowed schemas (all but archive and exp_estimation)
         After=docker.service
 
         [Service]
@@ -987,7 +987,7 @@ svc_host_timers:
 # pgdt-mlflow.service is written and never enabled: MLflow on this account waits for its own decision.
 svc_host_services:
   warehouse of record:
-    command: docker start -a pgdt-db, the container `archive_warehouse.py record restore` made on this account (db/dev_database.py, the profile record; the warehouse's allowed schemas, all but the withheld proprietary, archive and exp_estimation, on 127.0.0.1:15432 and the docker network pgdt-svc); docker stop on stop (RUNBOOK, "Warehouse of record on ESI")
+    command: docker start -a pgdt-db, the container `archive_warehouse.py record restore` made on this account (db/dev_database.py, the profile record; the warehouse's allowed schemas, all but the withheld archive and exp_estimation, on 127.0.0.1:15432 and the docker network pgdt-svc); docker stop on stop (RUNBOOK, "Warehouse of record on ESI")
     # The container has no restart policy: this unit is what starts it after a restart of the server. No run of db/dev_database.py stops,
     # replaces or swaps it, and this unit neither makes nor removes it: the profile record is the container's one definition (its port,
     # network, volume and server settings). The stop allows the warehouse's own 15 minutes (docker-compose.yml, stop_grace_period) for the
@@ -996,7 +996,7 @@ svc_host_services:
     units:
       pgdt-db.service: |
         [Unit]
-        Description=PGDT warehouse of record: the container pgdt-db, the warehouse's allowed schemas (all but proprietary, archive and exp_estimation), on 127.0.0.1:15432
+        Description=PGDT warehouse of record: the container pgdt-db, the warehouse's allowed schemas (all but archive and exp_estimation), on 127.0.0.1:15432
         After=docker.service
 
         [Service]

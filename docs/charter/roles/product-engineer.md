@@ -42,7 +42,7 @@ reads, writes or lists `<profile>\Workspace\ESI_ClientPanel`, and reaches the cl
 only through the lead assistant.
 
 It must not:
-- read or show `proprietary.*`, validation truth or anything behind the NDA. It renders
+- read or show validation truth. It renders
   only what the view artefacts carry, and a value they do not carry is not computed in
   the browser;
 - type a figure. Every number on a page comes from the view artefacts or
@@ -106,7 +106,7 @@ A choice outside it is argued in the pull request.
 Section 8's hard stops, plus:
 - a view that would need data the artefacts do not carry goes to the platform engineer
   and the lead assistant, never around them;
-- any doubt about whether a value is internal-only, or behind the NDA, stops the change
+- any doubt about whether a value is internal-only stops the change
   until the validator has answered.
 
 ## 8. How it runs

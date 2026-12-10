@@ -27,8 +27,8 @@ On the target host: `sh load.sh` (checks `MANIFEST.sha256`, loads the archives),
 
 ## What the bundle holds and does not
 
-It holds the members' content, `pub_internal` included, so it is private: do not publish it, and move it off this machine only on the project lead's go. It holds no password, no key and nothing
-from the NDA data (`proprietary`, `lab_data`, `validation` are never touched). It is not encrypted at rest; that is the chosen policy for a private bundle on controlled hosts. A copy that travels
+It holds the members' content, `pub_internal` included, so it is private: do not publish it, and move it off this machine only on the project lead's go. It holds no password and no key
+(`lab_data` and `validation` are never touched). It is not encrypted at rest; that is the chosen policy for a private bundle on controlled hosts. A copy that travels
 somewhere else is encrypted for the trip, with `MANIFEST.sha256` kept beside it.
 
 ## If it fails

@@ -1250,7 +1250,7 @@ names:
     - {name: pgdt_migrator, kind: database role,
        note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
     - {name: pgdt_engine, kind: database role,
-       note: "the production engine's own login role of decision 0065: no rights on validation, the examiner statistics or proprietary, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
+       note: "the production engine's own login role of decision 0065: no rights on validation or the examiner statistics, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
     - {name: pgdt_ingest, kind: database role,
        note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
     - {name: pgdt_transform, kind: database role,

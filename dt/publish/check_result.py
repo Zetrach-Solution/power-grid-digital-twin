@@ -15,7 +15,7 @@ The columns, and the rules a row must keep (the table's CHECK constraints say th
     status        pass | fail | warn | skipped (dbt run_results: error is fail)
     audience      member | internal (default internal); the member route serves only member rows. A row whose check_id lies under a family that dt/core/disclosure_rules.py
                   holds back from members (KEY_NUMBERS_HELD_BACK, such as `freshness`) is internal; a member row of such a family is refused here, before any loader sends it.
-    reads_restricted  true when the check reads the validation or proprietary schemas. Such a row carries a status ONLY: measured, threshold and detail are None and the audience is
+    reads_restricted  true when the check reads the validation schema. Such a row carries a status ONLY: measured, threshold and detail are None and the audience is
                   internal, so no figure derived from truth ever lands in the publication database (V10).
     measured, threshold, detail   short text for the figure, its limit and a sentence (detail is dbt's `message`)
     failures      the count of failing rows a dbt test reports, when it reports one
@@ -142,10 +142,10 @@ def problems(row: Mapping[str, Any]) -> list[str]:
             row.get(name) is not None for name in ("measured", "threshold", "detail", "failures")
         ):
             out.append(
-                "a check that reads the validation or proprietary schemas carries a status only: measured, threshold, detail and failures must be empty"
+                "a check that reads the validation schema carries a status only: measured, threshold, detail and failures must be empty"
             )
         if row["audience"] != "internal":
-            out.append("a check that reads the validation or proprietary schemas is internal only")
+            out.append("a check that reads the validation schema is internal only")
     return out
 
 

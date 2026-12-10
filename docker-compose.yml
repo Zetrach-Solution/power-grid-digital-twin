@@ -82,7 +82,7 @@ services:
   # Behind the `pub` profile, so a plain `docker compose up -d` never starts it and it has a lifecycle apart from the development database.
   # Create the volume once on a new host: `docker volume create pgdt_pub_data`. Set PGDT_PUB_PASSWORD in .env. Then:
   #   docker compose --profile pub up -d pgdt_pub && python db/pub/apply_pub.py --apply
-  # It holds the schemas pub, metadata and tenancy only; nothing of proprietary, validation or lab_data ever goes in (db/pub/).
+  # It holds the schemas pub, metadata and tenancy only; nothing of validation or lab_data ever goes in (db/pub/).
   pgdt_pub:
     profiles: ["pub"]
     image: pgdt-postgis-h3:16-3.4-h3.4.2.2

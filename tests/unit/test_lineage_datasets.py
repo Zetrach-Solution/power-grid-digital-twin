@@ -31,8 +31,8 @@ def test_the_repository_dataset_is_the_product_repository_as_governance_as_app_n
     assert ld.REPOSITORY_DATASET == aa.full_name() + "@main" and ld.REPOSITORY_DATASET in ld.ALLOWED[ld.GIT_NAMESPACE]
 
 
-def test_the_paid_data_and_the_answer_key_are_refused_even_if_someone_adds_them_to_the_list(monkeypatch):
-    for bad in ("proprietary.utility_flow", "validation.flow_lt_truth", "validation.run_scores", "validation.station_key_map", "validation.tepco_bank_fy2024"):
+def test_the_answer_key_is_refused_even_if_someone_adds_it_to_the_list(monkeypatch):
+    for bad in ("validation.flow_lt_truth", "validation.run_scores", "validation.station_key_map", "validation.tepco_bank_fy2024"):
         monkeypatch.setitem(ld.ALLOWED, ld.DB_NAMESPACE, ld.ALLOWED[ld.DB_NAMESPACE] | {bad})
         with pytest.raises(ValueError, match="forbidden"):
             ld.check(ld.DB_NAMESPACE, bad)

@@ -167,7 +167,7 @@ inputs_table:
 
 # Direct inputs of each relation: publisher ids, the string `utility_lists` (the ten utilities' substation lists) or `utility_flow` (the ten utilities'
 # published flow files), or relation names. Exposure rule (Validator, Zetrach-Solution/power-grid-dt-history#703 follow-up): the lineage of a flow table says only "published flow files, one per
-# utility". It names no table of the validation or proprietary schemas, no view body, no device and no count.
+# utility". It names no table of the validation schema, no view body, no device and no count.
 nodes:
   public_data.admin_boundaries:    {publishers: [n03]}
   # dt/foundation/build_substation_voronoi.py: a Voronoi tessellation of the stations that have a PV record (canonical.substation_pv joined to

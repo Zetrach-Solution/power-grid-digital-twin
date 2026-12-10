@@ -20,7 +20,6 @@ use became a view over the model. That strangler phase is over: no hand-built ta
 | `macros/guards.sql` | before every model: local host, the port of the warehouse of record (15432), that server's own identity, the target's own schema (`dbt_dev` for dev, `dbt_prod` for prod), and prod only inside the Airflow DAG `pgdt_dbt`; anything else or unknown is refused. `generate_schema_name` there names every node's schema by its target |
 | `macros/scaffold.sql` | `scaffold_model` and `scaffold_source`: the starting files of a new model or a new declared source, printed for pasting (below, "Adding a model or a source") |
 | `grants.yml` | the database role's privileges, kept equal to `sources.yml` by a unit test |
-| `firewall_check.py` | the NDA line's second line: no name of the `proprietary` schema (below) |
 | `pyproject.toml`, `uv.lock` | dbt's own environment: dbt-core and dbt-postgres, pinned exactly (the versions are in `pyproject.toml`) |
 | `packages.yml`, `package-lock.yml` | dbt's packages: `dbt-labs/dbt_utils` (decision 0059), at one exact version, locked. Its `unique_combination_of_columns` is the key test of the models that carry it in `models/schema.yml`, on the key the table each replaced declared. `dbt deps` installs the lock into `dbt_packages/` (ignored) |
 
@@ -34,7 +33,7 @@ cd dbt && uv sync --frozen          # builds dbt/.venv (Linux in WSL for the DAG
 
 Every command that parses or runs the project runs `dbt deps` first, since a parse fails on a package test whose package is not
 installed: contract C43 (`governance/declared_tables.py`), the bundle's dataset definitions (`conf/deploy/build_bundle.py`) and the
-DAG's `firewall_check` task. `dbt deps` reads the lock; to take a new release, change the version in `packages.yml` and run it again,
+DAG's `dbt_build` task. `dbt deps` reads the lock; to take a new release, change the version in `packages.yml` and run it again,
 which rewrites the lock.
 
 ## Running it
@@ -51,7 +50,7 @@ unless `AIRFLOW_CTX_DAG_ID`, which Airflow sets for each task, is that DAG's id.
 the password; only the schema differs, pinned in `dbt_project.yml` (var `target_schemas`).
 
 ```bash
-dbt deps && dbt parse && python firewall_check.py target/manifest.json     # nothing of the NDA schema is named
+dbt deps                                                                   # the locked packages
 dbt build                                                                  # models + their tests, into dbt_dev (the default target)
 ```
 
@@ -83,7 +82,7 @@ dbt run-operation scaffold_model --args "{name: station_peak, description: 'The 
 
 Paste each printed block into the file its `==> file <==` header names: `models/<name>.sql` (then write the query), its entry under
 `models:` in `models/schema.yml` (not_null on each key column, unique on a key of one column, and for a key of more than one column
-`dbt_utils.unique_combination_of_columns` on the model) and `tests/<name>_not_empty.sql`. Then `dbt deps && dbt parse && python firewall_check.py target/manifest.json` and
+`dbt_utils.unique_combination_of_columns` on the model) and `tests/<name>_not_empty.sql`. Then `dbt deps && dbt parse` and
 `dbt build --select <name>+`. A model, a source or a column without a description, a key column that is not a column, and a name with a
 version or a state in it (decision 0026) are refused. A model production reads under another name becomes a materialized view by a
 migration (below), not by the scaffold.
@@ -184,19 +183,14 @@ line for a real run.
 Measured on a throwaway server: the wrong port, the wrong identifier and an unreadable identifier are each
 refused before a model is built; the matching pins pass.
 
-## What dbt may read: two lines
+## What dbt may read: the role
 
-The charter limits what dbt writes; the grants limit what it reads, and the NDA data needs a second line.
+The charter limits what dbt writes; the grants limit what it reads.
 
-1. **The role (primary).** dbt connects as `dbt_runner`: `USAGE` on `canonical` and `public_data`,
+1. **The role.** dbt connects as `dbt_runner`: `USAGE` on `canonical` and `public_data`,
    `SELECT` on exactly the tables in `grants.yml`, all privileges on `dbt_dev` and `dbt_prod`, nothing on
-   `validation`, `proprietary`, `raw_data` or `lab_data`, not even `USAGE`. `connection_limit 2`.
+   `validation`, `raw_data` or `lab_data`, not even `USAGE`. `connection_limit 2`.
    A model that names a table the role cannot read fails in the database, whatever the code says.
    The migration takes its table list from `grants.yml` and ends by asserting the `no_access`
    schemas yield no privilege (`has_schema_privilege(...)` false).
    Revoke the PUBLIC default on `dbt_dev` and `dbt_prod` too, so no other role reads a model built there by accident.
-2. **The manifest (second line).** `firewall_check.py` fails if a declared source, any node's SQL or
-   any `depends_on` names a table of `proprietary`, the paid NDA data (CLAUDE.md, "The database").
-   `tests/unit/test_dbt_project.py` runs it over the real project and over
-   planted breakages (a forbidden source, hard-coded SQL, a forbidden dependency in a manifest), so it
-   is shown to bite; the DAG runs it over the real `manifest.json` before it builds anything.

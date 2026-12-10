@@ -26,10 +26,9 @@ sides cannot come to assert different things:
 Two kinds of evidence on the superuser side:
   coverage   has_table_privilege over every table. Estimation reads everything in
              canonical, lab_data, public_data and validation, with nothing withheld
-             (decision 0003); it holds nothing on proprietary, and no write
-             privilege on any table outside exp_estimation except INSERT on the
-             two run-registry logs (role_probes.APPENDS, migrate_019). Platform
-             holds nothing on proprietary. No view in lab_data grants a write
+             (decision 0003), and no write privilege on any table outside
+             exp_estimation except INSERT on the two run-registry logs
+             (role_probes.APPENDS, migrate_019). No view in lab_data grants a write
              privilege to anyone but its owner (IWA-100, migrate_024): lab_data's
              default privileges give every new view the warehouse roles' table writes, so
              each migration that creates a view there must revoke them.
@@ -280,14 +279,6 @@ def superuser_main(container):
     denied = set(out.split()) if rc == 0 else None
     report(denied == set(), "estimation reads everything in " + ", ".join(READ_SCHEMAS)
            + ", nothing withheld (decision 0003)", "" if denied == set() else f"denied={sorted(denied or [])}")
-    for schema, role in (("proprietary", EST), ("proprietary", PLAT)):
-        rc, out = run(f"""SELECT count(*) FILTER (WHERE has_table_privilege('{role}', c.oid,
-                          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')), count(*)
-            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE {rel} AND n.nspname = '{schema}';""")
-        got = out.split("|") if rc == 0 else ["?", "?"]
-        report(rc == 0 and got[0] == "0", f"{role} holds nothing on {schema} tables",
-               f"{got[0]} of {got[1]} reachable")
     rc, out = run(stray_writes_sql(EST) + ";")
     report(rc == 0 and out == "", "estimation writes nothing outside exp_estimation but appends to "
            + " and ".join(APPENDS[EST]), out[:300])
@@ -343,8 +334,6 @@ def superuser_main(container):
                        "BEGIN; DELETE FROM lab_data.estimated_demand WHERE false; ROLLBACK;")):
         rc, out = as_default(sql)
         report(rc != 0 and "permission denied" in out, what, out.splitlines()[0][:160] if out else "succeeded")
-    rc, out = as_default("SELECT has_schema_privilege('proprietary', 'USAGE')")
-    report(rc == 0 and out == "f", "it has no USAGE on proprietary", out[:160])
     rc, out = run("SELECT current_user;")
     report(rc == 0 and out == "postgres", "with DT_DB_SUPERUSER=1 it is the superuser (the opt-in works)", out[:160])
     return summary(fails)

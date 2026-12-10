@@ -4,7 +4,7 @@
 Idea (the ground for map modes): the JIS standard regional mesh (third level = 1 km) is a deterministic function of latitude
   and longitude, so every cell in the country is computed with no external file, and only the land cells, those that intersect
   the administrative boundaries (N03), are kept.
-  From then on population, substation allocation, PV and smart-meter data only add columns keyed on mesh_code: map modes in
+  From then on population, substation allocation and PV only add columns keyed on mesh_code: map modes in
   the style of Paradox games.
 Implementation: 22 bands of one degree of latitude, inserted one after another (idempotent: ON CONFLICT DO NOTHING; a run can
   resume band by band). Land is decided by ST_Intersects against simplified prefecture polygons (0.003 degrees).

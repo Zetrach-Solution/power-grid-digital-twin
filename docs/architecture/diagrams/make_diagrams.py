@@ -1197,7 +1197,7 @@ def c4_deployment():
     return d
 # ================================================================ 5. data flow and classification
 CLS = {"public": ("#E3F1E6", "#3C8D50", "Public"), "internal": ("#E3EDF8", "#2E6AA6", "Internal"),
-       "restricted": ("#FCEBD5", "#C67A1A", "Restricted"), "nda": ("#F7DCDC", "#A93226", "Confidential NDA")}
+       "restricted": ("#FCEBD5", "#C67A1A", "Restricted")}
 
 
 def dset(d, sid, x, y, w, h, name, sub, cls, cyl=True, caption=None):
@@ -1262,7 +1262,6 @@ def data_flow_and_classification():
            align="left", solid=False)
     dset(d, "val", 250, 470, 170, 80, "validation", "measured flows, statistics", "public")
     dset(d, "key", 760, 470, 180, 80, "Answer key", "hold-out membership, rules", "restricted")
-    dset(d, "prop", 250, 610, 170, 80, "proprietary", "paid NDA smart-meter data", "nda")
     c4(d, "validator", 500, 470, 180, 80, "Validator", "[Process: dt/validate]", "scores the estimate",
        kind="infra")
     rel(d, "sources", "val", [(115, 320), (115, 510), (250, 510)], "Ingest truth", "[dt/ingest]",
@@ -1273,9 +1272,8 @@ def data_flow_and_classification():
         "[SQL]", at=(735, 455), maxw=80)
     rel(d, "val", "gold_pub", [(335, 550), (335, 580), (1000, 580), (1000, 340), (1030, 340)],
         "Measured flows are member content (0039)", "[db/pub]", at=(860, 580), maxw=210)
-    note(d, "n_prop", 500, 620, 300, 110,
+    note(d, "n_key", 500, 620, 300, 80,
          [T("No egress"),
-          B("NDA data reaches no release, no third party and no engine: C12, C13, dt/disclosure.", gap=4),
           B("The answer key stays inside the platform.", gap=4)])
     d.text("n_eg", 1270, 470, 290, 290,
            [T("Egress points"),
@@ -1286,7 +1284,6 @@ def data_flow_and_classification():
     key(d, [("box", CLS["public"][0], CLS["public"][1], "Public: public origin or published"),
             ("box", CLS["internal"][0], CLS["internal"][1], "Internal: the team and signed-in members"),
             ("box", CLS["restricted"][0], CLS["restricted"][1], "Restricted: stays inside the platform"),
-            ("box", CLS["nda"][0], CLS["nda"][1], "Confidential NDA"),
             ("cyl", WHITE, NAVY, "Dataset: schema, table or file"),
             ("box", WHITE, NODE, "Process"),
             ("line", None, C4_EDGE, "Lineage: job [code]"),

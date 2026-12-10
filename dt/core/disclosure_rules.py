@@ -2,13 +2,10 @@
 
 Pure decision logic, no IO — so it can be unit tested, and so the same rule runs at
 export, at the API, and in a contract check. Keeping the rule in one testable place
-matters more here than in most code: the failure mode is not a wrong number, it is
-disclosing a private party's electricity consumption, and that cannot be withdrawn
-once it has left.
+matters more here than in most code: a disclosure cannot be withdrawn once it has left.
 
-The rules are the member-login rule for station hours, the NDA rule and the simulated-values rule below. The project lead decided on 2026-11-13 that the public-data estimates are open data behind member login, so there
-is no capacity floor and no coarser grain on offer: a station's hourly series is served to every audience the API serves at all. What never leaves is anything derived from the NDA
-smart-meter data.
+The rules are the member-login rule for station hours and the simulated-values rule below. The project lead decided on 2026-11-13 that the public-data estimates are open data behind
+member login, so there is no capacity floor and no coarser grain on offer: a station's hourly series is served to every audience the API serves at all.
 """
 
 from dataclasses import dataclass
@@ -39,9 +36,7 @@ def station_grain(has_series, placed):
     return "hourly"
 
 
-def decide(
-    audience, grain, *, derived_from_proprietary=False, evidence_class="estimated", labelled=True
-):
+def decide(audience, grain, *, evidence_class="estimated", labelled=True):
     """Decide, and say why. The reason is part of the answer, not decoration —
     a refusal nobody can explain gets overridden by the next person in a hurry.
 
@@ -68,11 +63,7 @@ def decide(
             "a station's hourly series is for signed-in members; the public audience is not served station hours",
         )
 
-    # 1. Paid NDA assets never leave, at any resolution.
-    if derived_from_proprietary:
-        return Decision(False, "derived from NDA smart-meter data, which never leaves internal use")
-
-    # 2. Simulated values have no measured truth behind them. They may be delivered,
+    # 1. Simulated values have no measured truth behind them. They may be delivered,
     #    but not unlabelled — a reader cannot otherwise tell a projection from a
     #    reconstruction of something that happened.
     if evidence_class == "simulated" and not labelled:

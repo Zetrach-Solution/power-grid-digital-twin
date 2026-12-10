@@ -114,11 +114,11 @@ def test_a_relation_hidden_from_the_reading_role_is_still_judged():
 
 # ---- what is out of scope, and only that ------------------------------------------------------------------------------------------------------
 def test_the_out_of_scope_relations_are_left_out_with_their_reason():
-    rows = CATALOGUE + [row("validation", "flow_truth_rule"), row("proprietary", "sm_any"), row("pg_temp_3", "scratch"), row("information_schema", "tables", kind="v"),
+    rows = CATALOGUE + [row("validation", "flow_truth_rule"), row("pg_temp_3", "scratch"), row("information_schema", "tables", kind="v"),
                         row("public", "spatial_ref_sys", extension="t"), row("lab_data", "estimated_demand_fy2024_tepco", partition="t"), row("public_data", "meti_demand_stats", evaluation="t")]
     lab, left, _ = dtb.lab_catalogue(rows)                     # the catalogue marks public_data.meti_demand_stats evaluation_only
     assert lab == {f"{LAB}.canonical.node", f"{LAB}.canonical.demand", f"{LAB}.dbt_dev.substation_pv"}
-    assert sum(left.values()) == 7 and left[dtb.WHY_EVALUATION] == 1 and left[dtb.WHY_PARTITION] == 1 and left[dtb.WHY_EXTENSION] == 1
+    assert sum(left.values()) == 6 and left[dtb.WHY_EVALUATION] == 1 and left[dtb.WHY_PARTITION] == 1 and left[dtb.WHY_EXTENSION] == 1
 
 
 def test_a_new_schema_is_in_scope_without_anyone_listing_it():
@@ -126,14 +126,14 @@ def test_a_new_schema_is_in_scope_without_anyone_listing_it():
     assert lab == {f"{LAB}.tenant_a.scenario"}
 
 
-def test_the_query_leaves_the_proprietary_and_validation_schemas_out_itself():
+def test_the_query_leaves_the_validation_schema_out_itself():
     """No name of a table in those schemas leaves the database: the filter is in the SQL, built from the same list the module judges by."""
     sql, params = dtb.CATALOGUE_SQL, dtb.CATALOGUE_PARAMS
     assert "n.nspname <> ALL(%s) AND left(n.nspname, %s) <> %s" in sql            # bound as values, never formatted in (#345)
-    assert set(params[0]) == {"proprietary", "validation", "information_schema"} == set(dtb.OUT_OF_SCOPE_SCHEMAS) and params[1:] == (3, "pg_")
+    assert set(params[0]) == {"validation", "information_schema"} == set(dtb.OUT_OF_SCOPE_SCHEMAS) and params[1:] == (3, "pg_")
     from dt.db import client as dbc  # the statement the server receives, bound by dt.db
     bound = dbc._statement(sql, params)
-    assert "n.nspname <> ALL('{information_schema,proprietary,validation}') AND left(n.nspname, 3) <> 'pg_'" in bound
+    assert "n.nspname <> ALL('{information_schema,validation}') AND left(n.nspname, 3) <> 'pg_'" in bound
     assert "information_schema.tables" in sql and "relispartition" in sql and "deptype = 'e'" in sql
     assert "metadata.table_catalog" in sql and "usage IN ('evaluation_only', 'source')" in sql
 
@@ -207,7 +207,7 @@ def test_the_self_test_bites():
 def test_the_withheld_schemas_and_the_copy_s_mark_are_the_development_copy_s():
     sys.path.insert(0, str(REPO / "db"))
     import dev_database
-    assert dtb.withheld_schemas() == tuple(sorted(dev_database.WITHHELD_SCHEMAS)) == ("archive", "exp_estimation", "proprietary")
+    assert dtb.withheld_schemas() == tuple(sorted(dev_database.WITHHELD_SCHEMAS)) == ("archive", "exp_estimation")
     assert dtb.copy_setting() == (dev_database.COPY_SETTING, dev_database.COPY_VALUE) == ("pgdt.copy", "development")
     assert dtb.PRESENT_SQL.count("%s") == 1 and "pg_namespace" in dtb.PRESENT_SQL
     assert dtb.COPY_SQL == "SELECT current_setting(%s, true)"                 # missing_ok: a server without the mark answers NULL, never an error
