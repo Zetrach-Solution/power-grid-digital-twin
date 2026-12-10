@@ -4,9 +4,10 @@
 # request (branch claude/...). The job `admit` (claude_admit.yml) lets in only the accounts governance/policies/merge_gate.yaml trusts, the
 # project lead and the agents App, on an issue or a pull request whose author is trusted; every later job needs it. The "safe outputs"
 # pattern of GitHub Agentic Workflows: the job `agent` runs the model with the job's read-only token and no secret but the model's own,
-# leaves its commits on a local branch and uploads them as a git bundle with result.json (the issue's number, whether it is a revision, the
-# pull request's text). When this run succeeds, the workflow claude_publish.yml (a `workflow_run` workflow: main's copy, a fresh runner)
-# downloads them, checks them as data and only then pushes as pgdt-agents[bot], opens the pull request and turns auto-merge on.
+# leaves its commits on a local branch and uploads them as a git bundle with the pull request's text. `admit` has already uploaded, from the
+# event, the issue's number and whether the run is a revision. When this run succeeds, the workflow claude_publish.yml (a `workflow_run`
+# workflow: main's copy, a fresh runner) downloads both, checks the commits as data and only then pushes as pgdt-agents[bot], opens the pull
+# request and turns auto-merge on.
 #
 # An issue that also carries `agent:db` needs the read-only development database, which only the runners labelled esi-db reach. An `issues`
 # or `issue_comment` workflow may run no self-hosted job (governance/runner_labels.py, fork_findings: anyone can open an issue), so the job
@@ -36,6 +37,7 @@ jobs:
     with:
       number: ${{ github.event.issue.number }}
       sender: ${{ github.event.sender.login }}
+      revision: ${{ github.event.issue.pull_request != null }}
 
   agent:
     needs: admit
@@ -145,7 +147,7 @@ jobs:
           out="$RUNNER_TEMP/out"; f="$RUNNER_TEMP/agent/pr.md"
           if [ "$(git rev-list --count "${BASE_SHA}..HEAD")" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
           title="$(head -n 1 "$f" 2>/dev/null || true)"; body="$(tail -n +3 "$f" 2>/dev/null || true)"
-          jq -n --argjson n "$N" --argjson r "$ON_PR" --arg t "$title" --arg b "$body" '{number: $n, revision: $r, title: $t, body: $b}' > "$out/result.json"
+          jq -n --argjson n "$N" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}' > "$out/result.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         if: ${{ !cancelled() }}
         with:

@@ -30,7 +30,7 @@ def test_a_comment_starts_a_run_only_when_it_begins_with_the_trigger_and_only_on
 
 
 def test_admit_reads_the_trust_list_of_merge_gate_yaml_and_the_author_s_association():
-    run = _load("claude_admit.yml")["jobs"]["admit"]["steps"][-1]["run"]
+    run = next(s for s in _load("claude_admit.yml")["jobs"]["admit"]["steps"] if s.get("id") == "who")["run"]
     assert "governance/policies/merge_gate.yaml" in run and ".project_lead_login" in run and ".bot_login" in run
     assert "OWNER|MEMBER|COLLABORATOR" in run
     gate = yaml.safe_load((ROOT / "governance" / "policies" / "merge_gate.yaml").read_text(encoding="utf-8"))
@@ -99,15 +99,42 @@ def test_publish_is_a_workflow_run_workflow_of_both_agent_workflows_and_neither_
         assert "secrets:" not in text, name                                  # the token's value no longer passes to a called workflow
 
 
-def test_result_json_carries_the_revision_flag_and_publish_trusts_only_number_and_revision_from_it():
-    for name, job, revision in (("claude.yml", "agent", '--argjson r "$ON_PR"'), ("claude_db.yml", "work", "revision: false")):
+def test_admit_records_the_number_and_the_revision_flag_from_the_event_before_the_model_runs():
+    admit = _load("claude_admit.yml")
+    steps = admit["jobs"]["admit"]["steps"]
+    upload = steps[-1]
+    assert upload["uses"].startswith("actions/upload-artifact@") and upload["with"]["name"] == "admit-${{ github.run_id }}"
+    assert "overwrite" not in upload["with"]                                 # a name is unique in a run: no later upload replaces it
+    record = steps[-2]
+    assert record["env"] == {"N": "${{ inputs.number }}", "REVISION": "${{ inputs.revision }}"}
+    assert "'{number: $n, revision: $r}'" in record["run"]
+    on = admit.get("on", admit.get(True))["workflow_call"]["inputs"]
+    assert on["revision"]["type"] == "boolean" and on["revision"]["default"] is False
+    assert _load("claude.yml")["jobs"]["admit"]["with"] == {"number": "${{ github.event.issue.number }}", "sender": "${{ github.event.sender.login }}",
+                                                           "revision": "${{ github.event.issue.pull_request != null }}"}
+    assert _load("claude_db.yml")["jobs"]["admit"]["with"] == {"number": "${{ inputs.issue }}"}        # a dispatch is never a revision
+    # The model's jobs write no revision flag: result.json holds the number (cross-checked) and the pull request's text.
+    for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))["run"]
-        assert revision in bundle and "{number: $n, revision: " in bundle, name
+        assert "'{number: $n, title: $t, body: $b}'" in bundle and "revision" not in bundle, name
+
+
+def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_from_result_json():
     steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
-    run = next(s for s in steps if s.get("id") == "result")["run"]
+    gets = {s["with"]["name"]: s["with"]["path"] for s in steps if str(s.get("uses", "")).startswith("actions/download-artifact@")}
+    assert gets == {"agent-${{ github.event.workflow_run.id }}": "${{ runner.temp }}/agent",
+                    "admit-${{ github.event.workflow_run.id }}": "${{ runner.temp }}/admit"}      # two folders: the model's cannot stand in for admit's
+    result = next(s for s in steps if s.get("id") == "result")
+    assert result["env"]["ADMIT"] == "${{ runner.temp }}/admit/admit.json"
+    run = result["run"]
     assert '(.number | type == "number" and . == floor' in run and '(.revision | type == "boolean")' in run
+    assert """n="$(jq -r '.number' "$ADMIT")"; r="$(jq -r '.revision' "$ADMIT")\"""" in run
+    assert "'.number' \"$A/result.json\"" not in run and "'.revision' \"$A/result.json\"" not in run
+    assert "names another issue than admit's" in run                         # a number of the model's that differs is refused
     readers = [s for s in steps if "N" in (s.get("env") or {})]
     assert [s.get("id") for s in readers] == ["check", None]                  # the check step, then the push step
     for s in readers:
         assert s["env"]["N"] == "${{ steps.result.outputs.number }}" and s["env"]["REVISION"] == "${{ steps.result.outputs.revision }}"
+    push = readers[-1]["run"]
+    assert ".number" not in push and ".revision" not in push                  # the push step takes only the title and body from result.json
     assert "inputs." not in str(_load("claude_publish.yml"))

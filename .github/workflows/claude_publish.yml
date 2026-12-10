@@ -3,8 +3,10 @@
 # job followed by a privileged one, and the "safe outputs" pattern of GitHub Agentic Workflows: the model's job holds no write credential and
 # hands over its commits as a git bundle in the artifact agent-<run id>; this job, on a fresh GitHub-hosted runner, downloads it from the
 # triggering run, reads it as data (a bundle is fetched, never checked out or run), refuses it on any rule below, and only then mints the agents
-# App's token, pushes, opens the pull request and turns auto-merge on. Of result.json, only `number` (an integer) and `revision` (true or
-# false) steer the job, each validated as data; its title and body are the pull request's text. A private key block and the value of
+# App's token, pushes, opens the pull request and turns auto-merge on. What it acts on, the issue's `number` (an integer) and `revision` (true
+# or false), comes only from the artifact admit-<run id>, which the job `admit` (claude_admit.yml) uploads from the event before the model runs,
+# each validated as data; the model's result.json gives the pull request's title and body only, and a number in it that differs from admit's
+# is refused. A private key block and the value of
 # CLAUDE_CODE_OAUTH_TOKEN are refused here; any other secret is left to GitHub's push protection, which is on for this repository. A reusable
 # workflow called from those runs did not receive the environment's secret (#729); a top-level job does.
 
@@ -56,20 +58,34 @@ jobs:
           path: ${{ runner.temp }}/agent
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ github.token }}
-      - name: the issue's number and the revision flag, the only fields of result.json that steer this job, validated as data
+      # admit's record, in a folder of its own: nothing of the model's artifact can stand in for it.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333   # v8.0.2
+        if: steps.artifact.outputs.found == 'true'
+        with:
+          name: admit-${{ github.event.workflow_run.id }}
+          path: ${{ runner.temp }}/admit
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: the issue's number and the revision flag, from admit's record of the event alone, validated as data
         id: result
         if: steps.artifact.outputs.found == 'true'
         env:
           A: ${{ runner.temp }}/agent
+          ADMIT: ${{ runner.temp }}/admit/admit.json
         run: |
           set -euo pipefail
           fail() { echo "::error::refused, nothing pushed: $*"; exit 1; }
-          f="$A/result.json"
-          jq -e '(.number | type == "number" and . == floor and . >= 1 and . < 1000000000) and (.revision | type == "boolean")' "$f" > /dev/null \
-            || fail "result.json does not hold an integer number and a boolean revision"
-          n="$(jq -r '.number' "$f")"; r="$(jq -r '.revision' "$f")"
+          jq -e '(.number | type == "number" and . == floor and . >= 1 and . < 1000000000) and (.revision | type == "boolean")' "$ADMIT" > /dev/null \
+            || fail "admit.json does not hold an integer number and a boolean revision"
+          n="$(jq -r '.number' "$ADMIT")"; r="$(jq -r '.revision' "$ADMIT")"
           [[ "$n" =~ ^[1-9][0-9]{0,8}$ ]] || fail "'${n}' is not an issue number"
           [[ "$r" =~ ^(true|false)$ ]] || fail "'${r}' is neither true nor false"
+          # Defence in depth: the model's job writes result.json, so its number never steers this job; one that differs from admit's means
+          # that job wrote something the event did not give, and nothing of it is published.
+          if [ -e "$A/result.json" ]; then
+            jq -e --argjson n "$n" '(.number // $n) == $n' "$A/result.json" > /dev/null \
+              || fail "result.json, written by the model's job, names another issue than admit's #${n}"
+          fi
           { echo "number=${n}"; echo "revision=${r}"; } >> "$GITHUB_OUTPUT"
       - name: the commits as data, and the refusals (the old worker's publish_refusals)
         id: check
