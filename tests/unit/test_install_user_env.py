@@ -136,6 +136,50 @@ def test_each_download_is_checked_before_anything_is_put_in_place():
         assert backups.index(f'"${sum_name}"') < backups.index(placed), sum_name
 
 
+def test_flyway_is_pinned_checked_before_it_is_unpacked_and_installed_for_the_role_svc_only():
+    table = SCRIPT[SCRIPT.index("# ---- the pinned tools"):SCRIPT.index("\nBUDGET_GB=")]
+    assert _setting("FLYWAY_VERSION") == "13.13.0"
+    assert _setting("FLYWAY_URL") == ("https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/"
+                                      "flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz")
+    m = re.search(r"^FLYWAY_SHA256=([0-9a-f]{64})\s+# (.*)$", table, re.M)
+    assert m and "flyway-commandline-13.13.0-linux-x64.tar.gz" in m.group(2)
+    assert m.group(1) == "f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e"      # #761's Dockerfile stage, 13c6632b
+    tool = SCRIPT.split("flyway_tool() {", 1)[1].split("\n}\n", 1)[0]
+    assert tool.index('fetch "$FLYWAY_URL" "$work/flyway.tar.gz" sha256 "$FLYWAY_SHA256"') < tool.index("tar -xzf") < tool.index('run mv "$work/flyway" "$FLYWAY_DIR"')
+    assert '"$(cat "$FLYWAY_DIR/.pgdt-sha256" 2> /dev/null)" = "$FLYWAY_SHA256"' in tool          # the same pin again: nothing fetched
+    assert "REDGATE_DISABLE_TELEMETRY=true exec" in tool and 'put_file "$FLYWAY_BIN" 755' in tool
+    tools = SCRIPT.split("install_tools() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'if [ "$role" = svc ]; then flyway_tool; fi' in tools
+
+
+@needs_bash
+def test_flyway_is_unpacked_once_with_its_pin_and_a_second_run_changes_nothing(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    payload = tmp_path / "flyway.tar.gz"
+    payload.write_bytes(b"a stand-in for Flyway's archive\n")
+    pin = hashlib.sha256(payload.read_bytes()).hexdigest()
+
+    def flyway_tool(sha):
+        script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nrole=svc\nwork="$(mktemp -d)"\nstamp=T\nFLYWAY_SHA256={sha}\n'
+                  f'curl() {{ while [ "$1" != -o ]; do shift; done; cp "{payload.as_posix()}" "$2"; echo "$2" >> "$HOME/fetched"; }}\n'
+                  'tar() { printf \'#!/bin/sh\\necho Flyway\\n\' > "$4/flyway"; chmod 755 "$4/flyway"; }\n'
+                  'flyway_tool\nprintf "failed: %s\\n" "${failed[@]}"\n')
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+    folder, wrapper = home / ".local" / "opt" / "flyway-13.13.0", home / ".local" / "bin" / "flyway"
+    r = flyway_tool("0" * 64)
+    assert r.returncode == 1 and "flyway.tar.gz: its sha256 is not the pinned one; nothing was installed" in r.stderr
+    assert not folder.exists() and not wrapper.exists()
+    r = flyway_tool(pin)
+    assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
+    assert (folder / "flyway").is_file() and (folder / ".pgdt-sha256").read_text(encoding="utf-8").strip() == pin
+    assert f"exec '{folder.as_posix()}/flyway'" in wrapper.read_text(encoding="utf-8")
+    r = flyway_tool(pin)
+    assert r.returncode == 0 and "ok: flyway 13.13.0" in r.stdout and "+ " not in r.stdout, r.stdout
+    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 2                 # in place: nothing fetched again
+
+
 def test_the_uv_pin_is_the_wsl_installers_and_the_sandboxs():
     wsl = (REPO / "orchestration" / "wsl" / "install_linux_env.sh").read_text(encoding="utf-8")
     dockerfile = (REPO / ".devcontainer" / "Dockerfile").read_text(encoding="utf-8")
@@ -851,6 +895,10 @@ def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_time
     assert re.search(r"^\+ install -D -m 755 \S+/rclone/usr/bin/rclone \S+/home/\.local/bin/rclone$", out, re.M)
     assert ("+ download https://github.com/ip7z/7zip/releases/download/26.06/7z2606-linux-x64.tar.xz, then check its sha256" in out)
     assert re.search(r"^\+ install -D -m 755 \S+/7z/7zz \S+/home/\.local/bin/7zz$", out, re.M)
+    assert ("+ download https://github.com/flyway/flyway/releases/download/flyway-13.13.0/flyway-commandline-13.13.0-linux-x64.tar.gz, "
+            "then check its sha256" in out)
+    assert re.search(r"^\+ mv \S+/flyway \S+/home/\.local/opt/flyway-13\.13\.0$", out, re.M)
+    assert re.search(r"^\+ install -D -m 755 \S+ \S+/home/\.local/bin/flyway$", out, re.M)
     not_done = out[out.index("not done:"):] if "not done:" in out else ""
     assert "7zz" not in not_done and "rclone" not in not_done                    # exit 1 only for what --check would change and the clone
     assert "registry.npmjs.org" not in out and "devcontainer" not in out and "an administrator must run" not in out
