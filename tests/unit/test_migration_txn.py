@@ -3,6 +3,7 @@
 No database here. The rule is a pure function of the file's text, so it is proved on planted files and then read over every real migration.
 """
 import pathlib
+import re
 import sys
 
 import pytest
@@ -159,6 +160,18 @@ def test_the_committed_ledger_parses_and_each_new_digest_is_the_file_as_committe
         assert len(matches) == 1, v
         assert hashlib.sha256(matches[0].read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16] == new, v
         assert old != new and reason
+
+
+def test_the_statement_edits_of_552_are_recorded_and_only_for_versions_applied_nowhere():
+    # #552: 073 and 079 named the schema proprietary, which left the warehouse of record with the NDA data (#728), in a has_schema_privilege
+    # call that raises on a missing schema. Their guard changes a statement, which the ledger admits only for a version no database records:
+    # above Flyway's baseline (072), where every file pins the warehouse of record and none has been applied there yet.
+    repairs = mt.parse_repairs(LEDGER.read_text(encoding="utf-8"))
+    for v in ("073", "079"):
+        assert v in repairs and "#552" in repairs[v][2] and repairs[v][2].startswith("statement of a version applied nowhere"), v
+    baseline = int(re.search(r'^baselineVersion\s*=\s*"(\d+)"', (REPO / "db" / "flyway" / "warehouse.toml").read_text(encoding="utf-8"), re.M).group(1))
+    statement_edits = [v for v, (_, _, reason) in repairs.items() if not reason.startswith("comment and message text only")]
+    assert statement_edits and all(int(v) > baseline for v in statement_edits), statement_edits
 
 
 def test_apply_migrations_wires_repair_behind_the_lock_and_verify_fails_on_pending():

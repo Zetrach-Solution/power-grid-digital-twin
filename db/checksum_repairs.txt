@@ -3,6 +3,9 @@
 # One line per version: version|old_sha16|new_sha16|reason. old is the digest metadata.schema_migrations records (sha256 of the file with
 # CRLF read as LF, first 16 hex digits), new the digest of the file as committed now. An edit may land here only when it changes no statement:
 # a comment, or the text of a message the file raises. The pull request that edits the file adds its line, and its review checks both.
+# One other edit may land: a statement of a version that no database records as applied (neither metadata.schema_migrations nor Flyway's
+# history), changed only where the old file raised an error, so any database the old file could have run on gets the same effect from the new one.
+# --repair skips such a line as not applied; the line is the record of the edit. Its reason says which case it is.
 #
 # python db/apply_migrations.py --repair moves a version's recorded digest from old to new only where the database records old and the file
 # hashes to new, every version in one transaction or none. Until it has run, --verify and --status show
@@ -46,3 +49,5 @@
 070|4b0ef807b78ee4f4|7a0f26d12ae176cb|comment and message text only: a person's name leaves the tree (platform/surname-out)
 071|0f068958265155e9|ef750afe506423e8|comment and message text only: a person's name leaves the tree (platform/surname-out)
 072|0ad430ac3ee75eeb|716bace208518070|comment and message text only: a person's name leaves the tree (platform/surname-out)
+073|de428428df83a8a1|4b3c55a636277f2c|statement of a version applied nowhere: the no-access check skips a schema that does not exist (proprietary, #728), where the old file raised (#552)
+079|7201945df4da9231|95c8a45f7394aadb|statement of a version applied nowhere: the no-access check asks has_schema_privilege inside a CASE on to_regnamespace, not an AND (#552)

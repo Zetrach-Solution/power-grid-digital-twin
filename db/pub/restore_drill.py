@@ -627,12 +627,16 @@ SELECT n.nspname || '.' || c.relname || '|' || (xpath('/row/n/text()', query_to_
 """
 
 
-def wh_run(argv, timeout, what, env=None):
+def wh_run(argv, timeout, what, env=None, errors_first=False):
     """stdout of a Docker command of this drill; a failure stops the drill, naming the step. Nothing of the output is echoed on failure but the tails of
-    both streams: pgBackRest writes its errors to stdout (exit 31 of 2026-12-10 printed nothing on stderr). Neither carries the key: pgBackRest redacts it."""
+    both streams: pgBackRest writes its errors to stdout (exit 31 of 2026-12-10 printed nothing on stderr). Neither carries the key: pgBackRest redacts it.
+    With `errors_first` (Flyway's commands) the two streams go through error_first instead, so the error lines come before the tail (#552)."""
     r = subprocess.run(argv, capture_output=True, timeout=timeout, env=env)
     if r.returncode != 0:
-        tails = " | ".join(t for t in (r.stdout.decode("utf-8", "replace").strip()[-300:], r.stderr.decode("utf-8", "replace").strip()[-300:]) if t)
+        out, err = r.stdout.decode("utf-8", "replace").strip(), r.stderr.decode("utf-8", "replace").strip()
+        if errors_first:
+            sys.exit(f"{what} failed (exit {r.returncode}):\n" + error_first("\n".join(t for t in (out, err) if t)))
+        tails = " | ".join(t for t in (out[-300:], err[-300:]) if t)
         sys.exit(f"{what} failed (exit {r.returncode}): {tails}")
     return r.stdout.decode("utf-8", "replace")
 
@@ -854,10 +858,16 @@ def flyway_pinned():
     return re.fullmatch(r"[0-9a-f]{64}", FLYWAY_DIGEST) is not None
 
 
+# Flyway's report of a failed migration: `ERROR: Migration <file> failed`, then `SQL State  : ...`, `Error Code : ...`, `Message    : ERROR: ...`,
+# `Location   : ...`, `Line       : ...`, the statement, and `Caused by: ...`. The statement can be a whole DO block, which pushes the rest out of a tail.
+FLYWAY_ERROR_LINE = re.compile(r"^\s*(?:Message|SQL State|Caused by|Location|Line)\s*:")
+
+
 def error_first(err, tail=600):
-    """psql's ERROR lines first, then the tail: a long statement echoed after the error must never push the error itself out of the message
-    (2026-12-11, #552: the rehearsal printed the last 600 characters and the ERROR line was cut off)."""
-    errors = [line for line in err.splitlines() if "ERROR:" in line or line.startswith("HINT:")][:4]
+    """The error lines first, then the tail: a long statement echoed after the error must never push the error itself out of the message
+    (2026-12-11, #552: the rehearsal printed the last 600 characters and the ERROR line was cut off). psql's lines (ERROR:, HINT:) and
+    Flyway's (FLYWAY_ERROR_LINE) both count."""
+    errors = [line for line in err.splitlines() if "ERROR:" in line or line.startswith("HINT:") or FLYWAY_ERROR_LINE.match(line)][:8]
     return ("\n".join(errors) + "\n...\n" + err[-tail:]) if errors else err[-tail:]
 
 
@@ -926,7 +936,7 @@ def rehearse_handover(step):
         flyway_migrate.stage("warehouse", location)
 
         def flyway(command, label):
-            out = wh_run(flyway_argv(command, location), WH_TIMEOUT["sql"], f"Flyway {label}", env=env)
+            out = wh_run(flyway_argv(command, location), WH_TIMEOUT["sql"], f"Flyway {label}", env=env, errors_first=True)
             return out.replace(password, "***")
 
         for line in flyway("info", "info (before the baseline)").splitlines():

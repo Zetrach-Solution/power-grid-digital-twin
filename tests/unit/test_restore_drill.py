@@ -1250,6 +1250,42 @@ def test_error_first_keeps_the_error_line_when_the_echoed_statement_is_long():
     assert d.error_first("plain failure") == "plain failure"
 
 
+FLYWAY_FAILURE = ("ERROR: Migration migrate_073_dbt_c36_inputs.sql failed\n" + "-" * 49 + "\nSQL State  : 3F000\nError Code : 0\n"
+                  "Message    : ERROR: schema \"proprietary\" does not exist\n  Where: PL/pgSQL function inline_code_block line 72 at SQL statement\n"
+                  "Location   : /flyway/sql/migrate_073_dbt_c36_inputs.sql (/flyway/sql/migrate_073_dbt_c36_inputs.sql)\nLine       : 84\n"
+                  "Statement  : DO $$\n" + "  x\n" * 2000 + "END $$\n")
+
+
+def test_error_first_keeps_flyways_message_sql_state_and_cause_when_the_statement_is_long():
+    # 2026-12-11, #552: Flyway's migrate of 073 failed and the drill's tail showed only the end of the echoed DO block.
+    out = d.error_first(FLYWAY_FAILURE + "Caused by: Migration migrate_073_dbt_c36_inputs.sql failed")
+    head = out.split("\n...\n")[0].splitlines()
+    assert "Message    : ERROR: schema \"proprietary\" does not exist" in head and "SQL State  : 3F000" in head
+    assert "Caused by: Migration migrate_073_dbt_c36_inputs.sql failed" in head and "Line       : 84" in head
+    assert head[0] == "ERROR: Migration migrate_073_dbt_c36_inputs.sql failed"
+
+
+class FailingMigrateDocker(HandoverDocker):
+    """HandoverDocker whose Flyway migrate fails as 073's did in #552's rehearsal: a progress line on stdout, the report on stderr."""
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        if cmd[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in cmd and cmd[-1] == "migrate":
+            self.calls.append((cmd, env))
+            return ok(stdout=b"Flyway Community Edition " + d.FLYWAY_VERSION.encode() + b"\n", stderr=FLYWAY_FAILURE.encode(), code=1)
+        return super().__call__(cmd, input, env, **kw)
+
+
+def test_a_failed_flyway_command_stops_the_rehearsal_with_flyways_error_lines_first(monkeypatch, tmp_path, capsys):
+    docker = FailingMigrateDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 1
+    out = capsys.readouterr().out
+    assert "Flyway migrate failed (exit 1)" in out
+    message = out.index("Message    : ERROR: schema \"proprietary\" does not exist")
+    assert message < out.index("END $$") and out.index("SQL State  : 3F000") < out.index("END $$")   # before the tail of the echoed DO block
+    assert docker.containers == {} and [c for c, _ in docker.calls][-1] == ["docker", "rm", "-f", "-v", d.WH_DRILL]
+
+
 def test_the_handover_never_concatenates_a_char_column_uncast():
     # 2026-12-11: `text || d.defaclobjtype` (type \"char\") is ambiguous on PostgreSQL 16 and stopped #552's rehearsal.
     sql = (d.HANDOVER).read_text(encoding="utf-8")
