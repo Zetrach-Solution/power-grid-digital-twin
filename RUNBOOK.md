@@ -593,7 +593,8 @@ up to 24 hours (02:50). The archives and the sealed warehouse copies sit on the 
 archive also leaves the host, encrypted, to the project lead's OneDrive: the WSL off-site copy, kind `pub` ("Off-site copy
 (OneDrive)").
 
-The drill applies no migration: one written after the archive is a note, and Flyway applies it ("Migrations through Flyway").
+The drill applies no migration: one written after the archive is a note, and Flyway applies it ("Migrations through Flyway"). Only
+`--rehearse-handover`, by hand, has Flyway apply them, to the throwaway copy ("Rehearse pgdt_pub's handover").
 
 
 ## The Keycloak backup (2026-11-27)
@@ -3331,13 +3332,27 @@ bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # install
 ~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py migrate
 ```
 
-`migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator` over the DSN file the host setting `PGDT_MIGRATOR_DSN_FILE`
-names (the operator's part, #552, makes the role and the file). It calls `migrate.py` with `--release`, whose `validate` adds
+`migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator`, on each target the host declares, in this order:
+
+| target | when | DSN file (host setting) | Flyway configuration |
+|---|---|---|---|
+| `warehouse` | always | `PGDT_MIGRATOR_DSN_FILE` (the operator's part of #552 makes the role and the file) | `db/flyway/warehouse.toml` |
+| `pub` (pgdt_pub) | when the setting is set | `PGDT_PUB_MIGRATOR_DSN_FILE` (the operator's one-time pgdt_pub baseline makes the role and the file) | `db/flyway/pub.toml` |
+
+It prints the target list first. Every declared target's DSN is read and checked before any target is migrated, so a wrong pub DSN
+stops the step (exit 2) before the warehouse is touched. It calls `migrate.py` with `--release`, whose `validate` adds
 `-ignoreMigrationPatterns=*:pending` (`release_flags` in `migrate.py`): the files the release is about to apply are pending, and
-Flyway's `validate` counts a pending file as an error otherwise. Nothing else is admitted. It refuses a DSN that does not connect to 127.0.0.1, and holds the
-database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting `PGDT_DAG_STATE_DIR`, and the advisory
-lock on the warehouse) from the first step to the last. A failed step stops the release with exit 1; nothing retries it. pgdt_pub's
-release step, in `pgdt-prd`, is a later slice: until then `--target pub` is run by hand.
+Flyway's `validate` counts a pending file as an error otherwise. Nothing else is admitted, on either target. It refuses a DSN that does
+not connect to 127.0.0.1, and holds the database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting
+`PGDT_DAG_STATE_DIR`, and the advisory lock on the database being migrated) from a target's first step to its last, then releases it
+before the next target. A failed step stops the release with exit 1, naming its target (`failed: flyway <step> on <target> ...`, then
+`the release's migration stopped at <target>; not run: ...`); no later target runs, and nothing retries it.
+
+**The pub target before its baseline.** Set `PGDT_PUB_MIGRATOR_DSN_FILE` on a host only after that host's pgdt_pub has had the operator's
+one-time handover and baseline: `db/flyway/handover_pub.sql` as the administrative role in one transaction, then
+`migrate.py --target pub baseline` at `pub.toml`'s baseline, after reading the newest applied version in `metadata.schema_migrations`
+again (below). That is a separate operator issue (kind/operator), which the Lead files for each live host once #832 is merged. Until then
+the setting stays unset there, and the release step migrates the warehouse alone. Rehearse it first (below).
 
 - **Reading `info`**: one row per version. `Success` is applied (the release log shows each with its date), `Pending` is a file above
   the newest applied version that `migrate` has not applied, and `Baseline` is the baseline row. On PostgreSQL a file that fails is
@@ -3410,6 +3425,15 @@ release step's own sequence with its own flags (`release_flags`): `validate`, `m
 view that keeps its old rows and shows the new versions. It prints what `pgdt_migrator` owns per schema, the versions applied and the
 seconds per step. Any failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes
 the flag. Run #552 on production only after a clean rehearsal from the same checkout.
+
+**Rehearse pgdt_pub's handover.** Before the operator baselines pgdt_pub on a host, rehearse it there by hand, on the newest archive, as
+the account that takes that host's pgdt_pub backups: `python db/pub/restore_drill.py --rehearse-handover`. After the publication
+database's drill comes back whole, the same run applies `handover_pub.sql` to the throwaway `pgdt_pub_drill` in one transaction as the
+administrative role, gives `pgdt_migrator` a random password there only, and runs the same pinned Flyway image in the copy's network
+namespace, with `db/flyway/pub.toml` and the files above its baseline: `info`, `baseline`, the release's `validate`, `migrate` and `info`
+with the release's flags, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a view that
+keeps its old rows and shows the new `pub_NNN` versions. The copy is a fresh server of the archive's image, so there is no `pg_hba.conf`
+step. A failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes the flag.
 
 ## Things that cost someone an afternoon
 

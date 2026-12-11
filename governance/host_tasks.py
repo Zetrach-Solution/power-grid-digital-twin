@@ -14,7 +14,7 @@ PowerShell that would register a task as declared. The shape is governance/runne
     python -I governance/host_tasks.py checkout --show                            # where the jobs checkout is, and the recorded moves (read-only)
     python -I governance/host_tasks.py checkout --target ops --to <commit>        # the same for the ops checkout, a clone of pgdt-ops (--back, --show too)
     python -I governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>   # ~/pgdt/repo of an ESI account, at a release tag (Linux only; --back, --show too)
-    python -I governance/host_tasks.py migrate                                    # the release's Flyway step on the warehouse this account owns
+    python -I governance/host_tasks.py migrate                                    # the release's Flyway step on each database this account owns
 
 No mode registers, changes or runs a task or a unit: `compare` reads XML and files, `render` prints text, `checkout` moves one folder, `migrate`
 applies merged migrations. The Lead reads the comparison and runs what `render` printed.
@@ -95,11 +95,14 @@ checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the c
             commit back (and its environments) and exits 1. One JSON line per run goes to ~/pgdt/logs/clone_checkout.jsonl (time, role, from,
             to, tag, outcome); `--back` and `--show` read it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of
             the newest successful line is pinned and that script moves nothing. The fetch is the account's own timer pgdt-clone-fetch.
-migrate     The release's migration step (decision 0064), run by pgdt-svc after `checkout --target clone` and install_user_env.sh: db/flyway/migrate.py
-            --target warehouse --release runs `validate` (pending migrations admitted), then `migrate`, then `info`, as pgdt_migrator over the DSN file the host setting
-            PGDT_MIGRATOR_DSN_FILE names, which must connect to 127.0.0.1 (the database this account owns). It holds dt/db/lock.py's write
-            lock over that DSN throughout, in PGDT_STATE_DIR or else the host setting PGDT_DAG_STATE_DIR (where the account's Airflow tasks take
-            it). It refuses (exit 2) without the setting or a state folder; any failed step exits 1 at once, and nothing retries.
+migrate     The release's migration step (decision 0064), run by pgdt-svc after `checkout --target clone` and install_user_env.sh. For each target the
+            host declares (MIGRATE_TARGETS, in order: the warehouse always, over the DSN file the host setting PGDT_MIGRATOR_DSN_FILE names;
+            pgdt_pub when the host setting PGDT_PUB_MIGRATOR_DSN_FILE is set), db/flyway/migrate.py --target <target> --release runs `validate`
+            (pending migrations admitted), then `migrate`, then `info`, as pgdt_migrator over that DSN, which must connect to 127.0.0.1 (a database
+            this account owns). Each target's steps hold dt/db/lock.py's write lock over its own DSN, in PGDT_STATE_DIR or else the host setting
+            PGDT_DAG_STATE_DIR (where the account's Airflow tasks take it). It refuses (exit 2), before any target is migrated, without the
+            warehouse's setting or a state folder, or when a declared target's DSN is refused; a failed step exits 1 at once, naming its target,
+            no later target runs, and nothing retries.
 
 Placeholders. The file writes no path of this host. A path is `${NAME}` plus the rest: NAME is a host setting of conf/deploy/host.env.template
 (resolved by dt/paths.py: the environment, then the host env file), PGDT_STATE_DIR (an environment variable of the account, as the template
@@ -1379,33 +1382,45 @@ def checkout_main(a):
     return 0
 
 
-# ---- the release's migration step (`migrate`): Flyway on the database this account owns, over 127.0.0.1
+# ---- the release's migration step (`migrate`): Flyway on each database this account owns, over 127.0.0.1
 
 
-MIGRATOR_SETTING = "PGDT_MIGRATOR_DSN_FILE"                                       # the warehouse's; db/flyway/migrate.py TARGETS
+# {target: the host setting naming its pgdt_migrator DSN file}, in the order the release migrates them: db/flyway/migrate.py TARGETS' settings (a test
+# holds them equal). The warehouse is always migrated; any other target only when the host sets its setting.
+MIGRATE_TARGETS = {"warehouse": "PGDT_MIGRATOR_DSN_FILE", "pub": "PGDT_PUB_MIGRATOR_DSN_FILE"}
+REQUIRED_TARGET = "warehouse"
+MIGRATOR_SETTING = MIGRATE_TARGETS[REQUIRED_TARGET]
 MIGRATOR_ROLE = "pgdt_migrator"
 MIGRATE_STEPS = ("validate", "migrate", "info")                                  # in this order; the first failure stops the release
 MIGRATE_HOST = "127.0.0.1"                                                        # the account migrates the database it owns, on this host
 LOCK_STATE_SETTING = "PGDT_DAG_STATE_DIR"     # the state folder the account's Airflow tasks take the database lock in, when PGDT_STATE_DIR is unset
-# Run as `python -I -c MIGRATE_LAUNCHER <db/flyway> --target warehouse <step>`: migrate.py has no __main__ guard (the entry-point ratchet).
+# Run as `python -I -c MIGRATE_LAUNCHER <db/flyway> --target <target> --release <step>`: migrate.py has no __main__ guard (the entry-point ratchet).
 MIGRATE_LAUNCHER = "import sys; sys.path.insert(0, sys.argv.pop(1)); import migrate; sys.exit(migrate.main(sys.argv[1:]))"
 
 
-def migrate_argv(step, python=None, root=ROOT):
-    """The command line of one Flyway step through db/flyway/migrate.py, the one entry point to Flyway, for the warehouse. `--release` makes
+def target_setting(target):
+    """The host setting of a release target's DSN file; ValueError for a target the release does not know."""
+    if target not in MIGRATE_TARGETS:
+        raise ValueError(f"{target!r} is not one of {tuple(MIGRATE_TARGETS)}")
+    return MIGRATE_TARGETS[target]
+
+
+def migrate_argv(step, python=None, root=ROOT, target=REQUIRED_TARGET):
+    """The command line of one Flyway step through db/flyway/migrate.py, the one entry point to Flyway, for one target. `--release` makes
     migrate.py add its release_flags: `validate` admits the pending migrations the release is about to apply (#552), nothing else changes."""
     if step not in MIGRATE_STEPS:
         raise ValueError(f"{step!r} is not one of {MIGRATE_STEPS}")
-    return [str(python or sys.executable), "-I", "-c", MIGRATE_LAUNCHER, str(pathlib.Path(root, "db", "flyway")), "--target", "warehouse", "--release", step]
+    target_setting(target)
+    return [str(python or sys.executable), "-I", "-c", MIGRATE_LAUNCHER, str(pathlib.Path(root, "db", "flyway")), "--target", target, "--release", step]
 
 
-def migrate_env(dsn_file, environ=None, home=None):
-    """The environment of each step: the DSN file's setting (dt/db reads it from the environment only), no other database route, the
+def migrate_env(dsn_file, environ=None, home=None, target=REQUIRED_TARGET):
+    """The environment of each step: the target's DSN file setting (dt/db reads it from the environment only), no other database route, the
     account's ~/.local/bin first on PATH (install_user_env.sh puts Flyway's wrapper there), and Redgate's telemetry off."""
     env = dict(os.environ if environ is None else environ)
     for name in ("DT_DB_ROLE", "DT_DSN", "DT_DB_CONTAINER"):
         env.pop(name, None)
-    env[MIGRATOR_SETTING] = str(dsn_file)
+    env[target_setting(target)] = str(dsn_file)
     local_bin = str(pathlib.Path(home or pathlib.Path.home(), ".local", "bin"))
     if local_bin not in env.get("PATH", "").split(os.pathsep):
         env["PATH"] = local_bin + (os.pathsep + env["PATH"] if env.get("PATH") else "")
@@ -1413,30 +1428,45 @@ def migrate_env(dsn_file, environ=None, home=None):
     return env
 
 
-def migrator_dsn(dsn_file):
+def migrator_dsn(dsn_file, target=REQUIRED_TARGET):
     """The DSN in `dsn_file`, read by dt/db's one DSN-file reader (no password, user pgdt_migrator; it stops the process otherwise), refused
-    unless it names MIGRATE_HOST: an account migrates only the database it owns, on its own loopback."""
+    unless it names MIGRATE_HOST: an account migrates only the databases it owns, on its own loopback."""
     from psycopg.conninfo import conninfo_to_dict
 
     from dt.db import client
-    saved = os.environ.get(MIGRATOR_SETTING)
-    os.environ[MIGRATOR_SETTING] = str(dsn_file)
+    setting = target_setting(target)
+    saved = os.environ.get(setting)
+    os.environ[setting] = str(dsn_file)
     try:
-        dsn = client.read_only_dsn(MIGRATOR_SETTING, MIGRATOR_ROLE)
+        dsn = client.read_only_dsn(setting, MIGRATOR_ROLE)
     finally:
         if saved is None:
-            os.environ.pop(MIGRATOR_SETTING, None)
+            os.environ.pop(setting, None)
         else:
-            os.environ[MIGRATOR_SETTING] = saved
+            os.environ[setting] = saved
     if conninfo_to_dict(dsn).get("host") != MIGRATE_HOST:
-        raise Refused(f"the DSN in the file {MIGRATOR_SETTING} names does not connect to {MIGRATE_HOST}: the release migrates only this account's "
-                      "own database, over its loopback")
+        raise Refused(f"the DSN in the file {setting} names does not connect to {MIGRATE_HOST}: the release migrates only this account's "
+                      "own databases, over its loopback")
     return dsn
 
 
-def run_migration(dsn, dsn_file, lock, run=None, say=print):
-    """validate, migrate and info, in order, under the database write lock (dt/db/lock.py: the file and the advisory lock, taken over `dsn`,
-    the database migrated). 0 when all three pass; 1 at the first failure, which nothing retries."""
+def migrate_targets(setting):
+    """[(target, its DSN file)] in MIGRATE_TARGETS' order, `setting(name)` giving a host setting's value or nothing: the warehouse always
+    (Refused when its setting is unset), any other target only when its setting has a value."""
+    found = []
+    for target, name in MIGRATE_TARGETS.items():
+        dsn_file = setting(name)
+        if dsn_file:
+            found.append((target, dsn_file))
+        elif target == REQUIRED_TARGET:
+            raise Refused(f"the host setting {name} is not set (conf/deploy/host.env.template): it names the file of {MIGRATOR_ROLE}'s DSN")
+    return found
+
+
+def run_migration(dsn, dsn_file, lock, run=None, say=print, target=REQUIRED_TARGET):
+    """validate, migrate and info on one target, in order, under the database write lock (dt/db/lock.py: the file and the advisory lock, taken
+    over `dsn`, the database migrated). 0 when all three pass; 1 at the first failure, which nothing retries."""
+    target_setting(target)
     run = run or (lambda argv, env: subprocess.run(argv, cwd=ROOT, env=env, check=False).returncode)
     saved = {k: os.environ.get(k) for k in ("DT_DB_ROLE", "DT_DSN", "DT_DB_CONTAINER")}
     os.environ.pop("DT_DB_ROLE", None)
@@ -1449,12 +1479,13 @@ def run_migration(dsn, dsn_file, lock, run=None, say=print):
             say(f"failed: the database write lock: {e}")
             return 1
         try:
-            env = migrate_env(dsn_file)
+            env = migrate_env(dsn_file, target=target)
             for step in MIGRATE_STEPS:
-                say(f"== flyway {step} (warehouse, as {MIGRATOR_ROLE}, over {MIGRATE_HOST})")
-                rc = run(migrate_argv(step), env)
+                say(f"== flyway {step} ({target}, as {MIGRATOR_ROLE}, over {MIGRATE_HOST})")
+                rc = run(migrate_argv(step, target=target), env)
                 if rc != 0:
-                    say(f"failed: flyway {step} exited {rc}; the release stops here and nothing retries (RUNBOOK, \"Migrations through Flyway\")")
+                    say(f"failed: flyway {step} on {target} exited {rc}; the release stops here and nothing retries "
+                        "(RUNBOOK, \"Migrations through Flyway\")")
                     return 1
         finally:
             lock.release(token)
@@ -1464,15 +1495,18 @@ def run_migration(dsn, dsn_file, lock, run=None, say=print):
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    say("migrated: flyway validate, migrate and info passed; info above lists the applied versions")
+    say(f"migrated {target}: flyway validate, migrate and info passed; info above lists the applied versions")
     return 0
 
 
 def migrate_main(a, lock=None, run=None):
+    """Every declared target (migrate_targets): each DSN is read and accepted before any target is migrated, then the targets run in order,
+    each under its own lock; the first target that fails stops the step, and no later target is run."""
     paths = _paths_module()
-    dsn_file = paths.setting(MIGRATOR_SETTING, required=False)
-    if not dsn_file:
-        print(f"refused: the host setting {MIGRATOR_SETTING} is not set (conf/deploy/host.env.template): it names the file of {MIGRATOR_ROLE}'s DSN")
+    try:
+        targets = migrate_targets(lambda name: paths.setting(name, required=False))
+    except Refused as e:
+        print(f"refused: {e}")
         return 2
     state = os.environ.get("PGDT_STATE_DIR") or paths.setting(LOCK_STATE_SETTING, required=False)
     if not state:
@@ -1480,13 +1514,23 @@ def migrate_main(a, lock=None, run=None):
         return 2
     os.environ["PGDT_STATE_DIR"] = state
     try:
-        dsn = migrator_dsn(dsn_file)
+        dsns = [(target, migrator_dsn(dsn_file, target=target), dsn_file) for target, dsn_file in targets]
     except Refused as e:
         print(f"refused: {e}")
         return 2
     if lock is None:
         from dt.db import lock
-    return run_migration(dsn, dsn_file, lock, run=run, say=lambda line: print(line, flush=True))
+
+    def say(line):
+        print(line, flush=True)
+
+    names = [target for target, _, _ in dsns]
+    say("release migration targets, in order: " + ", ".join(names))
+    for i, (target, dsn, dsn_file) in enumerate(dsns):
+        if run_migration(dsn, dsn_file, lock, run=run, say=say, target=target) != 0:
+            say(f"failed: the release's migration stopped at {target}" + (f"; not run: {', '.join(names[i + 1:])}" if names[i + 1:] else ""))
+            return 1
+    return 0
 
 
 # ---- the command line
@@ -1517,8 +1561,8 @@ def main(argv=None):
     which.add_argument("--to", metavar="COMMIT", help="a commit on that repository's origin/main: a sha, or a release tag (with --target clone, a release tag only)")
     which.add_argument("--back", action="store_true", help="the commit the newest successful move came from")
     which.add_argument("--show", action="store_true", help="where the checkout is, and the recorded moves")
-    sub.add_parser("migrate", help="the release's migration step: flyway validate, migrate and info on the warehouse this account owns, "
-                                   "over 127.0.0.1, under the database write lock")
+    sub.add_parser("migrate", help="the release's migration step: flyway validate, migrate and info on each declared target (the warehouse; "
+                                   "pgdt_pub when PGDT_PUB_MIGRATOR_DSN_FILE is set), over 127.0.0.1, under the database write lock")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if a.mode == "migrate":
