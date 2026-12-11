@@ -10,6 +10,41 @@ Pending changes are fragments in changelog.d/data-platform/; see them with townc
 
 <!-- towncrier release notes start -->
 
+## [data-platform-0.6.9] - 2026-12-11
+
+dbt's dev target gets a login of its own, so the database refuses a dev run's write to dbt_prod (migrate_081, #808). The estimate's level file is built by the pipeline on the host that runs it, not carried from Windows (#846). The warehouse restore drill judges the copy against the running warehouse and rehearses the release's Flyway step on a copy already handed over (#491, #559).
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Changed
+- The warehouse's `--rehearse-handover` drill now also works on a copy restored after the Flyway handover: it skips the handover file and the baseline, checks the history starts with the one baseline row, and rehearses only the release's Flyway step on the pending migrations.
+- **The AI review reads `web/package-lock.json` as a summary of its package changes, not as a raw diff** (#802). `reviewer.yml` builds
+  the diff per file from `pulls/{n}/files`, which pages, instead of the single `.diff` call that GitHub refused for #793 (React 19).
+  That endpoint lists at most 3,000 files, so the review stops unless it listed all of the pull request's `changed_files`. `.gitattributes` marks `web/package-lock.json` alone `linguist-generated`, and the prompt names it with its line
+  counts. The review then reads its package changes between the base and the head (`.github/scripts/lock_summary.jq`): every added,
+  removed or changed package as `name old -> new`, capped at 300 lines with a count of the rest. A `resolved` URL off
+  `registry.npmjs.org` and an `integrity` change without a version change are flagged and always listed. The small locks
+  (`requirements_lock.txt`, `dbt/uv.lock`, `dbt/package-lock.yml`) stay in the diff. Any other file with changed lines that the API
+  gives no patch for (too large) stops the review, as before; a binary is listed as not shown. A failed read still stops the review, and a diff over 3,000 lines is still cut and says so. `rest_diff` leaves
+  `github_rest.sh` and `rest_raw` joins it.
+- **dbt's dev and prod targets log in as separate roles** (#808, #493 slice 4). `db/migrate_081_dbt_target_roles.sql` makes `dbt_dev_runner`,
+  the dev target's login. Like `dbt_runner`, it joins the layer role `pgdt_transform` `WITH INHERIT TRUE`, so both logins read the same
+  sources. It gets `USAGE` and `CREATE` on `dbt_dev` and takes ownership of every object in it, moved one by one from the catalogue. It holds
+  nothing on `dbt_prod`, so the database itself refuses a dev session's write there; before this change only the guard macro did.
+  `dbt_runner` stays the prod target's login and the only login that can write `dbt_prod`. The schema `dbt_dev` itself stays owned by
+  `dbt_runner`, because PostgreSQL lets a role change a schema's owner only if it holds `CREATE` on the database.
+  The register's row policy now names the layer role: `p_sub_pgdt_transform_read` replaces migration 048's `p_sub_dbt_runner_read`.
+  `dbt/profiles.yml` names each target's login, and `DBT_USER` is no longer read or set. The record's `pg_hba.conf` (`record_hba.sh`,
+  `TCP_ROLE_LINES`, `record admit-tcp-roles`) also admits `dbt_dev_runner` over TCP.
+- **The pipeline builds the estimate's level file on its own host** (#846). `pgdt_pipeline` has a new task, `station_levels`,
+  between `sync_clone` and `estimate`. It runs `python -m dt.calib.p0_phantom_lf`, which writes `artifacts/out/station_levels_v6.csv` into the
+  host's private data root and writes the derived constants. The level file is untracked, and until now only the Windows host had it.
+  The task runs only when the run's param `estimate` is true; otherwise it is skipped with the estimate.
+  The derived-constant record (`artifacts/calibration/v6_5.json`) now names the Airflow run that wrote it as `_meta.run_id`.
+  `p0_phantom_lf --check` used to compare the level file with HEAD, which never holds it. It now compares the file with its pin in
+  `artifacts/golden/fy2024.json`, so a host without the file can check a rebuild before its first estimate.
+
+### Fixed
+- The warehouse restore drill judges the restored copy's row-security policies against the running warehouse's, by count and by name, instead of a fixed 14. Migrations 078 and 080 brought the warehouse of record to 18, so every drill since then failed a whole copy.
 ## [data-platform-0.6.8] - 2026-12-11
 
 The production estimate's own login can run end to end: the service account gets a pinned psql client, the role checker runs every probe as pgdt_engine, and pgdt_pipeline can record why a run is registered although its inputs moved (#559). The release step also migrates pgdt_pub on a host that declares it (#832).
