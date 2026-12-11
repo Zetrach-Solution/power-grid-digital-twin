@@ -1,3 +1,4 @@
+-- singular: it reads the system catalogue for the kind of two named relations; no generic test checks whether a relation is a view.
 -- The two names of the estimate that its readers use are views, never stored tables (formerly contracts C7 and C11). lab_data.estimated_demand_fy2024 is the
 -- backward-compatible view over the year-agnostic lab_data.estimated_demand (migrate_008), so its readers need no change; its reconciled companion, _v5r, is a
 -- view so that it cannot go stale behind the estimate. Read from the system catalogue. Returns each that is missing or is not a view (relkind 'v').

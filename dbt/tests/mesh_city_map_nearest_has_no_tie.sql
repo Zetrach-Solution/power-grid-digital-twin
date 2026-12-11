@@ -1,3 +1,4 @@
+-- singular: a spatial nearest-neighbour search per cell over a second relation (a lateral join); no generic test expresses it.
 -- A coastal cell takes the nearest city; if two cities were at the same distance, which one it took would depend on the plan, and a rebuild could move the cell.
 -- Any row returned is such a cell: the two nearest cities (the index-assisted order of the model's own search) are at the same distance. Measured at the time of
 -- writing: none of the 17,503 coastal cells.

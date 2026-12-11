@@ -1,3 +1,4 @@
+-- singular: tolerance comparisons (1e-6 relative) between sums of different rows of the model; expression_is_true is row-wise.
 -- The first two guards of step 5 of db/migrate_031_grid_pv_capacity.sql, on the model's own totals, with the migration's tolerance of 1e-6 relative:
 -- the equal split conserves the capacity (the input less the meshes with no 500 m child is what lands on the cells), and the normalised roll-up conserves
 -- a cell's value (what lands on the cells less the cells no service area touches is what is rolled up). Any row returned is a check that does not hold,

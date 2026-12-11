@@ -1,3 +1,4 @@
+-- singular: an anti-join both ways, which reports a null or repeated cell; dbt_utils.equality compares by EXCEPT, which merges them, so it can pass where this fails.
 -- The guard of db/migrate_027_grid_crosswalks.sql: every cell of the grid has a utility area, and every row is a cell of the grid. Any row returned is a
 -- cell on one side only, `side` naming the side it is on. With the key unique (the model's unique_combination_of_columns test in models/schema.yml) this is one row per cell.
 select 'grid only' as side, c.mesh_code

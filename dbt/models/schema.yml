@@ -16,6 +16,12 @@ models:
           arguments:
             combination_of_columns: [utility, station_id]
           description: "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."
+      - dbt_utils.equality:
+          name: substation_pv_covers_allocation
+          arguments:
+            compare_model: source('canonical', 'mesh_substation_allocation')
+            compare_columns: [utility, station_id]
+          description: "Every station in the allocation has a row, and no row is for a station outside it: the distinct (utility, station_id) pairs of the model and of canonical.mesh_substation_allocation are the same set. Any row returned is a pair on one side only, which_diff naming it: a_minus_b a row for a station outside the allocation, b_minus_a a station of the allocation with no row. It also fails on an empty build while the allocation has rows."
     columns:
       - name: utility
         description: The utility area the station belongs to, as the register names it.
@@ -397,6 +403,13 @@ models:
           arguments:
             combination_of_columns: [class]
           description: "class is the primary key the hand-built table declares; any row returned is a class recorded more than once."
+      - dbt_utils.expression_is_true:
+          name: pv_rollup_movement_moves_nothing_wholly_inside_one_station
+          arguments:
+            expression: "abs(pv_res_moved) <= 1e-6 * greatest(pv_res_kw, 1) and abs(pv_com_moved) <= 1e-6 * greatest(pv_com_kw, 1)"
+          config:
+            where: "class = 'not straddling: every child cell lies wholly in the old station'"
+          description: "The last guard of db/migrate_031_grid_pv_capacity.sql, step 5, with the migration's tolerance: a 1 km mesh whose children lie wholly in the station the register allocation chose must move nothing. If it does, the roll-up and the register allocation disagree for a reason the classes do not name. Returns that class's row when its residential or commercial moved capacity is above 1e-6 times its capacity (or times 1 kW, whichever is larger)."
     columns:
       - name: class
         description: "The class of 1 km mesh the row describes, in the migration's own words, where \"old allocation\" is the register allocation, \"old station\" the substation it chose and \"main station\" the children's main substation. The key: one row per class that has a mesh. tests/pv_rollup_movement_class_is_named.sql keeps it one of the five."

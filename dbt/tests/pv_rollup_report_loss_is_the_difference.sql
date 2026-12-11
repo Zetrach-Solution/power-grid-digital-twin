@@ -1,3 +1,4 @@
+-- singular: it compares one row with the difference of two other rows and fails when the row is missing; expression_is_true is row-wise.
 -- The last total, raw_area_border_loss, is the normalised roll-up less the raw-area variant, residential and commercial apart, exactly: the model
 -- subtracts the two rows it stores, as the migration subtracted its stored rows. Returns one row when the loss row is missing or is not exactly that
 -- difference.

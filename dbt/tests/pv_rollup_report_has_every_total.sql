@@ -1,3 +1,4 @@
+-- singular: it requires each of seven values to be present; accepted_values only keeps other values out, and no generic test requires a value.
 -- The migration writes seven totals, and contract C35's tests (tests/contracts/) and the migration's own guard read them by name, so a missing one is a broken report, not a
 -- smaller one. accepted_values in schema.yml keeps out a name that is not one of them; this returns each of the seven the model lacks.
 select e.item

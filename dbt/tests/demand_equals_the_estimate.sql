@@ -1,3 +1,4 @@
+-- singular: the projection rebuilt over four relations and compared at a 0.01 MW rounding, a value matching either of two keys; no generic test expresses it.
 -- canonical.demand is the decision layer's projection of the estimate (pipelines/sync_canonical.py, RUNBOOK.md step 2): for each of the ten champion runs, the
 -- representative week of lab_data.estimated_demand_fy2024, each engine key bridged to its register station. This test is that equality, row by row (Zetrach-Solution/power-grid-dt-history#1945).
 -- It returns one row per problem:

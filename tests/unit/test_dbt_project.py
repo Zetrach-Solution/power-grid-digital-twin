@@ -820,8 +820,8 @@ def test_a_one_column_key_is_unique_in_the_entry_and_needs_no_singular_test():
 
 
 # The models whose emptiness a singular test checks instead of dbt_utils.at_least_one: station_features, per product
-# (tests/station_features_not_empty.sql), and substation_pv, which never had a not-empty test (tests/substation_pv_covers_allocation.sql
-# fails on an empty build while the allocation has rows).
+# (tests/station_features_not_empty.sql), and substation_pv, which never had a not-empty test (its dbt_utils.equality test against the
+# allocation, substation_pv_covers_allocation, fails on an empty build while the allocation has rows).
 NOT_EMPTY_ELSEWHERE = {"station_features", "substation_pv"}
 
 
@@ -860,8 +860,9 @@ def test_dbt_utils_is_locked_and_holds_each_model_key_that_a_singular_test_held(
     for m in yaml.safe_load(_text("models/schema.yml"))["models"]:
         for t in m.get("data_tests") or []:
             (name, body), = t.items()
-            assert name == "dbt_utils.unique_combination_of_columns" and body["description"].strip(), m["name"]
-            keys[m["name"]] = body["arguments"]["combination_of_columns"]
+            assert body["description"].strip(), m["name"]
+            if name == "dbt_utils.unique_combination_of_columns":
+                keys[m["name"]] = body["arguments"]["combination_of_columns"]
     assert keys == PACKAGE_KEYS
     assert not list((DBT / "tests").glob("*_key_unique.sql"))
 
@@ -1218,7 +1219,9 @@ def test_the_movement_model_is_the_insert_of_migrate_031_with_the_correlated_sha
     named = re.sub(r"--[^\n]*|\{\{.*?\}\}", "", _text("tests/pv_rollup_movement_class_is_named.sql"))
     assert len(labels) == 5 and sorted(labels) == sorted(literal.findall(named))     # the singular test admits exactly the five the model writes
     guard = "class = 'not straddling: every child cell lies wholly in the old station'"
-    assert guard in _text("tests/pv_rollup_movement_moves_nothing_wholly_inside_one_station.sql") and guard in re.sub(r"\s+", " ", raw.lower())
+    moves = next(t["dbt_utils.expression_is_true"] for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "pv_rollup_movement"
+                 for t in m["data_tests"] if "dbt_utils.expression_is_true" in t)
+    assert moves["config"]["where"] == guard and guard in re.sub(r"\s+", " ", raw.lower())
 
 
 # migrate_067: the four relations migrate_031 created on the grid, the readers' names, and their columns in order.
@@ -1316,11 +1319,13 @@ def test_the_substation_pv_model_is_a_materialized_view_dbt_never_replaces_with_
     assert not (REPO / "dt" / "foundation" / "build_substation_pv.py").exists()
     assert not (REPO / "tests" / "unit" / "test_build_substation_pv_sums.py").exists()           # its D49 guard reads the model now (test_substation_pv_sums.py)
     assert not [f.name for f in (DBT / "tests").glob("*.sql") if "substation_pv'" in f.read_text(encoding="utf-8") and "strangler" in f.name]
-    for name in ("substation_pv_covers_allocation.sql", "substation_pv_conserves_mesh_total.sql"):
-        assert "{{ ref('substation_pv') }}" in _text(f"tests/{name}"), name
-    assert model["data_tests"] == [{"dbt_utils.unique_combination_of_columns": {           # the key the dropped table's primary key held
+    assert "{{ ref('substation_pv') }}" in _text("tests/substation_pv_conserves_mesh_total.sql")
+    assert model["data_tests"][0] == {"dbt_utils.unique_combination_of_columns": {           # the key the dropped table's primary key held
         "arguments": {"combination_of_columns": ["utility", "station_id"]},
-        "description": "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."}}]
+        "description": "(utility, station_id) is the primary key the hand-built table declares; any row returned is a duplicate."}}
+    covers = model["data_tests"][1]["dbt_utils.equality"]                                    # the same stations as the allocation, both ways
+    assert len(model["data_tests"]) == 2 and covers["name"] == "substation_pv_covers_allocation"
+    assert covers["arguments"] == {"compare_model": "source('canonical', 'mesh_substation_allocation')", "compare_columns": ["utility", "station_id"]}
     declared = next(t for s in yaml.safe_load(_text("models/sources.yml"))["sources"] if s["name"] == "canonical"
                     for t in s["tables"] if t["name"] == "substation_pv")
     assert "migrate_070" in declared["description"] and "no model reads it" in declared["description"]
@@ -1500,7 +1505,6 @@ def test_the_input_coverage_model_is_the_defining_query_of_migrate_054():
 # The checks of the decision layer that moved here from governance/check_contracts.py (C3, C5, C6, C7, C9, C11) and the drift test of Zetrach-Solution/power-grid-dt-history#1945.
 DECISION_LAYER_TESTS = {
     "demand_is_one_generation.sql": "C3",
-    "estimation_run_publishes_only_the_current_generation.sql": "C5",
     "station_features_products_have_equal_counts.sql": "C6",
     "estimate_names_are_views.sql": "C7 and C11",
     "hosting_capacity_covers_the_station_features.sql": "C9",
@@ -1518,6 +1522,10 @@ def test_the_moved_contracts_are_dbt_tests_now_and_left_the_runner_and_c4_stays_
         text = _text(f"tests/{name}")
         assert (f"formerly contract {origin}" in text or f"formerly contracts {origin}" in text) if origin.startswith("C") else origin in text, name
         assert "tags=" not in text, name                                                     # not a strangler proof: the build task runs it
+    published = next(t for s in yaml.safe_load(_text("models/sources_inputs.yml"))["sources"] if s["name"] == "canonical_checks"
+                     for t in s["tables"] if t["name"] == "v_estimation_run_published")
+    (c5,) = (t["dbt_utils.expression_is_true"] for t in published["data_tests"])           # C5 is a generic test on its source
+    assert "formerly contract C5" in c5["description"] and c5["config"] == {"where": "is_published"}
     every = "".join(f.read_text(encoding="utf-8") for f in list(DBT.rglob("*.sql")) + list((DBT / "models").glob("*.yml")) if ".venv" not in f.parts and "target" not in f.parts)
     assert "valid_tier" not in every                                                         # nothing in the project reads the tier
 
