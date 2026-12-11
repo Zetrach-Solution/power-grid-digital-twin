@@ -45,7 +45,7 @@ def value(name):
 def test_the_declared_file_loads_and_every_task_is_in_scope():
     d = ht.load(DECLARED)
     assert len(d["tasks"]) >= 8
-    assert "PGDT_StartLabStack" in d["tasks"] and not any(n.endswith("Orchestration") for n in d["tasks"])   # decision 0070
+    assert not any(n.endswith("Orchestration") for n in d["tasks"])            # the WSL Airflow's logon task is retired (decision 0070)
     assert all(any(n.startswith(p) for p in d["scope"]) for n in d["tasks"])
     assert set(d["accounts"]) == {"operator"}
     for name, task in d["tasks"].items():
@@ -1443,13 +1443,6 @@ OnUnitActiveSec=5min
 WantedBy=timers.target
 """,
 }
-
-
-@pytest.fixture
-def with_units(tmp_path):
-    p = tmp_path / "host_tasks.yaml"
-    p.write_text(SAMPLE_DECLARED + SAMPLE_UNITS, encoding="utf-8")
-    return p
 
 
 def test_render_system_units_prints_the_system_form_byte_for_byte_and_installs_nothing_itself(with_units, tmp_path, monkeypatch, capsys):
