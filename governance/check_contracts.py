@@ -372,8 +372,8 @@ check("C15 key_numbers.json = database (one source for the published figures)", 
 #   Why: right after the clean-room migration the explorer called the venv and db_inventory.py of the sibling worktree
 #   `202606_TEPCO_LT` by subprocess, five inputs it needed to run had not been carried over, and vendor/ and data/ were left out
 #   by .gitignore. It ran only on a development machine with the old pipeline next door; this forbids that by machine.
-#   (1) no string literal of the old pipeline or an absolute path in running code; (2) the required inputs are tracked by git;
-#   (3) the engine imports
+#   (1) no string literal of the old pipeline or an absolute path in running code; (2) the required inputs are tracked by git.
+#   That the engine imports is tests/unit/test_engine_smoke.py's, in the unit job (issue 492).
 import tokenize as _tk
 
 _root = _pl.Path(__file__).resolve().parent.parent
@@ -431,13 +431,6 @@ check("C16b self-contained: the required inputs are tracked; the tracked data fi
          f"{sum(_df_base.values())} known per-station files (none added); private data root: "
          + (f"{_df_here} of {len(_df_private)} files present, {sum(1 for pin, _ in _df_private.values() if pin)} pinned ones hash-equal"
             if _df_here else f"absent ({len(_df_private)} files not checked: a clone without it)"))
-
-# ★2026-08-01 Phase 4: the engine moved to dt/engine/estimate/v6_5/.
-_imp = _pyrun([sys.executable, "-c",
-               f"import sys; sys.path.insert(0, r'{_root}'); "
-               "from dt.engine.estimate.v6_5 import compute_region"])
-check("C16c self-contained: the estimation engine imports", _imp.returncode == 0,
-      (_imp.stdout + _imp.stderr).strip().splitlines()[-1][:160] if _imp.returncode else "OK")
 
 # C19 ★The pure functions at the core have unit tests, and they pass (Phase 2, 2026-08-01)
 #   Why: 21,158 lines had not one test. The accidents came mostly from short pure functions (norm2, the purification rules, key

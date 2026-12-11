@@ -6,6 +6,12 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Changed
+- **import-linter runs on every pull request, and contract C16c leaves the runner** (#492, data-platform plan P4, slice 1; decision 0059).
+  `tests/unit/test_import_contracts.py` runs `lint-imports` over pyproject.toml's `[tool.importlinter]`, so the `db-layer` contract (only
+  `dt.db` imports a database driver) is enforced for the first time; a change to `dt/` or pyproject.toml selects the test. C16c (the engine
+  imports) is gone: `tests/unit/test_engine_smoke.py` imports and runs the engine in the unit job. The runner holds 26 contracts.
+
 ## [data-platform-0.5.0] - 2026-12-11
 
 The public-data loaders become Airflow asset DAGs, and the warehouse gets its Flyway configuration. Two defects that stopped the

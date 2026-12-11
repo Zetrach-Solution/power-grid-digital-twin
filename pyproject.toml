@@ -92,7 +92,8 @@ exclude = [
 # Type checking (decision 0037 point 4): plain `python -m mypy`, over the `files` of [tool.mypy] below. mypy is pure Python (pyright downloads a Node
 # binary at first run, which a CI runner without network would fail on). It is not run over the repository: the engine seam's new modules are checked
 # by name, so a legacy module is never a reason to relax the check. Widen it by naming more modules.
-# code_structure_rules (decision 0059): only dt.db imports a database driver. `lint-imports` reads the source and runs nothing.
+# code_structure_rules (decision 0059): only dt.db imports a database driver. `lint-imports` reads the source and runs nothing; the unit job
+# runs it on every pull request through tests/unit/test_import_contracts.py.
 [tool.importlinter]
 root_package = "dt"
 include_external_packages = true
