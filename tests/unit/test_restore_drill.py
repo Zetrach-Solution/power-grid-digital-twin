@@ -1278,9 +1278,9 @@ def test_the_extensions_are_updated_where_installed_and_judged_at_the_new_images
     assert d.extension_updates({"plpgsql", "postgis", "h3"}) == ["SELECT postgis_extensions_upgrade();", "ALTER EXTENSION h3 UPDATE;"]
     facts = {"version": "180001", "ext postgis": "3.7.0|3.7.0", "ext h3": "4.2.3|4.2.3"}
     assert d.judge_upgrade(facts, 18) == ([], [])
-    failures, collations = d.judge_upgrade(dict(facts, version="160010", **{"ext h3": "4.2.2|4.2.3", "collation lab.t.name": "en_US"}), 18)
+    failures, collations = d.judge_upgrade(dict(facts, version="160010", **{"ext h3": "4.2.2|4.2.3", "collation pub.t.name": "en_US"}), 18)
     assert failures == ["server_version_num is '160010', not 18xxxx", "the extension h3 is at 4.2.2, not the new image's default 4.2.3"]
-    assert collations == ["lab.t.name (en_US)"]
+    assert collations == ["pub.t.name (en_US)"]
 
 
 def test_the_downtime_is_the_five_steps_of_the_window_with_analyze_and_pgbackrest_apart():
