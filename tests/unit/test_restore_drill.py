@@ -682,12 +682,14 @@ HBA_BEFORE = ["local all all trust", "host all dbt_runner all scram-sha-256", "h
 
 class HandoverDocker(WhDocker):
     """WhDocker, and the rehearsal's writing sessions in the copy, Flyway's history table, the ledger and the Flyway containers. `applies` are the
-    versions the faked first migrate records; `again` is what a second migrate records; `kind` is the ledger's relkind afterwards."""
+    versions the faked first migrate records; `again` is what a second migrate records; `kind` is the ledger's relkind afterwards. `history` is
+    Flyway's history the restored copy already holds (none: a copy that predates the handover, without the table)."""
 
-    def __init__(self, applies=None, again=(), kind="v", **kw):
+    def __init__(self, applies=None, again=(), kind="v", history=(), **kw):
         super().__init__(**kw)
         self.applies, self.again, self.kind = NEW if applies is None else applies, list(again), kind
-        self.history, self.ledger, self.order, self.flyway_env = [], {"000", "071", "072"}, [], []
+        self.history, self.order, self.flyway_env, self.migrates = list(history), [], [], 0
+        self.ledger = {"000", "071", "072"} | {f"{v:03d}" for k, v in self.history if k == "SQL"}
         self.hba = "\n".join(HBA_BEFORE) + "\n"        # the record's pg_hba.conf as the restore brings it: no line for pgdt_migrator or pgdt_engine
 
     def psql(self, cmd, data):
@@ -707,7 +709,10 @@ class HandoverDocker(WhDocker):
             assert "-1" in cmd and cmd[:3] == ["docker", "exec", "-i"]
             self.order.append("handover" if sql == d.HANDOVER.read_text(encoding="utf-8") else "password" if "PASSWORD" in sql else sql)
             return ok()
+        if sql == d.HAS_HISTORY_SQL:
+            return ok(f"history|{'true' if self.history else 'false'}\n".encode())
         if sql == d.HISTORY_SQL:
+            assert self.history, "the history table does not exist before the baseline"
             return ok("".join(f"{k}|{v:03d}\n" for k, v in self.history).encode())
         if sql == d.LEDGER_SQL:
             return ok("".join(f"version|{v}\n" for v in sorted(self.ledger)).encode())
@@ -732,7 +737,8 @@ class HandoverDocker(WhDocker):
                     return ok(stderr="".join(f"ERROR: Validate failed: Migrations have failed validation\nDetected resolved migration not "
                                              f"applied to database: {v:03d}.\n" for v in pending).encode(), code=1)
             elif command == "migrate":
-                new = self.applies if not [k for k, _ in self.history if k == "SQL"] else self.again
+                new = self.applies if not self.migrates else self.again
+                self.migrates += 1
                 self.history += [("SQL", v) for v in new]
                 self.ledger |= {f"{v:03d}" for v in new}
             return ok(b"Flyway Community Edition " + d.FLYWAY_VERSION.encode() + b"\n")
@@ -897,6 +903,58 @@ def test_a_copy_that_is_not_whole_is_not_rehearsed(monkeypatch, tmp_path, capsys
     docker = HandoverDocker(copy=dict(WH_COPY, policies="13"))
     assert handover_drill(monkeypatch, tmp_path, docker) == 1
     assert "handover rehearsal: not run, the restore did not come back whole" in capsys.readouterr().out and docker.order == []
+
+
+# A copy of today's record: handed over on 2026-12-10 (the baseline at 072), then 073 to 080 applied by Flyway; the release carries 081.
+FILES_TO_081 = [f for f in d.flyway_migrate.files_above_baseline("warehouse") if int(f.name.split("_")[1]) <= 81]
+HANDED_OVER = [("BASELINE", 72), *[("SQL", v) for v in range(73, 81)]]
+
+
+def release_drill(monkeypatch, tmp_path, docker):
+    assert [int(f.name.split("_")[1]) for f in FILES_TO_081] == list(range(73, 82)), "db/ holds 073 to 081"
+    monkeypatch.setattr(d.flyway_migrate, "files_above_baseline", lambda target: FILES_TO_081)
+    return handover_drill(monkeypatch, tmp_path, docker)
+
+
+def test_on_a_copy_already_handed_over_only_the_releases_flyway_step_is_rehearsed(monkeypatch, tmp_path, capsys):
+    # 2026-12-11: a copy restored after the handover refused handover_warehouse.sql; what the next release needs rehearsed is its pending files.
+    returned = []
+    real = d.rehearse_handover
+    monkeypatch.setattr(d, "rehearse_handover", lambda step, target="warehouse": returned.append(real(step, target)) or returned[-1])
+    docker = HandoverDocker(history=HANDED_OVER, applies=[81])
+    assert release_drill(monkeypatch, tmp_path, docker) == 0
+    out = capsys.readouterr().out
+    assert returned == [["081"]]
+    assert docker.order == ["hba", "reload", "password", "info", "validate", "migrate", "info", "migrate"], "no handover file, no baseline"
+    assert "handover" not in docker.order and "baseline" not in docker.order and "pgdt_migrator owns" not in out
+    assert docker.history == [*HANDED_OVER, ("SQL", 81)], "the second migrate applied nothing"
+    assert f"rehearsal of the release's Flyway step on {d.WH_DRILL}: history at 080, pending 081; Flyway {d.FLYWAY_IMAGE}" in out
+    assert "Flyway migrate: applied 081" in out and "Flyway migrate a second time: nothing applied" in out
+    assert f"handover rehearsal: 081 applied by Flyway on {d.WH_DRILL}" in out
+    assert re.search(r"metadata\.schema_migrations is a view: \d+ rows of before plus 1 of Flyway", out)
+    runs = [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in c]
+    for argv in runs:
+        assert argv[-1 - len(d.flyway_migrate.release_flags(argv[-1])):-1] == list(d.flyway_migrate.release_flags(argv[-1]))
+    assert docker.containers == {} and [c for c, _ in docker.calls][-1] == ["docker", "rm", "-f", "-v", d.WH_DRILL]
+
+
+@pytest.mark.parametrize("history", [
+    [("SQL", 73), ("BASELINE", 72)],                                  # the baseline is not the first row
+    [("BASELINE", 71), ("SQL", 72)],                                  # a baseline other than the toml's
+    [("BASELINE", 72), ("BASELINE", 72), ("SQL", 73)],                # a second baseline row
+])
+def test_a_copy_whose_history_does_not_start_with_the_one_baseline_row_fails_naming_it(monkeypatch, tmp_path, capsys, history):
+    docker = HandoverDocker(history=history, applies=[81])
+    assert release_drill(monkeypatch, tmp_path, docker) == 1
+    out = capsys.readouterr().out
+    assert f"FAIL: Flyway's history on {d.WH_DRILL} does not start with the one baseline row 072" in out
+    assert docker.order == [] and docker.containers == {}
+
+
+def test_on_a_copy_already_handed_over_a_migrate_that_applies_other_than_the_pending_files_fails(monkeypatch, tmp_path, capsys):
+    docker = HandoverDocker(history=HANDED_OVER, applies=[])
+    assert release_drill(monkeypatch, tmp_path, docker) == 1
+    assert "FAIL: Flyway migrate: applied [], expected ['081']" in capsys.readouterr().out and docker.containers == {}
 
 
 def test_the_flyway_image_is_the_version_the_hosts_install():
@@ -1079,8 +1137,10 @@ class PubHandoverDocker(Docker):
         if container_of(cmd) == d.DRILL and "-1" in cmd:                                  # the rehearsal's writing sessions, in the copy only
             self.order.append("handover" if sql == d.HANDOVER_PUB.read_text(encoding="utf-8") else "password" if "PASSWORD" in sql else sql)
             return ok()
-        if sql in (d.HISTORY_SQL, d.LEDGER_SQL, d.LEDGER_KIND_SQL, d.OWNED_SQL):
+        if sql in (d.HAS_HISTORY_SQL, d.HISTORY_SQL, d.LEDGER_SQL, d.LEDGER_KIND_SQL, d.OWNED_SQL):
             assert container_of(cmd) == d.DRILL and "pgdt_pub" in cmd, cmd
+            if sql == d.HAS_HISTORY_SQL:
+                return ok(f"history|{'true' if self.history else 'false'}\n".encode())
             if sql == d.HISTORY_SQL:
                 return ok("".join(f"{k}|{v:03d}\n" for k, v in self.history).encode())
             if sql == d.LEDGER_SQL:

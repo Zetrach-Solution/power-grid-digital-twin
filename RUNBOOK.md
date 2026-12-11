@@ -3502,7 +3502,10 @@ release step's own sequence with its own flags (`release_flags`): `validate`, `m
 `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
 view that keeps its old rows and shows the new versions. It prints what `pgdt_migrator` owns per schema, the versions applied and the
 seconds per step. Any failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes
-the flag. Run #552 on production only after a clean rehearsal from the same checkout.
+the flag. Run #552 on production only after a clean rehearsal from the same checkout. The record was handed over on 2026-12-10, so a copy
+restored today already holds Flyway's history: on such a copy the same command runs neither `handover_warehouse.sql` nor `baseline`, checks
+that the history starts with the one baseline row at the toml's baseline, and rehearses the release's Flyway step alone (`validate`,
+`migrate`, `info`, a second `migrate`), which must apply exactly the pending files. Run it before every release that carries migrations.
 
 **Rehearse pgdt_pub's handover.** Before the operator baselines pgdt_pub on a host, rehearse it there by hand, on the newest archive, as
 the account that takes that host's pgdt_pub backups: `python db/pub/restore_drill.py --rehearse-handover`. After the publication
