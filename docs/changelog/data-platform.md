@@ -6,6 +6,11 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.6.3] - 2026-12-11
+
+The Flyway handover script's final check casts a 'char' column to text, the one error the rehearsal found; the drill now prints psql's ERROR line first.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
 ### Fixed
 - **`handover_warehouse.sql` casts `pg_default_acl.defaclobjtype` to text in its final check** (#552). `text || "char"` is
   ambiguous on PostgreSQL 16, so the rehearsal on the restored copy stopped there; production was untouched. The drill now prints
