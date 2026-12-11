@@ -528,6 +528,28 @@ def test_published_from_the_command_line_writes_the_record_and_the_summary_with_
     assert idg.main(args[:4] + ["sha256:nothex"] + args[5:]) == 1 and "STOP" in capsys.readouterr().err
 
 
+DATA_LOCATION = re.compile(r"(^|/)(data|output|artifacts)(/|$)|^db/dumps|\.(parquet|dump|sql\.gz)$")
+WEB_COPIES = {"requirements_lock.txt", "dt/", "db/pub/", "conf/deploy/host.env.template", "docs/product/copy/", "web/package.json",
+              "web/package-lock.json", "web/", "conf/gateway/Caddyfile"}
+
+
+def test_a_public_image_carries_code_and_metadata_never_a_data_asset():
+    """The GHCR packages are public (decision 0051's log, 2026-12-11), so neither build context may let a data location in."""
+    rules = [ln.strip() for ln in (ROOT / "conf/deploy/api.Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()]
+    rules = [r for r in rules if r and not r.startswith("#")]
+    kept = [r[1:].rstrip("/") for r in rules if r.startswith("!")]
+    assert rules[0] == "*" and kept                                                                             # an allowlist
+    assert [p for p in kept if DATA_LOCATION.search(p)] == []
+    web_ignore = {ln.strip() for ln in (ROOT / "conf/gateway/Dockerfile.web.dockerignore").read_text(encoding="utf-8").splitlines()}
+    assert {"data", "output", "artifacts"} <= web_ignore
+    copies = set()
+    for ln in (ROOT / "conf/gateway/Dockerfile.web").read_text(encoding="utf-8").splitlines():
+        parts = ln.split()
+        if parts[:1] == ["COPY"] and not any(p.startswith("--from") for p in parts):
+            copies.update(p for p in parts[1:-1] if not p.startswith("--"))
+    assert copies == WEB_COPIES                                                                                 # a new source is reviewed here
+
+
 # ---- supply chain: provenance, SBOM, scan and the threshold -------------------------------------------------------------------------------------------------------------------
 
 def test_the_base_images_are_read_from_the_from_lines_and_each_must_be_pinned_by_digest():
