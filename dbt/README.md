@@ -82,7 +82,8 @@ dbt run-operation scaffold_model --args "{name: station_peak, description: 'The 
 
 Paste each printed block into the file its `==> file <==` header names: `models/<name>.sql` (then write the query), its entry under
 `models:` in `models/schema.yml` (not_null on each key column, unique on a key of one column, and for a key of more than one column
-`dbt_utils.unique_combination_of_columns` on the model) and `tests/<name>_not_empty.sql`. Then `dbt deps && dbt parse` and
+`dbt_utils.unique_combination_of_columns` on the model, and `dbt_utils.at_least_one` on the first key column, since an empty build
+passes every not_null test); it prints no test file. Then `dbt deps && dbt parse` and
 `dbt build --select <name>+`. A model, a source or a column without a description, a key column that is not a column, and a name with a
 version or a state in it (decision 0026) are refused. A model production reads under another name becomes a materialized view by a
 migration (below), not by the scaffold.

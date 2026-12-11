@@ -8,8 +8,8 @@
 
     What is printed follows this project's conventions, one block per file, each headed `==> <file> <==`:
       scaffold_model   models/<name>.sql reading its source; its entry for models/schema.yml, not_null on each key column, unique on a key of
-                       one column and, for a key of more than one column, dbt_utils.unique_combination_of_columns on the model (packages.yml);
-                       tests/<name>_not_empty.sql, since an empty build passes every not_null test.
+                       one column and, for a key of more than one column, dbt_utils.unique_combination_of_columns on the model (packages.yml),
+                       and dbt_utils.at_least_one on the first key column, since an empty build passes every not_null test. No test file.
       scaffold_source  its table entry for models/sources_inputs.yml (an internal input) or, with catalogue=true, for models/sources.yml (a
                        catalogue entry: the catalogue-facts markers and the call to its doc block, which dbt/catalogue_facts.py --write fills);
                        a freshness block on loaded_at_field or, without one, on the first column whose data_type is a timestamp; and the line
@@ -77,15 +77,18 @@ from {{ '{{' }} source('{{ source[0] }}', '{{ source[1] }}') {{ '}}' }}
 {%- for c in columns %}
       - name: {{ c.name }}
         description: {{ scaffold_quote(c.description) }}
-{%- if c.name in key %}
-        data_tests: [not_null{{ ', unique' if key | length == 1 }}]
+{%- if c.name == key[0] %}
+        data_tests:
+          - not_null
+{%- if key | length == 1 %}
+          - unique
+{%- endif %}
+          - dbt_utils.at_least_one:
+              description: "Fails when the model built no rows: an empty build passes every not_null test."
+{%- elif c.name in key %}
+        data_tests: [not_null]
 {%- endif %}
 {%- endfor %}
-
-==> tests/{{ name }}_not_empty.sql <==
--- A model that built zero rows passes every not_null test; this returns a row when it holds none, so an empty build fails.
-select 1 as no_rows
-where not exists (select 1 from {{ '{{' }} ref('{{ name }}') {{ '}}' }})
   {%- endset -%}
   {{- print(out) -}}
 {% endmacro %}

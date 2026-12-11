@@ -770,7 +770,7 @@ _COLS = "[{'name': 'utility', 'description': 'The utility area.'}, {'name': 'sta
 
 def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_writes_them():
     out = _scaffold(f"scaffold_model('station_peak', 'The peak of each station.', ['lab_data', 'estimated_demand_fy2024'], {_COLS}, ['utility', 'station_id'])")
-    assert set(out) == {"models/station_peak.sql", "models/schema.yml", "tests/station_peak_not_empty.sql"}
+    assert set(out) == {"models/station_peak.sql", "models/schema.yml"}                                   # no test file: the tests are in the entry
     sql = out["models/station_peak.sql"]
     assert "{{ source('lab_data', 'estimated_demand_fy2024') }}" in sql                                  # the rules a model is held to
     assert not re.search(r"\b(create|drop|alter|insert|update|delete|truncate)\b", re.sub(r"--[^\n]*", "", sql), re.I) and "schema=" not in sql
@@ -778,20 +778,41 @@ def test_the_scaffold_prints_a_model_its_entry_and_its_key_tests_as_the_project_
     assert [m["name"] for m in entry] == ["station_peak"] and entry[0]["description"] == "The peak of each station."
     cols = {c["name"]: c for c in entry[0]["columns"]}
     assert cols["station_id"]["description"] == 'The station, "as" the register names it.' and all(c["description"] for c in cols.values())
-    assert cols["utility"]["data_tests"] == cols["station_id"]["data_tests"] == ["not_null"] and "data_tests" not in cols["peak_mw"]
+    assert cols["utility"]["data_tests"] == ["not_null", {"dbt_utils.at_least_one": {                     # the first key column: not empty
+        "description": "Fails when the model built no rows: an empty build passes every not_null test."}}]
+    assert cols["station_id"]["data_tests"] == ["not_null"] and "data_tests" not in cols["peak_mw"]
     assert entry[0]["data_tests"] == [{"dbt_utils.unique_combination_of_columns": {                     # a two-column key: dbt_utils' test on the model
         "arguments": {"combination_of_columns": ["utility", "station_id"]},
         "description": "(utility, station_id) is the key; any row returned is a key held by more than one row."}}]
     assert list(entry[0]) == ["name", "description", "data_tests", "columns"]                            # where the project's entries carry it
-    assert "not exists (select 1 from {{ ref('station_peak') }})" in out["tests/station_peak_not_empty.sql"]
 
 
 def test_a_one_column_key_is_unique_in_the_entry_and_needs_no_singular_test():
     out = _scaffold("scaffold_model('mesh_peak', 'The peak of each mesh.', ['canonical', 'mesh_substation_allocation'], "
                     "[{'name': 'mesh_code', 'description': 'The mesh.'}], ['mesh_code'])")
-    assert set(out) == {"models/mesh_peak.sql", "models/schema.yml", "tests/mesh_peak_not_empty.sql"}
+    assert set(out) == {"models/mesh_peak.sql", "models/schema.yml"}
     entry = yaml.safe_load("models:\n" + out["models/schema.yml"])["models"][0]
-    assert entry["columns"][0]["data_tests"] == ["not_null", "unique"] and "data_tests" not in entry
+    tests = entry["columns"][0]["data_tests"]
+    assert tests[:2] == ["not_null", "unique"] and list(tests[2]) == ["dbt_utils.at_least_one"] and "data_tests" not in entry
+
+
+# The models whose emptiness a singular test checks instead of dbt_utils.at_least_one: station_features, per product
+# (tests/station_features_not_empty.sql), and substation_pv, which never had a not-empty test (tests/substation_pv_covers_allocation.sql
+# fails on an empty build while the allocation has rows).
+NOT_EMPTY_ELSEWHERE = {"station_features", "substation_pv"}
+
+
+def test_each_model_is_held_not_empty_by_dbt_utils_on_its_first_key_column():
+    """#493: dbt_utils.at_least_one, with a description, on the first column of each model's key test; one singular not-empty test left."""
+    held = {}
+    for m in yaml.safe_load(_text("models/schema.yml"))["models"]:
+        for c in m["columns"]:
+            for t in c.get("data_tests") or []:
+                if isinstance(t, dict) and "dbt_utils.at_least_one" in t:
+                    assert "not_null" in c["data_tests"] and t["dbt_utils.at_least_one"]["description"].strip(), m["name"]
+                    held.setdefault(m["name"], []).append(c["name"])
+    assert held == {m: [k[0]] for m, k in PACKAGE_KEYS.items() if m not in NOT_EMPTY_ELSEWHERE} | {"pv_capacity_cell": ["mesh_code"]}
+    assert sorted(p.name for p in (DBT / "tests").glob("*_not_empty.sql")) == ["station_features_not_empty.sql"]
 
 
 # The models whose key is dbt_utils.unique_combination_of_columns, each on the key the table it replaced declared (the singular tests
@@ -1067,7 +1088,7 @@ def test_the_roll_up_report_model_is_the_insert_of_migrate_031():
         "left(mesh_code, 8) as parent, count(*)::bigint as n from grid.cell_500m group by 1" in kids
     items = re.findall(r"SELECT '(\w+)'", raw_step3)
     declared = next(c for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "pv_rollup_report" for c in m["columns"]
-                    if c["name"] == "item")["data_tests"][1]["accepted_values"]["arguments"]["values"]
+                    if c["name"] == "item")["data_tests"][2]["accepted_values"]["arguments"]["values"]
     assert items == declared and len(items) == 7, (items, declared)                  # the names the migration writes, in its order
     assert "totals as materialized" in model                                          # computed once, so the loss row is exactly its two rows' difference
 
@@ -1258,7 +1279,8 @@ def test_the_input_coverage_is_a_materialized_view_dbt_never_replaces_and_its_pr
     model = next(m for m in yaml.safe_load(_text("models/schema.yml"))["models"] if m["name"] == "input_coverage")
     assert model["config"] == {"materialized": "materialized_view", "full_refresh": False}
     assert [c["name"] for c in model["columns"]] == INPUT_COVERAGE_COLUMNS
-    assert all(c.get("data_tests") == ["not_null"] for c in model["columns"])
+    assert all(c.get("data_tests")[0] == "not_null" and c["data_tests"][1:] in ([], [{"dbt_utils.at_least_one": {
+        "description": "Fails when the model built no rows: an empty build passes every not_null test."}}]) for c in model["columns"])
     assert not (DBT / "tests" / "strangler_input_coverage_identical.sql").exists()
     assert not [f.name for f in (DBT / "tests").glob("*.sql") if "input_coverage" in f.read_text(encoding="utf-8") and "strangler" in f.name]
     declared = next(t for s in yaml.safe_load(_text("models/sources_inputs.yml"))["sources"] if s["name"] == "public_data_coverage"
