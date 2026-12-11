@@ -15,7 +15,7 @@ import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "governance"))
 import check_role_grants as c  # noqa: E402
-from role_probes import CI_RO, DIRECT_GRANTS_SQL, EST, LAYERS, PLAT, READS  # noqa: E402
+from role_probes import CI_RO, DIRECT_GRANTS_SQL, ENGINE, EST, LAYERS, PLAT, READS  # noqa: E402
 
 KV = "host=localhost port=5432 dbname=lab_database user=pgdt_estimation"
 
@@ -86,11 +86,22 @@ def test_estimation_probes_follow_decision_0003():
     ("ok", 0, "", True), ("ok", 1, "ERROR:  syntax error", False),
     ("denied", 1, "ERROR:  permission denied for table t", True), ("denied", 0, "", False),
     ("denied", 1, "ERROR:  relation does not exist", False), ("denied", 1, "", False),
+    ("denied", 1, "ERROR:  must be owner of table estimated_demand", True),          # COMMENT ON by a role that does not own the table
+    ("denied", 1, 'ERROR:  role "pgdt_engine" does not exist', False),
 ])
 def test_a_probe_is_judged_by_its_expectation(expect, rc, out, ok):
     seen = []
     c.judge(lambda passed, what, detail="": seen.append(passed), "p", expect, rc, out)
     assert seen == [ok]
+
+
+def test_the_engines_probes_take_its_identity_and_are_skipped_only_while_it_is_absent():
+    engine = [(what, sql) for what, _, sql in c.PROBES if sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert len(engine) == len(c.ROLE_PROBES[ENGINE]) and all(what.startswith("engine ") for what, _ in engine)
+    for _, sql in engine:
+        assert c.engine_absent(sql, present=False) and not c.engine_absent(sql, present=True)
+    others = [sql for _, _, sql in c.PROBES if not sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert others and not any(c.engine_absent(sql, present=False) for sql in others)      # the other roles' probes are never skipped for it
 
 
 def _fake_run(tables, total, visible):

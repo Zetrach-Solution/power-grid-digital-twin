@@ -177,11 +177,9 @@ def script(name, write=False):
 # The estimate's login (db/migrate_080): pgdt_engine, over the DSN in a file by path, the host setting PGDT_ENGINE_DSN_FILE (dt/db/client.py,
 # DSN_FILE_ROLES). Read when the DAG file is parsed, as PUB_DSN_FILE is; the file itself is read by dt/db in the estimate's own process.
 ENGINE_DSN_FILE = paths.setting("PGDT_ENGINE_DSN_FILE", required=False) or ""
-PERSIST_AS_ENGINE = (
-    f'{CHECK_LOCK}; DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
-)
+PERSIST_AS_ENGINE = f'{CHECK_LOCK}; DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
 NO_ENGINE_DSN = (
-    'echo "refusing to run: the host setting PGDT_ENGINE_DSN_FILE (the file that holds pgdt_engine\'s DSN) is not set, in the environment '
+    "echo \"refusing to run: the host setting PGDT_ENGINE_DSN_FILE (the file that holds pgdt_engine's DSN) is not set, in the environment "
     'or in the host env file (conf/deploy/host.env.template)" >&2; exit 1'
 )
 ESTIMATE_BODY = (

@@ -750,7 +750,9 @@ def copy_from_csv(table_and_columns: Query, path: "str | os.PathLike[str]") -> s
 def describe() -> dict[str, str | None]:
     """Which route is in use — for logs and for the run registry."""
     on_dsn = dsn() is not None
-    role: str | None = dsn_file_role()  # a DSN-file role; else None on DT_DSN (its user is the DSN's), the docker exec role otherwise
+    role: str | None = (
+        dsn_file_role()
+    )  # a DSN-file role; else None on DT_DSN (its user is the DSN's), the docker exec role otherwise
     if role is None and not on_dsn:
         role = "superuser" if os.environ.get(SUPERUSER_ENV) == "1" else user()
     return {

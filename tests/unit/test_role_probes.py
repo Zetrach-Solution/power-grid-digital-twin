@@ -8,7 +8,20 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "governance"))
-from role_probes import APPENDS, EST, GRID_PROBES, PLAT, PROBES, needs_grid, stray_writes_sql  # noqa: E402
+from role_probes import (  # noqa: E402
+    APPENDS,
+    ENGINE,
+    ENGINE_PRESENT_SQL,
+    EST,
+    GRID_PROBES,
+    LAYERS,
+    PLAT,
+    PROBE,
+    PROBES,
+    READS,
+    needs_grid,
+    stray_writes_sql,
+)
 
 _WRITE = re.compile(r"^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE)\s+([a-z_]+)\.([a-z_]+)", re.I)
 REGISTRY = ("lab_data.run_registration", "lab_data.run_input", "lab_data.champion")
@@ -93,6 +106,41 @@ def test_both_roles_read_the_grid_and_neither_writes_it():
 def test_a_grid_probe_never_selects_star():
     # after an h3-pg rollback SELECT * on grid.cell_500m fails outright (db/Dockerfile)
     assert GRID_PROBES and not [sql for _, _, sql in GRID_PROBES if "SELECT *" in sql.upper()]
+
+
+# ---- pgdt_engine, the published estimate's login (db/migrate_080) ----------------------------------------------------------------------
+
+ENGINE_WRITES = {"lab_data.estimated_demand", "lab_data.estimation_run", "lab_data.run_registration", "lab_data.run_input"}
+
+
+def test_the_engine_reads_an_input_and_writes_the_estimate_and_a_registration():
+    ok = _probes(ENGINE, "ok")
+    assert any(sql.startswith("SELECT") and ("canonical." in sql or "public_data." in sql) for sql in ok)
+    assert "DELETE FROM lab_data.estimated_demand WHERE false;" in ok
+    assert any(sql.startswith("INSERT INTO lab_data.estimated_demand ") for sql in ok)
+    assert any(sql.startswith("INSERT INTO lab_data.run_registration ") for sql in ok)
+    for sql in ok:                                                   # every write it may make is one of the four of migrate_080
+        m = _WRITE.match(sql)
+        if m:
+            assert f"{m.group(2)}.{m.group(3)}" in ENGINE_WRITES, sql
+
+
+def test_the_engine_is_refused_canonical_public_data_ddl_and_a_comment():
+    denied = _probes(ENGINE, "denied")
+    schemas = {_WRITE.match(sql).group(2) for sql in denied if _WRITE.match(sql)}
+    assert {"canonical", "public_data"} <= schemas
+    assert any(sql.startswith("INSERT INTO canonical.") for sql in denied)
+    assert any(sql.startswith("INSERT INTO public_data.") for sql in denied)
+    assert f"CREATE TABLE lab_data.{PROBE}(x int);" in denied
+    assert "COMMENT ON TABLE lab_data.estimated_demand IS 'probe';" in denied
+    assert any(sql.startswith("INSERT INTO lab_data.champion ") for sql in denied)
+
+
+def test_the_engine_joins_no_layer_writes_no_append_and_its_probes_need_the_role():
+    assert ENGINE not in LAYERS and ENGINE not in APPENDS                       # decision 0065 point 4; its writes are its own grants
+    assert READS[ENGINE] == ("lab_data",)                                       # where its two row-secured tables are
+    assert ENGINE_PRESENT_SQL == "SELECT to_regrole('pgdt_engine') IS NOT NULL"
+    assert not [sql for _, _, sql in PROBES[ENGINE] if needs_grid(sql)]
 
 
 def test_needs_grid_matches_the_schema_name_only():
