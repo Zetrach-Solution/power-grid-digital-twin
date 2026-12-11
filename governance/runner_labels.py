@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """No pull request reaches a deploy runner or a Docker host (Zetrach-Solution/power-grid-dt-history#1809, Zetrach-Solution/power-grid-dt-history#1851): the workflows' runner labels, read statically, and the declared label set of each runner.
-The deploy labels are the Windows host's (`deploy`, `deploy-staging`) and that of each ESI account's own deploy runner (decision 0073: `pgdt-svc`).
 
     python governance/runner_labels.py compare < runners.json     # the live labels (gh api .../actions/runners) against .github/runners.yaml; read-only
 
@@ -53,8 +52,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 RUNNERS = ROOT / ".github" / "runners.yaml"
 
-# pgdt-svc: the deploy runner of the ESI account pgdt-svc (decision 0073), which takes promote.yml's deploy job alone.
-DEPLOY_LABELS = frozenset({"deploy", "deploy-staging", "pgdt-svc"})
+DEPLOY_LABELS = frozenset({"deploy", "deploy-staging", "pgdt-svc"})   # pgdt-svc: that ESI account's own deploy runner (decision 0073)
 PR_EVENTS = frozenset({"pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment"})
 # The labels GitHub gives every self-hosted runner. They select nothing of their own, so a runner is told apart by its custom labels only.
 DEFAULT_LABELS = frozenset({"self-hosted", "windows", "linux", "macos", "x64", "x86", "arm", "arm64"})

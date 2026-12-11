@@ -203,15 +203,16 @@ def test_a_data_platform_promotion_needs_no_image_record_and_carries_no_digests(
     assert p["product"] == "data-platform" and "images" not in p
 
 
-def test_a_data_platform_record_is_deployed_by_its_account_and_hands_the_deploy_job_its_id(tmp_path, monkeypatch):
-    """Decision 0073: the record job's outputs tell promote.yml's deploy-svc which record to finish; the steps name no hand deploy."""
+def test_a_data_platform_record_names_its_deploy_job_and_hands_it_the_records_id(tmp_path, monkeypatch):
+    """Decision 0073: the record step's outputs tell promote.yml's deploy-svc which record to finish; the steps name that job."""
     p = plan(tag="data-platform-0.2.2", changelog_text=DP_CHANGELOG, image_record=None)
     steps = " ".join(pr.deploy_steps(p, 9))
-    assert "deploy --role svc" in steps and "Serve" not in steps and "deployment_id 9" in steps
+    assert "deploy-svc" in steps and "Serve" not in steps and "deployment_id 9" in steps
     out = tmp_path / "out"
-    pr.step_outputs({"deployment_id": 9, "product": "data-platform", "tag": "data-platform-0.2.2"}, environ={"GITHUB_OUTPUT": str(out)})
-    assert out.read_text(encoding="utf-8") == "deployment_id=9\nproduct=data-platform\ntag=data-platform-0.2.2\n"
-    pr.step_outputs({"x": 1}, environ={})                                          # outside a job: nothing written
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert pr.record(FakeGitHub(), p, "") == 42
+    assert out.read_text(encoding="utf-8") == "deployment_id=42\nproduct=data-platform\ntag=data-platform-0.2.2\n"
 
 
 def test_an_existing_tag_on_another_commit_is_never_moved():

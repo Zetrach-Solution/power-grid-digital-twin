@@ -15,11 +15,9 @@ PowerShell that would register a task as declared. The shape is governance/runne
     python -I governance/host_tasks.py checkout --target ops --to <commit>        # the same for the ops checkout, a clone of pgdt-ops (--back, --show too)
     python -I governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>   # ~/pgdt/repo of an ESI account, at a release tag (Linux only; --show too)
     python -I governance/host_tasks.py migrate                                    # the release's Flyway step on each database this account owns
-    python -I governance/host_tasks.py deploy --role svc --trigger job|timer      # this ESI account at its recorded production target (decision 0073)
 
-No mode registers a task or enables a unit: `compare` reads XML and files, `render` prints text, `checkout` moves one folder, `migrate`
-applies merged migrations, and `deploy` (the one entry point of an account's release) chains those and restarts the account's Airflow. The
-Lead reads the comparison and runs what `render` printed.
+No mode registers, changes or runs a task or a unit: `compare` reads XML and files, `render` prints text, `checkout` moves one folder, `migrate`
+applies merged migrations. The Lead reads the comparison and runs what `render` printed.
 
 compare     Reads the output of `schtasks /query /xml ONE` (the root `Tasks`, one `Task` per task) or of `schtasks /query /xml /tn NAME` and
             `Export-ScheduledTask` (the root `Task`), as UTF-16 with a byte order mark, UTF-8, or the console's code page; only the XML structure is
@@ -95,19 +93,8 @@ checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the c
             change or untracked file. Then `git checkout --detach <tag>`, orchestration/wsl/install_linux_env.sh --env, and an import, in the
             clone's .venv, of every repository script the role's units run (user_host_units, unit_scripts); any failure puts the previous
             commit back (and its environments) and exits 1. One JSON line per run goes to ~/pgdt/logs/clone_checkout.jsonl (time, role, from,
-            to, tag, outcome, and deploy's trigger); `--show` reads it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the
-            commit of the newest successful line is pinned and that script moves nothing. The clone has no `--back`: a rollback is a redeploy
-            of the previous recorded target (promote.yml `rollback`, then `deploy`).
-deploy      The one entry point of an ESI account's release (decision 0073), run by promote.yml's deploy job on the account's own runner
-            (`--trigger job`, GITHUB_TOKEN from the job) and by its hourly reconcile timer (`--trigger timer`, the token in the file the host
-            setting PGDT_DEPLOY_READ_TOKEN_FILE names). The target is conf/deploy/promote.py current_target() of the production records for the
-            role's product (DEPLOY_PRODUCTS: svc, data-platform): nothing else names one. A clone already at its commit exits 0, `in sync`.
-            Otherwise it waits, holding nothing, until the time is outside 01:45-07:00 Tokyo and no DAG run is running or queued; then
-            `git fetch --prune --tags origin`, `checkout --target clone --to <tag>`, and from the moved clone's own code
-            orchestration/host/install_user_env.sh --role <role>, `migrate`, `systemctl --user restart pgdt-airflow.service` and Airflow's health
-            endpoint on the loopback. A failure after the checkout puts the previous commit back (its units and Airflow too; the applied
-            migrations stay, Flyway goes forward only), adds a `deploy failed` line to the clone's record, and exits 1. A refusal before
-            anything moved exits 2. The timer exits FALLBACK_EXIT (3) when it applied a target the job had missed, so its unit fails and is seen.
+            to, tag, outcome); `--show` reads it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of the newest
+            successful line is pinned and that script moves nothing. No `--back`: a rollback is promote.yml `rollback`'s deploy job (decision 0073).
 migrate     The release's migration step (decision 0064), run by pgdt-svc after `checkout --target clone` and install_user_env.sh. For each target the
             host declares (MIGRATE_TARGETS, in order: the warehouse always, over the DSN file the host setting PGDT_MIGRATOR_DSN_FILE names;
             pgdt_pub when the host setting PGDT_PUB_MIGRATOR_DSN_FILE is set), db/flyway/migrate.py --target <target> --release runs `validate`
@@ -1203,15 +1190,10 @@ def prepare_clone(checkout, role, run=_run):
     return said
 
 
-def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run, now=None, extra=None):
-    """Move the clone `target` of an ESI account to `ref` and record it. `ref` is a release tag (`tag` true: it must be a conf/deploy/promote.py
-    TAG, known to the clone, its commit on origin/main) or, for deploy's restore, a commit on origin/main. `extra` is added to the record line
-    (deploy's trigger). (entry, lines to print), as move()."""
+def move_clone(target, role, ref, record_file, prepare=None, run=_run, now=None):
+    """Move the clone `target` of an ESI account to the release tag `ref` (a conf/deploy/promote.py TAG, known to the clone, its commit on
+    origin/main) and record it. (entry, lines to print), as move(). clone_main has refused Windows and checked `role` (HOST_ROLES)."""
     target = pathlib.Path(target)
-    if os.name == "nt":
-        raise Refused("the clone of an ESI account is a Linux folder: this does not run on Windows")
-    if role not in HOST_ROLES:
-        raise Refused(f"role {role!r} is not one of {', '.join(HOST_ROLES)}")
     if not target.is_dir():
         raise Refused(f"there is no clone at {target}")
     rc, toplevel = _git(target, "rev-parse", "--show-toplevel", run=run)
@@ -1222,19 +1204,14 @@ def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run,
         name = _origins()["CLONE_ORIGIN_NAME"]
         raise Refused(f"the origin of {target} is not github.com/{name}; re-point it first: "
                       f"git -C {target} remote set-url origin git@github.com:{name}.git")
-    if tag and not _promote().TAG.fullmatch(ref or ""):
+    if not _promote().TAG.fullmatch(ref or ""):
         raise Refused(f"{ref!r} is not a release tag name (conf/deploy/promote.py TAG: grid-X.Y.Z or data-platform-X.Y.Z)")
-    sha = _on_main(target, f"refs/tags/{ref}" if tag else ref, run,
-                   f"git -C {target} fetch --tags origin" if tag else f"git -C {target} fetch origin")
+    sha = _on_main(target, f"refs/tags/{ref}", run, f"git -C {target} fetch --tags origin")
     previous = _clean_head(target, "clone", run)
-    if not tag:
-        rc, tags = _git(target, "tag", "--points-at", sha, run=run)
-        names = [t for t in tags.split() if _promote().TAG.fullmatch(t)] if rc == 0 else []
-        ref = names[-1] if names else None
     if prepare is None:
         def prepare(checkout):
             return prepare_clone(checkout, role, run=run)
-    return _switch(None, target, sha, previous, record_file, prepare, run, now, "clone", extra={"role": role, "tag": ref, **(extra or {})})
+    return _switch(None, target, sha, previous, record_file, prepare, run, now, "clone", extra={"role": role, "tag": ref})
 
 
 def _promote():
@@ -1335,12 +1312,8 @@ def clone_main(a):
     if a.show:
         print("\n".join(show(target, record_file, label="clone")))
         return 0
-    if a.back:
-        print("refused: the clone has no --back: a rollback is a redeploy of the previous recorded target (promote.yml rollback, then "
-              "host_tasks.py deploy; decision 0073)")
-        return 2
-    if not a.role:
-        print("refused: --role user|svc|prd is needed to move the clone")
+    if a.back or not a.role:
+        print("refused: the clone has no --back: a rollback is promote.yml rollback's deploy job (decision 0073)" if a.back else "refused: --role user|svc|prd is needed to move the clone")
         return 2
     if not shutil.which("git"):
         print("cannot move: git is not on PATH")
@@ -1356,211 +1329,6 @@ def clone_main(a):
     print("\n".join(said))
     print(f"moved the clone from {entry['from']} to {entry['to']} (tag {entry['tag'] or 'none'}) at {entry['time']}; recorded in {record_file}")
     return 0
-
-
-# ---- the deploy of an ESI account (`deploy`, decision 0073): the newest production record of the account's product, applied by the account itself
-
-
-DEPLOY_PRODUCTS = {"svc": "data-platform"}                                      # the role -> the product whose records name its target
-DEPLOY_TRIGGERS = ("job", "timer")                                                # promote.yml's deploy job; the reconcile timer, the fallback
-DEPLOY_TOKEN_SETTING = "PGDT_DEPLOY_READ_TOKEN_FILE"                             # the timer's read token; the job has its own GITHUB_TOKEN
-DEPLOY_ZONE = "Asia/Tokyo"
-DEPLOY_QUIET = (datetime.time(1, 45), datetime.time(7, 0))                       # RUNBOOK: pgdt-svc is never moved in the night's window
-DEPLOY_POLL_SECONDS = 60
-DEPLOY_MAX_WAIT_SECONDS = 6 * 3600                                                # the window is 5 h 15 min; a DAG run longer than the rest is a refusal
-DEPLOY_RESTART = ("systemctl", "--user", "restart", "pgdt-airflow.service")
-DEPLOY_HEALTH_TRIES, DEPLOY_HEALTH_PAUSE = 30, 10                                 # Airflow's API answers within five minutes of a restart, or the deploy fails
-AIRFLOW_PORT_SETTING, AIRFLOW_DEFAULT_PORT = "PGDT_AIRFLOW_API_PORT", "8080"     # orchestration/wsl/airflow_env.sh's
-FALLBACK_EXIT = 3                                                                 # the timer applied a target the job had missed: its unit fails, so it is seen
-# Run by Airflow's own Python, in the environment orchestration/wsl/airflow_env.sh gives every Airflow command: the DAG runs not yet finished.
-DAG_RUNS = """\
-from airflow.models.dagrun import DagRun
-from airflow.utils.session import create_session
-from airflow.utils.state import DagRunState
-with create_session() as session:
-    print(session.query(DagRun).filter(DagRun.state.in_([DagRunState.RUNNING, DagRunState.QUEUED])).count())
-"""
-AIRFLOW_SHELL = '. orchestration/wsl/airflow_env.sh && exec "$AIRFLOW_HOME/venv/bin/python" -I -c "$0"'
-
-
-def deploy_target(deployments, role):
-    """(tag, sha) of what the account of `role` runs: conf/deploy/promote.py current_target() of the production records, the one definition of
-    "promoted". Refused when there is none or it does not read as a release."""
-    promote = _promote()
-    product = DEPLOY_PRODUCTS[role]
-    d = promote.current_target(deployments, product)
-    if d is None:
-        raise Refused(f"no production record of {product} exists: there is nothing to deploy")
-    if not promote.TAG.fullmatch(str(d.get("ref"))) or not promote.SHA.fullmatch(str(d.get("sha"))):
-        raise Refused(f"deployment {d.get('id')} names {d.get('ref')!r} at {d.get('sha')!r}, not a release tag and a commit")
-    return d["ref"], d["sha"]
-
-
-def in_quiet_hours(now):
-    t = now.astimezone(_zone()).time()
-    return DEPLOY_QUIET[0] <= t < DEPLOY_QUIET[1]
-
-
-def _zone():
-    import zoneinfo
-    return zoneinfo.ZoneInfo(DEPLOY_ZONE)
-
-
-def dag_runs(clone, run=_run):
-    """The number of Airflow's DAG runs that are running or queued. Refused when Airflow cannot be asked: nothing has moved yet."""
-    rc, out = run(["bash", "-c", AIRFLOW_SHELL, DAG_RUNS], cwd=clone)
-    last = out.splitlines()[-1].strip() if out else ""
-    if rc != 0 or not last.isdigit():
-        raise Refused(f"Airflow's DAG runs cannot be read (exit {rc}): {out[-300:]}")
-    return int(last)
-
-
-def wait_for_window(clone, run=_run, now=None, sleep=None, say=print, max_wait=DEPLOY_MAX_WAIT_SECONDS):
-    """Return once the time is outside DEPLOY_QUIET (Tokyo) and no DAG run is running or queued; nothing is held while it waits. Refused
-    after max_wait seconds."""
-    import time
-    now = now or (lambda: datetime.datetime.now(datetime.UTC))
-    sleep = sleep or time.sleep
-    waited = 0
-    while True:
-        why = "01:45-07:00 Tokyo time" if in_quiet_hours(now()) else (f"{n} DAG runs" if (n := dag_runs(clone, run)) else None)
-        if why is None:
-            return
-        if waited >= max_wait:
-            raise Refused(f"no window in {max_wait // 60} minutes (still {why}); nothing was moved")
-        if waited == 0:
-            say(f"waiting: {why}")
-        sleep(DEPLOY_POLL_SECONDS)
-        waited += DEPLOY_POLL_SECONDS
-
-
-def airflow_health(port, opener=None, tries=DEPLOY_HEALTH_TRIES, pause=DEPLOY_HEALTH_PAUSE, sleep=None):
-    """Airflow's health endpoint on the loopback: (True, detail) once its metadatabase and scheduler are healthy, else (False, the last answer)."""
-    import time
-    import urllib.request
-    opener = opener or (lambda url: urllib.request.urlopen(url, timeout=10))
-    sleep = sleep or time.sleep
-    last = "no answer"
-    for i in range(tries):
-        try:
-            with opener(f"http://127.0.0.1:{port}/api/v2/monitor/health") as r:
-                body = json.loads(r.read() or b"{}")
-            states = {k: (body.get(k) or {}).get("status") for k in ("metadatabase", "scheduler")}
-            if all(s == "healthy" for s in states.values()):
-                return True, "metadatabase and scheduler healthy"
-            last = ", ".join(f"{k} {v}" for k, v in states.items())
-        except (OSError, ValueError) as e:
-            last = type(e).__name__
-        if i + 1 < tries:
-            sleep(pause)
-    return False, last
-
-
-def after_move(clone, role, run=_run, health=None, migrate=True):
-    """The steps after the clone is at the release, from the clone's own code: its units (install_user_env.sh), the release's migration,
-    Airflow restarted and healthy. Raises MoveFailed naming the step. `migrate` false on the way back: Flyway only goes forward."""
-    clone = pathlib.Path(clone)
-    steps = [("write the units", ["bash", "orchestration/host/install_user_env.sh", "--role", role])]
-    if migrate:
-        steps.append(("migrate", [venv_python(clone), "-I", "governance/host_tasks.py", "migrate"]))
-    steps.append(("restart Airflow", list(DEPLOY_RESTART)))
-    said = []
-    for what, argv in steps:
-        rc, out = run(argv, cwd=clone)
-        if rc != 0:
-            raise MoveFailed(f"{what} failed (exit {rc}): {out[-600:]}")
-        said.append(f"{what}: done")
-    ok, detail = (health or (lambda: airflow_health(_paths_module().setting(AIRFLOW_PORT_SETTING, required=False) or AIRFLOW_DEFAULT_PORT)))()
-    if not ok:
-        raise MoveFailed(f"Airflow is not healthy after the restart: {detail}")
-    return [*said, f"Airflow: {detail}"]
-
-
-def deploy(clone, role, trigger, deployments, record_file, run=_run, say=print, wait=None, health=None, move=None, now=None):
-    """Put the clone of the account of `role` at its target (deploy_target), idempotently: 0 when it is already there or the job moved it,
-    FALLBACK_EXIT when the timer moved it, 1 when a step failed (the previous commit is put back), 2 when it is refused (nothing moved)."""
-    clone = pathlib.Path(clone)
-    move = move or move_clone
-    try:
-        tag, sha = deploy_target(deployments, role)
-        rc, head = _git(clone, "rev-parse", "HEAD", run=run)
-        if rc == 0 and head == sha:
-            say(f"in sync: the clone is at {tag} ({sha[:10]})")
-            return 0
-        say(f"target {tag} ({sha[:10]}); the clone is at {head[:10] if rc == 0 else '(unknown)'}")
-        (wait or (lambda: wait_for_window(clone, run=run, say=say)))()
-        rc, out = _git(clone, "fetch", "--prune", "--tags", "origin", run=run)
-        if rc != 0:
-            raise Refused(f"git fetch failed (exit {rc}): {out[-300:]}")
-        entry, said = move(clone, role, tag, record_file, run=run, now=now, extra={"trigger": trigger})
-    except Refused as e:
-        say(f"refused: {e}")
-        return 2
-    except MoveFailed as e:
-        say(f"failed: {e}")
-        return 1
-    said = list(said)
-    try:
-        said += after_move(clone, role, run=run, health=health)
-    except MoveFailed as e:
-        line = {"time": entry["time"], "checkout": str(clone), "role": role, "trigger": trigger, "from": entry["from"], "to": sha, "tag": tag}
-        try:
-            move(clone, role, entry["from"], record_file, tag=False, run=run, now=now, extra={"trigger": trigger})
-            after_move(clone, role, run=run, health=health, migrate=False)
-        except (Refused, MoveFailed) as again:
-            _append(record_file, {**line, "outcome": "deploy failed, not restored", "detail": f"{e} | restoring: {again}"})
-            say(f"failed: {e}\nputting {entry['from'][:10]} back failed too: {again}")
-            return 1
-        _append(record_file, {**line, "outcome": "deploy failed, restored", "detail": str(e)})
-        say(f"failed: {e}\nthe clone is back at {entry['from'][:10]}; the release's applied migrations stay (Flyway goes forward only)")
-        return 1
-    say("\n".join(said))
-    if trigger == "timer":
-        say(f"applied by the fallback: the clone moved to {tag} ({sha[:10]}), which the deploy job had not applied")
-        return FALLBACK_EXIT
-    say(f"deployed {tag} ({sha[:10]}); recorded in {record_file}")
-    return 0
-
-
-def deploy_token(trigger, environ=None):
-    """The token that reads the production records: the job's GITHUB_TOKEN, or for the timer the file the host setting DEPLOY_TOKEN_SETTING
-    names. Refused when there is none; never printed."""
-    environ = os.environ if environ is None else environ
-    if trigger == "job":
-        token = environ.get("GITHUB_TOKEN")
-        if not token:
-            raise Refused("GITHUB_TOKEN is not set: the deploy job passes its own token")
-        return token
-    name = _paths_module().setting(DEPLOY_TOKEN_SETTING, required=False, environ=environ)
-    if not name:
-        raise Refused(f"the host setting {DEPLOY_TOKEN_SETTING} is not set: the reconcile timer reads the records with that file's token")
-    try:
-        token = pathlib.Path(name).read_text(encoding="utf-8").strip()
-    except OSError as e:
-        raise Refused(f"the file {DEPLOY_TOKEN_SETTING} names cannot be read ({type(e).__name__})") from None
-    if not token:
-        raise Refused(f"the file {DEPLOY_TOKEN_SETTING} names is empty")
-    return token
-
-
-def deploy_main(a):
-    if os.name == "nt":
-        print("refused: an ESI account's deploy runs on Linux, in that account")
-        return 2
-    home = pathlib.Path.home()
-    promote = _promote()
-    try:
-        token = deploy_token(a.trigger)
-        os.environ.pop("GITHUB_TOKEN", None)                                     # no child of the deploy gets it
-        deployments = promote.GitHub(_origins()["CLONE_ORIGIN_NAME"], token).deployments()
-    except (Refused, promote.Refused) as e:
-        print(f"refused: {e}")
-        return 2
-    except RuntimeError as e:
-        print(f"refused: the production records cannot be read: {e}")
-        return 2
-    return deploy(home.joinpath(*CLONE_PARTS), a.role, a.trigger, deployments, home.joinpath(*CLONE_RECORD_PARTS),
-                  say=lambda line: print(line, flush=True))
 
 
 def checkout_main(a):
@@ -1782,16 +1550,10 @@ def main(argv=None):
     which.add_argument("--show", action="store_true", help="where the checkout is, and the recorded moves")
     sub.add_parser("migrate", help="the release's migration step: flyway validate, migrate and info on each declared target (the warehouse; "
                                    "pgdt_pub when PGDT_PUB_MIGRATOR_DSN_FILE is set), over 127.0.0.1, under the database write lock")
-    d = sub.add_parser("deploy", help="put ~/pgdt/repo of this ESI account at the target of its product's newest production record, then its units, "
-                                      "the migration and Airflow's restart (decision 0073; Linux only)")
-    d.add_argument("--role", choices=tuple(DEPLOY_PRODUCTS), required=True)
-    d.add_argument("--trigger", choices=DEPLOY_TRIGGERS, required=True, help="job: promote.yml's deploy job; timer: the reconcile timer")
     a = ap.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if a.mode == "migrate":
         return migrate_main(a)
-    if a.mode == "deploy":
-        return deploy_main(a)
     if a.mode == "checkout":
         return checkout_main(a)
     declared = load(a.declared)

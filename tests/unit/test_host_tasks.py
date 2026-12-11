@@ -1150,7 +1150,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     assert {name: t["enabled"] for name, t in d[ht.SVC_HOST_SECTION].items()} == {
         "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "warehouse PITR full": False,
         "warehouse PITR differential": False, "warehouse PITR incremental": False, "warehouse PITR check": False, "restore drill": False,
-        "Airflow database restic backup": False, "restic check": False, "deploy reconcile": False}
+        "Airflow database restic backup": False, "restic check": False}
     assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc) | set(ht.user_host_units(d, "prd"))
 
 
@@ -1994,8 +1994,8 @@ def clone(tmp_path):
     return {"path": path, "record": tmp_path / "home" / "pgdt" / "logs" / "clone_checkout.jsonl", "c1": c1, "c2": c2, "c3": c3}
 
 
-def _move(c, ref, role="svc", prepare=None, tag=True):
-    return ht.move_clone(c["path"], role, ref, c["record"], tag=tag, prepare=prepare or _smoke_standin())
+def _move(c, ref, role="svc", prepare=None):
+    return ht.move_clone(c["path"], role, ref, c["record"], prepare=prepare or _smoke_standin())
 
 
 @pytest.mark.parametrize("url", [GITHUB_SSH, f"git@github.com:{ht.CLONE_ORIGIN_NAME}", f"https://github.com/{ht.CLONE_ORIGIN_NAME}.git",
@@ -2061,8 +2061,8 @@ def test_a_missing_folder_and_a_folder_that_is_no_clone_of_its_own_are_refused(c
     plain.mkdir(parents=True)
     with pytest.raises(ht.Refused, match="not a git clone of its own"):
         ht.move_clone(plain, "svc", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
-    with pytest.raises(ht.Refused, match="role"):
-        ht.move_clone(clone["path"], "root", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
+    with pytest.raises(SystemExit):                                                    # a role is one of HOST_ROLES, by the command line
+        ht.main(["checkout", "--target", "clone", "--role", "root", "--to", "data-platform-0.1.0"])
 
 
 def test_the_clone_is_refused_on_windows_and_nothing_changes(clone, monkeypatch, capsys):
@@ -2085,20 +2085,6 @@ def test_a_move_detaches_at_the_tags_commit_and_records_one_json_line_per_run(cl
     assert re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}.[0-9]{2}.[0-9]{2}Z", records[0]["time"]) and entry["time"] == records[0]["time"]
 
 
-def test_back_moves_to_the_commit_the_newest_move_came_from_and_records_it_with_its_tag(clone):
-    _move(clone, "data-platform-0.1.0")
-    _move(clone, "data-platform-0.2.0")
-    back = ht.back_target(ht.read_records(clone["record"]))
-    assert back == clone["c1"]
-    entry, _ = _move(clone, back, tag=False)
-    assert _head(clone["path"]) == clone["c1"] and entry["tag"] == "data-platform-0.1.0"
-    assert ht.back_target(ht.read_records(clone["record"])) == clone["c2"]            # back again goes to where it was
-    _move(clone, clone["c2"], tag=False)
-    assert ht.read_records(clone["record"])[-1]["tag"] == "data-platform-0.2.0"
-    with pytest.raises(ht.Refused, match="not on origin/main"):
-        _move(clone, clone["c3"], tag=False)
-
-
 def test_a_failed_environment_or_import_puts_the_previous_commit_back_and_records_it(clone):
     _move(clone, "data-platform-0.1.0")
     prepare = _smoke_standin(fail_on={"two"})
@@ -2108,8 +2094,6 @@ def test_a_failed_environment_or_import_puts_the_previous_commit_back_and_record
     last = ht.read_records(clone["record"])[-1]
     assert (last["role"], last["from"], last["to"], last["tag"], last["outcome"]) == ("svc", clone["c1"], clone["c2"], "data-platform-0.2.0", "failed, restored")
     assert "at two" in last["detail"]
-    with pytest.raises(ht.Refused, match="nothing to go back from|no earlier"):
-        ht.back_target(ht.read_records(clone["record"])[-1:])                              # a failed move is not the one --back undoes
     with pytest.raises(ht.MoveFailed, match="failed too"):
         _move(clone, "data-platform-0.2.0", prepare=_smoke_standin(fail_on={"one", "two"}))
     assert ht.read_records(clone["record"])[-1]["outcome"] == "failed, not restored"
@@ -2166,7 +2150,7 @@ def test_the_command_line_moves_and_shows_the_clone_with_its_own_record_and_has_
     assert rc == 0 and "prepared for svc" in out and f"from {clone['c2']} to {clone['c1']} (tag data-platform-0.1.0)" in out, out
     assert clone["record"].is_file() and _head(clone["path"]) == clone["c1"]
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])   # a rollback is a redeploy (decision 0073)
-    assert rc == 2 and "redeploy of the previous recorded target" in out and _head(clone["path"]) == clone["c1"], out
+    assert rc == 2 and "promote.yml rollback's deploy job" in out and _head(clone["path"]) == clone["c1"], out
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.2.0"])
     assert rc == 0 and _head(clone["path"]) == clone["c2"], out
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
@@ -2178,135 +2162,7 @@ def test_the_command_line_moves_and_shows_the_clone_with_its_own_record_and_has_
     assert rc == 1 and out.startswith("failed:") and _head(clone["path"]) == clone["c2"]
 
 
-# ---- deploy: an ESI account at its recorded production target (decision 0073)
-
-
-def _record(i, tag, sha, task="promote", created=None, outcome=None):
-    return {"id": i, "ref": tag, "sha": sha, "task": task, "environment": "production", "created_at": created or f"2026-12-{10 + i:02d}T00:00:00Z",
-            "statuses": [{"state": outcome, "created_at": "2026-12-31T00:00:00Z", "id": i}] if outcome else []}
-
-
-class _Host:
-    """The account around the clone: git runs for real except the fetch; every other program is recorded and answers `fails` or 0."""
-
-    def __init__(self, fails=None):
-        self.calls, self.fails = [], dict(fails or {})
-
-    def run(self, argv, cwd=None):
-        argv = [str(a) for a in argv]
-        if argv[0] == "git" and "fetch" in argv:
-            self.calls.append("fetch")
-            return 0, ""
-        if argv[0] == "git":
-            return ht._run(argv, cwd=cwd)
-        step = ("units" if "install_user_env.sh" in " ".join(argv) else "migrate" if argv[-1] == "migrate"
-                else "restart" if argv[0] == "systemctl" else " ".join(argv))
-        self.calls.append(step)
-        rc = self.fails.pop(step, 0) if step in self.fails else 0
-        return rc, f"{step} exit {rc}"
-
-
-def _deploy(c, deployments, trigger="job", host=None, health=((True, "healthy"),)):
-    """`health`: the health endpoint's answers in turn, the last one repeated."""
-    host = host or _Host()
-    waited, said, answers = [], [], list(health)
-    rc = ht.deploy(c["path"], "svc", trigger, deployments, c["record"], run=host.run, say=said.append, wait=lambda: waited.append(1),
-                   health=lambda: answers.pop(0) if len(answers) > 1 else answers[0], move=lambda *a, **k: ht.move_clone(*a, prepare=_smoke_standin(), **k))
-    return rc, "\n".join(said), host.calls, waited
-
-
-def test_the_target_is_the_newest_record_of_the_roles_product_and_a_rollback_is_one():
-    ds = [_record(1, "data-platform-0.1.0", "a" * 40, outcome="success"), _record(2, "grid-0.7.0", "b" * 40),
-          _record(3, "data-platform-0.2.0", "c" * 40, outcome="failure")]
-    assert ht.deploy_target(ds, "svc") == ("data-platform-0.2.0", "c" * 40)            # newest, whatever its outcome; grid is another account's
-    ds.append(_record(4, "data-platform-0.1.0", "a" * 40, task="rollback"))
-    assert ht.deploy_target(ds, "svc") == ("data-platform-0.1.0", "a" * 40)
-    ds.append({**_record(5, "data-platform-0.3.0", "d" * 40), "environment": "staging"})  # not a production record
-    assert ht.deploy_target(ds, "svc") == ("data-platform-0.1.0", "a" * 40)
-    with pytest.raises(ht.Refused, match="no production record of data-platform"):
-        ht.deploy_target([_record(1, "grid-0.7.0", "b" * 40)], "svc")
-
-
-def test_a_clone_at_its_target_is_in_sync_and_nothing_runs(clone):
-    rc, out, calls, waited = _deploy(clone, [_record(1, "data-platform-0.2.0", clone["c2"])], trigger="timer")
-    assert rc == 0 and out.startswith("in sync") and calls == [] and waited == [] and not clone["record"].exists()
-
-
-@pytest.mark.parametrize("trigger, code", [("job", 0), ("timer", ht.FALLBACK_EXIT)])
-def test_a_new_target_waits_fetches_moves_writes_the_units_migrates_and_restarts_airflow(clone, trigger, code):
-    rc, out, calls, waited = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], trigger=trigger)
-    assert rc == code and waited == [1] and calls == ["fetch", "units", "migrate", "restart"], (out, calls)
-    assert _head(clone["path"]) == clone["c1"]
-    last = ht.read_records(clone["record"])[-1]
-    assert (last["tag"], last["outcome"], last["trigger"]) == ("data-platform-0.1.0", "moved", trigger)
-    assert ("applied by the fallback" in out) is (trigger == "timer")
-    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], trigger="timer")
-    assert rc == 0 and "in sync" in out and calls == []                                # the timer's next run
-
-
-@pytest.mark.parametrize("fails, health", [({"migrate": 1}, ((True, ""),)), ({"units": 2}, ((True, ""),)),
-                                           ({}, ((False, "scheduler unhealthy"), (True, "")))])
-def test_a_failure_after_the_checkout_puts_the_previous_commit_back_and_exits_1(clone, fails, health):
-    host = _Host(fails)
-    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], host=host, health=health)
-    assert rc == 1 and _head(clone["path"]) == clone["c2"] and "back at" in out, out
-    assert calls[-2:] == ["units", "restart"]                                          # the way back writes the old units, migrates nothing
-    records = ht.read_records(clone["record"])
-    assert [r["outcome"] for r in records] == ["moved", "moved", "deploy failed, restored"]
-    assert records[1]["to"] == clone["c2"] and records[-1]["tag"] == "data-platform-0.1.0"
-
-
-def test_a_target_that_cannot_be_moved_to_is_refused_and_nothing_changes(clone):
-    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.3.0", clone["c3"])])   # its commit is not on origin/main
-    assert rc == 2 and "not on origin/main" in out and calls == ["fetch"] and _head(clone["path"]) == clone["c2"]
-    rc, out, _, _ = _deploy(clone, [])
-    assert rc == 2 and "nothing to deploy" in out
-
-
-def test_the_window_is_outside_the_night_and_without_dag_runs_and_holds_nothing():
-    import datetime as dt
-    tokyo = dt.timezone(dt.timedelta(hours=9))
-    assert ht.in_quiet_hours(dt.datetime(2026, 12, 11, 1, 45, tzinfo=tokyo)) and ht.in_quiet_hours(dt.datetime(2026, 12, 11, 6, 59, tzinfo=tokyo))
-    assert not ht.in_quiet_hours(dt.datetime(2026, 12, 11, 7, 0, tzinfo=tokyo)) and not ht.in_quiet_hours(dt.datetime(2026, 12, 11, 1, 44, tzinfo=tokyo))
-    clock = iter([dt.datetime(2026, 12, 11, 6, 58, tzinfo=tokyo)] + [dt.datetime(2026, 12, 11, 9, 0, tzinfo=tokyo)] * 5)
-    runs = iter([(0, "2"), (0, "warning\n0")])
-    slept, said = [], []
-    ht.wait_for_window("/c", run=lambda argv, cwd=None: next(runs), now=lambda: next(clock), sleep=slept.append, say=said.append)
-    assert slept == [ht.DEPLOY_POLL_SECONDS] * 2 and said == ["waiting: 01:45-07:00 Tokyo time"]
-    with pytest.raises(ht.Refused, match="no window in 2 minutes"):
-        ht.wait_for_window("/c", run=lambda argv, cwd=None: (0, "1"), now=lambda: dt.datetime(2026, 12, 11, 9, tzinfo=tokyo), sleep=lambda s: None,
-                           say=lambda s: None, max_wait=120)
-    with pytest.raises(ht.Refused, match="DAG runs cannot be read"):
-        ht.dag_runs("/c", run=lambda argv, cwd=None: (1, "no airflow"))
-
-
-def test_airflow_is_healthy_when_its_metadatabase_and_scheduler_are():
-    class Answer(io.BytesIO):
-        def __exit__(self, *a):
-            return False
-    answers = iter([OSError("refused"), {"metadatabase": {"status": "healthy"}, "scheduler": {"status": "unhealthy"}},
-                    {"metadatabase": {"status": "healthy"}, "scheduler": {"status": "healthy"}}])
-
-    def opener(url):
-        assert url == "http://127.0.0.1:18080/api/v2/monitor/health"
-        a = next(answers)
-        if isinstance(a, Exception):
-            raise a
-        return Answer(json.dumps(a).encode())
-    assert ht.airflow_health("18080", opener=opener, sleep=lambda s: None) == (True, "metadatabase and scheduler healthy")
-    assert ht.airflow_health("18080", opener=lambda url: Answer(b"{}"), tries=2, sleep=lambda s: None) == (False, "metadatabase None, scheduler None")
-
-
-def test_the_token_is_the_jobs_own_or_the_timers_file_and_is_never_guessed(tmp_path, monkeypatch):
-    assert ht.deploy_token("job", environ={"GITHUB_TOKEN": "t"}) == "t"
-    with pytest.raises(ht.Refused, match="GITHUB_TOKEN is not set"):
-        ht.deploy_token("job", environ={})
-    monkeypatch.setenv("PGDT_HOST_ENV", str(tmp_path / "none.env"))
-    with pytest.raises(ht.Refused, match="PGDT_DEPLOY_READ_TOKEN_FILE is not set"):
-        ht.deploy_token("timer", environ={"PGDT_HOST_ENV": str(tmp_path / "none.env")})
-    f = tmp_path / "token"
-    f.write_text("secret\n", encoding="utf-8")
-    assert ht.deploy_token("timer", environ={"PGDT_DEPLOY_READ_TOKEN_FILE": str(f), "PGDT_HOST_ENV": str(tmp_path / "none.env")}) == "secret"
+# ---- the job-started hook of an ESI account's deploy runner (decision 0073)
 
 
 HOOK = ROOT / "orchestration" / "host" / "deploy_runner_hook.sh"

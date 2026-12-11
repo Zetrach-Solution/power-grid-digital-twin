@@ -990,40 +990,6 @@ svc_host_timers:
 
         [Install]
         WantedBy=timers.target
-  deploy reconcile:
-    schedule: hourly at :10, Persistent=true
-    command: governance/host_tasks.py deploy --role svc --trigger timer, the clone ~/pgdt/repo's copy; the clone at the target of the newest data-platform production record, the fallback of promote.yml's deploy job (decision 0073); written disabled until the read token is in place
-    healthchecks: []
-    enabled: false
-    # The same entry point as the deploy job, so the two never disagree about the target: in sync, it exits 0 and changes nothing. When the
-    # job missed a target (the runner down past GitHub's 24-hour queue), it waits for the window (outside 01:45-07:00 Tokyo, no DAG run),
-    # applies it and exits 3, so the unit is failed and `systemctl --user --failed` shows "applied by the fallback"; any failure fails it too.
-    # It reads the records with the token in the file the host setting PGDT_DEPLOY_READ_TOKEN_FILE names. No Healthchecks check pings it
-    # yet: the free plan's 20 checks are all declared (orchestration/healthchecks_sync.py ACCOUNT_CHECK_LIMIT). The Lead enables it after
-    # placing the token (RUNBOOK, "Deploying to an ESI account").
-    units:
-      pgdt-svc-reconcile.service: |
-        [Unit]
-        Description=PGDT deploy reconcile: pgdt-svc's clone at its recorded production target, the deploy job's fallback (decision 0073)
-        After=docker.service pgdt-db.service
-
-        [Service]
-        Type=oneshot
-        WorkingDirectory=%h/pgdt/repo
-        Environment=DOCKER_HOST=unix://%t/docker.sock
-        ExecStart=%h/pgdt/repo/.venv/bin/python -I governance/host_tasks.py deploy --role svc --trigger timer
-        TimeoutStartSec=7h
-      pgdt-svc-reconcile.timer: |
-        [Unit]
-        Description=PGDT deploy reconcile, hourly at :10
-
-        [Timer]
-        OnCalendar=*-*-* *:10:00 Asia/Tokyo
-        Persistent=true
-        AccuracySec=1min
-
-        [Install]
-        WantedBy=timers.target
 
 # Long-running services of the data platform account pgdt-svc: each unit's text whole, with no placeholder, as user_host_services. The installer
 # writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "The data platform on ESI", has the step for each).
@@ -1178,7 +1144,8 @@ svc_host_services:
         WantedBy=default.target
   deploy runner:
     command: actions/runner's runsvc.sh from ~/actions-runner, the GitHub Actions runner registered under this account with the label pgdt-svc (decision 0073); it takes promote.yml's deploy-svc job alone; written, enabled by hand after registration
-    # The runner reaches GitHub outbound only (HTTPS long poll); nothing listens. It updates itself (GitHub's default). Its job-started hook,
+    # The runner reaches GitHub outbound only (HTTPS long poll); nothing listens. That poll, with GitHub's 24-hour queue for a job no runner
+    # has taken, is the polling half of the deploy: a job queued while the runner is down runs when it returns. It updates itself (GitHub's default). Its job-started hook,
     # ACTIONS_RUNNER_HOOK_JOB_STARTED in ~/actions-runner/.env, is orchestration/host/deploy_runner_hook.sh of the clone: it fails every job
     # but promote.yml on main of this repository, whatever a workflow file says. The runner group restricts it to that workflow too.
     # KillMode=process and SIGTERM let a running job end its step, as GitHub's own svc.sh unit does.

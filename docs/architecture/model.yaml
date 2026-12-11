@@ -1022,14 +1022,14 @@ concerns:
   deployment:
     description: how a promoted release reaches the account that runs it
     target:
-      tool: "a GitHub Actions runner registered under each ESI account, taking promote.yml's deploy job behind the production environment, plus a systemd reconcile timer in the same account (decision 0073)"
+      tool: "a GitHub Actions runner registered under each ESI account, taking promote.yml's deploy job behind the production environment; its long poll and GitHub's 24-hour job queue are the fallback (decision 0073)"
       ring: trial
       # deleted in the slice that set this target (issue #795): the git bundle streamed over ssh into pgdt-svc and the move script in /tmp
       # (never in the tree), the clone's hourly fetch timer, checkout --target clone --back and the hand finish after a deploy
       replaces: none
       row: "none yet"
-    canonical: [governance/host_tasks.py, conf/deploy/promote.py]
-    owns: "the target of each account (promote.py current_target of the production records) and its one entry point, host_tasks.py deploy, called by the deploy runner pgdt-svc and the reconcile timer pgdt-svc-reconcile; pgdt-stg and pgdt-prd follow with #497"
+    canonical: [conf/deploy/promote.py, governance/host_tasks.py]
+    owns: "the target of each account (the tag promote.py's record step hands the deploy job) and the job's steps, which call host_tasks.py checkout and migrate and install_user_env.sh on the deploy runner pgdt-svc; pgdt-stg and pgdt-prd follow with #497"
     check: manual
     allow: []
     elsewhere: []

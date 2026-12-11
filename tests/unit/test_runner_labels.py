@@ -74,10 +74,6 @@ WINDOWS_HOST_JOBS = {
 }
 
 
-# The deploy job of an ESI account runs on that account's own deploy runner (decision 0073), in bash, and nowhere else.
-ESI_DEPLOY_JOBS = {("promote.yml", "deploy-svc"): ["self-hosted", "linux", "pgdt-svc"]}
-
-
 def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_database_job_runs_on_the_pool_in_bash():
     seen, on_database, bad = set(), set(), []
     for f in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
@@ -96,9 +92,6 @@ def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_data
             text = yaml.safe_dump(job.get("steps", []))
             if labels == DATABASE_POOL:
                 on_database.add((f.name, name))
-            elif (f.name, name) in ESI_DEPLOY_JOBS:
-                if labels != ESI_DEPLOY_JOBS[(f.name, name)]:
-                    bad.append(f"{f.name}:{name} runs on {labels}, not on its account's deploy runner {ESI_DEPLOY_JOBS[(f.name, name)]}")
             else:
                 bad.append(f"{f.name}:{name} runs on {labels}: a job that needs neither the database nor the Windows host runs on ubuntu-latest")
             if runs and any(s.get("shell", shell) != "bash" for s in runs):
