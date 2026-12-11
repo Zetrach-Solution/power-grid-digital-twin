@@ -24,7 +24,8 @@ GRANTS = yaml.safe_load((PUB / "grants.yml").read_text(encoding="utf-8"))
 
 def test_it_is_the_next_migration_and_runs_only_in_pgdt_pub():
     assert apply_pub.version_of(PUB / "migrate_pub_011_check_result.sql") == "pub_011"
-    assert [apply_pub.version_of(p) for p in apply_pub.files()][-1] == "pub_011"
+    versions = [apply_pub.version_of(p) for p in apply_pub.files()]
+    assert versions[versions.index("pub_011") - 1] == "pub_010"                 # the next one after pub_010 (pub_012 followed it)
     assert "current_database() <> 'pgdt_pub'" in CODE and "refuses to run in database" in CODE
     assert "to_regclass('metadata.check_result') IS NOT NULL" in CODE            # refuses a second run
     assert not re.search(r"(?im)^ *(BEGIN|COMMIT|ROLLBACK)\s*;", CODE)            # no transaction control: apply_pub runs it with psql -1
