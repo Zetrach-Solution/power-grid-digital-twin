@@ -491,7 +491,8 @@ wsl -d Ubuntu-24.04 --cd ~ -- bash -c '. ~/pgdt/repo/orchestration/wsl/airflow_e
 ```
 
 To replace the estimate first, take and verify a restore point (RUNBOOK, "Taking a restore point"), then trigger it from the
-UI with `estimate` set to true in the trigger form.
+UI with `estimate` set to true in the trigger form. When the inputs moved since the last registration, set `accept_input_change`
+in the same form to the reason (RUNBOOK, "The pipeline").
 
 ## The parity check
 

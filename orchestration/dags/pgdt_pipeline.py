@@ -63,6 +63,11 @@ the login role pgdt_engine (db/migrate_080), which writes the estimate, its run 
 the file the host setting `PGDT_ENGINE_DSN_FILE` names (no password in it: the password is in the account's pgpass file); dt/db refuses docker
 exec for that role. With the setting unset and `estimate` true, the task refuses before the lock, naming the setting; with `estimate` false it
 skips as before. Every other script runs as it runs by hand.
+DT_ACCEPT_INPUT_CHANGE is pinned empty too, and the same command line sets it from the run's param `accept_input_change`: the reason
+dt/registry/runs.py records with the run's registration when the inputs moved since the last one, and without which it refuses such a run.
+The param is free text from a person, so it never enters the shell source: Airflow renders it into the estimate task's environment
+(ACCEPT_INPUT_CHANGE; a task's env is templated), and the command line passes it on as `DT_ACCEPT_INPUT_CHANGE="$ACCEPT_INPUT_CHANGE"`.
+Empty, the default, leaves the gate as it was; no other task is given it.
 
 **The publication database's DSN** is read by the key_numbers task itself, at run time, from a file by path: the host setting
 `PGDT_PUB_DSN_RO_FILE` of dt/paths.py, from the environment or the host env file, a file outside the repository with mode 600 whose first
@@ -156,12 +161,15 @@ CHECK_LOCK = (
 )
 
 
-def step(task_id, body, minutes, skip=None, trigger_rule="all_success"):
-    """One command from the checkout's root, judged by its exit code; `skip` is the exit code Airflow reads as skipped."""
+def step(task_id, body, minutes, skip=None, trigger_rule="all_success", env=None):
+    """One command from the checkout's root, judged by its exit code; `skip` is the exit code Airflow reads as skipped. `env` adds variables to
+    ENV for this task alone (Airflow renders their templates; the pins cannot be overridden)."""
+    if env and set(env) & set(ENV):
+        raise ValueError(f"{task_id}: {sorted(set(env) & set(ENV))} are pinned")
     return BashOperator(
         task_id=task_id,
         bash_command=in_repo(body),
-        env=ENV,
+        env={**ENV, **env} if env else ENV,
         append_env=True,  # keep PATH and HOME; ENV's values win over the caller's
         skip_on_exit_code=skip,  # None: every non-zero exit fails
         execution_timeout=datetime.timedelta(minutes=minutes),
@@ -177,7 +185,11 @@ def script(name, write=False):
 # The estimate's login (db/migrate_080): pgdt_engine, over the DSN in a file by path, the host setting PGDT_ENGINE_DSN_FILE (dt/db/client.py,
 # DSN_FILE_ROLES). Read when the DAG file is parsed, as PUB_DSN_FILE is; the file itself is read by dt/db in the estimate's own process.
 ENGINE_DSN_FILE = paths.setting("PGDT_ENGINE_DSN_FILE", required=False) or ""
-PERSIST_AS_ENGINE = f'{CHECK_LOCK}; DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
+# The run's param accept_input_change (the docstring's "Which writes are unlocked"): free text from a person, so Airflow renders it into the
+# estimate task's environment alone, never into a command, and persist's command line passes it on as a quoted variable. DT_ACCEPT_INPUT_CHANGE
+# itself is pinned empty in every task (pgdt_pins), so an inherited reason cannot reach persist; an empty param leaves it empty.
+ACCEPT_INPUT_CHANGE_ENV = {"ACCEPT_INPUT_CHANGE": "{{ params.accept_input_change }}"}
+PERSIST_AS_ENGINE = f'{CHECK_LOCK}; DT_ACCEPT_INPUT_CHANGE="$ACCEPT_INPUT_CHANGE" DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
 NO_ENGINE_DSN = (
     "echo \"refusing to run: the host setting PGDT_ENGINE_DSN_FILE (the file that holds pgdt_engine's DSN) is not set, in the environment "
     'or in the host env file (conf/deploy/host.env.template)" >&2; exit 1'
@@ -270,7 +282,13 @@ with DAG(
             type="boolean",
             description="Replace the published estimate (pipelines/persist_stage2_fy2024.py) first. Take and verify a restore point "
             "before you set it (RUNBOOK, Taking a restore point). False: re-project the stored estimate.",
-        )
+        ),
+        "accept_input_change": Param(
+            "",
+            type="string",
+            description="Why the estimate is registered although its inputs moved since the last registration. Recorded with the run's "
+            "registration (the registry's run_registration.input_change) and used only when the inputs moved. Empty (the default): such a run is refused.",
+        ),
     },
     tags=["pgdt", "data-platform", "pipeline"],
     doc_md=__doc__,
@@ -289,7 +307,7 @@ with DAG(
         )
     )
     estimate = step(
-        "estimate", ESTIMATE_BODY, 90, skip=SKIPPED
+        "estimate", ESTIMATE_BODY, 90, skip=SKIPPED, env=ACCEPT_INPUT_CHANGE_ENV
     )  # a full national run took 25 to 40 minutes
     canonical = step(
         "sync_canonical",
