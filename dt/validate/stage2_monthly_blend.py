@@ -29,19 +29,15 @@ Importing this module runs nothing; `python dt/validate/stage2_monthly_blend.py`
 blend and writes artifacts/out/stage2_{monthly_blind,blend_validation}.csv.
 """
 
-import io
 import re
-import subprocess
 import sys
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import nnls
 
-# The database container name comes from the environment (default: the current development database).
-from dt.db import container as _resolve_db_container
-
-_DB_CONTAINER = _resolve_db_container()
+# The database through dt/db: its target, route and role (pgdt_platform reads every schema this module reads, db/migrate_018).
+from dt import db
 
 
 ROOT = str(
@@ -55,29 +51,8 @@ from dt.core.naming import norm2_blend as norm2  # noqa: E402
 
 
 def qdf(sql, names, num=()):
-    p = subprocess.run(
-        [
-            "docker",
-            "exec",
-            "-i",
-            _DB_CONTAINER,
-            "psql",
-            "-U",
-            "postgres",
-            "-d",
-            "lab_database",
-            "-tAc",
-            f"COPY ({sql}) TO STDOUT WITH CSV",
-        ],
-        capture_output=True,
-    )
-    if p.returncode:
-        print("SQL ERR:", p.stderr.decode("utf-8", "replace")[:400])
-        sys.exit(1)
-    df = pd.read_csv(io.StringIO(p.stdout.decode("utf-8", "replace")), names=names, dtype=str)
-    for c in num:
-        df[c] = pd.to_numeric(df[c], errors="coerce")
-    return df
+    """dt.db.frame: COPY (sql) TO STDOUT WITH CSV, every column text but the `num` ones; a failed query exits."""
+    return db.frame(sql, names, num)
 
 
 # cjk-ok-begin: data
