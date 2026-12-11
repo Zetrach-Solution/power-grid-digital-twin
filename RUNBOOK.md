@@ -1836,9 +1836,9 @@ main and needs `@claude` or a person; the merge queue keeps it out. A revision w
 **When the run made no commit** (issue #756). The model's job writes `no_commit: true` into `result.json`. `publish` then pushes nothing:
 with an agents App token limited to issues, it posts a fixed comment with the run's link (no text the model wrote reaches the issue),
 removes `agent:work` and fails. Read the run's log, fix the issue's body (the job reads the title and body, and the comment that started
-it, never other comments) and label it again. The model's job itself stays without any token that writes. Approval: issue #756,
-2026-12-11 (its What, item 1, and its decision log, entered by the Lead session): `issues: write` is used only for a fixed-text comment and
-the `agent:work` label removal on a no-commit run; no model output is posted.
+it, never other comments) and label it again. The model's job itself stays without any token that writes. Approval: the project
+lead, 2026-12-11, recorded on #756 (issuecomment-7605345714): `issues: write` is used only for a fixed-text comment and the `agent:work`
+label removal on a no-commit run; no model output is posted.
 
 **What the model may do.** `claude_args` in each workflow: the model `claude-opus-5-5`, at most 300 turns, a 60-minute job. Allowed
 without review: the file tools, `git` status, diff, log, show, add, commit, rm, mv and restore, `.venv/bin/python`, `npm --prefix web` and

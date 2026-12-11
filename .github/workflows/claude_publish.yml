@@ -233,8 +233,8 @@ jobs:
           fi
       # No commit (issue #756): a fixed comment with the run's link on the issue (no text of the model's reaches it), `agent:work` removed, and
       # the job fails, so the stall is loud where it happened.
-      # Approval: issue #756, 2026-12-11 (its What, item 1, and its decision log, entered by the Lead session): issues: write is used only for a
-      # fixed-text comment and the agent:work label removal on a no-commit run; no model output is posted.
+      # Approval: the project lead, 2026-12-11, recorded on #756 (issuecomment-7605345714): issues: write is used only for a fixed-text comment
+      # and the agent:work label removal on a no-commit run; no model output is posted.
       - name: a token for the agents App to write to the issue, only on a run that made no commit
         id: app_issue
         if: steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'true'
