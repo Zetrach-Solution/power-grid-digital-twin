@@ -8,6 +8,7 @@ import importlib.util
 import json
 import pathlib
 import re
+import sys
 
 import pytest
 import yaml
@@ -147,6 +148,79 @@ def test_keep_and_pin_and_show_from_the_command_line(tmp_path, monkeypatch, caps
     assert idg.main(["pin", "--sha", B]) == 1 and "no record" in capsys.readouterr().err
     monkeypatch.delenv(idg.ENV_NAME)
     assert idg.main(["keep"]) == 1 and "PGDT_IMAGE_RECORDS is not set" in capsys.readouterr().err
+    for argv in (["show", "--sha", A], ["pin", "--sha", A]):
+        assert idg.main(argv) == 1 and "PGDT_IMAGE_RECORDS is not set" in capsys.readouterr().err
+
+
+# ---- prepare: the build inputs beyond the checkout, for a hosted runner -------------------------------------------------------------------------------------------------------
+
+class PrepareBundle:
+    """build_bundle's two input steps, each logged in `calls`; `fail` names the step that stops, as build_bundle's die() or a failed command does."""
+    DATASETS = idg.build_bundle().DATASETS
+
+    def __init__(self, calls, fail=None):
+        self.calls, self.fail = calls, fail
+
+    def dataset_definitions(self):
+        self.calls.append("datasets")
+        if self.fail == "datasets":
+            print("[bundle] STOP: the dataset definitions do not hold: broken", file=sys.stderr)
+            raise SystemExit(1)
+        return 2
+
+    def glyph_folder(self, cache):
+        self.calls.append("glyphs")
+        if self.fail == "glyphs":
+            raise idg.subprocess.CalledProcessError(1, ["sh", "prepare_glyphs.sh", str(cache)])
+        return pathlib.Path(cache)
+
+
+@pytest.fixture
+def prepare(monkeypatch):
+    """prepare with fakes for dbt's environment and build_bundle, and no record folder named."""
+    monkeypatch.delenv(idg.ENV_NAME, raising=False)
+    state = {"calls": [], "fail": None}
+    monkeypatch.setattr(idg, "ensure_dbt", lambda: state["calls"].append("dbt"))
+    monkeypatch.setattr(idg, "build_bundle", lambda: PrepareBundle(state["calls"], state["fail"]))
+    return state
+
+
+def test_prepare_makes_dbt_then_the_datasets_then_the_glyphs_and_writes_both_lines_with_no_record_folder(tmp_path, prepare, capsys):
+    out = tmp_path / "github_output"
+    out.write_text("earlier=1\n", encoding="utf-8")
+    glyphs = tmp_path / "glyphs"
+    assert idg.main(["prepare", "--glyphs", str(glyphs), "--github-output", str(out)]) == 0
+    assert prepare["calls"] == ["dbt", "datasets", "glyphs"]
+    lines = ["datasets=dbt/target/datasets.json", f"glyphs={glyphs.resolve()}"]
+    assert capsys.readouterr().out.splitlines() == lines
+    assert out.read_text(encoding="utf-8").splitlines() == ["earlier=1"] + lines                  # appended, as $GITHUB_OUTPUT takes it
+
+
+def test_prepare_with_a_relative_glyph_folder_prints_it_absolute(tmp_path, prepare, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    assert idg.main(["prepare", "--glyphs", "g"]) == 0
+    assert f"glyphs={tmp_path.resolve() / 'g'}" in capsys.readouterr().out.splitlines()
+
+
+@pytest.mark.parametrize("step, says", [("datasets", "the dataset definitions"), ("glyphs", "the glyph folder")])
+def test_a_failed_prepare_step_stops_it_with_the_steps_message(tmp_path, prepare, capsys, step, says):
+    prepare["fail"] = step
+    out = tmp_path / "github_output"
+    assert idg.main(["prepare", "--glyphs", str(tmp_path / "glyphs"), "--github-output", str(out)]) == 1
+    err = capsys.readouterr().err
+    assert f"STOP: {says} could not be made" in err and not out.exists()
+    assert prepare["calls"] == (["dbt", "datasets"] if step == "datasets" else ["dbt", "datasets", "glyphs"])
+    if step == "datasets":
+        assert "the dataset definitions do not hold: broken" in err                                # build_bundle's own message stays
+
+
+def test_build_makes_its_inputs_with_the_same_function(tmp_path, checkout, monkeypatch):
+    seen = []
+    real = idg.prepare_inputs
+    monkeypatch.setattr(idg, "prepare_inputs", lambda glyphs, bb=None: seen.append(glyphs) or real(glyphs, bb))
+    docker = FakeDocker()
+    idg.build(A, "https://github.com/o/r", "", tmp_path, docker=docker, scanner=FakeScanner(), bb=FakeBundle(docker))
+    assert seen == ["release-dir/_cache/glyphs"]
 
 
 # ---- the build step -----------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -181,6 +255,7 @@ class FakeDocker(idg.Docker):
 
 class FakeBundle:
     OWN_IMAGES = idg.build_bundle().OWN_IMAGES                       # the real Dockerfiles: their FROM lines are what the provenance reads
+    DATASETS = idg.build_bundle().DATASETS
 
     def __init__(self, docker, labels_ok=True):
         self.docker, self.labels_ok, self.built = docker, labels_ok, []

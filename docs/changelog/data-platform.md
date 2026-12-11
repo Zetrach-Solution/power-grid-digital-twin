@@ -6,6 +6,12 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Added
+- **`image_digests.py prepare` makes the image build inputs on Linux** (#497, slice 1 of the GHCR build; decision 0051, slice 7).
+  `python conf/deploy/image_digests.py prepare --glyphs DIR [--github-output FILE]` makes dbt's environment when missing, the dataset
+  definitions and the glyph folder, and prints their `datasets=` and `glyphs=` lines; it needs no Docker and no `PGDT_IMAGE_RECORDS`.
+  `build` makes the same inputs with the same function. No build changes yet; the hosted build that calls it follows.
+
 ### Changed
 - **import-linter runs on every pull request, and contract C16c leaves the runner** (#492, data-platform plan P4, slice 1; decision 0059).
   `tests/unit/test_import_contracts.py` runs `lint-imports` over pyproject.toml's `[tool.importlinter]`, so the `db-layer` contract (only
