@@ -55,7 +55,7 @@ Warehouse to publication, in one direction. The publish planners select what may
 | **Run registry** | `dt/registry/runs.py` | `run_registration`; the champion by promote |
 | **Validator** | `dt/validate` | Reads estimates and truth to score; never imported by the engine |
 | **Publish planners** | `dt/publish`: `hourly_export`, `station_roster`, `station_series`, `headroom`, `lens`, `findings`, `product_text`, `gen_key_numbers` | Read the champion run; select what may be published; write the export folder (`.f16` series) and `docs/key_numbers.json`; no database writes |
-| **Publication loaders** | `db/pub/load_*.py`, `apply_pub.py` | Read the export folder; insert a run into `pgdt_pub`, run-keyed, with `ALLOW_DB_WRITE` |
+| **Publication loaders** | `db/pub/load_*.py`, on the shared library `apply_pub.py` | Read the export folder; insert a run into `pgdt_pub`, run-keyed, with `ALLOW_DB_WRITE` |
 | **Seal and snapshot** | `db/pub/seal_run.py`, `make_snapshot.py` | Seal the run and read it back; make the snapshot |
 | **Release bundle** | `conf/deploy/build_bundle.py` | Images plus the snapshot, written to `D:\pgdt_release\TAG` |
 

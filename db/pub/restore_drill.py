@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Restore drills of the publication database's and Keycloak's backups: open the newest archive, restore it into a throwaway container, count what came back, time every step.
 
-    python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE] [--rehearse-pending]   # the publication database (DT_PUB_CONTAINER)
+    python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE]                       # the publication database (DT_PUB_CONTAINER)
     python db/pub/restore_drill.py --keycloak STACK [--archive FILE] [--stage DIR] [--env-file FILE]       # Keycloak's PostgreSQL of a stack (prd)
     python db/pub/restore_drill.py --pgbackrest STANZA --container NAME [--env-file FILE] [--rehearse-handover]   # the warehouse of record's pgBackRest repository (pgdt-db)
     python db/pub/restore_drill.py --restic airflow [--env-file FILE]                                          # a small store's restic repository (pgdt_airflow_db)
@@ -16,18 +16,9 @@ rootless daemon). The publication database:
   3. start a container from the image the manifest names (pgdt_pub_drill: labelled pgdt.throwaway=true, no network, no published port, only its own anonymous data
      volume), create the roles from roles.sql, pg_restore the dump;
   4. read the migrations the restored database records and compare them with manifest.json and with the files in this repository (`apply_pub --verify`'s rule);
-     migrations written after the archive are information only: a recovery would apply them next with apply_pub --apply;
+     migrations written after the archive are information only: a recovery would apply them next with Flyway (db/flyway/migrate.py --target pub migrate);
   5. count the rows of every table in the four schemas, here and in the running pgdt_pub (read-only). A table missing here, or more rows here than there, fails;
      fewer rows here is information only: the live database may have been loaded since the archive was taken.
-With --rehearse-pending, and only when the restore came back whole, the migrations written after the archive are then rehearsed on the drill copy: the step
-a recovery or a live apply takes next. The Lead's GO for a live apply names the sha256 printed here.
-  6. apply them with apply_pub.py's own --apply, run as its own process with DT_PUB_CONTAINER=pgdt_pub_drill;
-  7. run apply_pub --apply again, which must apply nothing, and each file again on its own in one transaction, which its guard may refuse; after either, the
-     drill copy's state (STATE_SQL: catalogue, grants, row counts, the contents of the metadata and tenancy tables, the migration records) must be unchanged;
-  8. run apply_pub --verify on the drill copy;
-  9. run each migration's own checks, when it has any: rehearse_pub_NNN.sql beside the migration, as the administrative role in one transaction that is rolled
-     back, followed in that transaction by the API statements that read what the migration made (API_READS), each under the role that serves it;
- 10. print each applied file's sha256 (the bytes on disk, which apply_pub records, and the LF bytes of the git blob) and the live command, which it does not run.
 Keycloak's database (--keycloak STACK, a stack whose store is PostgreSQL; the identity's compose file names the database, its user and its image):
   1. open only keycloak.dump and manifest.json of the newest <STACK>-<stamp>.7z with the key (the JSON files of the export, which hold names and e-mail addresses,
      are never written out), and check the dump's sha256 against manifest.json;
@@ -56,8 +47,9 @@ rehearsed on the copy, which keeps the warehouse of record's system_identifier, 
      a reload, a read-back);
   8. give pgdt_migrator a random throwaway password, on the copy only (made here, never printed, never on a command line, not logged by the copy's server);
   9. run the official Flyway image, pinned by digest (FLYWAY_IMAGE), in the copy's own network namespace (--network container:pgdt_wh_drill: no network, no
-     port) against 127.0.0.1, with db/flyway/warehouse.toml and the files above its baseline: info, baseline (the toml's), migrate (every file above it),
-     info, and a second migrate that must apply nothing; the password reaches Flyway by environment name;
+     port) against 127.0.0.1, with db/flyway/warehouse.toml and the files above its baseline: info, baseline (the toml's), then the release's own
+     sequence with its own flags (db/flyway/migrate.py's release_flags): validate, migrate (every file above it) and info; then a second migrate that
+     must apply nothing; the password reaches Flyway by environment name;
  10. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
 A small store's restic repository (--restic KIND, decision 0071; Airflow's metadata database, `airflow`, by hand as pgdt-svc):
   1. read the newest snapshot of the kind (db/restic_store.py snapshots, the backups' key as RESTIC_PASSWORD in restic's environment only): its age at
@@ -75,12 +67,8 @@ sessions (default_transaction_read_only, given to the container as apply_pub's r
 drill's last line says `clean`, with the recovery time and the archive's age.
 """
 import argparse
-import collections
-import csv
 import datetime
 import functools
-import hashlib
-import io
 import json
 import os
 import pathlib
@@ -114,38 +102,6 @@ DRILL_CONTAINERS = (DRILL, KC_DRILL, WH_DRILL, *(d["drill"] for d in RESTIC_DRIL
 THROWAWAY = ("pgdt.throwaway", "true")          # db/rehearsal/lib.sh's label: a container without it is never removed
 DATABASE = "pgdt_pub"
 SCHEMAS = ("pub", "pub_internal", "metadata", "tenancy")
-CHECKS_FILE = "rehearse_{version}.sql"          # a migration's own checks, beside it: db/pub/rehearse_pub_011.sql for migrate_pub_011
-MARK = "@@rehearse "                            # the line the drill echoes before the output of each API statement
-
-# The drill copy's state, taken before and after a second run of a migration: what a migration of this database can change. Every schema list is SCHEMAS
-# (a test holds them equal). Row counts for every table; the contents of the metadata and tenancy tables, which are small, as one hash per table.
-STATE_SQL = """
-SELECT 'schema ' || nspname || ' ' || coalesce(nspacl::text, '') FROM pg_namespace WHERE nspname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'relation ' || n.nspname || '.' || c.relname || ' ' || c.relkind::text || ' ' || c.relrowsecurity::text || ' ' || coalesce(c.relacl::text, '') || ' '
-       || coalesce(obj_description(c.oid, 'pg_class'), '')
-  FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'column ' || table_schema || '.' || table_name || '.' || column_name || ' ' || data_type || ' ' || is_nullable || ' ' || coalesce(column_default, '')
-  FROM information_schema.columns WHERE table_schema IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'constraint ' || c.conrelid::regclass::text || ' ' || c.conname || ' ' || pg_get_constraintdef(c.oid)
-  FROM pg_constraint c JOIN pg_namespace n ON n.oid = c.connamespace WHERE n.nspname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'trigger ' || t.tgrelid::regclass::text || ' ' || t.tgname || ' ' || t.tgenabled::text || ' ' || t.tgfoid::regproc::text
-  FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
- WHERE NOT t.tgisinternal AND n.nspname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'function ' || p.oid::regprocedure::text || ' ' || md5(p.prosrc) || ' ' || coalesce(p.proacl::text, '')
-  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'policy ' || schemaname || '.' || tablename || ' ' || policyname || ' ' || cmd || ' ' || roles::text || ' ' || coalesce(qual, '') || ' ' || coalesce(with_check, '')
-  FROM pg_policies WHERE schemaname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'role ' || rolname || ' ' || rolcanlogin::text FROM pg_roles WHERE rolname LIKE 'pub%' ORDER BY 1;
-SELECT 'rows ' || schemaname || '.' || tablename || ' '
-       || (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', schemaname, tablename), false, true, '')))[1]::text
-  FROM pg_tables WHERE schemaname IN ('pub', 'pub_internal', 'metadata', 'tenancy') ORDER BY 1;
-SELECT 'contents ' || schemaname || '.' || tablename || ' '
-       || (xpath('/row/h/text()', query_to_xml(format('SELECT md5(coalesce(string_agg(md5(t::text), '''' ORDER BY md5(t::text)), '''')) AS h FROM %I.%I t',
-                                                      schemaname, tablename), false, true, '')))[1]::text
-  FROM pg_tables WHERE schemaname IN ('metadata', 'tenancy') ORDER BY 1;
-"""
-
-
 def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE, timeout=1800, write=False, env=None):
     """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the publication database's drill copy is read-only: the server
     refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database, the warehouse drill the
@@ -233,12 +189,6 @@ def count(container, table):
     return int(psql_in(container, f"SELECT count(*) FROM {table}").strip())
 
 
-def recorded(container):
-    """{version: sha256} of the container's metadata.schema_migrations, read in a read-only session unless the container is the drill's."""
-    out = psql_in(container, "SELECT version || '|' || sha256 FROM metadata.schema_migrations ORDER BY 1")
-    return dict(line.split("|", 1) for line in out.splitlines() if line)
-
-
 def newest_archive(folder, pattern=ap.ARCHIVE):
     """The newest archive in the folder whose name `pattern` matches (pgdt_pub_YYYYMMDD_HHMMSS.7z; <stack>-<yyyymmdd>T<hhmmss>Z.7z for Keycloak), by the
     stamp in its name. Archives are only read: the drill never moves or deletes one."""
@@ -277,199 +227,6 @@ def compare_migrations(done, manifest_migrations, repo):
     notes += [f"{v}: in this repository, not in the archive: a recovery applies it next" for v in sorted(repo) if v not in done]
     notes += [f"{v}: recorded in the archive, with no file in this checkout" for v in sorted(done) if v not in repo]
     return failures, notes
-
-
-# ---- the rehearsal of the migrations written after the archive (--rehearse-pending) ----------------------------------------------------------------
-
-def file_hashes(path):
-    """(sha256 of the bytes on disk, sha256 of those bytes with CRLF made LF, the git blob id of the LF bytes). apply_pub records the first. In a checkout
-    with CRLF line ends (Windows, core.autocrlf) the first differs from the second, which is what GitHub and an LF checkout hold."""
-    disk = path.read_bytes()
-    lf = disk.replace(b"\r\n", b"\n")
-    blob = hashlib.sha1(b"blob %d\0" % len(lf) + lf, usedforsecurity=False).hexdigest()
-    return hashlib.sha256(disk).hexdigest(), apply_pub.line_end_hashes(disk)["LF"], blob
-
-
-def apply_pub_on_drill(mode):
-    """(exit code, output) of `apply_pub.py --apply` or `--verify`, run as its own process with DT_PUB_CONTAINER set to the drill container.
-    The apply is the one writer here, and what it writes is the drill copy; the verify runs in read-only sessions."""
-    if mode not in ("--apply", "--verify"):
-        raise ValueError(f"apply_pub mode {mode!r}: --apply or --verify only")
-    env = dict(os.environ, DT_PUB_CONTAINER=DRILL)
-    env.pop("ALLOW_DB_WRITE", None)
-    if mode == "--apply":
-        env["ALLOW_DB_WRITE"] = "1"
-    env[apply_pub.READ_ONLY_ENV] = "0" if mode == "--apply" else "1"
-    r = subprocess.run([sys.executable, str(HERE / "apply_pub.py"), mode], env=env, capture_output=True, timeout=3600)
-    return r.returncode, (r.stdout + r.stderr).decode("utf-8", "replace")
-
-
-def applied_now(output):
-    """The versions apply_pub printed as `<version>: applied now`, in its order."""
-    return [line.split(":")[0] for line in output.splitlines() if line.rstrip().endswith(": applied now")]
-
-
-def state():
-    return psql_in(DRILL, STATE_SQL).splitlines()
-
-
-def state_change(before, after):
-    """'' when the two states hold the same lines, else how many lines went and came, with the first few of each."""
-    gone, came = sorted(set(before) - set(after)), sorted(set(after) - set(before))
-    if not gone and not came:
-        return ""
-    return f"{len(gone)} line(s) gone {gone[:3]}, {len(came)} came {came[:3]}"
-
-
-def made(before, after):
-    """What the first apply changed, by kind of line: 'column +17, relation +4'."""
-    came = collections.Counter(line.split(" ", 1)[0] for line in set(after) - set(before))
-    went = collections.Counter(line.split(" ", 1)[0] for line in set(before) - set(after))
-    return ", ".join([f"{k} +{n}" for k, n in sorted(came.items())] + [f"{k} -{n}" for k, n in sorted(went.items())]) or "nothing"
-
-
-def first_error(text):
-    lines = [line.strip() for line in text.splitlines() if "ERROR" in line]
-    return (lines[0] if lines else text.strip()[-200:])[:240]
-
-
-def _statement_of(view, limit, history):
-    """The statement dt/api/store.py sends for GET /v1/checks in `view`, bound by dt.db as apply_pub binds its own."""
-    from dt import db
-    from dt.api import store
-    sent = []
-    store.PubStore(lambda _view, sql, params=(): sent.append(db.bind(sql, params)) or [], "rehearsal").check_results(None, None, limit, view=view, history=history)
-    return sent[0]
-
-
-def checks_statements():
-    """[(view, role, statement)]: GET /v1/checks' read of metadata.check_result (its one statement, which ranks each check's rows) for each view, with the route's default
-    limit and its largest history, so the rehearsal reads what the monitoring page's history asks for."""
-    from dt.api import disclose, store
-    from dt.api.routes.checks import CHECK_DEFAULT_LIMIT, CHECK_MAX_HISTORY
-    return [(view, store.ROLE_OF_VIEW[view], _statement_of(view, CHECK_DEFAULT_LIMIT, CHECK_MAX_HISTORY)) for view in (disclose.MEMBER, disclose.INTERNAL)]
-
-
-def judge_checks(view, rows):
-    """(problems, summary) for the rows the statement returned under the view's role, and for the answer the store makes of them."""
-    from dt.api import disclose, store
-    problems = []
-    audiences = sorted({r["audience"] for r in rows})
-    if view == disclose.MEMBER and audiences not in ([], ["member"]):
-        problems.append(f"GET /v1/checks' statement under the member role returned rows of audience {audiences}")
-    answer = store.PubStore(lambda *_: rows, "rehearsal").check_results(None, None, max(len(rows), 1), view=view)
-    if view == disclose.MEMBER and any({"runId", "producer", "audience"} & set(r) for r in answer):
-        problems.append("the store's member answer carries an internal field")
-    return problems, f"{len(rows)} row(s), audience {', '.join(audiences) or 'none'}; the store answers {len(answer)}"
-
-
-# The API statements that read what a migration made: {version: (statements, judge)}. statements() gives [(label, role, statement)]; judge(label, rows)
-# gives (problems, summary). They run after the migration's checks file, in its transaction, so they read the probe rows that file leaves there too.
-API_READS = {"pub_011": (checks_statements, judge_checks)}
-
-
-def migration_checks(path):
-    """failures of a migration's own checks on the drill copy: its checks file, then its API statements, in one transaction that is rolled back."""
-    version = apply_pub.version_of(path)
-    checks = path.with_name(CHECKS_FILE.format(version=version))
-    statements, judge = API_READS.get(version, (list, None))
-    statements = statements()
-    if not checks.exists() and not statements:
-        print(f"   {version}: no checks of its own ({checks.name} does not exist, no API statement); its closing assertions ran inside the apply")
-        return []
-    parts = ["BEGIN;"] + ([checks.read_text(encoding="utf-8")] if checks.exists() else [])
-    if statements:
-        parts += ["\\pset tuples_only off", "\\pset format csv"]
-    for label, role, statement in statements:
-        parts += ["\\echo " + MARK + label, "SET LOCAL ROLE " + role + ";", statement + ";", "RESET ROLE;"]
-    parts += ["\\echo " + MARK, "ROLLBACK;"]
-    code, out, err = psql_run(DRILL, ("\n".join(parts) + "\n").encode("utf-8"), quiet=True)
-    sections, label, lines = {}, None, []
-    for line in out.splitlines():
-        if line.startswith(MARK.rstrip()):
-            if label is not None:
-                sections[label] = "\n".join(lines)
-            label, lines = line[len(MARK):].strip(), []
-        elif label is None:
-            print(f"   {checks.name}: {line}")
-        else:
-            lines.append(line)
-    if code != 0:
-        return [f"{version}: the checks on the drill copy stopped: {first_error(err)}"]
-    failures = []
-    for label, role, _ in statements:
-        rows = list(csv.DictReader(io.StringIO(sections.get(label, ""))))
-        problems, summary = judge(label, rows)
-        print(f"   {version}: the API statement for the {label} view, as {role}: {summary}")
-        failures += [f"{version}: {p}" for p in problems]
-    return failures
-
-
-def rehearse(done, live_done, live_name, step):
-    """failures. Rehearse on the drill copy the migrations of this repository that the restored archive does not record (`done`), then print their hashes
-    and the live command. `live_done` is what the running database records (read in a read-only session): the command names what a live apply would add."""
-    pending = [f for f in apply_pub.files() if apply_pub.version_of(f) not in done]
-    versions = [apply_pub.version_of(f) for f in pending]
-    t = time.monotonic()
-    if not pending:
-        print("   rehearsal: no migration in this repository is newer than the archive; nothing to rehearse")
-        return []
-    print(f"rehearsal of {', '.join(versions)} on {DRILL} (the running {live_name} is only read)", flush=True)
-    before = state()
-    code, out = apply_pub_on_drill("--apply")
-    now = applied_now(out)
-    if code != 0 or now != versions:
-        return [f"apply_pub --apply on {DRILL} exited {code} and applied {now or 'nothing'}, expected {versions}: {out.strip()[-600:]}"]
-    first = state()
-    t = step(f"applied {', '.join(versions)} with apply_pub --apply: {made(before, first)}", t)
-
-    failures = []
-    code, out = apply_pub_on_drill("--apply")
-    again, change = applied_now(out), state_change(first, state())
-    if code != 0 or again:
-        failures.append(f"apply_pub --apply run a second time exited {code} and applied {again or 'nothing'}: {out.strip()[-300:]}")
-    if change:
-        failures.append(f"apply_pub --apply run a second time changed the drill copy: {change}")
-    for f in pending:
-        code, _, err = psql_run(DRILL, f.read_bytes(), single_transaction=True)
-        change = state_change(first, state())
-        print(f"   {apply_pub.version_of(f)}: the file run again on its own: " + ("accepted" if code == 0 else f"refused ({first_error(err)})"))
-        if change:
-            failures.append(f"{apply_pub.version_of(f)}: the file run again changed the drill copy: {change}")
-    t = step("ran apply_pub --apply and each file a second time: " + ("the drill copy is unchanged" if not failures else "the drill copy CHANGED"), t)
-
-    code, out = apply_pub_on_drill("--verify")
-    if code != 0:
-        failures.append(f"apply_pub --verify on {DRILL} exited {code}: {out.strip()[-300:]}")
-    t = step(f"apply_pub --verify on {DRILL}: exit {code}", t)
-
-    for f in pending:
-        failures += migration_checks(f)
-    step("ran the migrations' own checks on the drill copy, in a transaction rolled back", t)
-
-    print("files applied (the Lead's GO names the sha256):")
-    for f in pending:
-        disk, lf, blob = file_hashes(f)
-        print(f"   {apply_pub.version_of(f)}  {f.name}")
-        print(f"      sha256 on disk  {disk}  (what apply_pub records when it runs from this checkout)")
-        print(f"      sha256 LF       {lf}  (the git blob's bytes; {'the same bytes as on disk' if lf == disk else 'this checkout has CRLF line ends'})")
-        print(f"      git blob        {blob}")
-    live_pending = [apply_pub.version_of(f) for f in apply_pub.files() if apply_pub.version_of(f) not in live_done]
-    unrehearsed = [v for v in live_pending if v not in versions]
-    if unrehearsed:
-        failures.append(f"{', '.join(unrehearsed)}: not recorded by the running {live_name} but recorded in the archive, so not rehearsed here")
-    for v in versions:
-        if v in live_done:
-            print(f"   note: {v} is already recorded by the running {live_name}: the live apply skips it")
-    if failures:
-        print("live command: none, the rehearsal FAILED")
-    elif not live_pending:
-        print(f"live command: none, the running {live_name} records every migration of this repository")
-    else:
-        print(f"live command (not run; it applies {', '.join(live_pending)} to {live_name}, then verifies):")
-        print(f"   DT_PUB_CONTAINER={live_name} ALLOW_DB_WRITE=1 python db/pub/apply_pub.py --apply")
-        print(f"   DT_PUB_CONTAINER={live_name} python db/pub/apply_pub.py --verify")
-    return failures
 
 
 # ---- the Keycloak drill (--keycloak STACK) ----------------------------------------------------------------------------------------------------
@@ -884,12 +641,14 @@ def wh_write(sql, what, secret=None, env=None):
 
 def flyway_argv(command, location):
     """`docker run` of the pinned Flyway image in the drill copy's network namespace: it reaches the copy on 127.0.0.1 and nothing else, publishes no port,
-    reads the staged files and warehouse.toml read-only, and gets the password by environment name."""
+    reads the staged files and warehouse.toml read-only, and gets the password by environment name. Each command carries the flags the release step
+    gives it (db/flyway/migrate.py's release_flags; #552: the release's validate admits pending migrations), so the rehearsal fails where the release would."""
     return ["docker", "run", "--rm", "--label", "=".join(THROWAWAY), "--network", f"container:{WH_DRILL}",
             "-e", FLYWAY_PASSWORD_ENV, "-e", "REDGATE_DISABLE_TELEMETRY=true",
             "--volume", f"{location}:{FLYWAY_SQL}:ro", "--volume", f"{flyway_migrate.TARGETS['warehouse']['config']}:{FLYWAY_CONF}:ro",
             FLYWAY_IMAGE, f"-configFiles={FLYWAY_CONF}", f"-locations=filesystem:{FLYWAY_SQL}",
-            f"-url=jdbc:postgresql://127.0.0.1:{WH_PORT}/{dd.DEFAULT_DB}", f"-user={flyway_migrate.MIGRATOR_ROLE}", command]
+            f"-url=jdbc:postgresql://127.0.0.1:{WH_PORT}/{dd.DEFAULT_DB}", f"-user={flyway_migrate.MIGRATOR_ROLE}",
+            *flyway_migrate.release_flags(command), command]
 
 
 def admit_tcp_roles():
@@ -950,6 +709,9 @@ def rehearse_handover(step):
         if got != [("BASELINE", base)]:
             sys.exit(f"Flyway baseline: the history holds {got}, expected the one baseline row {base:03d}")
         t = step(f"Flyway baseline at {base:03d}", t)
+        # From here the release's own sequence (governance/host_tasks.py MIGRATE_STEPS), each command with the release's flags (flyway_argv).
+        flyway("validate", "validate (the release's, pending admitted)")
+        t = step(f"Flyway validate with the release's flags ({' '.join(flyway_migrate.release_flags('validate'))})", t)
         flyway("migrate", "migrate")
         applied = [v for k, v in history() if k == "SQL"]
         if applied != expected:
@@ -1098,16 +860,10 @@ def pub_drill(a, step):
         notes += mnotes
         for n in notes:
             print("   note: " + n)
-        if a.rehearse_pending:
-            if failures:
-                print("   rehearsal: not run, the restore did not come back whole")
-            else:
-                failures += rehearse(done, recorded(live_name), live_name, step)
         for f in failures:
             print("   FAIL: " + f)
         total = time.monotonic() - t0
-        what = "restore drill and rehearsal" if a.rehearse_pending else "restore drill"
-        print(f"{what} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables; the whole run took {total:.0f} s "
+        print(f"restore drill {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables; the whole run took {total:.0f} s "
               f"({total / 60:.1f} min); the archive was {age:.1f} h old")
         result = 1 if failures else 0
     finally:
@@ -1129,21 +885,18 @@ def main(argv=None):
     p.add_argument("--archive", default=None)
     p.add_argument("--stage", default=None)
     p.add_argument("--env-file", default=None)
-    p.add_argument("--rehearse-pending", action="store_true", help="after the restore, rehearse the migrations newer than the archive on the drill copy")
     p.add_argument("--rehearse-handover", action="store_true", help="--pgbackrest: after the restore, rehearse the Flyway handover (handover_warehouse.sql, "
                                                                      "baseline, migrate) on the drill copy")
     a = p.parse_args(argv)
     if a.rehearse_handover and not a.pgbackrest:
         p.error("--rehearse-handover rehearses the warehouse's Flyway handover on a pgBackRest restore: it needs --pgbackrest")
-    if a.keycloak and a.rehearse_pending:
-        p.error("--rehearse-pending rehearses the publication database's migrations; it does not go with --keycloak")
     if a.pgbackrest and not a.container:
         p.error("--pgbackrest needs --container, the running warehouse the copy is checked against")
     if a.container and not a.pgbackrest:
         p.error("--container is for --pgbackrest")
-    if a.pgbackrest and (a.keycloak or a.rehearse_pending or a.archive or a.stage):
-        p.error("--pgbackrest restores from the repository: it does not go with --keycloak, --rehearse-pending, --archive or --stage")
-    if a.restic and (a.pgbackrest or a.keycloak or a.container or a.rehearse_pending or a.rehearse_handover or a.archive or a.stage):
+    if a.pgbackrest and (a.keycloak or a.archive or a.stage):
+        p.error("--pgbackrest restores from the repository: it does not go with --keycloak, --archive or --stage")
+    if a.restic and (a.pgbackrest or a.keycloak or a.container or a.rehearse_handover or a.archive or a.stage):
         p.error("--restic restores from the restic repository: it goes with --env-file only")
     marks = []
 

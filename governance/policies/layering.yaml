@@ -127,7 +127,7 @@ schemas:
   metadata:
     role: registry
     means: migration ledger, table catalogue, sensitivity labels
-    writers: [dt.ingest, db.apply_migrations]   # was scripts.apply_migrations; scripts/ dissolved 2026-08-01
+    writers: [dt.ingest]   # the migration ledger is Flyway's (db/flyway/), which runs no Python module
     exceptions:
       - who: dt.grid.rebuild_mesh_1km
         writes: metadata.table_catalog

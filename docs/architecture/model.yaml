@@ -303,8 +303,8 @@ environments:
                 description: "release_up.sh lan up: compose.lan.yaml, env/lan.env"}
   prod_release: {name: Release images by digest, tag: "Container: pgdt-web, pgdt-api", status: planned, slice: 4,
                  description: "the digest staging served, never rebuilt"}
-  migration_step: {name: Migration step, tag: "apply_migrations.py, apply_pub.py", status: planned, slice: 6,
-                   description: versioned; expand only; ledger with sha256}
+  migration_step: {name: Migration step, tag: "Flyway: db/flyway/migrate.py", slice: 6,
+                   description: versioned; expand only; Flyway's history}
   prod_pub: {name: "Prod's own pgdt_pub", tag: restored from the sealed snapshot, shape: cylinder, status: planned, slice: 8,
              description: "cost: a second copy, a restore per release"}
 
@@ -1060,9 +1060,9 @@ concerns:
     target:
       tool: "Flyway"
       ring: trial
-      replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]      # decision 0064: a CI job applies them as pgdt_migrator
+      replaces: none      # decision 0064: a CI job applies them as pgdt_migrator; the hand-written runners retired with #553
       row: "S2"
-    canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py, {path: db/flyway/, decision: "0064"}]
+    canonical: [{path: db/flyway/, decision: "0064"}]
     owns: "the ordered, transactional application of the migrations of the warehouse and of pgdt_pub"
     check: manual
     allow: []

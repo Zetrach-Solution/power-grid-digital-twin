@@ -6,8 +6,18 @@
 # Supply chain, in the same job and the same record: an SPDX JSON SBOM of each image (syft), grype's vulnerability findings for that SBOM, and the build's provenance
 # (the commit, this run's id, attempt and URL, the runner, each Dockerfile's base images by digest and the sha256 of each lock file). They go into the record's
 # folder (`<commit>.json` and `<commit>/`) and into a run artifact. syft and grype are Anchore's release binaries at an exact version, fetched by the job and checked
-# against the sha256 pinned below before they run; neither sends an image anywhere, and grype downloads only its vulnerability database. GitHub's artifact attestations
-# are not used: GitHub's documentation did not confirm them for a private repository on this account's plan, so the record carries the facts instead.
+# against the sha256 pinned below before they run; neither sends an image anywhere, and grype downloads only its vulnerability database.
+#
+# GHCR (#497; decision 0051, slice 7): the `publish` job builds the same two images again on a GitHub-hosted runner (the repository is public, so it costs
+# nothing), pushes them to ghcr.io/zetrach-solution/pgdt-api and pgdt-web tagged by the commit, attests each digest's build provenance with GitHub's artifact
+# attestations (Sigstore, stored with this repository and pushed beside the image) and uploads the record `image-digests.json` (the commit, each image and its
+# digest; conf/deploy/image_digests.py `published`) as the run artifact `image-digests`. A later job reads it by run id with its own job token. The
+# images are built from the same commit and Dockerfiles as the host's, but they are a second build with digests of their own: until the Windows staging
+# deploy and the promotion record retire (#803, #799 slice 2), the host build and its records stay, and they are what staging (18443) and `promote` read.
+# The retire condition of `build` and `deploy`: no job and no tool reads PGDT_IMAGE_RECORDS any more. The SBOM and the scan stay on the host build until then.
+# The packages are public by the project lead's ruling of 2026-12-11 (decision 0051's log; the project lead's GO, recorded on #497:
+# https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/497#issuecomment-7610186494; GitHub takes a new package's visibility from the repository):
+# the images carry code and metadata only, never data assets, and tests/unit/test_image_digests.py holds both build contexts to that.
 #
 # Staging deploys itself (decision 0051, slice 3; rule A of 2026-11-22): the `deploy` job then starts the committed `staging` identity (compose.lan.yaml, the members'
 # site's own stack definition) at the digests just recorded, probes https://localhost:18443 and records a GitHub Deployment in the environment `staging` with both
@@ -19,7 +29,8 @@
 # Only pushes to main, which are code a pull request already went through, and a dispatch from main: no pull request reaches this runner, which has Docker (Zetrach-Solution/power-grid-dt-history#1809).
 # It reads the repository, builds into the host's own image store (until the registry of slice 7) and writes the record into the folder that PGDT_IMAGE_RECORDS names in the
 # runner's environment, outside the repository; there is no default, and the job stops when it is unset. The deploy reads the operator's secrets file through
-# PGDT_ENV_DIR, also from the runner's environment; this workflow holds no secret and pushes nothing. Its token writes only deployment records.
+# PGDT_ENV_DIR, also from the runner's environment. This workflow holds no secret; the `publish` job's token writes only its two packages and their
+# attestations, and the `deploy` job's only deployment records.
 name: build images
 
 on:
@@ -119,6 +130,105 @@ jobs:
           path: ${{ runner.temp }}/image-supply-chain
           if-no-files-found: warn
           retention-days: 7
+
+  publish:
+    name: publish pgdt-api and pgdt-web to GHCR, attest them and record their digests
+    # A push to main only: a dispatch or a later run of the same commit would build again and move the commit's tag to new digests (build once).
+    if: ${{ (github.event_name == 'push') && (github.ref == 'refs/heads/main') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write             # push the two images to GHCR
+      id-token: write             # the OIDC token Sigstore signs the provenance with
+      attestations: write         # store the attestations with this repository
+    defaults:
+      run:
+        shell: bash
+    env:
+      REGISTRY: ghcr.io/zetrach-solution      # conf/deploy/image_digests.py REGISTRY; GHCR takes lower case only
+    outputs:
+      api-digest: ${{ steps.api.outputs.digest }}
+      web-digest: ${{ steps.web.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+
+      - name: the Python environment from the lock file, the repository installed
+        uses: ./.github/actions/setup-pgdt
+
+      - name: the build inputs beyond the checkout (the dataset definitions and the glyph folder)
+        id: inputs
+        run: .venv/bin/python conf/deploy/image_digests.py prepare --glyphs "$RUNNER_TEMP/glyphs" --github-output "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069   # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550   # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # provenance: false keeps each digest a single image manifest; the build provenance is GitHub's attestation below. The context is the checkout
+      # (`context: .`), which holds the prepared inputs; the action's default would be the remote repository.
+      - name: build and push pgdt-api
+        id: api
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc   # v7.4.0
+        with:
+          context: .
+          file: conf/deploy/api.Dockerfile
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/pgdt-api:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: build and push pgdt-web
+        id: web
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc   # v7.4.0
+        with:
+          context: .
+          file: conf/gateway/Dockerfile.web
+          build-contexts: glyphs=${{ steps.inputs.outputs.glyphs }}
+          push: true
+          provenance: false
+          tags: ${{ env.REGISTRY }}/pgdt-web:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+
+      - name: attest the build provenance of pgdt-api
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/pgdt-api
+          subject-digest: ${{ steps.api.outputs.digest }}
+          push-to-registry: true
+
+      - name: attest the build provenance of pgdt-web
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8   # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/pgdt-web
+          subject-digest: ${{ steps.web.outputs.digest }}
+          push-to-registry: true
+
+      - name: write the digest record
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          API_DIGEST: ${{ steps.api.outputs.digest }}
+          WEB_DIGEST: ${{ steps.web.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: >-
+          .venv/bin/python conf/deploy/image_digests.py published --sha "$BUILD_SHA" --api "$API_DIGEST" --web "$WEB_DIGEST" --run "$RUN_URL"
+          --out "$RUNNER_TEMP/image-digests/image-digests.json" --summary "$GITHUB_STEP_SUMMARY"
+
+      # Kept 90 days, the most a public repository allows by default: a deploy reads it within minutes; the images stay in the registry beyond.
+      - name: keep the digest record as the run artifact image-digests
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: image-digests
+          path: ${{ runner.temp }}/image-digests/image-digests.json
+          if-no-files-found: error
+          retention-days: 90
 
   deploy:
     name: deploy the recorded digests to staging (18443)

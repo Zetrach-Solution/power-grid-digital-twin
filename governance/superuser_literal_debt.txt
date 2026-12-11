@@ -7,10 +7,9 @@
 # semgrep / ruff baseline idea), and the same ratchet as db_migration_debt.txt (C20) and
 # provenance_debt.txt (C21). Not scanned: tests/, docs/ and dt/db itself.
 #
-# Superuser by nature, and staying: migrations and server tuning need DDL, GRANT and
-# ALTER SYSTEM; the compose healthcheck is pg_isready; the CI probe is a connectivity check;
-# the stop script runs CHECKPOINT before it stops the container.
-db/apply_migrations.py
+# Superuser by nature, and staying: server tuning needs ALTER SYSTEM; the compose healthcheck
+# is pg_isready; the CI probe is a connectivity check; the stop script runs CHECKPOINT before it
+# stops the container.
 db/tuning.py
 docker-compose.yml
 governance/safe_start_docker.ps1

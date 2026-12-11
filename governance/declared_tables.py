@@ -25,9 +25,9 @@ The two sets it compares:
 
 Relations are named database.schema.table, so a schema of the same name in the two databases cannot be confused.
 
-Out of scope, each with its reason (OUT_OF_SCOPE_SCHEMAS, and the three rules after it): the validation schema, the
-server's own schemas, an extension's own objects, a partition (its parent is what is declared), and a relation the catalogue marks
-evaluation_only or source.
+Out of scope, each with its reason (OUT_OF_SCOPE_SCHEMAS, and the four rules after it): the validation schema, the
+server's own schemas, an extension's own objects, the migration ledger (MIGRATION_LEDGER: the release tool's own bookkeeping), a partition
+(its parent is what is declared), and a relation the catalogue marks evaluation_only or source.
 
 The baseline list (governance/undeclared_tables_baseline.txt): the relations undeclared on the day this contract landed, each with its
 owner, a role of governance/policies/roles.yaml. A listed relation that has since been declared, or no longer exists, fails until its line
@@ -74,6 +74,10 @@ OUT_OF_SCOPE_SCHEMAS = {
 }
 SYSTEM_PREFIX = "pg_"            # pg_catalog, pg_toast and a session's temporary schemas (pg_temp_N): the server's own
 WHY_EXTENSION = "an extension's own object (PostGIS's spatial_ref_sys and its column views): the extension defines it, not this project"
+# The migration ledger: written only by the release step (governance/host_tasks.py migrate), read by Flyway and db/flyway/migrate.py, and not a
+# data product (#552). Flyway's history table, the frozen pre-Flyway ledger migrate_077 renamed, and the view over both. Exact names, never a pattern.
+MIGRATION_LEDGER = frozenset({("metadata", "flyway_schema_history"), ("metadata", "schema_migrations_before_flyway"), ("metadata", "schema_migrations")})
+WHY_LEDGER = "the migration ledger (Flyway's history, the pre-Flyway ledger and the view over both): the release tool's own bookkeeping, not data"
 WHY_PARTITION = "a partition: its partitioned parent is the relation that is declared"
 WHY_EVALUATION = ("marked evaluation_only or source in the catalogue (metadata.table_catalog, decision 0020): dbt holds no grant on it (dbt/grants.yml), "
                   "so dbt does not declare it")
@@ -109,14 +113,17 @@ class ManifestError(RuntimeError):
     """dbt's manifest could not be made or read."""
 
 
-def out_of_scope(schema, partition=False, extension=False, evaluation=False):
-    """Why a relation of `schema` is outside the contract, or None when it is in scope. `evaluation`: the catalogue marks it evaluation_only or source."""
+def out_of_scope(schema, partition=False, extension=False, evaluation=False, name=None):
+    """Why a relation of `schema` is outside the contract, or None when it is in scope. `evaluation`: the catalogue marks it evaluation_only or source.
+    `name`: the relation, for the migration ledger (MIGRATION_LEDGER)."""
     if schema in OUT_OF_SCOPE_SCHEMAS:
         return OUT_OF_SCOPE_SCHEMAS[schema]
     if schema.startswith(SYSTEM_PREFIX):
         return "the server's own schema"
     if extension:
         return WHY_EXTENSION
+    if (schema, name) in MIGRATION_LEDGER:
+        return WHY_LEDGER
     if partition:
         return WHY_PARTITION
     if evaluation:
@@ -134,7 +141,7 @@ def lab_catalogue(rows):
     `rows` are CATALOGUE_SQL's: (schema, name, kind, partition, extension, listed, evaluation)."""
     found, left_out, hidden = set(), {}, set()
     for schema, name, _kind, partition, extension, listed, evaluation in rows:
-        why = out_of_scope(schema, _flag(partition), _flag(extension), _flag(evaluation))
+        why = out_of_scope(schema, _flag(partition), _flag(extension), _flag(evaluation), name)
         if why:
             left_out[why] = left_out.get(why, 0) + 1
             continue

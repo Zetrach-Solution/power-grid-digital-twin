@@ -68,7 +68,7 @@ def ratchet(callers, ledger):
 # one ad-hoc statement from it can overwrite the source of truth. This is a banned-pattern lint with a
 # shrink-only baseline (the semgrep / ruff baseline idea; the same ratchet as C20): a file may
 # leave governance/superuser_literal_debt.txt, never join it. Files that are superuser by nature
-# (db/apply_migrations.py, db/tuning.py, the healthcheck) stay on the baseline with their reason.
+# (db/tuning.py, the healthcheck) stay on the baseline with their reason.
 #
 # Python files are read as syntax trees (a docstring or a comment that explains the rule is not a
 # violation): a `-U` string followed directly by a `postgres` string in a list, tuple or call, or one

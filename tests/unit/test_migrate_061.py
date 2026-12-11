@@ -44,7 +44,7 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_is_applied_in_one_
 
 
 def test_the_hash_the_ledger_records_is_the_hash_of_the_committed_lf_blob_on_an_lf_or_a_crlf_checkout():
-    # db/apply_migrations.py hashes the file with CRLF read as LF, and .gitattributes keeps *.sql as text, so the committed blob is LF: the hash a GO names
+    # the ledger (metadata.schema_migrations, up to Flyway's baseline) recorded the file's hash with CRLF read as LF, and .gitattributes keeps *.sql as text, so the committed blob is LF: the hash a GO names
     # (sha256 of the blob) is the ledger's on any checkout. The Windows runner checks *.sql out with CRLF, so the working file is normalised first, as the ledger does.
     for path in (FILE, REPO / "db" / "rollback" / "061_dbt_prod_schema_before.sql"):
         norm = path.read_bytes().replace(b"\r\n", b"\n")

@@ -80,7 +80,7 @@ def test_the_views_read_the_membership_and_no_longer_the_flag():
 def test_the_rollback_restores_the_flag_reading_definitions_and_is_not_a_migration():
     rb = ROLLBACK.read_text(encoding="utf-8")
     assert "WHERE is_lt_truth;" in rb and "WHERE NOT is_lt_truth;" in rb
-    assert not re.match(r"migrate_\d+", ROLLBACK.name)          # apply_migrations reads db/migrate_*.sql only
+    assert not re.match(r"migrate_\d+", ROLLBACK.name)          # Flyway reads db/migrate_*.sql only (db/flyway/migrate.py)
     assert ROLLBACK.parent.name == "rollback"
 
 

@@ -441,7 +441,113 @@ def test_the_workflow_fetches_the_scanners_at_an_exact_version_checked_by_sha256
     assert keep["if"] == "${{ !cancelled() }}" and keep["continue-on-error"] is True                             # kept when the threshold stopped the job too
     assert keep["with"]["path"] == "${{ runner.temp }}/image-supply-chain" and "Join-Path $env:RUNNER_TEMP \"image-supply-chain\"" in build["run"]
     assert "github.run_attempt" in keep["with"]["name"] and keep["with"]["retention-days"] <= 7
-    assert "attest" not in json.dumps(wf)                                                                         # no artifact attestation (see the header)
+    assert "attest" not in json.dumps(job)                                                                        # the host build is not attested; the GHCR images are
+
+
+# ---- the GHCR publish (#497; decision 0051, slice 7) ----------------------------------------------------------------------------------------------------------------------
+
+def _publish():
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "build_images.yml").read_text(encoding="utf-8"))
+    return wf, wf["jobs"]["publish"]
+
+
+def test_every_action_of_the_workflow_is_pinned_by_a_full_commit_sha():
+    wf, _ = _publish()
+    uses = [s["uses"] for job in wf["jobs"].values() for s in job["steps"] if "uses" in s]
+    for u in uses:
+        assert u.startswith("./") or re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u), u
+    for action in ("docker/setup-buildx-action@", "docker/login-action@", "docker/build-push-action@", "actions/attest-build-provenance@"):
+        assert any(u.startswith(action) for u in uses), action
+
+
+def test_publish_runs_hosted_on_a_push_to_main_and_only_it_may_write_packages():
+    wf, job = _publish()
+    assert wf["permissions"] == {"contents": "read"}                                                       # nothing at the workflow's level
+    assert job["permissions"] == {"contents": "read", "packages": "write", "id-token": "write", "attestations": "write"}
+    for name, other in wf["jobs"].items():
+        if name != "publish":
+            assert "packages" not in (other.get("permissions") or {}), name
+    assert job["runs-on"] == "ubuntu-latest" and job["defaults"]["run"]["shell"] == "bash"
+    assert "github.event_name == 'push'" in job["if"] and "github.ref == 'refs/heads/main'" in job["if"]      # a dispatch never builds a second digest
+    assert job["env"]["REGISTRY"] == idg.REGISTRY
+    text = json.dumps(job)
+    assert "secrets." not in text and "docker push" not in text
+
+
+def test_publish_pushes_both_images_by_the_commit_attests_each_digest_and_uploads_the_record():
+    _, job = _publish()
+    steps = job["steps"]
+    uses = [s.get("uses", "") for s in steps]
+    assert uses.index("./.github/actions/setup-pgdt") < next(i for i, s in enumerate(steps) if "image_digests.py prepare" in s.get("run", ""))
+    builds = {s["id"]: s for s in steps if s.get("uses", "").startswith("docker/build-push-action@")}
+    assert set(builds) == {"api", "web"}
+    for sid, name in (("api", "pgdt-api"), ("web", "pgdt-web")):
+        w = builds[sid]["with"]
+        assert w["context"] == "." and w["push"] is True and w["tags"] == "${{ env.REGISTRY }}/" + name + ":${{ github.sha }}"
+        assert "org.opencontainers.image.revision=${{ github.sha }}" in w["labels"]
+        att = next(s for s in steps if s.get("uses", "").startswith("actions/attest-build-provenance@") and s["with"]["subject-name"].endswith(name))
+        assert att["with"] == {"subject-name": "${{ env.REGISTRY }}/" + name, "subject-digest": "${{ steps." + sid + ".outputs.digest }}", "push-to-registry": True}
+    assert builds["web"]["with"]["build-contexts"] == "glyphs=${{ steps.inputs.outputs.glyphs }}"
+    record = next(s for s in steps if "image_digests.py published" in s.get("run", ""))
+    assert record["env"]["API_DIGEST"] == "${{ steps.api.outputs.digest }}" and record["env"]["WEB_DIGEST"] == "${{ steps.web.outputs.digest }}"
+    assert "${{" not in record["run"] and '--out "$RUNNER_TEMP/image-digests/' + idg.PUBLISHED_FILE + '"' in record["run"]
+    keep = steps[-1]
+    assert keep["uses"].startswith("actions/upload-artifact@") and keep["with"]["name"] == idg.PUBLISHED_ARTIFACT
+    assert keep["with"]["path"] == "${{ runner.temp }}/image-digests/" + idg.PUBLISHED_FILE and keep["with"]["if-no-files-found"] == "error"
+    assert steps.index(record) > max(steps.index(s) for s in steps if "attest" in s.get("uses", ""))         # recorded only once both are attested
+
+
+def test_the_ghcr_record_names_each_image_by_digest_and_is_refused_when_it_does_not_hold(tmp_path):
+    api, web = digest_of("api"), digest_of("web")
+    rec = idg.published_record(A, {"pgdt-api": api, "pgdt-web": web}, "https://run")
+    assert rec["images"]["pgdt-api"] == {"image": "ghcr.io/zetrach-solution/pgdt-api", "digest": api, "ref": f"ghcr.io/zetrach-solution/pgdt-api@{api}"}
+    assert rec["commit"] == A and idg.published_problems(rec) == []
+    for bad in ({"pgdt-api": api}, {"pgdt-api": api, "pgdt-web": "sha256:short"}, {"pgdt-api": api, "pgdt-web": "latest"}):
+        with pytest.raises(idg.RecordError):
+            idg.published_record(A, bad)
+    with pytest.raises(idg.RecordError):
+        idg.published_record("main", {"pgdt-api": api, "pgdt-web": web})
+    p = tmp_path / idg.PUBLISHED_FILE
+    p.write_text(json.dumps(rec), encoding="utf-8")
+    assert idg.read_published(p, A) == rec
+    with pytest.raises(idg.RecordError, match="not bbbbbbbbbb"):
+        idg.read_published(p, B)                                                                            # never another commit's digests
+    p.write_text(json.dumps({**rec, "images": {**rec["images"], "pgdt-pubdb": rec["images"]["pgdt-api"]}}), encoding="utf-8")
+    with pytest.raises(idg.RecordError):
+        idg.read_published(p, A)
+
+
+def test_published_from_the_command_line_writes_the_record_and_the_summary_with_no_record_folder(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(idg.ENV_NAME, raising=False)
+    out, summary = tmp_path / "x" / idg.PUBLISHED_FILE, tmp_path / "summary.md"
+    api, web = digest_of("api"), digest_of("web")
+    args = ["published", "--sha", A, "--api", api, "--web", web, "--out", str(out), "--summary", str(summary)]
+    assert idg.main(args) == 0
+    assert idg.read_published(out, A)["images"]["pgdt-web"]["digest"] == web
+    assert f"ghcr.io/zetrach-solution/pgdt-api@{api}" in summary.read_text(encoding="utf-8")
+    assert idg.main(args[:4] + ["sha256:nothex"] + args[5:]) == 1 and "STOP" in capsys.readouterr().err
+
+
+DATA_LOCATION = re.compile(r"(^|/)(data|output|artifacts)(/|$)|^db/dumps|\.(parquet|dump|sql\.gz)$")
+WEB_COPIES = {"requirements_lock.txt", "dt/", "db/pub/", "conf/deploy/host.env.template", "docs/product/copy/", "web/package.json",
+              "web/package-lock.json", "web/", "conf/gateway/Caddyfile"}
+
+
+def test_a_public_image_carries_code_and_metadata_never_a_data_asset():
+    """The GHCR packages are public (decision 0051's log, 2026-12-11), so neither build context may let a data location in."""
+    rules = [ln.strip() for ln in (ROOT / "conf/deploy/api.Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()]
+    rules = [r for r in rules if r and not r.startswith("#")]
+    kept = [r[1:].rstrip("/") for r in rules if r.startswith("!")]
+    assert rules[0] == "*" and kept                                                                             # an allowlist
+    assert [p for p in kept if DATA_LOCATION.search(p)] == []
+    web_ignore = {ln.strip() for ln in (ROOT / "conf/gateway/Dockerfile.web.dockerignore").read_text(encoding="utf-8").splitlines()}
+    assert {"data", "output", "artifacts"} <= web_ignore
+    copies = set()
+    for ln in (ROOT / "conf/gateway/Dockerfile.web").read_text(encoding="utf-8").splitlines():
+        parts = ln.split()
+        if parts[:1] == ["COPY"] and not any(p.startswith("--from") for p in parts):
+            copies.update(p for p in parts[1:-1] if not p.startswith("--"))
+    assert copies == WEB_COPIES                                                                                 # a new source is reviewed here
 
 
 # ---- supply chain: provenance, SBOM, scan and the threshold -------------------------------------------------------------------------------------------------------------------
