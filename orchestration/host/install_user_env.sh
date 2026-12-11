@@ -32,7 +32,9 @@
 #      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH, and restic (the small stores' backups,
 #      decision 0071: its release's .bz2, decompressed with bzip2) into ~/.local/bin, once its pin is filled in; for the role svc, Flyway's command-line
 #      tool (Community, Linux x64 with its own Java), unpacked into ~/.local/opt/flyway-<version> and started by ~/.local/bin/flyway, for
-#      the release's migration step (governance/host_tasks.py migrate); and for the role svc, Prometheus and otelcol-contrib (decision 0058),
+#      the release's migration step (governance/host_tasks.py migrate); for the role svc, psql 16 with its own libpq (the PostgreSQL project's
+#      Ubuntu .deb files, unpacked with dpkg-deb) into ~/.local/opt/psql-<version> and started by ~/.local/bin/psql, for the DSN route of
+#      dt/db/client.py (DT_DSN: the production estimate as pgdt_engine); and for the role svc, Prometheus and otelcol-contrib (decision 0058),
 #      each release archive unpacked into ~/.local/lib/pgdt/<name>, where the units of the metrics store run them.
 #      Once the account has an age key (~/.config/sops/age/keys.txt, mode 0600, made by the Lead on the host, never by this script),
 #      the sops creation rule ~/.config/pgdt/.sops.yaml: a file named *.sops.env is encrypted to that key's public recipient.
@@ -101,6 +103,14 @@ RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7  
 FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
 FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
 FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
+# psql (the role svc): PostgreSQL 16's client, the warehouse's major, and libpq of the same build. The PostgreSQL project publishes no
+# relocatable Linux tarball of psql 16, so these are its own apt builds (PGDG) for ESI's Ubuntu 22.04 (jammy), from apt-archive, which keeps
+# every version; each sha256 is that file's line in the archive's Packages index (the live jammy-pgdg indexes state the same digests).
+PSQL_VERSION=16.16-1.pgdg22.04+1                                                   # the Debian version of both .deb files: psql 16.16
+PSQL_URL=https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_${PSQL_VERSION}_amd64.deb
+PSQL_SHA256=e6693dd6e7542ed98e36989081d97d32d3e791f66c8c0ca8a8801c0d4047afe2       # postgresql-client-16_16.16-1.pgdg22.04+1_amd64.deb in https://apt-archive.postgresql.org/pub/repos/apt/dists/jammy-pgdg-archive/main/binary-amd64/Packages
+LIBPQ_URL=https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_${PSQL_VERSION}_amd64.deb
+LIBPQ_SHA256=b8e95acfb52edc7cdd8c6e8738f4cb15ba5a6b6af2fd4e485af8ca5c6671c27e      # libpq5_16.16-1.pgdg22.04+1_amd64.deb in https://apt-archive.postgresql.org/pub/repos/apt/dists/jammy-pgdg-archive/main/binary-amd64/Packages
 # Prometheus and otelcol-contrib (the role svc, decision 0058): not pinned yet. Each pin is the newest stable release on the day it is set, and
 # its sha256 is copied from that release's own published checksums file; until both are set, observability_tools installs nothing and says so.
 PROMETHEUS_VERSION=3.16.0                                                                # prometheus/prometheus, a v3 release
@@ -146,6 +156,8 @@ RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs t
 RESTIC_BIN="$LOCAL_BIN/restic"                    # db/restic_store.py runs this one, by its path (the roles svc and prd)
 FLYWAY_DIR="$HOME/.local/opt/flyway-$FLYWAY_VERSION"   # the unpacked archive (the role svc): one folder per version, this script's own
 FLYWAY_BIN="$LOCAL_BIN/flyway"                    # its wrapper: db/flyway/migrate.py runs the flyway on PATH (host_tasks.py migrate)
+PSQL_DIR="$HOME/.local/opt/psql-$PSQL_VERSION"    # the two unpacked .deb files (the role svc): one folder per version, this script's own
+PSQL_BIN="$LOCAL_BIN/psql"                        # its wrapper: dt/db/client.py runs the psql on PATH when DT_DSN is set
 PROMETHEUS_DIR="$HOME/.local/lib/pgdt/prometheus"            # the role svc: the unpacked release (prometheus, promtool); pgdt-prometheus.service runs it
 OTELCOL_DIR="$HOME/.local/lib/pgdt/otelcol-contrib"         # the role svc: the unpacked release; pgdt-otelcol.service runs it
 AGE_KEY="$HOME/.config/sops/age/keys.txt"         # the account's age key: made by the Lead on the host (RUNBOOK, "Staging on ESI"), never here
@@ -317,6 +329,7 @@ install_tools() {
   summary+=("age:      $AGE_VERSION, sha256 of the release asset, $AGE_BIN and age-keygen")
 
   if [ "$role" = svc ]; then flyway_tool; fi                       # the account whose release migrates the warehouse it owns
+  if [ "$role" = svc ]; then psql_tool; fi                         # the account that runs the production estimate over a DSN (DT_DSN)
   if [ "$role" = svc ]; then observability_tools; fi               # the account of the one metrics store (decision 0058)
   case "$role" in svc|prd) backup_tools; return 0 ;; esac         # the accounts that take backups; the devcontainer CLI is the role user's
 
@@ -417,6 +430,47 @@ REDGATE_DISABLE_TELEMETRY=true exec '$FLYWAY_DIR/flyway' \"\$@\""
     put_file "$FLYWAY_BIN" 755 "$wrapper"
   fi
   summary+=("flyway:   $FLYWAY_VERSION, sha256 of the release asset, $FLYWAY_DIR, started by $FLYWAY_BIN")
+}
+
+psql_tool() {     # the role svc: psql and its libpq, two .deb files checked against their pins, unpacked into ~/.local/opt, started by a wrapper in ~/.local/bin
+  local wrapper have major="${PSQL_VERSION%%.*}" release="${PSQL_VERSION%%-*}"
+  local exe="$PSQL_DIR/usr/lib/postgresql/$major/bin/psql" libs="$PSQL_DIR/usr/lib/x86_64-linux-gnu"
+  if [ -x "$exe" ] && [ "$(cat "$PSQL_DIR/.pgdt-sha256" 2> /dev/null)" = "$PSQL_SHA256 $LIBPQ_SHA256" ]; then
+    echo "ok: psql $PSQL_VERSION ($PSQL_DIR)"
+  elif ! command -v dpkg-deb > /dev/null; then
+    failed+=("psql: no dpkg-deb to unpack $(basename "$PSQL_URL") with (it is Debian's and Ubuntu's own); nothing was installed")
+    return 0
+  else
+    fetch "$PSQL_URL" "$work/psql.deb" sha256 "$PSQL_SHA256"
+    fetch "$LIBPQ_URL" "$work/libpq.deb" sha256 "$LIBPQ_SHA256"
+    if [ "$mode" = install ]; then                                     # dpkg-deb -x: the files only, no root, no package database
+      dpkg-deb -x "$work/psql.deb" "$work/psql"
+      dpkg-deb -x "$work/libpq.deb" "$work/psql"
+      printf '%s\n' "$PSQL_SHA256 $LIBPQ_SHA256" > "$work/psql/.pgdt-sha256"   # the pins it was unpacked from: a second run with them changes nothing
+    fi
+    if [ -e "$PSQL_DIR" ]; then run rm -rf "$PSQL_DIR"; fi              # this script's own unpacked copy, left unfinished: fetched again
+    run mkdir -p "$(dirname "$PSQL_DIR")"
+    run mv "$work/psql" "$PSQL_DIR"
+  fi
+  # The build looks for libpq in the system's folder; the wrapper names its own, so the host's libpq (if any) is never the one loaded.
+  wrapper="#!/bin/sh
+# Written by $MARK: psql $PSQL_VERSION (the PostgreSQL project's build) with the libpq unpacked beside it.
+LD_LIBRARY_PATH='$libs'\${LD_LIBRARY_PATH:+\":\$LD_LIBRARY_PATH\"}
+export LD_LIBRARY_PATH
+exec '$exe' \"\$@\""
+  if [ -e "$PSQL_BIN" ] && ! grep -qF "$MARK" "$PSQL_BIN"; then
+    failed+=("psql: $PSQL_BIN is not this script's; move it aside, then run this again")
+    return 0
+  fi
+  put_file "$PSQL_BIN" 755 "$wrapper"
+  if [ -x "$exe" ] && [ -x "$PSQL_BIN" ]; then                         # in place: it must start, with the host's own libraries
+    have="$("$PSQL_BIN" --version 2> /dev/null || true)"
+    case "$have" in
+      "psql (PostgreSQL) $release"|"psql (PostgreSQL) $release "*) echo "ok: $PSQL_BIN says $have" ;;
+      *) failed+=("psql: $PSQL_BIN does not start as psql $release (a library it needs is missing on this host? ldd $exe names it); the pin is built for Ubuntu 22.04") ;;
+    esac
+  fi
+  summary+=("psql:     $PSQL_VERSION, sha256 from PGDG's Packages index, $PSQL_DIR with its libpq, started by $PSQL_BIN")
 }
 
 unpack_tool() {   # unpack_tool <name> <version> <url> <sha256> <folder> <strip> <binary>: a release archive checked against its pin, unpacked into <folder>
