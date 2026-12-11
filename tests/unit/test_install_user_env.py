@@ -800,8 +800,8 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
     assert ht.unit_scripts(drill) == ["orchestration/liveness_ping.py", "db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
 
 
-# Issue #740: every backup unit, the pgBackRest check unit and the drill unit of pgdt-svc ping their own Healthchecks check for the whole run, as
-# pgdt-pub-backup-wsl does: one check per job class, so a success of one job never clears another's failure. The pgBackRest full, diff and incr
+# Issue #740: every backup unit, the pgBackRest check unit and the drill unit of pgdt-svc ping their own Healthchecks check for the whole run,
+# as pgdt-prd's do (#809): one check per job class, so a success of one job never clears another's failure. The pgBackRest full, diff and incr
 # backups ping nothing: the check unit's freshness judge fails on a newest backup over 26 h old or a newest full over 8 days (the outcome, not
 # each run), within the free plan's check limit.
 SVC_PINGS = {"pgdt-warehouse-backup.service": "warehouse-backup-svc", "pgdt-airflow-db-backup.service": "airflow-db-backup-svc",

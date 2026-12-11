@@ -492,7 +492,7 @@ def test_the_retention_is_the_warehouse_rule_over_the_archives_of_the_stack_and_
     assert sum("retention removed" in ln for ln in lines) == 81
 
 
-# ---- the nightly run (the WSL timer pgdt-keycloak-backup-wsl): the log and the dead-man ping ---------------------------------------------
+# ---- a run with --log and --healthcheck: the log and the dead-man ping ------------------------------------------------------------------
 
 @pytest.fixture
 def pings(monkeypatch):

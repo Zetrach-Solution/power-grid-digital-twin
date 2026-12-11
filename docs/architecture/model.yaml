@@ -544,14 +544,16 @@ deployment:
 host_jobs:
   # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, so they are listed in
   # `tasks` and add nothing to the drawn line. The check unit, the restore drill and pgdt-svc's three backups each ping their own -svc check;
-  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). The WSL warehouse and
-  # Airflow database backups' checks are retired (the free plan's check limit).
+  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). pgdt-prd's Keycloak and
+  # publication backups and its off-site copy ping their own -prd checks, which take the -wsl checks' slots when #468 makes pgdt-prd the
+  # serving site or at #744, whichever comes first. Until then the WSL Keycloak, publication and off-site timers ping their -wsl checks,
+  # kept outside CHECKS; the WSL warehouse and Airflow database backups' checks are retired (the free plan's check limit).
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
             off-site copy WSL timer, pgdt-warehouse-pitr-full (ESI), pgdt-warehouse-pitr-diff (ESI), pgdt-warehouse-pitr-incr (ESI),
             pgdt-warehouse-pitr-check (ESI)]
-    checks: [keycloak-backup-wsl, seal-backups, pub-backup-wsl, offsite-backup-wsl,
+    checks: [keycloak-backup-prd, seal-backups, pub-backup-prd, offsite-backup-prd,
              warehouse-backup-svc, airflow-db-backup-svc, offsite-backup-svc, warehouse-pitr-check-svc, restore-drill-svc]
   housekeeping:
     line: "retention 03:40"
