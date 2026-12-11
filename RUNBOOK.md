@@ -15,6 +15,25 @@ restores the clone; those changes reach main in a pull request, from a worktree 
 whose only change is the generation stamp of `docs/key_numbers.json` writes no patch. A kept patch shows as the check
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
+**The estimate's login (migrate_080, decision 0075).** The `estimate` task runs `persist_stage2_fy2024.py` as `pgdt_engine`, a login
+role that reads what the estimate reads, writes `lab_data.estimated_demand`, `lab_data.estimation_run` and the two run-registry logs,
+creates nothing and joins no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
+ALLOW_DB_WRITE=1`; every task's environment pins the first two empty. The path is the host setting `PGDT_ENGINE_DSN_FILE` of
+`pgdt-svc`'s host env file: a file outside the repository, mode 600, whose first line is the role's DSN with no password
+(`host=127.0.0.1 port=15432 dbname=<warehouse> user=pgdt_engine`); the password is in the account's `~/.pgpass`. `dt/db` reads the
+file and refuses docker exec for the role, a DSN with a password, or a DSN of another user. With the setting unset, a run with
+`estimate` true fails at that task, naming it. The run logs `as pgdt_engine (dsn)`. To set it up, once, in this order:
+
+1. `[Lead]` In the Airflow worker's environment on `pgdt-svc`, `command -v psql` names a client: persist loads through psql's `\copy`,
+   and `dt/db`'s DSN route runs the local client. Without one, stop here.
+2. `[Lead]` Write the DSN file and the pgpass line, and set `PGDT_ENGINE_DSN_FILE=` to the file's path in `pgdt-svc`'s host env file.
+3. `[Lead]` On the live `pgdt-db`, add `host all pgdt_engine all scram-sha-256` to pg_hba.conf before its reject line, then
+   `select pg_reload_conf()` (a new record gets it from `db/dev_database_init/record_hba.sh`).
+4. `[Lead]` Apply migration 080 by the release step ("Migrations through Flyway"), with no estimate or load running, then
+   `ALTER ROLE pgdt_engine PASSWORD ...` from the secret.
+5. `[Lead]` `python governance/check_role_grants.py --container pgdt-db`: the `engine` probes pass (they are skipped until 080 is applied).
+6. `[Lead]` The next run with `estimate` true, after a restore point, logs `as pgdt_engine (dsn)` and ends green.
+
 The commands are the fallback, run by hand in a checkout when Airflow is not available:
 
 ```bash
