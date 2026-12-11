@@ -16,7 +16,7 @@ whose only change is the generation stamp of `docs/key_numbers.json` writes no p
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
 A run with `estimate` true whose inputs moved since the last registration is refused by the run registry until the param
-`accept_input_change` holds the reason, which is recorded with the run's registration (`lab_data.run_registration.input_change`).
+`accept_input_change` holds the reason, which is recorded with the run's registration (the registry's `run_registration.input_change`).
 The known case is the first registration under input fingerprints: the registrations before it recorded no inputs, so every
 input counts as added.
 
