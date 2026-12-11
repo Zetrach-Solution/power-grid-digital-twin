@@ -2,9 +2,10 @@
 
 Five tasks, in order; a red task skips the ones after it:
 
-1. **sync_clone**: `orchestration/wsl/sync_clone.sh`, which fast-forwards the Linux clone to
-   `main` so the checks never run stale code. It changes the clone's code and, after a change of
-   `requirements_lock.txt`, rebuilds the clone's `.venv` from it; nothing else.
+1. **sync_clone**: `orchestration/wsl/sync_clone.sh`, which fast-forwards a clone on `main` (the WSL
+   host) so the checks never run stale code, and leaves a clone pinned to a release tag (an ESI account,
+   RUNBOOK "The clone of an ESI account") at that tag, saying so. It changes the clone's code and, after a
+   change of `requirements_lock.txt`, rebuilds the clone's `.venv` from it; nothing else.
 2. **check_contracts**: `governance/check_contracts.py`, every contract.
 3. **golden_check**: `governance/golden.py --check`, which re-reads the stored state
    and compares it with the frozen golden reference.
