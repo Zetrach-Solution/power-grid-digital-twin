@@ -10,6 +10,38 @@ Pending changes are fragments in changelog.d/data-platform/; see them with townc
 
 <!-- towncrier release notes start -->
 
+## [data-platform-0.6.8] - 2026-12-11
+
+The production estimate's own login can run end to end: the service account gets a pinned psql client, the role checker runs every probe as pgdt_engine, and pgdt_pipeline can record why a run is registered although its inputs moved (#559). The release step also migrates pgdt_pub on a host that declares it (#832).
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Added
+- **The service account gets a pinned psql 16** (#559). `orchestration/host/install_user_env.sh --role svc` now installs PostgreSQL 16's client
+  and its libpq from the PostgreSQL project's own Ubuntu 22.04 builds (`postgresql-client-16` and `libpq5` 16.16-1.pgdg22.04+1, from
+  apt-archive.postgresql.org), each `.deb` checked against the sha256 of the archive's Packages index before `dpkg-deb -x` unpacks it, with no
+  root, into `~/.local/opt/psql-<version>`. `~/.local/bin/psql` starts it with that libpq, so the DSN route of `dt/db/client.py` (the production
+  estimate as `pgdt_engine`) finds a psql on PATH; the installer checks that it starts as psql 16.16 and, when it does not, says so and points to `ldd`.
+- **The release step migrates pgdt_pub too** (#832). `governance/host_tasks.py migrate` runs the release's Flyway sequence (`validate`, `migrate`,
+  `info`, with `release_flags`) on each target the host declares: the warehouse always, then pgdt_pub when the host setting
+  `PGDT_PUB_MIGRATOR_DSN_FILE` is set (`db/flyway/pub.toml`). Every target's DSN must connect to 127.0.0.1 and is checked before any target is
+  migrated; each target runs under its own database write lock; the first failure names its target and no later target runs.
+  `db/pub/restore_drill.py --rehearse-handover` now also rehearses pgdt_pub's handover on the publication database's drill copy
+  (`handover_pub.sql`, then Flyway's baseline and the release's sequence with `pub.toml`), as it does for the warehouse.
+
+### Fixed
+- **The role checker's agent side runs every probe as pgdt_engine** (#559). Run over pgdt_engine's DSN on the warehouse of record, it stopped before its role probes: its check that the grid schema exists used `to_regclass`, which needs USAGE on `grid`, and pgdt_engine does not read the grid. The check now reads the catalogue. Its Japanese-text probe also failed on a correct answer, because dt/db runs a non-ASCII command on stdin in one transaction and psql's two warnings about the nested BEGIN and ROLLBACK were read as part of the result; the checker now drops them.
+
+  **A pgdt_pipeline run can register an estimate whose inputs moved** (#559). The run registry refuses such a run unless it is given a reason, and the DAG had no way to pass one: on the warehouse of record a manual run with `estimate` true stopped at the `estimate` task before it wrote anything, because the registrations of 2026-11-06 predate input fingerprints and recorded no inputs, so every input counted as added. The DAG now has the param `accept_input_change`, empty by default. Airflow renders it into the estimate task's environment, never into its command, and persist's command line passes it on as `DT_ACCEPT_INPUT_CHANGE`; the registry records it with the run's registration. `DT_ACCEPT_INPUT_CHANGE` is pinned empty in every task of every DAG, so an inherited value cannot reach persist.
+- **The GHCR publish job makes its glyph folder again** (#823). Since #806 the `publish` job of `build_images.yml` stopped at its inputs step on the
+  GitHub-hosted runner: `conf/gateway/prepare_glyphs.sh` ran the node image as root through a bind mount, so the 256 glyph files came out owned by root
+  and the runner user's cleanup of the scratch folder could not remove them. The script now runs the container as the invoking user
+  (`--user "$(id -u):$(id -g)"`, with `HOME=/tmp`) on a rootful Linux daemon; a rootless daemon (which maps the container's root to the invoking user
+  already, as `docker info` reports) and Docker Desktop off Linux take no `--user`. The cleanup is unchanged.
+- **The role checker skips the probes of `exp_estimation`, loudly, where the schema does not exist** (#842). The ESI warehouse of record has no
+  research schema `exp_estimation` (it lives on the frozen copy), so `governance/check_role_grants.py` reported three permanent FAILs there that
+  were the missing schema, not a privilege. A probe that names `exp_estimation.` is now printed as `SKIP ... (the schema exp_estimation does not
+  exist on this database)` on both the superuser and the agent side, through the same mechanism as the grid and `pgdt_engine` skips; a skip is
+  never counted as a pass. `role_probes.EXP_PRESENT_SQL` asks the question from `pg_catalog` only, so no role needs USAGE on the schema to ask.
 ## [data-platform-0.6.7] - 2026-12-11
 
 The last check of the Flyway handover (#552): the migration ledger is the release tool's own bookkeeping, out of C43's scope by a named rule, so the contracts can pass on the warehouse of record.
