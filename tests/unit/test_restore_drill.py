@@ -1172,3 +1172,234 @@ def test_the_pub_rehearsal_refuses_an_unpinned_flyway_image_before_anything_runs
     docker = PubHandoverDocker()
     assert drill(monkeypatch, tmp_path, docker, "--rehearse-handover") == 1
     assert "is not the sha256 digest of flyway/flyway:" in capsys.readouterr().out and docker.calls == []
+
+
+# ---- the major upgrade rehearsal on the warehouse drill copy (--upgrade-to 18, #786) ------------------------------------------------------------------
+
+UP_IMAGE = "pgdt-pg-upgrade:16-to-18"
+NEW_IMAGE = "pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest2.60.0"
+CONTROLDATA = ("pg_control version number:            1300\nDatabase cluster state:               shut down\n"
+               "Bytes per WAL segment:                16777216\nData page checksum version:           0\n")
+TEMPLATE = "UTF8|C|C|c"
+OLD_EXT = {"plpgsql": "1.0", "postgis": "3.4.2", "postgis_raster": "3.4.2", "h3": "4.2.2", "h3_postgis": "4.2.2"}
+NEW_EXT = {"plpgsql": "1.0", "postgis": "3.7.0", "postgis_raster": "3.7.0", "h3": "4.2.3", "h3_postgis": "4.2.3"}
+
+
+def volumes_of(argv):
+    return [argv[i + 1] for i, a in enumerate(argv) if a in ("-v", "--volume")]
+
+
+class UpgradeDocker(WhDocker):
+    """WhDocker, and the named throwaway volumes, pg_controldata, the upgraded copy's facts, its writing sessions (the extension updates) and the throwaway
+    stanza's info. `stays` are extensions no update moves; `histories` are the database versions the throwaway stanza's info lists."""
+
+    def __init__(self, stays=(), histories=("16", "18"), volumes=None, **kw):
+        super().__init__(**kw)
+        self.volumes, self.stays, self.histories, self.writes = dict(volumes or {}), set(stays), list(histories), []
+
+    def psql(self, cmd, data):
+        sql = (data or b"").decode("utf-8")
+        if container_of(cmd) == d.WH_DRILL and apply_pub.READ_ONLY_OPTIONS not in cmd:          # the extension updates, in the copy only
+            assert "-1" in cmd
+            self.writes.append(sql)
+            return ok()
+        if sql == d.TEMPLATE_SQL:
+            return ok(f"template|{TEMPLATE}\n".encode())
+        if sql == d.UPGRADE_SQL:
+            have = {e: (NEW_EXT[e] if self.writes and e not in self.stays else v) for e, v in OLD_EXT.items()}
+            return ok(("version|180001\n" + "".join(f"ext {e}|{have[e]}|{NEW_EXT[e]}\n" for e in OLD_EXT)).encode())
+        return super().psql(cmd, data)
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        if cmd[:2] == ["docker", "volume"]:
+            self.calls.append((cmd, env))
+            verb, name = cmd[2], cmd[-1]
+            if verb == "inspect":
+                return ok(self.volumes[name].encode() + b"\n") if name in self.volumes else ok(stderr=f"Error: no such volume: {name}".encode(), code=1)
+            if verb == "create":
+                self.volumes[name] = cmd[cmd.index("--label") + 1].split("=", 1)[1]
+            if verb == "rm":
+                assert not self.containers, "a volume is removed only after the containers"
+                self.volumes.pop(name)
+            return ok()
+        if cmd[:2] == ["docker", "exec"] and "pg_controldata" in cmd:
+            self.calls.append((cmd, env))
+            return ok(CONTROLDATA.encode())
+        if cmd[:2] == ["docker", "exec"] and f"--stanza={d.WH_UPGRADE_STANZA}" in cmd and "info" in cmd:
+            self.calls.append((cmd, env))
+            return ok(json.dumps([{"name": d.WH_UPGRADE_STANZA, "db": [{"id": i + 1, "version": v} for i, v in enumerate(self.histories)]}]).encode())
+        return super().__call__(cmd, input, env, **kw)
+
+
+def upgrade_drill(monkeypatch, tmp_path, docker, free=500 * GIB, *args):
+    return wh_drill(monkeypatch, tmp_path, docker, free, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE, *args)
+
+
+def test_the_upgrade_containers_are_throwaways_without_network_on_the_named_volume_and_only_the_drill_sees_the_live_repository_read_only():
+    drill = d.drill_run_argv(WH_IMAGE, WH_REPO_VOLUME, upgrade=True)
+    assert volumes_of(drill) == [f"{WH_REPO_VOLUME}:/var/lib/pgbackrest:ro", "pgdt_wh_drill_data:/var/lib/postgresql/data",
+                                 "pgdt_wh_drill_repo:/var/lib/pgbackrest-upgrade"], "the 16 PGDATA is the volume's root, as on the record"
+    up = d.wh_argv(d.WH_UPGRADE, UP_IMAGE, [f"{d.WH_VOLUME}:{d.WH_ROOT}"], d.datadir(18), key=False)
+    for argv in (drill, up):
+        assert argv[argv.index("--label") + 1] == "pgdt.throwaway=true" and argv[argv.index("--network") + 1] == "none"
+        assert not [a for a in argv if a in ("-p", "-P") or a.startswith("--publish")] and argv[-1] == "infinity"
+    assert volumes_of(up) == ["pgdt_wh_drill_data:/var/lib/postgresql"] and d.WH_KEY_ENV not in up and "PGBACKREST_PG1_PATH=/var/lib/postgresql/18/data" in up
+    assert d.WH_UPGRADE in d.DRILL_CONTAINERS and set(d.WH_VOLUMES) == {"pgdt_wh_drill_data", "pgdt_wh_drill_repo"}
+
+
+def test_initdb_takes_the_old_clusters_encoding_locale_segment_size_and_checksum_setting():
+    argv = d.initdb_argv(CONTROLDATA, TEMPLATE, 18)
+    assert argv[:3] == ["/usr/lib/postgresql/18/bin/initdb", "-D", "/var/lib/postgresql/18/data"] and argv[argv.index("-U") + 1] == d.dd.SUPERUSER
+    assert {"--encoding=UTF8", "--lc-collate=C", "--lc-ctype=C", "--locale-provider=libc", "--wal-segsize=16", "--no-data-checksums"} <= set(argv)
+    on = d.initdb_argv(CONTROLDATA.replace("version:           0", "version:           1"), TEMPLATE, 18)
+    assert "--data-checksums" in on and "--no-data-checksums" not in on, "18's default is on: a 16 cluster without checksums needs it said"
+    for controldata, template in ((CONTROLDATA, "UTF8|und|und|i"), ("Database cluster state: shut down\n", TEMPLATE)):
+        with pytest.raises(SystemExit):
+            d.initdb_argv(controldata, template, 18)
+
+
+def test_pg_upgrade_checks_with_link_first_then_links_with_jobs_and_pgbackrest_names_only_the_throwaway_stanza():
+    check, run = d.pg_upgrade_argv(18, True), d.pg_upgrade_argv(18, False)
+    assert check[:7] == ["docker", "exec", "-u", "postgres", "-w", "/var/lib/postgresql", d.WH_UPGRADE]
+    for argv in (check, run):
+        pairs = {argv[i]: argv[i + 1] for i in range(len(argv) - 1) if argv[i] in ("-b", "-B", "-d", "-D")}
+        assert pairs == {"-b": "/usr/lib/postgresql/16/bin", "-B": "/usr/lib/postgresql/18/bin", "-d": "/var/lib/postgresql/16/data", "-D": "/var/lib/postgresql/18/data"}
+        assert "--link" in argv
+    assert "--check" in check and "--check" not in run and "--jobs=4" in run
+    for text in (" ".join(d.backrest_argv("stanza-create")), d.upgraded_options()):
+        assert "--stanza=pgdt-upgrade-drill" in text and "--repo1-path=/var/lib/pgbackrest-upgrade" in text and d.dd.PITR_STANZA not in text
+    assert "archive_mode=on" in d.upgraded_options() and "max_connections=200" in d.upgraded_options()
+    script = d.move_argv()[-1]
+    assert "cd /var/lib/postgresql/data;" in script and "mv -t 16/data" in script and "! -name 16" in script and " cp " not in script
+
+
+def test_the_extensions_are_updated_where_installed_and_judged_at_the_new_images_default_version():
+    assert d.extension_updates({"plpgsql", "postgis", "h3"}) == ["SELECT postgis_extensions_upgrade();", "ALTER EXTENSION h3 UPDATE;"]
+    facts = {"version": "180001", "ext postgis": "3.7.0|3.7.0", "ext h3": "4.2.3|4.2.3"}
+    assert d.judge_upgrade(facts, 18) == ([], [])
+    failures, collations = d.judge_upgrade(dict(facts, version="160010", **{"ext h3": "4.2.2|4.2.3", "collation pub.t.name": "en_US"}), 18)
+    assert failures == ["server_version_num is '160010', not 18xxxx", "the extension h3 is at 4.2.2, not the new image's default 4.2.3"]
+    assert collations == ["pub.t.name (en_US)"]
+
+
+def test_the_downtime_is_the_five_steps_of_the_window_with_analyze_and_pgbackrest_apart():
+    lines = d.downtime_report({"stop": 3, "move": 0.2, "pg_upgrade": 50, "start": 4, "extension updates": 3, "analyze": 120, "pgbackrest": 900})
+    assert lines[0] == "downtime: stop 3 s, move 0 s, pg_upgrade 50 s, start 4 s, extension updates 3 s; total 60 s (1.0 min)"
+    assert "ANALYZE" in lines[1] and "120 s" in lines[1] and "900 s" in lines[2]
+
+
+def test_a_clean_upgrade_rehearsal_runs_its_steps_in_order_and_removes_its_containers_and_volumes(monkeypatch, tmp_path, capsys):
+    docker = UpgradeDocker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 0
+    out = capsys.readouterr().out
+    assert out.splitlines()[-1] == "warehouse restore drill and 16 to 18 upgrade rehearsal of pgdt-warehouse clean: 7,378 rows in 2 tables"
+    assert re.search(r"^downtime: stop \d+ s, move \d+ s, pg_upgrade \d+ s, start \d+ s, extension updates \d+ s; total \d+ s", out, re.M)
+    assert "columns with an explicit collation other than C or POSIX: none" in out and WH_KEY not in out
+    calls = [c for c, _ in docker.calls]
+
+    def first(pred):
+        return next(i for i, c in enumerate(calls) if pred(c))
+    order = [first(lambda c: c[:3] == ["docker", "volume", "create"]),
+             first(lambda c: c[:2] == ["docker", "run"] and WH_IMAGE in c),
+             first(lambda c: "restore" in c and "pgbackrest" in c),
+             first(lambda c: "stanza-create" in c),
+             first(lambda c: "pg_ctl" in c and "stop" in c),
+             first(lambda c: c == d.move_argv()),
+             first(lambda c: c == ["docker", "rm", "-f", "-v", d.WH_DRILL]),
+             first(lambda c: c[:2] == ["docker", "run"] and UP_IMAGE in c),
+             first(lambda c: any(a.endswith("/initdb") for a in c)),
+             first(lambda c: c == d.pg_upgrade_argv(18, True)),
+             first(lambda c: c == d.pg_upgrade_argv(18, False)),
+             first(lambda c: c[:2] == ["docker", "run"] and NEW_IMAGE in c),
+             first(lambda c: "stanza-upgrade" in c and "--no-online" in c),
+             first(lambda c: "pg_ctl" in c and "start" in c and "/var/lib/postgresql/18/data" in c),
+             first(lambda c: "vacuumdb" in c),
+             first(lambda c: "backup" in c and "--type=full" in c)]
+    assert order == sorted(order), order
+    assert docker.writes == ["SELECT postgis_extensions_upgrade();", "ALTER EXTENSION h3 UPDATE;", "ALTER EXTENSION h3_postgis UPDATE;"]
+    new = next(c for c in calls if c[:2] == ["docker", "run"] and NEW_IMAGE in c)
+    assert not [v for v in volumes_of(new) if WH_REPO_VOLUME in v], "the live repository is not mounted where the upgraded copy archives"
+    assert all("info" in c or "psql" in c for c in calls if WH_LIVE in c and c[:2] == ["docker", "exec"]), "the running warehouse is only read"
+    assert docker.containers == {} and docker.volumes == {}
+    removals = [c for c in calls if c[:2] == ["docker", "rm"] or c[1:3] == ["volume", "rm"]]
+    assert removals[-3:] == [["docker", "rm", "-f", "-v", d.WH_DRILL], ["docker", "volume", "rm", "pgdt_wh_drill_data"], ["docker", "volume", "rm", "pgdt_wh_drill_repo"]]
+
+
+@pytest.mark.parametrize("docker, expected", [
+    (lambda: UpgradeDocker(stays={"h3"}), "FAIL: the extension h3 is at 4.2.2, not the new image's default 4.2.3"),
+    (lambda: UpgradeDocker(histories=("18",)), "FAIL: the throwaway stanza holds the database histories ['18'], not 16 then 18"),
+])
+def test_an_upgrade_that_goes_wrong_is_a_fail_line_and_everything_is_still_removed(monkeypatch, tmp_path, capsys, docker, expected):
+    docker = docker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert expected in [ln.strip() for ln in lines] and "upgrade rehearsal of pgdt-warehouse FAILED" in lines[-1]
+    assert docker.containers == {} and docker.volumes == {}
+
+
+def test_a_copy_that_is_not_whole_is_not_upgraded_and_an_unlabelled_volume_stops_the_drill_before_anything(monkeypatch, tmp_path, capsys):
+    docker = UpgradeDocker(copy=dict(WH_COPY, policies="13"))
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 1
+    assert "upgrade rehearsal: not run, the restore did not come back whole" in capsys.readouterr().out
+    assert not [c for c, _ in docker.calls if "stanza-create" in c] and docker.volumes == {} and docker.containers == {}
+    docker = UpgradeDocker(volumes={d.WH_VOLUME: ""})
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 1
+    assert "refusing to remove pgdt_wh_drill_data: it does not carry the label" in capsys.readouterr().out
+    assert not [c for c, _ in docker.calls if c[:2] == ["docker", "run"] or c[1:3] in (["volume", "create"], ["volume", "rm"])]
+    assert d.remove_drill("pgdt-db-data", volume=True).startswith("refusing to remove pgdt-db-data: this drill removes only its own volumes")
+
+
+def test_the_upgrade_needs_room_for_a_full_backup_beside_the_copy(monkeypatch, tmp_path, capsys):
+    assert upgrade_drill(monkeypatch, tmp_path, UpgradeDocker(), free=125 * GIB) == 1      # 1.2 x 100 GiB plus the 30 GiB full: 150 GiB
+    assert "plus a full backup's repository size (30.0 GiB)" in capsys.readouterr().out
+    assert d.space_problem(150 * GIB, 100 * GIB, 30 * GIB) is None
+
+
+def test_the_upgrade_options_go_together_and_with_pgbackrest_only(capsys):
+    base = ["--pgbackrest", WH_STANZA, "--container", WH_LIVE]
+    for argv in (base + ["--upgrade-to", "18"], base + ["--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
+                 ["--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
+                 base + ["--upgrade-to", "19", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
+                 base + ["--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE, "--rehearse-handover"],
+                 base + ["--build"], ["--build"]):
+        with pytest.raises(SystemExit) as e:
+            d.main(argv)
+        assert e.value.code == 2
+    capsys.readouterr()
+
+
+def test_build_builds_the_rehearsals_three_images_through_build_image_before_anything_is_restored(monkeypatch, tmp_path, capsys):
+    docker = UpgradeDocker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--build") == 0
+    out = capsys.readouterr().out
+    calls = [c for c, _ in docker.calls]
+    builds = [c for c in calls if c[:2] == ["docker", "build"]]
+    assert builds == d.build_image.rehearsal_commands("18", UP_IMAGE, NEW_IMAGE)
+    assert [b[b.index("-t") + 1] for b in builds] == ["pgdt-postgis-h3:18-3.7-h3.4.2.3", UP_IMAGE, NEW_IMAGE]
+    assert builds[-1][builds[-1].index("--build-arg") + 1] == "BASE=pgdt-postgis-h3:18-3.7-h3.4.2.3", "the pgBackRest layer goes on the 18 server just built"
+    last_build = calls.index(builds[-1])
+    assert last_build < next(i for i, c in enumerate(calls) if "pgbackrest" in c and "info" in c), "built before the drill reads the repository"
+    assert all(c[:2] != ["docker", "build"] for c in calls[last_build + 1:])
+    assert "$ docker build --no-cache" in out and out.splitlines()[-1].endswith("upgrade rehearsal of pgdt-warehouse clean: 7,378 rows in 2 tables")
+    docker = UpgradeDocker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 0 and not [c for c, _ in docker.calls if c[:2] == ["docker", "build"]], "no --build, no build"
+    capsys.readouterr()
+
+
+def test_a_build_that_fails_or_a_new_image_tag_it_cannot_build_stops_the_drill_before_anything_is_restored(monkeypatch, tmp_path, capsys):
+    class FailingBuild(UpgradeDocker):
+        def __call__(self, cmd, input=None, env=None, **kw):
+            if list(cmd)[:2] == ["docker", "build"] and "--target" in cmd:
+                self.calls.append((list(cmd), env))
+                return ok(code=1)
+            return super().__call__(cmd, input, env, **kw)
+    docker = FailingBuild()
+    assert upgrade_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--build") == 1
+    assert capsys.readouterr().out.splitlines()[-1] == f"FAIL: docker build of {UP_IMAGE} failed (exit 1)"
+    assert len([c for c, _ in docker.calls if c[:2] == ["docker", "build"]]) == 2, "the pgBackRest layer is not built on a failed build"
+    assert not [c for c, _ in docker.calls if "pgbackrest" in c or c[:2] == ["docker", "run"]] and docker.containers == {}
+    docker = UpgradeDocker()
+    assert wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", "pgdt-postgis-h3:16-3.4",
+                    "--build") == 1
+    assert "is not <name>:18-<versions>-pgbackrest<v>" in capsys.readouterr().out and docker.calls == [], "refused before Docker is asked"

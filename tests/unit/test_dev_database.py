@@ -1308,9 +1308,9 @@ def test_the_system_identifier_is_the_one_dbt_pins():
 
 def test_the_image_tag_the_profile_names_is_the_dockerfile_s_and_its_pin_is_the_tags(esi):
     text = (REPO / "db" / "pgbackrest" / "Dockerfile").read_text(encoding="utf-8")
-    assert f"-t {d.PITR_IMAGE} " in text and f"FROM {d.IMAGE}\n" in text
+    assert f"-t {d.PITR_IMAGE} " in text and text.startswith(f"ARG BASE={d.IMAGE}\nFROM ${{BASE}}\n")   # the 16 image unless a build names another base
     version = d.PITR_IMAGE.rsplit("-pgbackrest", 1)[1]
-    assert re.search(rf"pgbackrest={re.escape(version)}-\S+", text) and "apt-archive.postgresql.org" in text
+    assert re.search(rf"bullseye\) pin={re.escape(version)}-\S+", text) and "apt-archive.postgresql.org" in text
 
 
 def test_upgrade_check_reports_only_and_writes_nothing(pitr, monkeypatch, capsys):

@@ -4,6 +4,7 @@
     python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE] [--rehearse-handover]  # the publication database (DT_PUB_CONTAINER)
     python db/pub/restore_drill.py --keycloak STACK [--archive FILE] [--stage DIR] [--env-file FILE]       # Keycloak's PostgreSQL of a stack (prd)
     python db/pub/restore_drill.py --pgbackrest STANZA --container NAME [--env-file FILE] [--rehearse-handover]   # the warehouse of record's pgBackRest repository (pgdt-db)
+    python db/pub/restore_drill.py --pgbackrest STANZA --container NAME --upgrade-to 18 [--build] --upgrade-image TAG --new-image TAG   # and the major upgrade on its copy
     python db/pub/restore_drill.py --restic airflow [--env-file FILE]                                          # a small store's restic repository (pgdt_airflow_db)
 
 A backup nobody has restored is a hope. This does RUNBOOK.md's "Restore" end to end and says how long it took, so the recovery time is measured, not guessed, and how
@@ -55,6 +56,21 @@ rehearsed on the copy, which keeps the warehouse of record's system_identifier, 
      sequence with its own flags (db/flyway/migrate.py's release_flags): validate, migrate (every file above it) and info; then a second migrate that
      must apply nothing; the password reaches Flyway by environment name;
  10. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
+With --upgrade-to 18 --upgrade-image TAG --new-image TAG (#786; by hand, never by the timer), the copy lives on the labelled named volume pgdt_wh_drill_data,
+mounted at the 16 PGDATA as the record's data volume is, and only when it came back whole is the major upgrade of the production cut rehearsed on it.
+With --build, the three images it runs are built first, --no-cache, before anything is restored (db/build_image.py's rehearsal_commands): the 18
+server image (the --new-image tag without its -pgbackrest<v> suffix), --upgrade-image (db/Dockerfile's `upgrade` target) and --new-image
+(db/pgbackrest/Dockerfile on the 18 server image); a build that fails stops the drill. Without it, the images must exist:
+  U1. `pgbackrest stanza-create` of a throwaway stanza (pgdt-upgrade-drill) in a throwaway repository volume (pgdt_wh_drill_repo), never the live ones;
+  U2. stop the copy cleanly, read pg_controldata, and move the 16 cluster into 16/data on the same volume (one mv, the cut's step);
+  U3. in pgdt_wh_upgrade from --upgrade-image, --network none, the volume at /var/lib/postgresql: initdb of 18/data with the old cluster's encoding, locale,
+      WAL segment size and checksum setting, `pg_upgrade --link --check`, `pg_upgrade --link --jobs 4` (its output printed), the old pg_hba.conf carried over;
+  U4. pgdt_wh_drill again, from --new-image: `stanza-upgrade --no-online`, start the 18 server (archive_mode on, into the throwaway stanza only), update
+      PostGIS (postgis_extensions_upgrade), h3 and h3_postgis where installed, then `vacuumdb --all --analyze-in-stages --missing-stats-only`;
+  U5. judge the 18 copy as step 4 judges the 16 one, every table's rows equal to the 16 copy's, server_version_num 18xxxx, each extension at its default version;
+  U6. a full backup of the 18 copy into the throwaway stanza, whose `info` must show the database histories 16 then 18;
+  U7. print the downtime as the operator sees it (stop, move, pg_upgrade, start, extension updates, and their total), ANALYZE and pgBackRest apart, and the
+      columns with an explicit collation other than C or POSIX (expected: none).
 A small store's restic repository (--restic KIND, decision 0071; Airflow's metadata database, `airflow`, by hand as pgdt-svc):
   1. read the newest snapshot of the kind (db/restic_store.py snapshots, the backups' key as RESTIC_PASSWORD in restic's environment only): its age at
      the drill's start is the recovery point;
@@ -64,9 +80,10 @@ A small store's restic repository (--restic KIND, decision 0071; Airflow's metad
   4. count the rows of every table on both sides, the running side in read-only sessions: a missing table or more rows in the copy fails, fewer is
      information (Airflow writes all the time);
   5. print the recovery time (restore, counts, total) and the recovery point.
-Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill, pgdt_wh_drill, pgdt_airflow_drill), by its own name, and only when it carries the label
-pgdt.throwaway=true that db/rehearsal/lib.sh gives every throwaway: an unlabelled container of that name is left alone and the drill stops. `docker rm -v` removes
-its anonymous data volume with it. The staging folder is deleted at the end; an archive is never moved or deleted. The running databases are only read, in read-only
+Only a drill container is ever written, started or removed (DRILL_CONTAINERS: pgdt_pub_drill, pgdt_kc_drill, pgdt_wh_drill, pgdt_wh_upgrade, pgdt_airflow_drill), by its own
+name, and only when it carries the label pgdt.throwaway=true that db/rehearsal/lib.sh gives every throwaway: an unlabelled container of that name is left alone and the
+drill stops. `docker rm -v` removes its anonymous data volume with it; the two named volumes of --upgrade-to (WH_VOLUMES) are removed after the containers, by the
+same rule. The staging folder is deleted at the end; an archive is never moved or deleted. The running databases are only read, in read-only
 sessions (default_transaction_read_only, given to the container as apply_pub's read-only mode gives it). Every failure is a line `FAIL: ...` and exit 1; a clean
 drill's last line says `clean`, with the recovery time and the archive's age.
 """
@@ -89,6 +106,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "flyway")]      #
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
 import archive_keycloak as akc  # noqa: E402
 import archive_pub as ap  # noqa: E402
+import build_image  # noqa: E402  (db/build_image.py: the images of --upgrade-to, built with --build)
 import dev_database as dd  # noqa: E402  (the warehouse's server settings and database name, for the pgBackRest drill)
 import migrate as flyway_migrate  # noqa: E402  (db/flyway/migrate.py: the warehouse's Flyway configuration and the files above its baseline)
 import restic_store  # noqa: E402  (db/restic_store.py: the small stores' restic repository, for the --restic drill)
@@ -100,9 +118,13 @@ from dt import paths  # noqa: E402
 DRILL = "pgdt_pub_drill"
 KC_DRILL = "pgdt_kc_drill"
 WH_DRILL = "pgdt_wh_drill"                      # the warehouse of record's restore drill from its pgBackRest repository (--pgbackrest)
+WH_UPGRADE = "pgdt_wh_upgrade"                  # the pg_upgrade throwaway of the major upgrade rehearsal (--upgrade-to)
 # The small stores' restic drills (--restic KIND, decision 0071): {kind: the running container, the drill copy, the role and the database}.
 RESTIC_DRILLS = {"airflow": {"live": "pgdt_airflow_db", "drill": "pgdt_airflow_drill", "user": "airflow", "db": "airflow"}}
-DRILL_CONTAINERS = (DRILL, KC_DRILL, WH_DRILL, *(d["drill"] for d in RESTIC_DRILLS.values()))   # the only containers this script starts or removes
+DRILL_CONTAINERS = (DRILL, KC_DRILL, WH_DRILL, WH_UPGRADE, *(d["drill"] for d in RESTIC_DRILLS.values()))   # the only containers this script starts or removes
+WH_VOLUME = "pgdt_wh_drill_data"                # --upgrade-to: the copy's named data volume, the 16 PGDATA at its root as on the record's data volume
+WH_UPGRADE_REPO = "pgdt_wh_drill_repo"          # --upgrade-to: a throwaway pgBackRest repository, never the live one
+WH_VOLUMES = (WH_VOLUME, WH_UPGRADE_REPO)       # the only volumes this script creates or removes
 THROWAWAY = ("pgdt.throwaway", "true")          # db/rehearsal/lib.sh's label: a container without it is never removed
 DATABASE = "pgdt_pub"
 SCHEMAS = ("pub", "pub_internal", "metadata", "tenancy")
@@ -130,21 +152,26 @@ def psql_in(container, sql=None, data=None, **session):
 
 # ---- the drill containers: started and removed here only ------------------------------------------------------------------------------------
 
-def remove_drill(name):
+def remove_drill(name, volume=False):
     """None once no container `name` is left, else why it was left alone. Only a drill container (DRILL_CONTAINERS) that carries db/rehearsal/lib.sh's
-    label pgdt.throwaway=true is removed, with its anonymous data volume (docker rm -v); a running database, or any other name, is refused before Docker is asked."""
-    if name not in DRILL_CONTAINERS:
-        return f"refusing to remove {name}: this drill removes only its own containers {', '.join(DRILL_CONTAINERS)}"
-    label = "{{ index .Config.Labels " + f'"{THROWAWAY[0]}"' + " }}"
-    r = subprocess.run(["docker", "inspect", "--format", label, name], capture_output=True, timeout=60)
+    label pgdt.throwaway=true is removed, with its anonymous data volume (docker rm -v); a running database, or any other name, is refused before Docker is asked.
+    With `volume`, the same rule for one of the upgrade rehearsal's named volumes (WH_VOLUMES), which docker rm -v leaves."""
+    allowed, kind = (WH_VOLUMES, "volumes") if volume else (DRILL_CONTAINERS, "containers")
+    if name not in allowed:
+        return f"refusing to remove {name}: this drill removes only its own {kind} {', '.join(allowed)}"
+    docker = ["docker", "volume"] if volume else ["docker"]
+    label = "{{ index ." + ("Labels" if volume else "Config.Labels") + f' "{THROWAWAY[0]}"' + " }}"
+    r = subprocess.run([*docker, "inspect", "--format", label, name], capture_output=True, timeout=60)
     if r.returncode != 0:
         err = r.stderr.decode("utf-8", "replace")
-        return None if "no such" in err.lower() else f"docker inspect {name} failed (exit {r.returncode}): {err.strip()[-300:]}"
+        return None if "no such" in err.lower() else f"{' '.join(docker)} inspect {name} failed (exit {r.returncode}): {err.strip()[-300:]}"
     if r.stdout.decode("utf-8", "replace").strip() != THROWAWAY[1]:
         return f"refusing to remove {name}: it does not carry the label {'='.join(THROWAWAY)}, so no drill made it; it is left as it is"
-    r = subprocess.run(["docker", "rm", "-f", "-v", name], capture_output=True, timeout=300)
+    # a container goes with its anonymous volume (docker rm -f -v); a named volume is removed on its own
+    rm = ["docker", "volume", "rm", name] if volume else ["docker", "rm", "-f", "-v", name]
+    r = subprocess.run(rm, capture_output=True, timeout=300)
     if r.returncode != 0:
-        return f"docker rm -f -v {name} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
+        return f"{' '.join(rm)} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
     return None
 
 
@@ -365,6 +392,11 @@ def keycloak_drill(a, step):
 WH_DATA = "/var/lib/postgresql/data"
 WH_REPO = "/var/lib/pgbackrest"                 # where the live container mounts its repository volume, and the drill, read-only
 WH_KEY_ENV = "PGBACKREST_REPO1_CIPHER_PASS"      # the repository's cipher key reaches the drill container by this name, never on a command line
+WH_ROOT = "/var/lib/postgresql"                  # --upgrade-to: where the 18 images mount WH_VOLUME (their VOLUME); the 16 cluster is moved to 16/data in it
+WH_UPGRADE_REPO_PATH = "/var/lib/pgbackrest-upgrade"   # where WH_UPGRADE_REPO is mounted, beside the live repository, never over it
+WH_UPGRADE_STANZA = "pgdt-upgrade-drill"         # the throwaway stanza in WH_UPGRADE_REPO, never the live one
+WH_OLD = 16                                      # the major the warehouse runs (db/Dockerfile)
+WH_UPGRADE_JOBS = 4                              # pg_upgrade --jobs, as pgbackrest.conf's process-max
 WH_SERVER_LOG = "/tmp/drill_server.log"         # the copy's server log (pg_ctl -l), whose tail a failed psql call in the copy prints
 WH_LOG_LINES = 30
 WH_SPACE = 1.2                                   # free space on Docker's data root, as a multiple of the newest backup's database size
@@ -441,13 +473,15 @@ def newest_backup(info, stanza):
     return backups[-1]
 
 
-def space_problem(free, size):
-    """None when `free` bytes on Docker's data root are at least WH_SPACE times the newest backup's database size `size`, else why the drill must not start."""
+def space_problem(free, size, full=0):
+    """None when `free` bytes on Docker's data root are at least WH_SPACE times the newest backup's database size `size`, plus `full`, the repository size of
+    the newest full backup (--upgrade-to takes one into its throwaway repository), else why the drill must not start."""
     if free is None:
         return "the free space on Docker's data root cannot be measured by this account: refusing to start a restore that may fill the disk"
-    if free < WH_SPACE * size:
+    if free < WH_SPACE * size + full:
+        plus = f" plus a full backup's repository size ({full / 2**30:,.1f} GiB)" if full else ""
         return (f"the free space on Docker's data root, {free / 2**30:,.1f} GiB, is under {WH_SPACE} times the newest backup's database size "
-                f"({size / 2**30:,.1f} GiB): refusing to start a restore that may fill the disk")
+                f"({size / 2**30:,.1f} GiB){plus}: refusing to start a restore that may fill the disk")
     return None
 
 
@@ -459,11 +493,20 @@ def restore_argv(container, stanza):
             "restore"]
 
 
-def drill_run_argv(image, repo_volume):
-    """`docker run` of the drill container: labelled throwaway, no network, no published port, an anonymous data volume (the image's own), the live repository volume
-    mounted read-only, and only the names of the key and of the data path in the environment. The server is started by the drill after the restore."""
-    return ["docker", "run", "-d", "--name", WH_DRILL, "--label", "=".join(THROWAWAY), "--network", "none", "--shm-size=1g",
-            "-e", WH_KEY_ENV, "-e", f"PGBACKREST_PG1_PATH={WH_DATA}", "--volume", f"{repo_volume}:{WH_REPO}:ro", "--entrypoint", "sleep", image, "infinity"]
+def wh_argv(name, image, mounts, pgdata=WH_DATA, key=True):
+    """`docker run` of a container of this drill: labelled throwaway, no network, no published port, the volumes `mounts` and no other but the image's anonymous
+    one, and only the names of the key (when `key`) and of the data path in the environment. Its servers and tools are started by docker exec."""
+    return ["docker", "run", "-d", "--name", name, "--label", "=".join(THROWAWAY), "--network", "none", "--shm-size=1g",
+            *(["-e", WH_KEY_ENV] if key else []), "-e", f"PGBACKREST_PG1_PATH={pgdata}", *[a for m in mounts for a in ("--volume", m)],
+            "--entrypoint", "sleep", image, "infinity"]
+
+
+def drill_run_argv(image, repo_volume, upgrade=False):
+    """`docker run` of the drill container: an anonymous data volume (the image's own) and the live repository volume mounted read-only. With `upgrade`, the
+    named throwaway WH_VOLUME at the 16 image's PGDATA instead (the record's layout: the volume's root is PGDATA, and the image's VOLUME is not shadowed by an
+    anonymous one) and the throwaway repository beside the live one."""
+    extra = [f"{WH_VOLUME}:{WH_DATA}", f"{WH_UPGRADE_REPO}:{WH_UPGRADE_REPO_PATH}"] if upgrade else []
+    return wh_argv(WH_DRILL, image, [f"{repo_volume}:{WH_REPO}:ro", *extra])
 
 
 def server_options(rehearse=False):
@@ -500,17 +543,26 @@ def warehouse_drill(a, step):
     if a.rehearse_handover and not flyway_pinned():
         sys.exit(f"--rehearse-handover: FLYWAY_DIGEST in {pathlib.Path(__file__).name} is not the sha256 digest of flyway/flyway:{FLYWAY_VERSION}; "
                  "the rehearsal never runs an image by its tag alone")
+    builds = build_image.rehearsal_commands(str(a.upgrade_to), a.upgrade_image, a.new_image) if a.build else []   # a tag it cannot build stops here
     docker_answers()
+    if builds:                                        # before the space check, which then sees the disk the images took
+        t = time.monotonic()
+        build_image.build(builds)
+        step(f"built {', '.join(cmd[cmd.index('-t') + 1] for cmd in builds)}, --no-cache", t)
     exec_live = ["docker", "exec", "-u", "postgres", live_name]
     info = json.loads(wh_run([*exec_live, "pgbackrest", f"--stanza={stanza}", "--output=json", "info"], WH_TIMEOUT["docker"], f"pgbackrest info in {live_name}"))
     newest = newest_backup(info, stanza)
     size = newest["info"]["size"]
+    full = 0
+    if a.upgrade_to:                                  # the throwaway repository takes a full backup of the 18 copy: about what the newest full took
+        entry = next(s for s in info if isinstance(s, dict) and s.get("name") == stanza)       # newest_backup has found it
+        full = max((b["info"]["repository"]["size"] for b in entry["backup"] if b["type"] == "full"), default=size)
     root = wh_run(["docker", "info", "--format", "{{.DockerRootDir}}"], WH_TIMEOUT["docker"], "docker info").strip()
     try:
         free = shutil.disk_usage(root).free
     except OSError:
         free = None
-    problem = space_problem(free, size)
+    problem = space_problem(free, size, full)
     if problem:
         sys.exit(problem)
     image = wh_run(["docker", "inspect", "--format", "{{.Config.Image}}", live_name], WH_TIMEOUT["docker"], f"docker inspect of {live_name}").strip()
@@ -522,7 +574,8 @@ def warehouse_drill(a, step):
         key = ap.read_password(a.env_file or paths.setting(ap.KEY_FILE_SETTING))
     except paths.Unset as e:
         sys.exit(str(e))
-    leftover = remove_drill(WH_DRILL)
+    volumes = WH_VOLUMES if a.upgrade_to else ()
+    leftover = cleanup(volumes)
     if leftover:
         sys.exit(leftover)
     t0 = time.monotonic()
@@ -531,7 +584,9 @@ def warehouse_drill(a, step):
           f"drill start {start:%Y-%m-%d %H:%M:%S} UTC, recovery to the end of the archive; image {image}; repository volume {repo}, read-only", flush=True)
     try:
         t = time.monotonic()
-        wh_run(drill_run_argv(image, repo), WH_TIMEOUT["docker"], f"docker run of {WH_DRILL}", env=dict(os.environ, **{WH_KEY_ENV: key}))
+        for v in volumes:
+            wh_run(["docker", "volume", "create", "--label", "=".join(THROWAWAY), v], WH_TIMEOUT["docker"], f"docker volume create {v}")
+        wh_run(drill_run_argv(image, repo, bool(a.upgrade_to)), WH_TIMEOUT["docker"], f"docker run of {WH_DRILL}", env=dict(os.environ, **{WH_KEY_ENV: key}))
         t = step(f"container {WH_DRILL} up from {image}, no network, repository read-only", t)
         wh_run(restore_argv(WH_DRILL, stanza), WH_TIMEOUT["restore"], "pgbackrest restore")
         restore_s = time.monotonic() - t
@@ -568,17 +623,202 @@ def warehouse_drill(a, step):
                 print("   handover rehearsal: not run, the restore did not come back whole")
             else:
                 print(f"handover rehearsal: {', '.join(rehearse_handover(step)) or 'nothing'} applied by Flyway on {WH_DRILL}")
+        if a.upgrade_to:
+            what += f" and {WH_OLD} to {a.upgrade_to} upgrade rehearsal"
+            if failures:
+                print("   upgrade rehearsal: not run, the restore did not come back whole")
+            else:
+                failures = upgrade_copy(a, key, live, live_tables, restored, step)
+                for f in failures:
+                    print("   FAIL: " + f)
         print(f"{what} of {stanza} {'FAILED' if failures else 'clean'}: {sum(restored.values()):,} rows in {len(restored)} tables")
         result = 1 if failures else 0
     finally:
-        leftover = remove_drill(WH_DRILL)                 # only our own container, by name and label, with its anonymous volume
+        leftover = cleanup(volumes)                       # only our own containers and volumes, by name and label
         if leftover:
             print("FAIL: " + leftover, flush=True)
     return 1 if leftover else result
 
 
+def cleanup(volumes=()):
+    """None once the warehouse drill's container (with its anonymous volume) and, for --upgrade-to, its pg_upgrade container and then `volumes`, which a
+    container may hold until it is gone, are removed by remove_drill's rule, else every reason one was left alone."""
+    names = (WH_DRILL, WH_UPGRADE) if volumes else (WH_DRILL,)
+    left = [remove_drill(name) for name in names] + [remove_drill(v, volume=True) for v in volumes]
+    return "; ".join(r for r in left if r) or None
+
+
 def wh_sql_pair(container, sql, key):
     return wh_pairs(wh_sql(container, sql)).get(key)
+
+
+# ---- the major upgrade rehearsal on the warehouse drill copy (--upgrade-to 18 --upgrade-image TAG --new-image TAG; #786) ------------------------------
+
+TEMPLATE_SQL = "SELECT 'template|' || pg_encoding_to_char(encoding) || '|' || datcollate || '|' || datctype || '|' || datlocprovider FROM pg_database WHERE datname = 'template1';"
+# The upgraded copy's own facts: its server version, each extension's version beside the image's default, and every table column with an explicit collation
+# other than C or POSIX, whose order may differ under trixie's glibc (the default collation is C, so none is expected).
+UPGRADE_SQL = """
+SELECT 'version|' || current_setting('server_version_num');
+SELECT 'ext ' || e.extname || '|' || e.extversion || '|' || coalesce(a.default_version, '') FROM pg_extension e LEFT JOIN pg_available_extensions a ON a.name = e.extname;
+SELECT 'collation ' || n.nspname || '.' || r.relname || '.' || t.attname || '|' || c.collname
+  FROM pg_attribute t JOIN pg_class r ON r.oid = t.attrelid JOIN pg_namespace n ON n.oid = r.relnamespace JOIN pg_collation c ON c.oid = t.attcollation
+ WHERE t.attnum > 0 AND NOT t.attisdropped AND r.relkind IN ('r', 'p', 'm') AND c.collname NOT IN ('default', 'C', 'POSIX')
+   AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%';
+"""
+# The statements that bring the extensions to the new image's versions, each run only when its extension is installed: PostGIS's own function (it updates
+# postgis and every postgis_* extension), then h3 and h3_postgis.
+EXTENSION_UPDATES = {"postgis": "SELECT postgis_extensions_upgrade();", "h3": "ALTER EXTENSION h3 UPDATE;", "h3_postgis": "ALTER EXTENSION h3_postgis UPDATE;"}
+DOWNTIME = ("stop", "move", "pg_upgrade", "start", "extension updates")   # the window as the operator sees it: the writers are paused for all of it
+
+
+def bindir(major):
+    return f"/usr/lib/postgresql/{major}/bin"
+
+
+def datadir(major):
+    return f"{WH_ROOT}/{major}/data"
+
+
+def move_argv():
+    """The one move of the production cut, in the stopped 16 copy: every entry at the volume's root (the 16 PGDATA) into 16/data on the same filesystem,
+    renames and no copy, so that the 18 images, which mount the volume one level up, find the old cluster at WH_ROOT/16/data."""
+    script = (f"set -e; cd {WH_DATA}; mkdir -m 0700 {WH_OLD} {WH_OLD}/data; "
+              f"find . -mindepth 1 -maxdepth 1 ! -name {WH_OLD} -exec mv -t {WH_OLD}/data -- {{}} +")
+    return ["docker", "exec", "-u", "postgres", WH_DRILL, "sh", "-c", script]
+
+
+def initdb_argv(controldata, template, major):
+    """initdb of the new cluster with what pg_upgrade needs equal on both sides: template1's encoding and locale (TEMPLATE_SQL's row), and from the old
+    cluster's `pg_controldata` the WAL segment size and the checksum setting: 18's initdb turns checksums on by default, so an old cluster without them
+    needs --no-data-checksums. Only the libc locale provider is carried; another stops the rehearsal."""
+    fields = {k.strip(): v.strip() for k, v in (line.split(":", 1) for line in controldata.splitlines() if ":" in line)}
+    encoding, collate, ctype, provider = template.split("|")
+    if provider != "c":
+        sys.exit(f"template1 of the {WH_OLD} copy has the locale provider {provider!r}: this rehearsal carries libc ('c') only")
+    if "Data page checksum version" not in fields or "Bytes per WAL segment" not in fields:
+        sys.exit("pg_controldata of the stopped copy names no checksum version or WAL segment size")
+    checksums = "--no-data-checksums" if fields["Data page checksum version"] == "0" else "--data-checksums"
+    return [f"{bindir(major)}/initdb", "-D", datadir(major), "-U", dd.SUPERUSER, f"--encoding={encoding}", f"--lc-collate={collate}", f"--lc-ctype={ctype}",
+            "--locale-provider=libc", f"--wal-segsize={int(fields['Bytes per WAL segment']) // 2**20}", "--auth-local=trust", checksums]
+
+
+def pg_upgrade_argv(major, check):
+    """pg_upgrade in WH_UPGRADE, as postgres in the volume's root (its scripts and socket go there): --link with --check first, then the run itself."""
+    return ["docker", "exec", "-u", "postgres", "-w", WH_ROOT, WH_UPGRADE, f"{bindir(major)}/pg_upgrade", "-b", bindir(WH_OLD), "-B", bindir(major),
+            "-d", datadir(WH_OLD), "-D", datadir(major), "-U", dd.SUPERUSER, "--link", *(["--check"] if check else [f"--jobs={WH_UPGRADE_JOBS}"])]
+
+
+def backrest_argv(*args):
+    """pgbackrest in the drill container against the throwaway stanza and repository only (never the live ones), the data path from the container's environment."""
+    return ["docker", "exec", "-u", "postgres", WH_DRILL, "pgbackrest", f"--stanza={WH_UPGRADE_STANZA}", f"--repo1-path={WH_UPGRADE_REPO_PATH}",
+            "--pg1-socket-path=/var/run/postgresql", *args]
+
+
+def upgraded_options():
+    """The upgraded copy's server settings: archive_mode on, for its full backup, into the throwaway stanza and repository only; the live repository is not
+    mounted in its container at all."""
+    push = f"pgbackrest --stanza={WH_UPGRADE_STANZA} --repo1-path={WH_UPGRADE_REPO_PATH} archive-push %p"
+    return f"-c {WH_SHARED_BUFFERS} -c {WH_CONNECTIONS} -c archive_mode=on -c archive_command='{push}'"
+
+
+def extension_updates(installed):
+    return [sql for name, sql in EXTENSION_UPDATES.items() if name in installed]
+
+
+def judge_upgrade(facts, major):
+    """(failures, collations) of UPGRADE_SQL's pairs from the upgraded copy: the server must be `major` and every extension at the new image's default version;
+    the columns with an explicit collation other than C or POSIX are listed (expected: none), not judged."""
+    failures = [] if re.fullmatch(rf"{major}\d{{4}}", facts.get("version", "")) else [f"server_version_num is {facts.get('version')!r}, not {major}xxxx"]
+    for name, versions in sorted(facts.items()):
+        have, default = (versions.split("|", 1) + [""])[:2]
+        if name.startswith("ext ") and have != default:
+            failures.append(f"the extension {name[4:]} is at {have}, not the new image's default {default or '(none)'}")
+    return failures, [f"{name[10:]} ({c})" for name, c in sorted(facts.items()) if name.startswith("collation ")]
+
+
+def downtime_report(seconds):
+    """The lines that say what the rehearsal measured: the window step by step and its total, then ANALYZE (the server answers meanwhile) and pgBackRest apart."""
+    total = sum(seconds[k] for k in DOWNTIME)
+    lines = ["downtime: " + ", ".join(f"{k} {seconds[k]:.0f} s" for k in DOWNTIME) + f"; total {total:.0f} s ({total / 60:.1f} min)",
+             f"apart: ANALYZE of the missing statistics {seconds['analyze']:.0f} s, the server answering"]
+    if "pgbackrest" in seconds:
+        lines.append(f"apart: pgBackRest stanza-create, stanza-upgrade, full backup and info {seconds['pgbackrest']:.0f} s")
+    return lines
+
+
+def upgrade_copy(a, key, live, live_tables, restored, step):
+    """failures of the major upgrade rehearsal on the restored, judged 16 copy (the docstring's steps U1 to U7). A step that goes wrong stops the drill
+    naming it; the caller removes every container and volume. The running warehouse is only read, and its repository is never written."""
+    major, seconds, env = a.upgrade_to, {}, dict(os.environ, **{WH_KEY_ENV: key})
+    exec_drill, exec_up = ["docker", "exec", "-u", "postgres", WH_DRILL], ["docker", "exec", "-u", "postgres", "-w", WH_ROOT, WH_UPGRADE]
+    docker_t, long_t = WH_TIMEOUT["docker"], WH_TIMEOUT["restore"]
+    print(f"upgrade rehearsal {WH_OLD} to {major} on {WH_VOLUME}: pg_upgrade from {a.upgrade_image}, the {major} server from {a.new_image}", flush=True)
+    t = time.monotonic()
+    wh_run(backrest_argv("stanza-create"), docker_t, "pgbackrest stanza-create of the throwaway stanza")
+    seconds["pgbackrest"] = time.monotonic() - t
+    t = step(f"stanza {WH_UPGRADE_STANZA} created on the {WH_OLD} copy in the throwaway repository {WH_UPGRADE_REPO}", t)
+    template = wh_sql_pair(WH_DRILL, TEMPLATE_SQL, "template")
+    t = time.monotonic()
+    wh_run([*exec_drill, "pg_ctl", "-D", WH_DATA, "-m", "fast", "-w", "-t", "3600", "stop"], docker_t + 3600, "pg_ctl stop of the copy")
+    controldata = wh_run([*exec_drill, "pg_controldata", "-D", WH_DATA], docker_t, "pg_controldata of the copy")
+    seconds["stop"] = time.monotonic() - t
+    t = step(f"the {WH_OLD} copy stopped cleanly (pg_ctl -m fast)", t)
+    wh_run(move_argv(), docker_t, f"the move into {WH_OLD}/data")
+    seconds["move"] = time.monotonic() - t
+    t = step(f"moved into {WH_OLD}/data on the same volume", t)
+    leftover = remove_drill(WH_DRILL)                 # the 16 container goes; the named volume stays
+    if leftover:
+        sys.exit(leftover)
+    wh_run(wh_argv(WH_UPGRADE, a.upgrade_image, [f"{WH_VOLUME}:{WH_ROOT}"], datadir(major), key=False), docker_t, f"docker run of {WH_UPGRADE}")
+    wh_run([*exec_up, *initdb_argv(controldata, template, major)], docker_t, f"initdb of {datadir(major)}")
+    for check in (True, False):
+        out = wh_run(pg_upgrade_argv(major, check), long_t, "pg_upgrade --check" if check else "pg_upgrade --link")
+        for line in out.splitlines():
+            print("   | " + line)
+    wh_run([*exec_up, "cp", f"{datadir(WH_OLD)}/pg_hba.conf", f"{datadir(major)}/pg_hba.conf"], docker_t, "the copy of pg_hba.conf")
+    leftover = remove_drill(WH_UPGRADE)
+    if leftover:
+        sys.exit(leftover)
+    seconds["pg_upgrade"] = time.monotonic() - t
+    t = step(f"initdb, pg_upgrade --check and pg_upgrade --link --jobs={WH_UPGRADE_JOBS}, no network", t)
+    mounts = [f"{WH_VOLUME}:{WH_ROOT}", f"{WH_UPGRADE_REPO}:{WH_UPGRADE_REPO_PATH}"]
+    wh_run(wh_argv(WH_DRILL, a.new_image, mounts, datadir(major)), docker_t, f"docker run of {WH_DRILL} from {a.new_image}", env=env)
+    u = time.monotonic()
+    wh_run(backrest_argv("--no-online", "stanza-upgrade"), docker_t, "pgbackrest stanza-upgrade of the throwaway stanza")
+    seconds["pgbackrest"] += time.monotonic() - u
+    t += time.monotonic() - u                         # the stanza-upgrade is counted with pgBackRest, not in the window
+    wh_run([*exec_drill, "pg_ctl", "-D", datadir(major), "-w", "-t", "3600", "-l", WH_SERVER_LOG, "-o", upgraded_options(), "start"],
+           docker_t + 3600, f"pg_ctl start of the {major} copy")
+    seconds["start"] = time.monotonic() - t
+    t = step(f"the {major} server started on the upgraded copy", t)
+    updates = extension_updates({name[4:] for name in wh_pairs(wh_sql(WH_DRILL, UPGRADE_SQL)) if name.startswith("ext ")})
+    for sql in updates:
+        wh_write(sql, sql)
+    seconds["extension updates"] = time.monotonic() - t
+    t = step("extensions updated: " + (" ".join(updates) or "none installed"), t)
+    wh_run([*exec_drill, "vacuumdb", "--all", "--analyze-in-stages", "--missing-stats-only"], WH_TIMEOUT["sql"], "vacuumdb --analyze-in-stages")
+    seconds["analyze"] = time.monotonic() - t
+    t = step("vacuumdb --all --analyze-in-stages --missing-stats-only", t)
+    facts = wh_pairs(wh_sql(WH_DRILL, WH_FACTS_SQL))
+    tables = {k: int(v) for k, v in wh_pairs(wh_sql(WH_DRILL, WH_TABLES_SQL)).items()}
+    failures, _ = judge_warehouse(dict(facts, replay=""), live, 0.0, 0.0, tables, live_tables)   # its replay was the 16 copy's, judged there
+    failures += [f"{tb}: {restored.get(tb)} rows in the {WH_OLD} copy, {tables.get(tb)} after the upgrade" for tb in sorted(set(restored) | set(tables))
+                 if restored.get(tb) != tables.get(tb)]
+    more, collations = judge_upgrade(wh_pairs(wh_sql(WH_DRILL, UPGRADE_SQL)), major)
+    failures += more
+    t = step(f"judged the {major} copy against {a.container} and the {WH_OLD} copy, read-only", t)
+    u = time.monotonic()
+    wh_run(backrest_argv("--type=full", "backup"), long_t, "pgbackrest full backup of the upgraded copy")
+    info = json.loads(wh_run(backrest_argv("--output=json", "info"), docker_t, "pgbackrest info of the throwaway stanza"))
+    histories = [str(h.get("version")) for s in info if s.get("name") == WH_UPGRADE_STANZA for h in s.get("db") or []]
+    if histories != [str(WH_OLD), str(major)]:
+        failures.append(f"the throwaway stanza holds the database histories {histories}, not {WH_OLD} then {major}")
+    seconds["pgbackrest"] += time.monotonic() - u
+    step(f"stanza-upgrade, a full backup of the {major} copy and info: histories {', '.join(histories)}", t)
+    for line in downtime_report(seconds):
+        print(line)
+    print("columns with an explicit collation other than C or POSIX: " + (", ".join(collations) or "none"))
+    return failures
 
 
 # ---- the rehearsal of the Flyway handover on the warehouse drill copy (--rehearse-handover; decision 0064, #552) ------------------------------------
@@ -931,7 +1171,18 @@ def main(argv=None):
     p.add_argument("--rehearse-handover", action="store_true", help="--pgbackrest, or the publication database's drill: after the restore, rehearse "
                                                                      "the Flyway handover (handover_warehouse.sql or handover_pub.sql, baseline, the "
                                                                      "release's validate, migrate and info) on the drill copy")
+    p.add_argument("--upgrade-to", type=int, choices=(18,), default=None, help="--pgbackrest: after the restore, rehearse pg_upgrade --link of the copy to this major")
+    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/Dockerfile's upgrade target)")
+    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on the new major's "
+                                                     "db/Dockerfile), tagged <server image>-pgbackrest<v> when --build builds it")
+    p.add_argument("--build", action="store_true", help="--upgrade-to: first build the new major's server image, --upgrade-image and --new-image, --no-cache "
+                                                        "(db/build_image.py)")
     a = p.parse_args(argv)
+    if a.upgrade_to and not (a.pgbackrest and a.upgrade_image and a.new_image) or (a.upgrade_image or a.new_image or a.build) and not a.upgrade_to:
+        p.error("--upgrade-to rehearses the major upgrade on a pgBackRest restore: it needs --pgbackrest, --upgrade-image and --new-image, which go with it "
+                "only, as --build does")
+    if a.upgrade_to and a.rehearse_handover:
+        p.error("--upgrade-to and --rehearse-handover are rehearsed in separate runs")
     if a.rehearse_handover and (a.keycloak or a.restic):
         p.error("--rehearse-handover rehearses a Flyway handover: on the warehouse's pgBackRest restore (--pgbackrest) or the publication database's drill")
     if a.pgbackrest and not a.container:

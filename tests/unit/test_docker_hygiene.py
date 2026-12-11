@@ -336,7 +336,7 @@ def test_the_configuration_files_are_every_compose_file_and_dockerfile_git_track
     named = {p for p in tracked if "/archive/" not in p and not p.endswith((".dockerignore", ".md", ".py", ".sh"))
              and (pathlib.PurePosixPath(p).name.lower().startswith("dockerfile") or p.endswith("Dockerfile")
                   or ("compose" in pathlib.PurePosixPath(p).name and p.endswith((".yml", ".yaml"))))}
-    assert named | {"conf/deploy/host_tasks.yaml"} == set(dh.CONFIG_FILES)
+    assert named | {"conf/deploy/host_tasks.yaml", "db/base_images.json"} == set(dh.CONFIG_FILES)
 
 
 def test_the_deploy_logs_are_staging_deploys_own():
