@@ -1,9 +1,12 @@
-# Connection details come from the environment only; there is no password, host or path in
+# Connection details but each target's login role come from the environment; there is no password, host or path in
 # this file. DBT_PROFILES_DIR points here. Two targets, one schema each (dbt's own pattern of a
 # development and a production target): dev, the default, writes dbt_dev and is what an agent's
 # manual run uses; prod writes dbt_prod and is used by the Airflow DAG pgdt_dbt alone, which gives
-# dbt --target prod. Nothing in this project writes canonical: macros/guards.sql refuses a target whose
-# schema is not the one dbt_project.yml (var target_schemas) pins for it, and a prod run from
+# dbt --target prod. Each target logs in as its own role, written here (db/migrate_081): dev as
+# dbt_dev_runner, which holds nothing on dbt_prod, and prod as dbt_runner, which owns it; both read
+# through the layer role pgdt_transform. The password is the target's login's, from
+# DBT_ENV_SECRET_PASSWORD. Nothing in this project writes canonical: macros/guards.sql refuses a target
+# whose schema is not the one dbt_project.yml (var target_schemas) pins for it, and a prod run from
 # anywhere but that DAG.
 # A third target, ci, builds nothing: the gates workflow's database job runs `dbt test --target ci` on the
 # development copy as the read-only role pgdt_ci_ro (dbt_project.yml, var ci_target). The step takes the host,
@@ -17,7 +20,7 @@ pgdt:
       type: postgres
       host: "{{ env_var('DBT_HOST', '127.0.0.1') }}"
       port: "{{ env_var('DBT_PORT') | as_number }}"
-      user: "{{ env_var('DBT_USER') }}"
+      user: dbt_dev_runner
       password: "{{ env_var('DBT_ENV_SECRET_PASSWORD') }}"
       dbname: "{{ env_var('DBT_DBNAME') }}"
       schema: dbt_dev
@@ -26,7 +29,7 @@ pgdt:
       type: postgres
       host: "{{ env_var('DBT_HOST', '127.0.0.1') }}"
       port: "{{ env_var('DBT_PORT') | as_number }}"
-      user: "{{ env_var('DBT_USER') }}"
+      user: dbt_runner
       password: "{{ env_var('DBT_ENV_SECRET_PASSWORD') }}"
       dbname: "{{ env_var('DBT_DBNAME') }}"
       schema: dbt_prod

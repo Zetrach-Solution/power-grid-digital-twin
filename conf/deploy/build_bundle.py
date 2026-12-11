@@ -68,7 +68,7 @@ RELEASE_SETTING = "PGDT_RELEASE_DIR"     # the host setting of the folder that h
 DATASETS = "dbt/target/datasets.json"
 PARSE_ENV = {"DBT_PROFILES_DIR": ".", "DBT_HOST": "127.0.0.1",
              "DBT_PORT": re.search(r"^\s+pinned_port:\s*(\d+)\s*$", (ROOT / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"), re.M).group(1),
-             "DBT_USER": "parse_only", "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
+             "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
 
 
 def log(msg):

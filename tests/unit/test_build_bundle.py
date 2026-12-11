@@ -278,7 +278,7 @@ def _definitions():
     cases = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cases)
     hidden = cases.source("estimated_pv", "station_series", cases.PV["columns"].values(), published=False, variable="pv")
-    return {"metadata": {"dbt_version": "1.12.5", "generated_at": "2026-11-24T00:00:00Z", "invocation_id": "x", "env": {"DBT_USER": "parse_only"}},
+    return {"metadata": {"dbt_version": "1.12.5", "generated_at": "2026-11-24T00:00:00Z", "invocation_id": "x", "env": {"DBT_DBNAME": "parse_only"}},
             "sources": {s["unique_id"]: s for s in (cases.NET, cases.REGISTER, hidden)}, "nodes": {"model.pgdt.m": {"raw_code": "select 1"}}}
 
 
@@ -289,7 +289,7 @@ def test_the_dataset_definitions_are_parsed_without_a_database_and_cut_to_the_pu
     assert [r["cmd"][1:] for r in ran] == [["deps"], ["parse", "--no-partial-parse"]]                  # the locked packages first: a parse needs them
     for r in ran:
         assert r["cwd"] == root / "dbt"
-        assert r["env"]["DBT_USER"] == "parse_only" and r["env"]["DBT_ENV_SECRET_PASSWORD"] == ""     # neither connects: no real account, no password
+        assert r["env"]["DBT_DBNAME"] == "parse_only" and r["env"]["DBT_ENV_SECRET_PASSWORD"] == ""   # neither connects: no real database, no password
     cut = json.loads((root / bb.DATASETS).read_text(encoding="utf-8"))
     assert set(cut) == {"metadata", "sources"} and set(cut["metadata"]) == {"dbt_version", "generated_at"}  # no model, no SQL, no invocation or environment
     assert sorted(cut["sources"]) == ["source.pgdt.pgdt_pub.estimated_net_flow", "source.pgdt.pgdt_pub.station_register"]

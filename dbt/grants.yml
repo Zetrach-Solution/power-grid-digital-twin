@@ -4,11 +4,12 @@
 # line (or a grant without a source) fails CI. See dbt/README.md for the role and why.
 #
 # Since migrate_079 (decision 0065) every privilege this file lists (usage, select, the *_by_migration blocks) is held by the layer role
-# pgdt_transform, a NOLOGIN group role, and not by dbt_runner itself: dbt_runner joins it WITH INHERIT TRUE and is its only member. What
-# stays on dbt_runner: ownership of dbt_dev and dbt_prod (owns_schema), the login, the connection limit and the statement timeout (and the
-# row policy of policies_by_migration, a policy and not a grant, which still names dbt_runner). A new grant for dbt goes to the layer role,
-# never to the login role.
+# pgdt_transform, a NOLOGIN group role, and not by a login role itself. Since migrate_081 each target of profiles.yml has its own login, and
+# both join pgdt_transform WITH INHERIT TRUE: dbt_runner (`role`) is the prod target's login and owns dbt_prod; dbt_dev_runner (`dev_role`)
+# is the dev target's login, creates in dbt_dev and owns what is built there, and holds nothing on dbt_prod. The register's row policy names
+# the layer role (policies_by_migration "081"). A new grant for dbt goes to the layer role, never to a login role.
 role: dbt_runner
+dev_role: dbt_dev_runner
 layer_role: pgdt_transform
 login: true            # password lives in the Secrets folder, supplied to dbt as DBT_ENV_SECRET_PASSWORD; never in the repository
 connection_limit: 2
@@ -109,6 +110,11 @@ views_by_migration:
 owns_schema: dbt_dev
 owns_schema_by_migration:
   "061": dbt_prod               # the prod target's schema, built by the Airflow DAG pgdt_dbt alone; production objects read it (migrate_062)
+# The dev target's schema passes to dev_role by migration: USAGE and CREATE on it, and every object in it that role owned. The schema itself
+# stays role's (owns_schema): PostgreSQL changes a schema's owner only for a role with CREATE on the database, which neither the migration
+# role nor role holds (db/migrate_081_dbt_target_roles.sql, header).
+dev_schema_by_migration:
+  "081": dbt_dev
 
 # migration 048: the row policies that let the role read what a migration above granted. A relation with row-level security and no policy naming the role reads as empty, without an error.
 policies_by_migration:
@@ -118,6 +124,13 @@ policies_by_migration:
       command: SELECT
       using: "true"
       reads: "047"            # the migration whose grants the closing assertion reads as the role
+  "081":                      # the same rows for both logins, through the layer role; drops 048's policy
+    lab_data.substation_master:
+      name: p_sub_pgdt_transform_read
+      to: pgdt_transform
+      command: SELECT
+      using: "true"
+      drops: p_sub_dbt_runner_read
 
 # A schema of no_access that a later migration opens, and which migration. Until that migration, and everywhere else in it, the schema is as closed as the rest:
 # the opening grants USAGE and SELECT on the relations that migration names (select_by_migration) and nothing more, and its own assertions say so.

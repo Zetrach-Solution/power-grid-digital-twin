@@ -1259,7 +1259,9 @@ names:
     - {name: pgdt_ingest, kind: database role,
        note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
     - {name: pgdt_transform, kind: database role,
-       note: "the transform layer's NOLOGIN group role of decision 0065; member: dbt_runner"}
+       note: "the transform layer's NOLOGIN group role of decision 0065; members: dbt_runner, dbt_dev_runner"}
+    - {name: dbt_dev_runner, kind: database role,
+       note: "the dbt dev target's login role (db/migrate_081): joins pgdt_transform for its reads, creates in dbt_dev and owns what it builds there, holds nothing on dbt_prod; dbt_runner stays the prod target's login"}
     - {name: pgdt_read, kind: database role,
        note: "the read-only layer's NOLOGIN group role of decision 0065; member: pgdt_ci_ro"}
     - {name: changelog.d, kind: folder,
