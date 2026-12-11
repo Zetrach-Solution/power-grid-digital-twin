@@ -243,6 +243,7 @@ jobs:
           app-id: "4929812"
           private-key: ${{ secrets.PGDT_AGENTS_KEY_PEM }}
           permission-issues: write
+          permission-pull-requests: write   # a revision run's number is a pull request; its comments and labels need this
       - name: no commit, so nothing to publish; comment on the issue, remove agent:work and fail
         id: no_commit
         if: steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'true'

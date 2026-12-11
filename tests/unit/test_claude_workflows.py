@@ -204,11 +204,12 @@ def test_a_run_that_made_no_commit_fails_on_its_issue_and_loses_agent_work():
         assert steps[at[i]]["if"] == "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'false'", i
     push = next(s for s in steps if "git push origin" in str(s.get("run", "")))
     assert push["if"] == "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'false'"
-    # The no-commit branch: an issues-only token of the agents App, by the same pin and App id as the push's token.
+    # The no-commit branch: an issues and pull-requests token of the agents App (a revision run targets a pull request, #862),
+    # by the same pin and App id as the push's token.
     app, token = steps[at["app"]], steps[at["app_issue"]]
     assert at["result"] < at["app_issue"] < at["no_commit"] and token["if"] == nc_if
     assert token["uses"] == app["uses"] and token["with"]["app-id"] == app["with"]["app-id"]
-    assert {k for k in token["with"] if k.startswith("permission-")} == {"permission-issues"} and token["with"]["permission-issues"] == "write"
+    assert {k: v for k, v in token["with"].items() if k.startswith("permission-")} == {"permission-issues": "write", "permission-pull-requests": "write"}
     step = steps[at["no_commit"]]
     assert step["if"] == nc_if and step["env"] == {"GH_TOKEN": "${{ steps.app_issue.outputs.token }}", "N": "${{ steps.result.outputs.number }}"}
     run = step["run"]
