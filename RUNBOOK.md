@@ -2981,6 +2981,28 @@ instead of `docker exec psql -U postgres`: psycopg for `text`/`rows`/`frame`, an
 the psql client for `psql`. The client has to exist, or every psql-based module
 stops. Installing it and setting passwords are the project lead's to do (IWA-74).
 
+**Layer roles (decision 0065, `db/migrate_078_layer_roles.sql`).** A login role holds
+its privileges through its layer's NOLOGIN group role, which it joins with
+`INHERIT TRUE`, and holds no table privilege of its own:
+
+| Layer role | Member | Holds |
+|---|---|---|
+| `pgdt_ingest` | `pgdt_platform` | what migrate_018 and its successors granted the platform engineer |
+| `pgdt_read` | `pgdt_ci_ro` | what migrate_072 granted the read-only role |
+| `pgdt_service_ro` | none | the serve layer (migrate_016) |
+
+The row-level policies on the two row-secured tables (the run register and the
+distribution register) name the layer role, and apply to its member. What a login role owns stays its
+own (the tables `pgdt_platform` created in `public_data`, `raw_data` and `staging`).
+So do its attributes (`default_transaction_read_only`, its connection limit, NOINHERIT
+on `pgdt_ci_ro`) and `pgdt_platform`'s EXECUTE on `public_data.refresh_input_coverage()`.
+A grant whose grantor is another role, and a default privilege `FOR ROLE pgdt_platform`
+or `FOR ROLE postgres`, cannot be moved by `pgdt_migrator`: the migration's closing
+notices list them, with the statements for the operator to run as that role or a
+superuser. Until they are run, `check_role_grants.py --container` reports the grants
+that are left as a FAIL ("holds no direct table privilege"). Grant a new privilege
+for these login roles to the layer role, never to the login role.
+
 **What the roles stop, and what they do not.** They stop accidents: an agent
 writing a table that is not its own, because the
 session happened to hold the superuser. They do not stop a determined agent.
@@ -3077,6 +3099,11 @@ and of an agent session that only reads. A session asks for it with `DT_DB_ROLE=
 DSN on the first line of the file the environment variable `PGDT_CI_RO_DSN_FILE` names, and over nothing else. It never falls back
 to `DT_DSN` or to `docker exec`: an unset variable, a missing or empty file, a DSN with a password in it, a user other than
 `pgdt_ci_ro` or a write opt-in (`ALLOW_DB_WRITE`, `DT_DB_SUPERUSER`) stops the process and says why.
+
+Since migrate_078 the reads are held by the layer role `pgdt_read`, which `pgdt_ci_ro` joins with `INHERIT TRUE` (the role itself is
+NOINHERIT, so it inherits only through that grant). The policies `p_run_pgdt_read_read` and `p_sub_pgdt_read_read` replace
+`p_run_pgdt_ci_ro_read` and `p_sub_pgdt_ci_ro_read`. The login role keeps `default_transaction_read_only`, its connection limit and its
+password. "Per-role database login" above has the layer roles.
 
 The one-time steps, in this order:
 

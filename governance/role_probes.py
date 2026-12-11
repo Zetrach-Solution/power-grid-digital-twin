@@ -24,6 +24,26 @@ import re
 import uuid
 
 EST, PLAT = "pgdt_estimation", "pgdt_platform"
+CI_RO = "pgdt_ci_ro"
+
+# Decision 0065: a login role holds its privileges through its layer's NOLOGIN group role, which it joins with INHERIT (db/migrate_078). The
+# login role itself holds no table privilege of its own; what it owns is its own, and is not a grant.
+LAYERS = {PLAT: "pgdt_ingest", CI_RO: "pgdt_read"}
+
+
+# Every relation and column on which a login role of LAYERS holds a privilege granted to it directly rather than through its layer role:
+# 'role:schema.table' or 'role:schema.table.column' per object, space-separated, or '' when clean. An owner's own entries are its rights, not
+# grants, and are not listed. A role that does not exist is an error, never an empty answer. A constant: the roles are LAYERS' keys, and a
+# test holds the two equal.
+DIRECT_GRANTS_SQL = """SELECT coalesce(string_agg(DISTINCT obj, ' ' ORDER BY obj), '') FROM (
+        SELECT x.grantee::regrole::text || ':' || n.nspname || '.' || c.relname AS obj
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) x
+         WHERE x.grantee IN ('pgdt_platform'::regrole, 'pgdt_ci_ro'::regrole) AND x.grantee <> c.relowner
+        UNION ALL
+        SELECT x.grantee::regrole::text || ':' || n.nspname || '.' || c.relname || '.' || a.attname
+          FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(a.attacl) x
+         WHERE x.grantee IN ('pgdt_platform'::regrole, 'pgdt_ci_ro'::regrole) AND x.grantee <> c.relowner
+           AND a.attnum > 0 AND NOT a.attisdropped) s"""
 
 # The schemas each role reads. A grant says a role may read a table; row-level
 # security can still show it no rows at all, without an error. On 2026-09-11 both

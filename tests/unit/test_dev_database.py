@@ -956,7 +956,10 @@ def test_a_record_dump_of_another_database_is_refused_at_the_restore(record_esi,
 
 def test_record_check_requires_the_warehouses_14_policies_and_sets_dbt_runners_password_unprinted():
     made = set()
-    for f in [*sorted((REPO / "db" / "init").glob("*.sql")), *sorted((REPO / "db").glob("migrate_*.sql"))]:
+    # The Windows warehouse the record is restored from has the migrations up to Flyway's baseline (072, decision 0064) and none above it: a policy
+    # a later migration makes (migrate_078's for the layer roles) reaches the record through Flyway, after this check has run.
+    migrations = [p for p in sorted((REPO / "db").glob("migrate_*.sql")) if int(re.match(r"migrate_(\d+)_", p.name).group(1)) <= 72]
+    for f in [*sorted((REPO / "db" / "init").glob("*.sql")), *migrations]:
         text = f.read_text(encoding="utf-8")
         made |= {(table, name) for name, table in re.findall(r"^\s*CREATE POLICY (\w+) ON \w+\.(substation_master|estimation_run)\b", text, re.M)}
     check = (d.INIT / "record_check.sql").read_text(encoding="utf-8")

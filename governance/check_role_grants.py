@@ -24,7 +24,7 @@ sides cannot come to assert different things:
                     its first query when there is no psql client on PATH.
 
 Two kinds of evidence on the superuser side:
-  coverage   has_table_privilege over every table. Estimation reads everything in
+  coverage   has_table_privilege over every table, and the catalogue's grants. Estimation reads everything in
              canonical, lab_data, public_data and validation, with nothing withheld
              (decision 0003), and no write privilege on any table outside
              exp_estimation except INSERT on the two run-registry logs
@@ -32,6 +32,9 @@ Two kinds of evidence on the superuser side:
              privilege to anyone but its owner (IWA-100, migrate_024): lab_data's
              default privileges give every new view the warehouse roles' table writes, so
              each migration that creates a view there must revoke them.
+             pgdt_platform and pgdt_ci_ro inherit their layer roles (pgdt_ingest,
+             pgdt_read; decision 0065, migrate_078) and hold no table or column
+             privilege directly: all of it comes through the layer role.
   behaviour  real statements: each role's own probes from governance/role_probes.py,
              which the agent side runs too, and the two probes that need both roles.
 
@@ -61,8 +64,10 @@ sys.path.insert(0, str(_R))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from role_probes import (  # noqa: E402
     APPENDS,
+    DIRECT_GRANTS_SQL,
     EST,
     GRID_PRESENT_SQL,
+    LAYERS,
     PLAT,
     PROBE,
     READS,
@@ -120,6 +125,21 @@ def hidden_rows(run, role, schemas):
         if rc1 or rc2 or total != seen:
             bad.append((t, seen if rc2 == 0 else "error", total if rc1 == 0 else "error"))
     return bad, len(tables)
+
+
+def layer_coverage(run, report):
+    """Decision 0065 (db/migrate_078): each login role of LAYERS inherits its layer role, and holds no table or column privilege directly.
+
+    `run(sql)` executes as the superuser and returns (returncode, output); a role that does not exist makes the query fail, and that fails the
+    check. A grant the migration could not move (its grantor is another role) shows here until the operator moves it.
+    """
+    rc_direct, direct = run(DIRECT_GRANTS_SQL + ";")
+    for role, layer in LAYERS.items():
+        rc, out = run(f"SELECT pg_has_role('{role}', '{layer}', 'USAGE');")
+        report(rc == 0 and out == "t", f"{role} inherits the privileges of its layer role {layer}", "" if rc == 0 and out == "t" else out[:160])
+        held = " ".join(o.split(":", 1)[1] for o in direct.split() if o.startswith(role + ":")) if rc_direct == 0 else direct
+        report(rc_direct == 0 and held == "", f"{role} holds no direct table privilege: all of it comes through {layer}", held[:300])
+
 
 # Each role's own probes, taken as that role; then the two that need both roles.
 PROBES = [(f"{SHORT[role]} {what}", expect, f"SET ROLE {role}; {sql}")
@@ -291,6 +311,7 @@ def superuser_main(container):
           AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');""")
     report(rc == 0 and out == "", "no lab_data view grants a write privilege beyond its owner "
            "(IWA-100; a migration that creates a view must revoke them, as migrate_024 does)", out[:300])
+    layer_coverage(run, report)
 
     print("=== row visibility (row-level security, IWA-86)")
     for role in (EST, PLAT):
