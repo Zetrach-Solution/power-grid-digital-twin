@@ -1,3 +1,4 @@
+-- singular: it compares the products' row counts with each other and requires both; no generic test compares the counts of groups.
 -- The station features of FY2024 hold the two products, blind and reconciled, and nothing else, with as many rows each (formerly contract C6; migrate_063 asserts
 -- the same rule when it swaps the view). The test runs where the model was built, so in the DAG pgdt_dbt it reads what canonical.station_features shows.
 -- Returns each product that is missing or not expected, and every product when the counts differ.

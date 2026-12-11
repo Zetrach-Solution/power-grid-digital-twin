@@ -1,3 +1,4 @@
+-- singular: a conservation sum over three relations with a 100 kW tolerance; no generic test sums across relations.
 -- Total PV is conserved: station sums equal mesh sums. The allocation covers every mesh, so the
 -- builder's own acceptance check expects equality; the tolerance (100 kW = 0.1 MW) covers the
 -- 0.1 kW rounding of every station row. Any row returned is a breach.

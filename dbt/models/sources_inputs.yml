@@ -356,6 +356,14 @@ sources:
             description: "The net flow the projection took from the estimate, in MW."
       - name: v_estimation_run_published
         description: "Every row of the run register, lab_data.estimation_run, with two of its columns. A view the database owner holds (migrate_065); dbt_runner reads this view and has no access to the register itself (dbt/grants.yml, views_by_migration)."
+        data_tests:
+          - dbt_utils.expression_is_true:
+              name: estimation_run_publishes_only_the_current_generation
+              arguments:
+                expression: "run_id like 'stage2_pvaware_fy2024_%' or run_id like 'v5r_reconciled_fy2024_%'"
+              config:
+                where: "is_published"
+              description: "The published flag of the run register points at the current generation only (formerly contract C5): a published run is a blind run (stage2_pvaware_fy2024_...) or its reconciled version (v5r_reconciled_fy2024_...), so an older generation can never be the published one again. Returns each published run of another kind."
         columns:
           - name: run_id
             description: "The run's identifier."

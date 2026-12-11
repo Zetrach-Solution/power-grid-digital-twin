@@ -1,3 +1,4 @@
+-- singular: a pin of the relation's content (its row count and an md5 over its rows); no generic test hashes a relation.
 -- canonical.mesh_grid is a pinned input, not a transform (the Lead's ruling of 2026-11-20, Zetrach-Solution/power-grid-dt-history#1585): the recipe that made it (keep the 1 km cells that intersect a
 -- simplified prefecture polygon) is not exactly repeatable on one server, and the allocation builder reads this table, so a model of it would move that builder's input.
 -- Encoding: md5 of the string made by joining, in mesh_1km order, mesh_1km || ':' || md5 of the lowercase hexadecimal text of ST_AsBinary(geom)

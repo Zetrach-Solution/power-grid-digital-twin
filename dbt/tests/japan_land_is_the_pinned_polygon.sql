@@ -1,3 +1,4 @@
+-- singular: a pin of the relation's content (its row count, point count and an md5 of the polygon); no generic test hashes a relation.
 -- canonical.japan_land is a pinned input, not a transform (the Lead's ruling of 2026-11-19, Zetrach-Solution/power-grid-dt-history#1585): the recipe that made it (dissolve and simplify the
 -- administrative boundaries) is not repeatable on one server, so a dbt model of it would differ from itself between runs. This test pins the stored polygon.
 -- Encoding: md5 of the lowercase hexadecimal text of ST_AsBinary(geom) (OGC well-known binary, little-endian), which is deterministic for a stored geometry.

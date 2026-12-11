@@ -1,3 +1,4 @@
+-- singular: a pin of the relation's content (its row count and an md5 over its rows); no generic test hashes a relation.
 -- public_data.admin_boundaries is the source canonical.japan_land was built from. This test pins its content, so a change to it is noticed and a person decides
 -- whether the polygon is still the polygon of that data. Encoding: md5 over the rows in city_code order of city_code and the md5 of the lowercase hexadecimal text of
 -- ST_AsBinary(geom) (little-endian well-known binary); the same value is read on pgdt-db.

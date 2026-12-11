@@ -1,3 +1,4 @@
+-- singular: a self-test of the strangler_compare macro over inline rows; it reads no relation, so a generic test has no model to attach to.
 -- Proves the strangler comparison still bites (a checker that quietly narrows is worse than one that fails). Pure SQL over inline rows, no table is read.
 -- Left and right differ in: key 1 by 1e-13 relative in the tolerated column (equal within 1e-12), key 2 by 1e-9 relative (must be flagged), key 3 in the exact
 -- column (must be flagged), key 4 only on the left (must be flagged), and key 5 by a null against a value (must be flagged), key 6 only on the right (must be flagged), and key 7 a null on both sides (must not be reported). A row is returned for every

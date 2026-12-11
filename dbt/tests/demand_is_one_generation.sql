@@ -1,3 +1,4 @@
+-- singular: it returns each distinct other generation and a row for an empty relation; expression_is_true would return every row and pass when empty.
 -- canonical.demand holds one generation of the estimate, stage2_pvaware, and no other (formerly contract C3). A second generation in the decision layer was the
 -- mixed-year accident of 2026-07-20, which left the map and the headroom on a world a year old. The generation is the run id's part before _fy2024.
 -- Returns each other generation found, and a row when the table is empty.
