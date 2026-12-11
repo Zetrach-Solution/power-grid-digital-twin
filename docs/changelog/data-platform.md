@@ -6,7 +6,19 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.6.0] - 2026-12-11
+
+Flyway becomes the release's migration step on the service account, and the warehouse's migration history moves into Flyway. dbt
+gains source freshness and its generic not-empty tests, and two homegrown contracts leave the runner for the standard tools.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
 ### Added
+- **Flyway runs as a release step of `pgdt-svc`** (#551, #769; decision 0064). `governance/host_tasks.py migrate --target warehouse`
+  runs Flyway's `validate`, `migrate` and `info` as `pgdt_migrator` over 127.0.0.1, under the database write lock;
+  `install_user_env.sh --role svc` installs the pinned Flyway CLI. It takes effect once the operator creates the role and the baseline (#552).
+  The first route, a CI runner on a new scaler label (#761), was reverted (#765) before it ran.
+- **`metadata.schema_migrations` becomes a view over Flyway's history** (#550, #758; migration 077), so the old register and Flyway's
+  table cannot drift.
 - **`image_digests.py prepare` makes the image build inputs on Linux** (#497, slice 1 of the GHCR build; decision 0051, slice 7).
   `python conf/deploy/image_digests.py prepare --glyphs DIR [--github-output FILE]` makes dbt's environment when missing, the dataset
   definitions and the glyph folder, and prints their `datasets=` and `glyphs=` lines; it needs no Docker and no `PGDT_IMAGE_RECORDS`.
@@ -24,7 +36,6 @@ carries a version in its name.
   starts no pytest: the required `unit tests (no database)` job and `full_suite.yml` judge the suite. `governance/unit_results.py` is gone,
   and `_pyrun` loses its `unset=` parameter. `verify.py` runs the whole suite itself as stage 1c, one `unit tests` line, with or without
   `--no-contracts`, so `pgdt_verify` runs it once, in its `verify` task; `pgdt_pipeline` runs no unit tests. The runner holds 25 contracts.
-### Changed
 - **dbt's not-empty checks are `dbt_utils.at_least_one` in `dbt/models/schema.yml`** (#493, decision 0059), on the first key column of
   11 models, in place of 11 hand-written `dbt/tests/<model>_not_empty.sql` files; `scaffold_model` prints the test in the schema entry
   and no test file. `station_features_not_empty.sql` stays singular, since it checks each product. No model, estimate or published
