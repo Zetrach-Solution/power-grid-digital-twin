@@ -586,18 +586,24 @@ check("C23 writes between layers go only where declared (the seam of the tenant 
 # C26 ★The seal on the incident migrations holds (2026-08-05)
 #   Why: apply_migrations --status listed 013 (the incident of 2026-07-28 itself) and 014 (its reversal) as "not applied: apply with
 #   --apply". Replaying 013 would move the 40 leaf partitions of the live SSOT (15 GB) into the archive schema, documented as safe to
-#   drop, and every contract would keep passing (SET SCHEMA does not detach a partition). The seal is db/SEALED.txt, and the tool
-#   refuses --apply altogether without it. This contract checks that the seal exists and is wired.
-_seal_p = _root/"db"/"SEALED.txt"
-_seal = {l.split("|",1)[0].strip() for l in _seal_p.read_text(encoding="utf-8").splitlines()
-         if l.strip() and not l.startswith("#") and "|" in l} if _seal_p.exists() else set()
-_am_src = (_root/"db"/"apply_migrations.py").read_text(encoding="utf-8", errors="replace")
-_seal_wired = "SEALED.txt" in _am_src and "_load_sealed" in _am_src
-check("C26 the seal on the incident migrations (013/014) exists and is wired",
-      {"013","014"} <= _seal and _seal_wired,
-      ("★the seal file is missing, or 013/014 are gone from it" if not ({"013","014"} <= _seal)
-       else "★the tool does not read the seal file" if not _seal_wired
-       else f"{len(_seal)} sealed; apply_migrations requires the seal file (fail-closed)"))
+#   drop, and every contract would keep passing (SET SCHEMA does not detach a partition). Flyway is the only route that applies a
+#   migration (decision 0064), and db/flyway/migrate.py hands it only the files above the baseline: the seal is that 013 and 014 stay
+#   at or below the warehouse's baseline. This contract asks migrate.py itself which files it would hand over.
+import importlib.util as _ilu_fw
+
+_fw_spec = _ilu_fw.spec_from_file_location("_flyway_migrate", _root / "db" / "flyway" / "migrate.py")
+_fw = _ilu_fw.module_from_spec(_fw_spec)
+_fw_spec.loader.exec_module(_fw)
+_fw_base = _fw.baseline_of(_fw.TARGETS["warehouse"]["config"])
+_fw_handed = {_fw.TARGETS["warehouse"]["pattern"].match(p.name).group(1) for p in _fw.files_above_baseline("warehouse")}
+_incident = {"013", "014"}
+_incident_files = {v for v in _incident if any((_root / "db").glob(f"migrate_{v}_*.sql"))}
+check("C26 the seal on the incident migrations (013/014): Flyway is never handed them",
+      _incident_files == _incident and _fw_base >= 14 and not (_incident & _fw_handed),
+      ("★013 or 014 is gone from db/ (the files are the evidence of the incident)" if _incident_files != _incident
+       else f"★Flyway would apply {sorted(_incident & _fw_handed)}" if _incident & _fw_handed
+       else f"★the warehouse baseline {_fw_base} is below 014" if _fw_base < 14
+       else f"both at or below the baseline {_fw_base:03d}; Flyway is handed {len(_fw_handed)} files above it"))
 
 # C28 the publication surface is declared, not improvised (2026-09-08)
 #

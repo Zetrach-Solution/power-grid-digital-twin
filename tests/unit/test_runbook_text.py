@@ -62,6 +62,6 @@ def test_every_window_write_step_sets_the_superuser_opt_in_beside_allow_db_write
 
 
 def test_the_opt_in_check_bites_on_a_planted_write_step_without_it():
-    planted = "| 5 | x | `ALLOW_DB_WRITE=1 python db/apply_migrations.py --apply` | 1 s |"
+    planted = "| 5 | x | `ALLOW_DB_WRITE=1 python db/e13_freeze.py` | 1 s |"
     assert _writes_without_the_opt_in(planted) == [planted[:100]]
     assert _writes_without_the_opt_in(planted.replace("ALLOW_DB_WRITE=1 ", "ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 ")) == []

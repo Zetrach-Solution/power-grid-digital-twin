@@ -42,11 +42,9 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_is_applied_in_one_
     assert migration_txn.plan(SQL) == "single"
 
 
-def test_no_other_file_claims_the_number_and_it_is_not_sealed():
+def test_no_other_file_claims_the_number():
     numbers = [int(re.match(r"migrate_(\d+)_", p.name).group(1)) for p in (REPO / "db").glob("migrate_*.sql")]
     assert numbers.count(72) == 1 and max(numbers) >= 72
-    sealed = [line.split("|")[0] for line in (REPO / "db" / "SEALED.txt").read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
-    assert "072" not in sealed
 
 
 def test_the_first_statement_refuses_any_server_but_the_development_one():
@@ -125,8 +123,8 @@ def test_the_closing_assertions_check_the_role_on_the_server():
         assert f"'{schema}'" in tail, schema
 
 
-def test_the_header_says_how_it_is_applied_and_reversed_and_names_no_secret():
+def test_the_header_says_how_the_role_is_reached_and_reversed_and_names_no_secret():
     head = re.sub(r"\s*\n--\s*", " ", SQL[:SQL.index("DO $$")])                                # the header as one line of prose
-    assert "python db/apply_migrations.py --apply" in head and "PGDT_CI_RO_DSN_FILE" in head
+    assert "PGDT_CI_RO_DSN_FILE" in head                                                         # 072 is Flyway's baseline: no runner applies it again
     assert "DROP OWNED BY pgdt_ci_ro;  DROP ROLE pgdt_ci_ro;" in head and "WHERE version = '072'" in head
     assert not re.search(r"password\s*=|PASSWORD\s+'", SQL, re.I)

@@ -627,9 +627,8 @@ def check_alias_map(root=None):
 # inside a longer identifier too. The registry (the section `names` of docs/architecture/model.yaml, `forbidden`) holds the same pairs, and
 # tests/unit/test_lint_ratchet.py holds the two equal. A host's own copy of the name lives in its host settings, never here.
 #
-# Applied migrations are no exception: an edit of one that changes no statement (a comment, the text of a message) lands with its line in
-# db/checksum_repairs.txt, and db/apply_migrations.py --repair realigns the digest metadata.schema_migrations records, so --verify does not
-# read the edit as tampering.
+# Applied migrations are no exception: the name left them in comment and message edits. Flyway reads only the files above its baseline
+# (db/flyway/migrate.py) and validates their checksums, so a file it has applied changes only through a new migration.
 FORBIDDEN_NAMES = ((7, "e925f18c750f324da52c8c586d718147359121abafbf46330fb532b337aa7ca3"),
                    (2, "51a52fb060853a06649581b16db033ac31ad1e87bd6f3673dadbcc51a6a108db"),
                    (2, "b11c4c945e46a5dbde14f3b066b995f9ce10a0d50937c49a4001de10c6cbb577"))

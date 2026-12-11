@@ -59,11 +59,9 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_is_applied_in_one_
     assert migration_txn.plan(SQL) == "single" and migration_txn.plan(ROLLBACK) == "single"
 
 
-def test_no_other_file_claims_the_number_and_it_is_not_sealed():
+def test_no_other_file_claims_the_number():
     numbers = [int(re.match(r"migrate_(\d+)_", p.name).group(1)) for p in (REPO / "db").glob("migrate_*.sql")]
     assert numbers.count(71) == 1
-    sealed = [line.split("|")[0] for line in (REPO / "db" / "SEALED.txt").read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
-    assert "071" not in sealed
 
 
 def test_the_seed_has_the_builders_columns_and_types_and_is_never_fully_refreshed():

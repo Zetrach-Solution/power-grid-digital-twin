@@ -202,8 +202,11 @@ def test_a_real_backup_opens_with_the_key_holds_dump_roles_and_manifest_and_leav
             if (logs.stdout + logs.stderr).count(b"ready to accept connections") >= 2:
                 break
         for f in sorted((REPO / "db" / "pub").glob("migrate_pub_*.sql")):
+            # each file with its ledger row in one transaction, the row the migrations up to Flyway's baseline were recorded with
+            record = (f"\nINSERT INTO metadata.schema_migrations(version, filename, sha256) "
+                      f"VALUES ('{apply_pub.version_of(f)}', '{f.name}', '{apply_pub.sha256(f)}');\n")
             r = subprocess.run(["docker", "exec", "-i", name, "psql", "-U", "postgres", "-d", "pgdt_pub", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-1"],
-                               input=apply_pub.migration_input(f), capture_output=True, timeout=300)
+                               input=f.read_bytes() + record.encode("utf-8"), capture_output=True, timeout=300)
             assert r.returncode == 0, r.stderr[-300:]
         env = tmp_path / ".env"
         env.write_text(f"BACKUP_ENCRYPT_PASSWORD={password}\n", encoding="utf-8")

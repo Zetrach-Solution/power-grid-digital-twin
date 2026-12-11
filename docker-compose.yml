@@ -81,7 +81,7 @@ services:
   # The publication database (decision 0033, Phase 1): its own container, its own volume, its own port, bound to loopback.
   # Behind the `pub` profile, so a plain `docker compose up -d` never starts it and it has a lifecycle apart from the development database.
   # Create the volume once on a new host: `docker volume create pgdt_pub_data`. Set PGDT_PUB_PASSWORD in .env. Then:
-  #   docker compose --profile pub up -d pgdt_pub && python db/pub/apply_pub.py --apply
+  #   docker compose --profile pub up -d pgdt_pub, then its migrations through Flyway (RUNBOOK.md, "Migrations through Flyway")
   # It holds the schemas pub, metadata and tenancy only; nothing of validation or lab_data ever goes in (db/pub/).
   pgdt_pub:
     profiles: ["pub"]
