@@ -1,0 +1,84 @@
+# The gateway collector of the data platform account pgdt-svc (decision 0058 point 4): OpenTelemetry Collector Contrib, the unit
+# pgdt-otelcol.service of conf/deploy/host_tasks.yaml svc_host_services. It listens on no TCP port for data: OTLP arrives on a Unix socket in
+# the account's runtime folder, whose folder the unit makes mode 0700 (the agent collectors of the other accounts reach it in slice 3, through
+# a POSIX ACL on that folder). Its own telemetry is on 127.0.0.1:18888, for Prometheus to scrape; there is no other listener (no health
+# check, zpages or pprof extension). Checked by tests/unit/test_observability_config.py.
+#
+# ${env:XDG_RUNTIME_DIR} and ${env:PGDT_PROMETHEUS_PASSWORD} are the collector's own expansions, from the environment the unit's shell
+# gives it: the runtime folder (%t), and the account's password for the store, read from client.password beside the host setting
+# PGDT_PROMETHEUS_WEB_CONFIG's file and never written here.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        transport: unix
+        endpoint: ${env:XDG_RUNTIME_DIR}/pgdt-otel/otlp.sock
+  hostmetrics:                             # the host's own metrics, in place of node_exporter (the issue's decision log)
+    collection_interval: 60s
+    scrapers:
+      cpu: {}
+      memory:
+        metrics:
+          system.memory.limit: {enabled: true}
+          system.linux.memory.available: {enabled: true}
+      filesystem:
+        exclude_fs_types:
+          fs_types: [autofs, binfmt_misc, cgroup, cgroup2, configfs, debugfs, devpts, devtmpfs, fuse.lxcfs, fusectl, hugetlbfs, mqueue,
+                     nsfs, overlay, proc, pstore, securityfs, squashfs, sysfs, tmpfs, tracefs]
+          match_type: strict
+        metrics:
+          system.filesystem.utilization: {enabled: true}
+      load: {}
+      network: {}
+
+processors:
+  memory_limiter:                          # under the unit's MemoryMax=256M
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  # The attribute allowlist of decision 0058 point 4: exactly six attributes leave the pipeline that receives other services' OTLP, the same
+  # six dt/api/telemetry.py keeps in the SDK (RESOURCE_ATTRIBUTES, METRIC_ATTRIBUTES). The client address, the user, the query string and
+  # the headers never reach the store. The host's own metrics do not pass it: their attributes (cpu, state, device, mountpoint) are the host's.
+  transform/allowlist:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements:
+          - keep_keys(attributes, ["service.name", "deployment.environment.name", "pgdt.audience"])
+      - context: datapoint
+        statements:
+          - keep_keys(attributes, ["http.route", "http.request.method", "http.response.status_code"])
+  batch: {}
+
+extensions:
+  basicauth/prometheus:                    # a client authenticator only: it opens no listener
+    client_auth:
+      username: pgdt
+      password: ${env:PGDT_PROMETHEUS_PASSWORD}
+
+exporters:
+  otlphttp/prometheus:                     # Prometheus 3's own OTLP receiver; the exporter adds /v1/metrics
+    endpoint: http://127.0.0.1:19090/api/v1/otlp
+    auth:
+      authenticator: basicauth/prometheus
+
+service:
+  extensions: [basicauth/prometheus]
+  pipelines:
+    metrics/otlp:
+      receivers: [otlp]
+      processors: [memory_limiter, transform/allowlist, batch]
+      exporters: [otlphttp/prometheus]
+    metrics/host:
+      receivers: [hostmetrics]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/prometheus]
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: 18888

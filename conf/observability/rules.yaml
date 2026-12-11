@@ -1,0 +1,62 @@
+# The rules of the one metrics store (decision 0058 point 1): evaluated by Prometheus (conf/observability/prometheus.yml), with no
+# Alertmanager. A firing alert is read from its ALERTS series; slice 4 of E28 makes orchestration/availability_ping.py the bridge, pinging the
+# Healthchecks check each alert's label `check` names (decision 0058 point 3: Healthchecks.io stays the only alert channel). Those two checks
+# are slice 4's to add to orchestration/healthchecks_sync.py CHECKS; until then a firing alert is seen only in the store.
+# Checked by tests/unit/test_observability_config.py, and by `promtool check rules` where promtool is installed.
+groups:
+  # The ESI host, from the gateway collector's hostmetrics receiver, and every scrape target's `up`.
+  - name: pgdt-platform-esi
+    rules:
+      - alert: PgdtFilesystemNearlyFull
+        expr: system_filesystem_utilization_ratio >= 0.90
+        for: 10m
+        labels: {check: esi-platform}
+        annotations:
+          summary: "{{ $labels.mountpoint }} is {{ $value | humanizePercentage }} full"
+      - alert: PgdtMemoryAvailableLow
+        expr: system_linux_memory_available_bytes / system_memory_limit_bytes < 0.10
+        for: 10m
+        labels: {check: esi-platform}
+        annotations:
+          summary: "available memory is {{ $value | humanizePercentage }} of the host's"
+      - alert: PgdtTargetDown
+        expr: up == 0
+        for: 10m
+        labels: {check: esi-platform}
+        annotations:
+          summary: "the scrape target {{ $labels.job }} ({{ $labels.instance }}) does not answer"
+
+  # The members' API (dt/api/telemetry.py): its request duration histogram, by the route template, without the liveness route and the
+  # exports, whose duration is the file's size, not the service's. The availability objective is RUNBOOK "Service levels" objective 1
+  # (99.0 %, an error budget of 0.01); its latency objective, p95 at most 250 ms, is objective 2. The fast burn is the SRE Workbook's
+  # multi-window rule: 14.4 times the budget over both 1 hour and 5 minutes, with at least 20 requests in the hour.
+  - name: pgdt-slo-members
+    rules:
+      - record: pgdt:http_server_requests:rate5m
+        expr: sum by (job, deployment_environment_name) (rate(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*"}[5m]))
+      - record: pgdt:http_server_requests:increase1h
+        expr: sum by (job, deployment_environment_name) (increase(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*"}[1h]))
+      - record: pgdt:http_server_errors:ratio_rate5m
+        expr: |
+          sum by (job, deployment_environment_name) (rate(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*", http_response_status_code=~"5.."}[5m]))
+          / sum by (job, deployment_environment_name) (rate(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*"}[5m]))
+      - record: pgdt:http_server_errors:ratio_rate1h
+        expr: |
+          sum by (job, deployment_environment_name) (rate(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*", http_response_status_code=~"5.."}[1h]))
+          / sum by (job, deployment_environment_name) (rate(http_server_request_duration_seconds_count{http_route!="/healthz", http_route!~"/v1/export/.*"}[1h]))
+      - record: pgdt:http_server_request_duration_seconds:p95_rate5m
+        expr: histogram_quantile(0.95, sum by (job, deployment_environment_name, le) (rate(http_server_request_duration_seconds_bucket{http_route!="/healthz", http_route!~"/v1/export/.*"}[5m])))
+      - alert: PgdtMembersApiErrorBudgetFastBurn
+        expr: |
+          pgdt:http_server_errors:ratio_rate1h > (14.4 * 0.01)
+          and pgdt:http_server_errors:ratio_rate5m > (14.4 * 0.01)
+          and pgdt:http_server_requests:increase1h >= 20
+        labels: {check: members-slo}
+        annotations:
+          summary: "{{ $labels.job }} ({{ $labels.deployment_environment_name }}) spends its 30-day error budget at 14.4 times the sustainable rate"
+      - alert: PgdtMembersApiSlow
+        expr: pgdt:http_server_request_duration_seconds:p95_rate5m > 0.25
+        for: 15m
+        labels: {check: members-slo}
+        annotations:
+          summary: "{{ $labels.job }} ({{ $labels.deployment_environment_name }}) p95 is {{ $value | humanizeDuration }}, over 250 ms"

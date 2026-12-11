@@ -32,7 +32,8 @@
 #      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH, and restic (the small stores' backups,
 #      decision 0071: its release's .bz2, decompressed with bzip2) into ~/.local/bin, once its pin is filled in; for the role svc, Flyway's command-line
 #      tool (Community, Linux x64 with its own Java), unpacked into ~/.local/opt/flyway-<version> and started by ~/.local/bin/flyway, for
-#      the release's migration step (governance/host_tasks.py migrate).
+#      the release's migration step (governance/host_tasks.py migrate); and for the role svc, Prometheus and otelcol-contrib (decision 0058),
+#      each release archive unpacked into ~/.local/lib/pgdt/<name>, where the units of the metrics store run them.
 #      Once the account has an age key (~/.config/sops/age/keys.txt, mode 0600, made by the Lead on the host, never by this script),
 #      the sops creation rule ~/.config/pgdt/.sops.yaml: a file named *.sops.env is encrypted to that key's public recipient.
 #   3. PATH for non-interactive shells: ~/bin and ~/.local/bin, in ~/.config/environment.d/50-pgdt-path.conf (the account's systemd and
@@ -47,14 +48,15 @@
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
 #      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill, the restic backup and check) and the services of
-#      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow); for prd, the same two timers,
+#      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow, and the metrics store's
+#      pgdt-prometheus and pgdt-otelcol); for prd, the same two timers,
 #      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the check results, the availability ping, the restore drill) and the services of
 #      prd_host_services (the three production units and the two Keycloak units). Each unit's text from
 #      governance/host_tasks.py render, written into ~/.config/systemd/user, then each timer the file declares enabled is enabled
 #      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill and the two restic timers are written disabled; of prd_host_timers the three backups and the check results;
 #      the availability ping and the restore drill are written disabled). A service is written and never enabled here: RUNBOOK does it,
 #      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI", "The data platform on
-#      ESI" and "Production on ESI".
+#      ESI", "Observability on ESI (decision 0058)" and "Production on ESI".
 # A file it replaces is kept beside it first as <file>.before_<UTC stamp>.
 #
 # --disk-budget: du of ~/pgdt and of the Docker data root (`docker info`, else ~/.local/share/docker; du runs in rootless Docker's user
@@ -97,6 +99,14 @@ RESTIC_SHA256=                                                                  
 FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
 FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
 FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
+# Prometheus and otelcol-contrib (the role svc, decision 0058): not pinned yet. Each pin is the newest stable release on the day it is set, and
+# its sha256 is copied from that release's own published checksums file; until both are set, observability_tools installs nothing and says so.
+PROMETHEUS_VERSION=                                                                # prometheus/prometheus, a v3 release
+PROMETHEUS_URL=https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz
+PROMETHEUS_SHA256=                                                                 # from the release's sha256sums.txt, its line for prometheus-<version>.linux-amd64.tar.gz
+OTELCOL_VERSION=                                                                   # open-telemetry/opentelemetry-collector-releases, the contrib distribution
+OTELCOL_URL=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz
+OTELCOL_SHA256=                                                                    # from the release's opentelemetry-collector-releases_otelcol-contrib_checksums.txt, its line for otelcol-contrib_<version>_linux_amd64.tar.gz
 
 BUDGET_GB=500                     # the disk budget's default; the unit pgdt-disk-budget.service sets the same (a test holds them equal)
 SETUP_AGE=14d                     # ~/pgdt/setup, a scratch area
@@ -107,7 +117,7 @@ LANDING_AGE=35d                   # ~/pgdt/landing/check_results, the role svc's
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
-  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-airflow-db-restic.service pgdt-airflow-db-restic.timer pgdt-restic-check.service pgdt-restic-check.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
+  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-airflow-db-restic.service pgdt-airflow-db-restic.timer pgdt-restic-check.service pgdt-restic-check.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service pgdt-prometheus.service pgdt-otelcol.service"
   [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-check-results.service pgdt-prd-check-results.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
@@ -134,6 +144,8 @@ RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs t
 RESTIC_BIN="$LOCAL_BIN/restic"                    # db/restic_store.py runs this one, by its path (the roles svc and prd)
 FLYWAY_DIR="$HOME/.local/opt/flyway-$FLYWAY_VERSION"   # the unpacked archive (the role svc): one folder per version, this script's own
 FLYWAY_BIN="$LOCAL_BIN/flyway"                    # its wrapper: db/flyway/migrate.py runs the flyway on PATH (host_tasks.py migrate)
+PROMETHEUS_DIR="$HOME/.local/lib/pgdt/prometheus"            # the role svc: the unpacked release (prometheus, promtool); pgdt-prometheus.service runs it
+OTELCOL_DIR="$HOME/.local/lib/pgdt/otelcol-contrib"         # the role svc: the unpacked release; pgdt-otelcol.service runs it
 AGE_KEY="$HOME/.config/sops/age/keys.txt"         # the account's age key: made by the Lead on the host (RUNBOOK, "Staging on ESI"), never here
 SOPS_CONFIG="$HOME/.config/pgdt/.sops.yaml"       # the creation rule of ~/.config/pgdt/*.sops.env: this account's own recipient
 UNIT_DIR="$HOME/.config/systemd/user"
@@ -303,6 +315,7 @@ install_tools() {
   summary+=("age:      $AGE_VERSION, sha256 of the release asset, $AGE_BIN and age-keygen")
 
   if [ "$role" = svc ]; then flyway_tool; fi                       # the account whose release migrates the warehouse it owns
+  if [ "$role" = svc ]; then observability_tools; fi               # the account of the one metrics store (decision 0058)
   case "$role" in svc|prd) backup_tools; return 0 ;; esac         # the accounts that take backups; the devcontainer CLI is the role user's
 
   # the devcontainer CLI: the npm package unpacked (it has no dependencies), started by a wrapper that names nvm's Node
@@ -402,6 +415,32 @@ REDGATE_DISABLE_TELEMETRY=true exec '$FLYWAY_DIR/flyway' \"\$@\""
     put_file "$FLYWAY_BIN" 755 "$wrapper"
   fi
   summary+=("flyway:   $FLYWAY_VERSION, sha256 of the release asset, $FLYWAY_DIR, started by $FLYWAY_BIN")
+}
+
+unpack_tool() {   # unpack_tool <name> <version> <url> <sha256> <folder> <strip> <binary>: a release archive checked against its pin, unpacked into <folder>
+  local name="$1" version="$2" url="$3" sha="$4" dir="$5" strip="$6" binary="$7"
+  if [ -z "$version" ] || [ -z "$sha" ]; then
+    failed+=("$name: this script's table has no pinned version and sha256 for it yet, so nothing was installed (the pin is copied from the release's published checksums file)")
+    return 0
+  fi
+  if [ -x "$dir/$binary" ] && [ "$(cat "$dir/.pgdt-sha256" 2> /dev/null)" = "$sha" ]; then
+    echo "ok: $name $version ($dir)"
+  else
+    fetch "$url" "$work/$name.tar.gz" sha256 "$sha"
+    if [ "$mode" = install ]; then
+      mkdir -p "$work/$name" && tar -xzf "$work/$name.tar.gz" -C "$work/$name" --strip-components="$strip" --no-same-owner
+      printf '%s\n' "$sha" > "$work/$name/.pgdt-sha256"                # the pin it was unpacked from: a second run with it changes nothing
+    fi
+    if [ -e "$dir" ]; then run rm -rf "$dir"; fi                         # this script's own unpacked copy of another pin: fetched again
+    run mkdir -p "$(dirname "$dir")"
+    run mv "$work/$name" "$dir"
+  fi
+  summary+=("$name: $version, sha256 from the release's checksums file, $dir")
+}
+
+observability_tools() {   # the role svc: Prometheus and otelcol-contrib (decision 0058), the native binaries the units of the metrics store run
+  unpack_tool prometheus "$PROMETHEUS_VERSION" "$PROMETHEUS_URL" "$PROMETHEUS_SHA256" "$PROMETHEUS_DIR" 1 prometheus    # the archive's one top folder
+  unpack_tool otelcol-contrib "$OTELCOL_VERSION" "$OTELCOL_URL" "$OTELCOL_SHA256" "$OTELCOL_DIR" 0 otelcol-contrib        # files at the archive's top
 }
 
 sops_rule() {     # the sops creation rule of ~/.config/pgdt/*.sops.env, to this account's own age recipient, once the account has a key
@@ -538,6 +577,7 @@ install_units() {
     summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; the four pgdt-warehouse-pitr timers and pgdt-restore-drill written, disabled until the Lead enables them (RUNBOOK, Point-in-time recovery of the warehouse); pgdt-airflow-db-restic (03:45) and pgdt-restic-check (Sunday 05:00) written, disabled until the Lead's first run by hand (RUNBOOK, restic for the small stores)")
     summary+=("services: pgdt-db.service written, enabled by hand once record restore has made its container (RUNBOOK, Warehouse of record on ESI)")
     summary+=("services: pgdt-airflow-db and pgdt-airflow written, enabled by hand (RUNBOOK, The data platform on ESI); pgdt-mlflow written, never enabled")
+    summary+=("services: pgdt-prometheus and pgdt-otelcol written, enabled by hand (RUNBOOK, Observability on ESI (decision 0058))")
     return 0
   fi
   if [ "$role" = prd ]; then
