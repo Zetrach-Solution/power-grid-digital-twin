@@ -2,6 +2,8 @@
 import json
 import pathlib
 import re
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -147,3 +149,170 @@ def test_the_workflow_is_one_fast_pass_with_the_model_pinned():
     args = " ".join(model["run"].split())
     assert '"$CLAUDE" -p --model claude-opus-5-5 --tools "" --max-turns 2 --output-format json --json-schema' in args
     assert set(model["env"]) == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE"} and model["timeout-minutes"] <= 2       # no GitHub token for the model
+
+
+def test_the_diff_is_built_per_file_without_the_generated_files():
+    # #793: the single .diff call is refused above GitHub's size limit, mostly for web/package-lock.json (#802)
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    doc = yaml.safe_load(text)
+    step = next(s for s in doc["jobs"]["review"]["steps"] if s.get("id") == "diff")["run"]
+    assert 'rest_list "pulls/${PR}/files?per_page=100"' in step and "rest_diff" not in text
+    assert "rest_diff" not in (ROOT / ".github" / "scripts" / "github_rest.sh").read_text(encoding="utf-8")
+    assert "git check-attr -z --stdin linguist-generated" in step and ".patch" in step
+    assert "[not shown: the API gives no patch for this file and no changed lines" in step and "+\\(.additions) -\\(.deletions) lines" in step
+    assert 'cat "$t/skipped.txt"' in step and "generated files left out of the diff" in step                                 # the prompt names them
+    # the read that fails still fails loudly; a diff over the budget is still cut and says so (the comment, through --truncated-at)
+    assert "::error::the diff of #${PR} could not be read (too large for the API, or a read failed): no review" in step
+    assert 'head -n "$DIFF_LINES"' in step and "[The diff was cut here: only the first part is shown" in step and 'echo "truncated=${DIFF_LINES}"' in step
+
+
+def test_the_review_stops_unless_the_files_api_listed_every_changed_file():
+    # The third review of PR #811: pulls/{n}/files lists at most 3,000 files however it is paged, and the rest would be left out unseen
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    step = next(s for s in yaml.safe_load(text)["jobs"]["review"]["steps"] if s.get("id") == "diff")["run"]
+    count = step.index('changed="$(rest_get "pulls/${PR}" | jq -r .changed_files)"; listed="$(jq length "$t/pr_files.json")"')
+    stop = step.index('if [ "$listed" != "$changed" ]; then echo "::error::the files API listed ${listed} of ${changed} changed files: no review"; exit 1; fi')
+    assert step.index('> "$t/pr_files.json"') < count < stop < step.index('> "$t/files.json"') < step.index('> "$t/full.diff"')
+    assert "no size cap" not in text and "no file is hidden" not in text
+
+
+def test_only_web_package_lock_is_marked_generated():
+    # The lock is the dependency truth (the review of PR #811): the small locks stay in the review as diffs, and web/package-lock.json alone, too
+    # large for the API's diff, is left out of it and summarised instead.
+    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    out = subprocess.run(["git", "check-attr", "-z", "--stdin", "linguist-generated"], cwd=ROOT, input=tracked, capture_output=True, check=True).stdout
+    fields = out.decode("utf-8").split("\0")
+    marked = {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in ("set", "true")}
+    assert marked == {"web/package-lock.json"}, marked
+    for small in ("requirements_lock.txt", "dbt/uv.lock", "dbt/package-lock.yml"):
+        assert small in tracked.decode("utf-8").split("\0") and small not in marked
+
+
+def test_the_dependency_summary_step_reads_both_locks_and_flags_the_risky_changes():
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["review"]["steps"]
+    ids = [s.get("id") for s in steps]
+    assert ids.index("diff") < ids.index("deps") < ids.index("model")       # in the prompt before the model reads it
+    deps = steps[ids.index("deps")]
+    assert deps["env"]["LOCK"] == "web/package-lock.json" and "GH_TOKEN" in deps["env"]
+    run = deps["run"]
+    assert 'rest_raw "contents/$1?ref=$2"' in run and '"$base"' in run and '"$HEAD_SHA"' in run and "could not be read at $2: no review" in run
+    # the bindings the program reads, and nothing else: $b and $h (each file as a one-item array) and $cap
+    assert 'jq -r -n --slurpfile b "$t/lock_base.json" --slurpfile h "$t/lock_head.json" --argjson cap 300 -f .github/scripts/lock_summary.jq' in run
+    assert '>> "$t/prompt.txt"' in run
+    jq = (ROOT / ".github" / "scripts" / "lock_summary.jq").read_text(encoding="utf-8")
+    assert 'startswith("https://registry.npmjs.org/")' in jq and "integrity changed without a version change" in jq
+    assert "$un[:$cap]" in jq and "more unflagged changes left out" in jq and "($fl[] | .line)" in jq      # the flagged ones are never capped
+    assert "rest_raw()" in (ROOT / ".github" / "scripts" / "github_rest.sh").read_text(encoding="utf-8")
+
+
+BASE_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "web", "version": "0.1.0"},
+    "node_modules/react": {"version": "18.3.1", "resolved": "https://registry.npmjs.org/react/-/react-18.3.1.tgz", "integrity": "sha512-A"},
+    "node_modules/left-pad": {"version": "1.3.0", "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", "integrity": "sha512-L"},
+    "node_modules/quiet": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/quiet/-/quiet-2.0.0.tgz", "integrity": "sha512-Q"},
+    "node_modules/gone": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/gone/-/gone-1.0.0.tgz", "integrity": "sha512-G"},
+}}
+HEAD_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "web", "version": "0.1.0"},
+    "node_modules/react": {"version": "19.0.0", "resolved": "https://registry.npmjs.org/react/-/react-19.0.0.tgz", "integrity": "sha512-B"},
+    "node_modules/left-pad": {"version": "1.3.0", "resolved": "https://evil.example/left-pad-1.3.0.tgz", "integrity": "sha512-X"},
+    "node_modules/quiet": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/quiet/-/quiet-2.0.0.tgz", "integrity": "sha512-Z"},
+    "node_modules/new/node_modules/dep": {"version": "0.0.1", "resolved": "https://registry.npmjs.org/dep/-/dep-0.0.1.tgz", "integrity": "sha512-D"},
+}}
+
+
+def lock_summary(base, head, cap):
+    """A Python copy of .github/scripts/lock_summary.jq's rule, so the rule is tested where jq is not installed (the Windows host)."""
+    old, new = base.get("packages") or {}, head.get("packages") or {}
+    rows = []
+    for k in sorted(set(old) | set(new)):
+        o, n = old.get(k), new.get(k)
+        if o == n:
+            continue
+        flags = []
+        if n is not None and n.get("resolved") is not None and n["resolved"] != (o or {}).get("resolved") \
+                and not n["resolved"].startswith("https://registry.npmjs.org/"):
+            flags.append(f"resolved off registry.npmjs.org: {n['resolved']}")
+        if o is not None and n is not None and o.get("version") == n.get("version") and o.get("integrity") != n.get("integrity"):
+            flags.append("integrity changed without a version change")
+        name = "(root)" if k == "" else re.sub(r"^node_modules/", "", k)
+        line = f"{name} {(o or {}).get('version') or '(none)'} -> {(n or {}).get('version') or '(none)'}"
+        rows.append((bool(flags), line + ("  FLAGGED: " + "; ".join(flags) if flags else "")))
+    fl, un = [r for f, r in rows if f], [r for f, r in rows if not f]
+    out = [f"{len(rows)} packages added, removed or changed; {len(fl)} flagged", *fl, *un[:cap]]
+    return out + ([f"[{len(un) - cap} more unflagged changes left out]"] if len(un) > cap else [])
+
+
+EXPECTED = [
+    "5 packages added, removed or changed; 2 flagged",
+    "left-pad 1.3.0 -> 1.3.0  FLAGGED: resolved off registry.npmjs.org: https://evil.example/left-pad-1.3.0.tgz; integrity changed without a version change",
+    "quiet 2.0.0 -> 2.0.0  FLAGGED: integrity changed without a version change",
+    "gone 1.0.0 -> (none)",
+    "new/node_modules/dep (none) -> 0.0.1",
+    "react 18.3.1 -> 19.0.0",
+]
+
+
+def test_the_lock_summary_rule_on_fixtures():
+    assert lock_summary(BASE_LOCK, HEAD_LOCK, 300) == EXPECTED
+    capped = lock_summary(BASE_LOCK, HEAD_LOCK, 1)
+    assert capped[:4] == EXPECTED[:4] and capped[4:] == ["[2 more unflagged changes left out]"]          # the flagged lines survive the cap
+    assert lock_summary({}, HEAD_LOCK, 300)[0] == "5 packages added, removed or changed; 1 flagged"       # an added lock: every package is new
+
+
+LOCK_SUMMARY = ROOT / ".github" / "scripts" / "lock_summary.jq"
+
+
+def _jq(tmp_path, program, slurp, argjson=None, data=None):
+    """Run a jq program as the workflow does (jq -r): the jq CLI, else libjq through the PyPI jq package. slurp: {name: value}, bound as --slurpfile
+    binds a file (a one-item array); argjson: {name: value}; data: the input, else -n."""
+    argjson = argjson or {}
+    if shutil.which("jq"):
+        argv = ["jq", "-r"] + (["-n"] if data is None else [])
+        for name, value in slurp.items():
+            (tmp_path / f"slurp_{name}.json").write_text(json.dumps(value), encoding="utf-8")
+            argv += ["--slurpfile", name, str(tmp_path / f"slurp_{name}.json")]
+        for name, value in argjson.items():
+            argv += ["--argjson", name, json.dumps(value)]
+        (tmp_path / "program.jq").write_text(program, encoding="utf-8")
+        argv += ["-f", str(tmp_path / "program.jq")]
+        if data is not None:
+            (tmp_path / "input.json").write_text(json.dumps(data), encoding="utf-8")
+            argv.append(str(tmp_path / "input.json"))
+        r = subprocess.run(argv, capture_output=True, text=True)
+        assert r.returncode == 0, f"jq exited {r.returncode}: {r.stderr}"
+        return r.stdout.splitlines()
+    libjq = pytest.importorskip("jq", reason="neither the jq CLI (GitHub's ubuntu-latest runners have it) nor the jq package is installed")
+    return libjq.compile(program, args={**{k: [v] for k, v in slurp.items()}, **argjson}).input_value(data).all()
+
+
+@pytest.mark.parametrize("base,head", [(BASE_LOCK, HEAD_LOCK), ({}, HEAD_LOCK), (BASE_LOCK, {}), (BASE_LOCK, BASE_LOCK), ({"lockfileVersion": 1}, HEAD_LOCK)])
+def test_the_lock_summary_jq_program_matches_the_rule(tmp_path, base, head):
+    for cap in (300, 1, 0):
+        assert _jq(tmp_path, LOCK_SUMMARY.read_text(encoding="utf-8"), {"b": base, "h": head}, {"cap": cap}) == lock_summary(base, head, cap)
+
+
+def test_a_text_file_without_a_patch_stops_the_review_and_the_lock_is_summarised(tmp_path):
+    # The review of PR #811: a file the API gives no patch for (too large) must not pass the review unseen. Only linguist-generated files may be
+    # absent from the diff, and the one there is, web/package-lock.json, is summarised.
+    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]["steps"]
+    step = next(s for s in steps if s.get("id") == "diff")["run"]
+    m = re.search(r"""jq -r --slurpfile gen "\$t/generated\.json" '(\.\[\] \| select\(\.patch == null[^']*)'""", step)
+    assert m, "the diff step selects the files with changed lines and no patch"
+    assert 'echo "::error::${f} has no patch from the API (too large): no review"' in step and "exit 1" in step[m.end():step.index('> "$t/full.diff"')]
+    assert step.index("no_patch.txt") < step.index('> "$t/full.diff"')                     # it stops before any diff reaches the model
+    files = [
+        {"filename": "dt/big.py", "status": "modified", "additions": 5000, "deletions": 10},                   # too large: no patch
+        {"filename": "web/package-lock.json", "status": "modified", "additions": 9000, "deletions": 8000},     # generated: summarised instead
+        {"filename": "docs/a.png", "status": "added", "additions": 0, "deletions": 0},                          # a binary: not shown
+        {"filename": "dt/small.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1,2 @@\n x\n+y"},
+    ]
+    gen = {"gen": ["web/package-lock.json"]}
+    assert _jq(tmp_path, m.group(1), gen, data=files) == ["dt/big.py"]
+    assert _jq(tmp_path, m.group(1), gen, data=files[1:]) == []
+    assert _jq(tmp_path, m.group(1), {"gen": []}, data=files[1:]) == ["web/package-lock.json"]  # unmarked, the lock would stop the review too
+    deps = next(s for s in steps if s.get("id") == "deps")
+    assert deps["env"]["LOCK"] == "web/package-lock.json"
+    summary = _jq(tmp_path, LOCK_SUMMARY.read_text(encoding="utf-8"), {"b": BASE_LOCK, "h": HEAD_LOCK}, {"cap": 300})
+    assert summary[0] == "5 packages added, removed or changed; 2 flagged"

@@ -19,10 +19,10 @@ rest_get() {    # rest_get <path under the repository>: the response body
   curl -fsS --retry 3 -H @"$REST_HDR" "$REST_API/$1"
 }
 
-rest_diff() {   # rest_diff <path under the repository>: the response as a unified diff (Accept: application/vnd.github.diff)
+rest_raw() {    # rest_raw <contents/PATH?ref=SHA>: a file's bytes (Accept: application/vnd.github.raw; the contents API serves up to 100 MB this way)
   local h rc
-  h="$(mktemp "${RUNNER_TEMP:?}/restdiff.XXXXXX")"
-  sed 's#^Accept:.*#Accept: application/vnd.github.diff#' "$REST_HDR" > "$h"
+  h="$(mktemp "${RUNNER_TEMP:?}/restraw.XXXXXX")"
+  sed 's#^Accept:.*#Accept: application/vnd.github.raw#' "$REST_HDR" > "$h"
   rc=0
   curl -fsS --retry 3 -H @"$h" "$REST_API/$1" || rc=$?
   rm -f "$h"
