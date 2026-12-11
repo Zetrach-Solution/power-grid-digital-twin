@@ -53,16 +53,18 @@ REFUSED = _interop(REPO) or _interop(PYTHON)
 # ALLOW_DB_WRITE are pinned empty, so neither can arrive from whoever started Airflow:
 # a DSN would move the checks to another database (the frozen one included), and
 # ALLOW_DB_WRITE=1 would unlock the scripts that write. Every script reads an empty
-# value as unset (dt/db/client.py, the ALLOW_DB_WRITE != "1" gates).
+# value as unset (dt/db/client.py, the ALLOW_DB_WRITE != "1" gates). DT_DB_ROLE and PGDT_ENGINE_DSN_FILE are pinned empty for the
+# same reason: a role and its DSN file would move a task to another login (dt/db/client.py, DSN_FILE_ROLES). The one task that runs as
+# another role, pgdt_pipeline's estimate, sets both on its own command line, as it sets ALLOW_DB_WRITE=1.
 #
-# WSLENV lists all four, in case anything a task starts is a Windows program. Such a
+# WSLENV lists every pinned variable, in case anything a task starts is a Windows program. Such a
 # program takes a listed variable from Linux, and an empty one arrives unset; an unlisted
 # one it takes from the Windows side, the environment of whoever ran wsl.exe (seen on
 # 2026-09-13: an unlisted DT_DSN arrived as the caller's DSN).
 #
 # BASH_ENV is pinned empty too: bash runs the file it names before every task command,
 # where it could export DT_DSN or ALLOW_DB_WRITE again.
-PINNED = ("DT_DB_CONTAINER", "DT_DSN", "ALLOW_DB_WRITE", "PYTHONUTF8")
+PINNED = ("DT_DB_CONTAINER", "DT_DSN", "ALLOW_DB_WRITE", "PYTHONUTF8", "DT_DB_ROLE", "PGDT_ENGINE_DSN_FILE")
 
 # The state directory the superuser opt-in log is written under (Zetrach-Solution/power-grid-dt-history#183): the project's state folder as this host sees it,
 # the host setting PGDT_DAG_STATE_DIR. Pinned, not taken from the caller's PGDT_STATE_DIR, so the log cannot be redirected;
@@ -72,7 +74,7 @@ if not STATE_DIR and not REFUSED:
     REFUSED = ("the host setting PGDT_DAG_STATE_DIR (the state folder as this host sees it) is not set, "
                "in the environment or in the host env file (conf/deploy/host.env.template)")
 ENV = {"DT_DB_CONTAINER": "pgdt-db", "DT_DSN": "", "ALLOW_DB_WRITE": "", "PYTHONUTF8": "1",
-       "DT_DB_SUPERUSER": "", "PGDT_STATE_DIR": STATE_DIR,
+       "DT_DB_ROLE": "", "PGDT_ENGINE_DSN_FILE": "", "DT_DB_SUPERUSER": "", "PGDT_STATE_DIR": STATE_DIR,
        "BASH_ENV": "", "WSLENV": ":".join(PINNED)}
 
 

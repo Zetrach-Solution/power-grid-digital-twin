@@ -33,6 +33,7 @@ SCRIPTS = {                                   # RUNBOOK.md, "The pipeline": each
 }
 WRITERS = ("estimate", "sync_canonical", "publish_capture")
 STAND_IN_DSN_FILE = "/srv/secrets/pub_api_ro_dsn.txt"         # the host setting PGDT_PUB_DSN_RO_FILE, a path no host has
+STAND_IN_ENGINE_DSN_FILE = "/srv/secrets/pgdt_engine.dsn"     # the host setting PGDT_ENGINE_DSN_FILE, a path no host has
 DSN_LIKE = re.compile(r"postgres(ql)?://|\b(host|port|dbname|user|password)=", re.I)
 
 
@@ -120,6 +121,7 @@ def _load(monkeypatch, path=DAG_FILE):
 def _state_dir_stand_in(monkeypatch, tmp_path):
     monkeypatch.setenv("PGDT_DAG_STATE_DIR", "/srv/pgdt_state")
     monkeypatch.setenv("PGDT_PUB_DSN_RO_FILE", STAND_IN_DSN_FILE)
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", STAND_IN_ENGINE_DSN_FILE)
     (tmp_path / "landing").mkdir()
     monkeypatch.setenv("PGDT_CHECK_LANDING_DIR", (tmp_path / "landing").as_posix())    # the landing folder of check results
     for name in ("PGDT_REPO", "PGDT_PYTHON", "PGDT_PUB_DSN_RO"):
@@ -348,6 +350,68 @@ def test_an_unset_dsn_setting_makes_key_numbers_alone_refuse_and_name_it(monkeyp
     for task_id, t in tasks.items():
         if task_id != "key_numbers":
             assert "PGDT_PUB_DSN_RO_FILE" not in t.kw.get("bash_command", ""), task_id     # the other tasks do not need it
+
+
+# --- the estimate's login: pgdt_engine over the DSN in a file (db/migrate_080, dt/db/client.py DSN_FILE_ROLES) ---------------------------
+
+ROLE_PINS = ("DT_DB_ROLE", "PGDT_ENGINE_DSN_FILE")
+
+
+def test_only_the_estimate_runs_as_pgdt_engine_and_every_task_pins_the_role_empty(dag, monkeypatch):
+    monkeypatch.setenv("DT_DB_ROLE", "pgdt_engine")                                    # inherited from whoever started Airflow: never used
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", STAND_IN_ENGINE_DSN_FILE)
+    module, tasks = _load(monkeypatch)
+    assert module.ENGINE_DSN_FILE == STAND_IN_ENGINE_DSN_FILE and not STAND_IN_ENGINE_DSN_FILE.startswith(REPO.as_posix())
+    assert set(ROLE_PINS) <= set(module.PINNED)
+    for t in tasks.values():
+        if t.kind == "TriggerDagRunOperator":
+            continue
+        merged = {**os.environ, **t.kw["env"]}                    # what append_env=True hands the task
+        for name in ROLE_PINS:
+            assert merged[name] == "" and name in t.kw["env"]["WSLENV"].split(":"), (t.task_id, name)
+        cmd = t.kw["bash_command"]
+        assert cmd.count("DT_DB_ROLE=") == (1 if t.task_id == "estimate" else 0), t.task_id
+        if t.task_id != "estimate":
+            assert "pgdt_engine" not in cmd and STAND_IN_ENGINE_DSN_FILE not in cmd, t.task_id
+    cmd = tasks["estimate"].kw["bash_command"]
+    assert (f'DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{STAND_IN_ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{module.PYTHON}" '
+            "pipelines/persist_stage2_fy2024.py") in cmd
+    assert cmd.index("-m dt.db.lock --status") < cmd.index("DT_DB_ROLE=pgdt_engine")
+    assert not DSN_LIKE.search(cmd)                                                    # the path alone; dt/db reads the file
+
+
+def test_an_unset_engine_setting_makes_the_estimate_alone_refuse_before_the_lock_and_name_it(monkeypatch):
+    monkeypatch.delenv("PGDT_ENGINE_DSN_FILE")
+    module, tasks = _load(monkeypatch)
+    assert not module.REFUSED and module.ENGINE_DSN_FILE == ""
+    cmd = tasks["estimate"].kw["bash_command"]
+    assert "refusing to run" in cmd and "PGDT_ENGINE_DSN_FILE" in cmd and "exit 1" in cmd
+    assert "dt.db.lock" not in cmd and "persist_stage2_fy2024.py" not in cmd
+    assert cmd.index(f"exit {module.SKIPPED}") < cmd.index("refusing to run")       # a skipped estimate is still skipped
+    for task_id, t in tasks.items():
+        if task_id != "estimate":
+            assert "PGDT_ENGINE_DSN_FILE" not in t.kw.get("bash_command", ""), task_id
+
+
+def test_the_estimate_runs_persist_as_pgdt_engine_and_the_lock_check_as_the_pinned_session(monkeypatch, tmp_path):
+    if BASH is None:
+        pytest.skip("no POSIX bash on this host")
+    # the stand-in Python of the run tests below, logging the role and its DSN-file setting as well
+    ENGINE_STAND_IN = STAND_IN.replace(
+        'echo "ALLOW_DB_WRITE=${{ALLOW_DB_WRITE:-}} $*"',
+        'echo "DT_DB_ROLE=${{DT_DB_ROLE:-}} PGDT_ENGINE_DSN_FILE=${{PGDT_ENGINE_DSN_FILE:-}} ALLOW_DB_WRITE=${{ALLOW_DB_WRITE:-}} $*"')
+    assert ENGINE_STAND_IN != STAND_IN
+    module, _ = _load(monkeypatch)                                                    # the setting, as the DAG file read it when parsed
+    monkeypatch.setenv("DT_DB_ROLE", "pgdt_ci_ro")                                    # the scheduler's environment: the task's pins win over it
+    r, calls = _run(monkeypatch, tmp_path, "estimate", estimate=True, stand_in=ENGINE_STAND_IN)
+    assert r.returncode == 0 and module.ENGINE_DSN_FILE == STAND_IN_ENGINE_DSN_FILE, r.stderr
+    assert calls == ["DT_DB_ROLE= PGDT_ENGINE_DSN_FILE= ALLOW_DB_WRITE= -m dt.db.lock --status",
+                     f"DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE={STAND_IN_ENGINE_DSN_FILE} ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py"]
+    monkeypatch.delenv("PGDT_ENGINE_DSN_FILE")
+    r, calls = _run(monkeypatch, tmp_path, "estimate", estimate=True, stand_in=ENGINE_STAND_IN)
+    assert r.returncode == 1 and "PGDT_ENGINE_DSN_FILE" in r.stderr and "is not set" in r.stderr and calls == []
+    r, calls = _run(monkeypatch, tmp_path, "estimate", stand_in=ENGINE_STAND_IN)
+    assert r.returncode == 99 and calls == [], r.stderr                               # estimate false: skipped as before
 
 
 def test_the_dag_is_in_the_airflow_runbook():
