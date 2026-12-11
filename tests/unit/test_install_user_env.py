@@ -199,7 +199,7 @@ OBS_TOOLS = {"prometheus": ("PROMETHEUS", "https://github.com/prometheus/prometh
                                           "prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz", "sha256sums.txt", "1"),
              "otelcol-contrib": ("OTELCOL", "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/"
                                             "v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz",
-                                 "opentelemetry-collector-releases_otelcol-contrib_checksums.txt", "0")}
+                                 "_linux_amd64.tar.gz.sha256", "0")}  # since 0.16x the release ships one .sha256 per asset
 
 
 def test_prometheus_and_otelcol_are_pinned_from_their_published_checksums_or_not_at_all_and_installed_for_the_role_svc_only():
