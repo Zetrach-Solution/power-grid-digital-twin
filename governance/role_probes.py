@@ -90,7 +90,10 @@ APPENDS = {EST: ("lab_data.run_registration", "lab_data.run_input")}
 # writer, and stray_writes_sql() below already lists any other writer in every schema.
 # Probes name their columns and never SELECT *: after an h3-pg rollback SELECT * on grid.cell_500m
 # fails outright (db/Dockerfile).
-GRID_PRESENT_SQL = "SELECT to_regclass('grid.cell_500m') IS NOT NULL AND to_regclass('grid.crosswalk_substation') IS NOT NULL"
+# It reads the catalogue, never to_regclass(): to_regclass needs USAGE on the schema, so a role that does not read the grid (pgdt_engine)
+# got "permission denied for schema grid" there, and the agent side stopped before any of its probes ran (#559, 2026-12-11).
+GRID_PRESENT_SQL = ("SELECT count(*) = 2 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'grid' AND c.relname IN ('cell_500m', 'crosswalk_substation')")
 _GRID_REF = re.compile(r"\bgrid\.")
 
 

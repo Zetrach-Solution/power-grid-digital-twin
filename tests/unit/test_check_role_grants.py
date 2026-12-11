@@ -235,3 +235,39 @@ def test_a_direct_grant_query_that_errors_fails_for_both_roles():
     c.layer_coverage(_layer_run({PLAT: (0, "t"), CI_RO: (0, "t")}, (1, 'ERROR:  role "pgdt_ci_ro" does not exist')), report)
     assert [what for ok, what, _ in seen if not ok] == [f"{PLAT} holds no direct table privilege: all of it comes through pgdt_ingest",
                                                         f"{CI_RO} holds no direct table privilege: all of it comes through pgdt_read"]
+
+
+# ---- the agent side as a role that does not read the grid, over a DSN (#559) --------------------------------------------------------
+
+
+def test_the_grid_check_reads_only_the_catalogue():
+    """to_regclass needs USAGE on the schema: as pgdt_engine it raised "permission denied for schema grid" and stopped the agent side."""
+    sql = c.GRID_PRESENT_SQL
+    assert "to_regclass" not in sql
+    assert "pg_catalog.pg_class" in sql and "pg_catalog.pg_namespace" in sql
+    assert "n.nspname = 'grid'" in sql and "'cell_500m'" in sql and "'crosswalk_substation'" in sql
+    assert sql.startswith("SELECT count(*) = 2 ")
+
+
+def test_run_drops_the_notices_of_a_command_moved_to_stdin(monkeypatch):
+    """A non-ASCII probe goes to psql on stdin with -1, so BEGIN and ROLLBACK nest; the two warnings are not the probe's answer."""
+    import subprocess
+
+    from dt import db
+
+    def fake_psql(args, **kw):
+        out = (c.JA + "\n").encode("utf-8")
+        err = ("\n".join(c.NESTED_TRANSACTION_NOTICES) + "\n").encode("utf-8")
+        return subprocess.CompletedProcess(args, 0, out, err)
+
+    monkeypatch.setattr(db, "psql", fake_psql)
+    assert c.run(c.JA_SQL) == (0, c.JA)
+
+
+def test_run_keeps_an_error_the_probe_is_judged_by(monkeypatch):
+    import subprocess
+
+    from dt import db
+
+    monkeypatch.setattr(db, "psql", lambda args, **kw: subprocess.CompletedProcess(args, 1, b"", b"ERROR:  permission denied for table x\n"))
+    assert c.run("SELECT 1 FROM x;") == (1, "ERROR:  permission denied for table x")
