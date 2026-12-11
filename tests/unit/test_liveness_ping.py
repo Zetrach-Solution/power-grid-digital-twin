@@ -157,6 +157,16 @@ def test_every_check_the_sync_script_makes_can_be_pinged_and_every_name_pinged_h
     assert set(hs.CHECKS) == set(lp.NAMES), sorted(set(hs.CHECKS) ^ set(lp.NAMES))
 
 
+def test_a_retired_check_is_answered_failed_without_a_call(tmp_path):
+    """A WSL unit still passes a retired key (#740, #809): it is in no table, and its ping never reaches the network, even with a URL file."""
+    import healthchecks_sync as hs
+    assert {"pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} <= set(lp.RETIRED)
+    assert not set(lp.RETIRED) & (set(lp.NAMES) | set(hs.CHECKS))
+    for name in lp.RETIRED:
+        o = opener_with()
+        assert lp.ping(name, state_with(tmp_path, name, URL), opener=o, signal="start") == "failed" and o.reqs == []
+
+
 def mutant(old, new):
     assert SOURCE.count(old) == 1, old
     mod = types.ModuleType("lp_mutant")
@@ -166,10 +176,10 @@ def mutant(old, new):
 
 
 @pytest.mark.parametrize("old,new", [
-    ('NAMES = ("t0", "verify", "pub-backup-wsl", "seal-backups",\n'
-     '         "keycloak-backup-wsl", "retention",\n'
+    ('NAMES = ("t0", "verify", "pub-backup-prd", "seal-backups",\n'
+     '         "keycloak-backup-prd", "retention",\n'
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
-     '         "check-results", "offsite-backup-wsl",\n'
+     '         "check-results", "offsite-backup-prd",\n'
      '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",\n'
      '         "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")',
      'NAMES = ("t0",)'),

@@ -72,9 +72,13 @@ T0_OLD = {"name": "pgdt-host-liveness", "timeout": 300, "grace": 36000, "ping_ur
 # first Sundays' 35 days apart.
 SVC_PERIOD_GRACE = {"warehouse-backup-svc": (86400, 3600), "airflow-db-backup-svc": (86400, 3600), "offsite-backup-svc": (86400, 12600),
                     "warehouse-pitr-check-svc": (3600, 2 * 3600), "restore-drill-svc": (35 * 86400, 10 * 3600)}
-# Retired from the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup and the disabled WSL
-# Airflow database backup. healthchecks_sync never deletes a check; the Lead deletes these by hand.
-RETIRED = {"warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-backup-wsl", "airflow-db-backup-wsl"}
+# pgdt-prd's backups and off-site copy (#809): (period, grace), the publication backup and the off-site copy past their units' 3-hour limit.
+PRD_PERIOD_GRACE = {"keycloak-backup-prd": (86400, 3600), "pub-backup-prd": (86400, 12600), "offsite-backup-prd": (86400, 12600)}
+# Retired from the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup, the disabled WSL
+# Airflow database backup and the three WSL backup and off-site checks whose timers retire with #744 (decision 0070). healthchecks_sync never
+# deletes a check; the Lead deletes these by hand.
+RETIRED = {"warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-backup-wsl", "airflow-db-backup-wsl",
+           "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"}
 
 
 def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_timers(tmp_path):
@@ -87,6 +91,16 @@ def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_tim
     assert not RETIRED & set(hs.CHECKS) and not RETIRED & set(PLAN)
 
 
+def test_the_plan_lists_the_production_accounts_backup_checks_with_periods_read_from_their_timers(tmp_path):
+    """Issue #809: pgdt-prd's Keycloak backup, publication backup and off-site copy each have a check, made room for by the WSL checks
+    that retire with #744; the plan would create them."""
+    prd = set(PRD_PERIOD_GRACE)
+    assert prd <= set(PLAN) and all(PLAN[k][0] == f"pgdt-{k}" for k in prd)
+    assert {k: PLAN[k][1:3] for k in prd} == PRD_PERIOD_GRACE
+    out = hs.sync(state(tmp_path), apply=False, opener=FakeApi(preset=[T0_OLD]))
+    assert all(out[k] == "would create" for k in prd)
+
+
 def test_the_declared_checks_fit_the_plan():
     """The account is on Healthchecks' free plan (ACCOUNT_CHECK_LIMIT) and the project spends nothing extra: since check-results-prd (#494) the
     table uses every slot, so a new check means retiring one first."""
@@ -94,9 +108,9 @@ def test_the_declared_checks_fit_the_plan():
 
 
 def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
-    assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-pub-backup-wsl",
+    assert [v[0] for v in hs.CHECKS.values()] == ["pgdt-pub-backup-prd",
                                                   "pgdt-seal-backups",
-                                                  "pgdt-keycloak-backup-wsl", "pgdt-offsite-backup-wsl",
+                                                  "pgdt-keycloak-backup-prd", "pgdt-offsite-backup-prd",
                                                   "pgdt-warehouse-backup-svc", "pgdt-airflow-db-backup-svc", "pgdt-offsite-backup-svc",
                                                   "pgdt-warehouse-pitr-check-svc", "pgdt-restore-drill-svc",
                                                   "pgdt-retention",
@@ -104,21 +118,23 @@ def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_ava
                                                   "pgdt-check-results", "pgdt-check-results-prd", "pgdt-host-liveness",
                                                   "pgdt-members-site", "pgdt-docker-engine", "pgdt-members-api", "pgdt-pub-database",
                                                   "pgdt-watchdog-databases", "pgdt-watchdog-exposure"]
-    # one check per job class of pgdt-svc (#740), the pgBackRest backups monitored by their outcome, and pgdt-prd's check results (#494): 20
-    # checks, every slot of the free plan
+    # one check per job class of pgdt-svc (#740), the pgBackRest backups monitored by their outcome, and pgdt-prd's check results (#494) and
+    # backups (#809): 20 checks, every slot of the free plan
     assert len(hs.CHECKS) == 20 and hs.declared_over_limit() == ""
     # a daily job's grace is an hour unless its run may last longer: the sealed copy pings after the night's copy ends, and pgdt_verify's five task
-    # limits add up to 107 minutes (the warehouse backup's timer stops a run at 30 minutes), and the off-site copy's upload may take its
-    # unit's 3 hours; pgdt-svc's pgBackRest check and drill checks cover their units' runs with margin
-    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200), "offsite-backup-wsl": (86400, 12600),
+    # limits add up to 107 minutes (the warehouse backup's timer stops a run at 30 minutes), and the off-site copies' uploads and pgdt-prd's
+    # publication backup may take their units' 3 hours; pgdt-svc's pgBackRest check and drill checks cover their units' runs with margin
+    assert {k: PLAN[k][1:3] for k in hs.GRACE} == {"seal-backups": (86400, 5400), "verify": (86400, 7200),
+                                                   **{k: v for k, v in PRD_PERIOD_GRACE.items() if k in hs.GRACE},
                                                    **{k: v for k, v in SVC_PERIOD_GRACE.items() if k in hs.GRACE}}
     assert set(hs.GRACE) >= set(SVC_PERIOD_GRACE) - {"warehouse-backup-svc", "airflow-db-backup-svc"}
+    assert set(hs.GRACE) >= set(PRD_PERIOD_GRACE) - {"keycloak-backup-prd"}
     assert all(PLAN[k][1:3] == (86400, 3600) for k in hs.CHECKS if k not in FIVE_MINUTE | WATCHDOG | set(hs.GRACE))
     assert all(PLAN[k][1:3] == (600, 1200) for k in WATCHDOG)
     assert all(PLAN[k][1:3] == (300, 600) for k in FIVE_MINUTE) and hs.UPDATE_ONLY == {"t0"}
-    for key, job in [("keycloak-backup-wsl", "pgdt-keycloak-backup-wsl"),
-                     ("pub-backup-wsl", "pgdt-pub-backup-wsl"), ("verify", "pgdt_verify"),
-                     ("offsite-backup-wsl", "pgdt-offsite-backup-wsl"),
+    for key, job in [("keycloak-backup-prd", "pgdt-prd-keycloak-backup"),
+                     ("pub-backup-prd", "pgdt-prd-pub-backup"), ("verify", "pgdt_verify"),
+                     ("offsite-backup-prd", "pgdt-prd-offsite-backup"),
                      ("warehouse-backup-svc", "pgdt-warehouse-backup"), ("airflow-db-backup-svc", "pgdt-airflow-db-backup"),
                      ("offsite-backup-svc", "pgdt-offsite-backup"),
                      ("warehouse-pitr-check-svc", "pgdt-warehouse-pitr-check"), ("restore-drill-svc", "pgdt-restore-drill"),
@@ -237,13 +253,13 @@ def test_a_plan_past_the_account_limit_says_so_and_one_within_it_does_not(tmp_pa
 def test_a_create_refused_at_the_limit_names_the_check_the_limit_and_the_declared_count(tmp_path):
     held = [T0_OLD] + [{"name": f"other-{i}", "timeout": 60, "grace": 60, "ping_url": HOST + f"uuid-{i}"} for i in range(hs.ACCOUNT_CHECK_LIMIT - 1)]
     out = hs.sync(state(tmp_path), apply=True, opener=FakeApi(preset=held, fail_post=403))
-    line = out["keycloak-backup-wsl"]
+    line = out["keycloak-backup-prd"]
     declared = len(hs.CHECKS)
-    assert line == ("failed (HTTP 403: pgdt-keycloak-backup-wsl not created, the account's check limit is reached; limit 20 (the free plan's, "
+    assert line == ("failed (HTTP 403: pgdt-keycloak-backup-prd not created, the account's check limit is reached; limit 20 (the free plan's, "
                     f"declared in ACCOUNT_CHECK_LIMIT), CHECKS declares {declared}; free a check or change the plan)")
     # a body that states the limit wins over the declared constant, and the body itself stays in the line
     stated = hs.sync(state(tmp_path), apply=True, opener=FakeApi(preset=held, fail_post=403, fail_body=b'{"error": "checks limit exceeded", "limit": 50}'))
-    line = stated["keycloak-backup-wsl"]
+    line = stated["keycloak-backup-prd"]
     assert "limit 50 (as the API's answer states)" in line and f"CHECKS declares {declared};" in line and "more than the limit" not in line
     assert line.endswith("; the answer's body: {\"error\": \"checks limit exceeded\", \"limit\": 50})")
 
@@ -256,7 +272,7 @@ def test_a_rate_limit_is_not_read_as_the_check_limit_only_a_limit_key_or_limit_o
     assert hs.stated_limit("You have reached the check limit of 25.") == 25 and hs.stated_limit("the account's limit is 25") == 25
     held = [T0_OLD] + [{"name": f"other-{i}", "timeout": 60, "grace": 60, "ping_url": HOST + f"uuid-{i}"} for i in range(hs.ACCOUNT_CHECK_LIMIT - 1)]
     for body in (b"rate limit, retry in 30 s", b'{"error": "too many requests", "rate_limit": 30}'):
-        line = hs.sync(state(tmp_path), apply=True, opener=FakeApi(preset=held, fail_post=403, fail_body=body))["keycloak-backup-wsl"]
+        line = hs.sync(state(tmp_path), apply=True, opener=FakeApi(preset=held, fail_post=403, fail_body=body))["keycloak-backup-prd"]
         assert "limit 20 (the free plan's, declared in ACCOUNT_CHECK_LIMIT)" in line and "as the API's answer states" not in line
         assert line.endswith(f"; the answer's body: {body.decode()})")
 

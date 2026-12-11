@@ -22,10 +22,8 @@ would take the account past the limit says so too.
 Exit code: 0 when every check is in the wanted state, 1 otherwise. The hand-made check `pgdt-host-liveness` (file key `t0`) is in the table as update-only: its
 period, grace and description are kept in line, it is never created here and its URL file is never rewritten.
 This program does not add ping lines to the jobs themselves; each job's owner does that, with `liveness_ping.py <name>` (and `start` or `fail` as a second argument).
-`keycloak-backup-wsl` is pinged by `db/archive_keycloak.py --healthcheck keycloak-backup-wsl` itself, through `liveness_ping.ping`: start, then
-success or fail, from the systemd user timer pgdt-keycloak-backup-wsl of the WSL account; `offsite-backup-wsl` the same way by `db/archive_warehouse.py
-offsite --healthcheck offsite-backup-wsl`, the timer pgdt-offsite-backup-wsl. `pub-backup-wsl` is pinged by its timer's unit (ExecStartPre,
-ExecStopPost), and so are the five `-svc` checks of the ESI account pgdt-svc's units (svc_host_timers), one per job class so that a
+The five `-svc` checks are pinged by the ESI account pgdt-svc's units (svc_host_timers) themselves (ExecStartPre, then ExecStopPost by
+$SERVICE_RESULT), one per job class so that a
 success of one job never clears another's failure: one for each of its three backups, `warehouse-pitr-check-svc` for the pgBackRest
 repository and `restore-drill-svc` for the restore drill. The pgBackRest backups (full, diff, incr) have no check of their own: the check
 monitors their outcome, not each run. Its hourly unit runs check_backup_fresh.py --pgbackrest, which fails when the newest backup is over 26 h
@@ -37,9 +35,12 @@ The four availability checks, `members-site`, `members-api`, `docker-engine` and
 probes each service and sends a success or a `/fail` ping. The two `watchdog-*` checks are pinged the same way by `governance/watchdog.py`, one per check it runs.
 The engine has one check, `docker-engine`, and the warehouse of record's backup one, `warehouse-backup-svc`: the watchdog pings neither.
 Retired from the table, its check deleted by hand (this program never deletes one): `warehouse-backup-wsl`, the frozen Windows warehouse's
-backup (frozen and read-only since T0, 2026-12-04), and `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
-watches. `check-results-prd` is pinged by the production account pgdt-prd's unit pgdt-prd-check-results (prd_host_timers), the same way; its URL
-file goes into that account's PGDT_HEALTHCHECKS_DIR. The table holds at most ACCOUNT_CHECK_LIMIT checks: with it, every slot of the free plan is used.
+backup (frozen and read-only since T0, 2026-12-04), `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
+watches, and `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl`, whose WSL timers retire with the Windows exit (decision 0070, #744)
+and whose slots went to the production account's own jobs. The four `-prd` checks are pinged by the production account pgdt-prd's units
+(prd_host_timers) the same way: `keycloak-backup-prd` by pgdt-prd-keycloak-backup, `pub-backup-prd` by pgdt-prd-pub-backup,
+`offsite-backup-prd` by pgdt-prd-offsite-backup and `check-results-prd` by pgdt-prd-check-results; their URL files go into that account's
+PGDT_HEALTHCHECKS_DIR. The table holds at most ACCOUNT_CHECK_LIMIT checks: with it, every slot of the free plan is used.
 """
 import json
 import os
@@ -63,19 +64,19 @@ TOKEN_CHARS = 8  # a ping URL path segment this long or longer is taken out of a
 # file key (healthchecks_<key>.url) -> check name, what a ping means. No period is typed here: periods() reads each check's from the task, WSL timer
 # or Airflow DAG that pings it (conf/deploy/host_tasks.yaml `healthchecks`, a DAG's schedule), as GET /v1/checks reads its intervals.
 CHECKS = {
-    "pub-backup-wsl": ("pgdt-pub-backup-wsl", "the publication database's backup, the WSL systemd user timer pgdt-pub-backup-wsl, 02:50 daily: "
-                                           "db/pub/archive_pub.py, with the start and end pings in the unit"),
+    "pub-backup-prd": ("pgdt-pub-backup-prd", "the publication database's backup of pgdt_pub_prd, the systemd user timer pgdt-prd-pub-backup of "
+                                           "the production account pgdt-prd, 02:50 daily, time limit 3 hours: the unit pings start, then "
+                                           "success or fail by its result; the reason is in the unit's journal"),
     "seal-backups": ("pgdt-seal-backups", "PGDT_SealBackups, 02:30 daily, copies the WSL warehouse backup's new archives to the sealed "
                                          "folder; pings after the copy ends"),
-    "keycloak-backup-wsl": ("pgdt-keycloak-backup-wsl", "the WSL systemd user timer pgdt-keycloak-backup-wsl, 01:45 daily, the members' "
-                                                     "site Keycloak (stack lan) into the WSL account's backup folder, time limit 15 "
-                                                     "minutes: db/archive_keycloak.py --healthcheck pings start, then success or a fail "
-                                                     "ping by its exit code; the reason is in archive_keycloak.log"),
-    "offsite-backup-wsl": ("pgdt-offsite-backup-wsl", "the off-site copy, the WSL systemd timer pgdt-offsite-backup-wsl, 04:00 daily, time limit "
-                                               "3 hours: db/archive_warehouse.py offsite --healthcheck pings start, then success when the newest "
-                                               "encrypted archive of each backup is on the OneDrive remote and verified, or a fail "
-                                               "ping naming each kind and step that failed (a plain archive, no room, the upload, the "
-                                               "verification); the reason is in archive_offsite.log"),
+    "keycloak-backup-prd": ("pgdt-keycloak-backup-prd", "the production Keycloak's backup (stack prd), the systemd user timer "
+                                                     "pgdt-prd-keycloak-backup of the production account pgdt-prd, 01:45 daily, time "
+                                                     "limit 15 minutes: the unit pings start, then success or fail by its result; the "
+                                                     "reason is in archive_keycloak.log"),
+    "offsite-backup-prd": ("pgdt-offsite-backup-prd", "the off-site copy of the kinds pub and keycloak, the systemd user timer "
+                                                     "pgdt-prd-offsite-backup of the production account pgdt-prd, 04:00 daily, time "
+                                                     "limit 3 hours: the unit pings start, then success or fail by its result; the reason "
+                                                     "is in archive_offsite.log"),
     "warehouse-backup-svc": ("pgdt-warehouse-backup-svc", "the warehouse of record's backup, the systemd user timer pgdt-warehouse-backup of "
                                                          "the ESI account pgdt-svc, 02:00 daily, time limit 30 minutes: the unit pings start, "
                                                          "then success or fail by its result; the reason is in archive_warehouse.log"),
@@ -134,7 +135,8 @@ CHECKS = {
 GRACE = {
     "seal-backups": 5400,  # pings after the copy of the night's archives ends
     "verify": 7200,  # more than pgdt_verify's five task limits together (10+45+20+30+2 = 107 min)
-    "offsite-backup-wsl": 12600,  # pings start, then the end: past the unit's 3-hour limit, so a killed run alarms as a failed one, not a late one
+    "pub-backup-prd": 12600,  # pings start, then the end: past the unit's 3-hour limit, so a killed run alarms as a failed one, not a late one
+    "offsite-backup-prd": 12600,  # the same unit limit, the off-site copy of the production account
     "offsite-backup-svc": 12600,  # the same unit limit, on the ESI account
     "warehouse-pitr-check-svc": 7200,  # two of its hourly runs
     "restore-drill-svc": 36000,  # the drill's run, up to its unit's 8-hour limit, plus margin
