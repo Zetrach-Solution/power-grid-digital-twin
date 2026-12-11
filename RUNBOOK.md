@@ -3145,6 +3145,18 @@ A migration above the baseline has no psql meta-command, no superuser statement,
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
 checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
 
+**Rehearse the handover.** Before #552 runs on the warehouse of record, rehearse it by hand on a pgBackRest restore, as `pgdt-svc`:
+`python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db --rehearse-handover`. A physical restore keeps the
+warehouse's `system_identifier`, so `handover_warehouse.sql` and the migrations' pins accept the copy; a pg_dump copy cannot rehearse
+it. After the monthly drill's checks come back clean, the same run applies `handover_warehouse.sql` to the throwaway `pgdt_wh_drill`
+in one transaction, gives `pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
+official Flyway image, pinned by digest in `restore_drill.py` (`FLYWAY_DIGEST`, the version of `install_user_env.sh`), inside the
+copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, `migrate`
+(every file above it), `info`, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
+view that keeps its old rows and shows the new versions. It prints what `pgdt_migrator` owns per schema, the versions applied and the
+seconds per step. Any failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes
+the flag. Run #552 on production only after a clean rehearsal from the same checkout.
+
 ## Things that cost someone an afternoon
 
 - A single non-TEPCO area cannot be estimated alone. TEPCO is the calibration
