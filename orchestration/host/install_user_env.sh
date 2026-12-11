@@ -92,7 +92,8 @@ SEVEN_ZIP_VERSION=26.06                                                         
 SEVEN_ZIP_URL=https://github.com/ip7z/7zip/releases/download/$SEVEN_ZIP_VERSION/7z${SEVEN_ZIP_VERSION//./}-linux-x64.tar.xz
 SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e  # the digest GitHub publishes for the release asset 7z2606-linux-x64.tar.xz (1,575,552 bytes)
 # restic (BSD-2-Clause; decision 0071): the release's bzip2-compressed binary. Its pin is the Lead's, read from the release's SHA256SUMS
-# (issue #530, Pins); the Lead took restic 0.20.0, Prometheus 3.16.0 and otelcol-contrib 0.166.0 on 2026-12-11 (PR #804). While a value
+# (issue #530, Pins); the Lead took restic 0.20.0, Prometheus 3.16.0 and otelcol-contrib 0.166.0 on 2026-12-11, recorded on #530:
+# https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/530#issuecomment-7610185687 . While a value
 # is empty, backup_tools installs no restic and names it in `not done`.
 RESTIC_VERSION=0.20.0
 RESTIC_URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2
