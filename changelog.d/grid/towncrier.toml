@@ -1,0 +1,43 @@
+# towncrier's configuration for the grid changelog (decision 0072; RUNBOOK.md, "Changelog fragments").
+# Paths are relative to this file's folder: with only --config given, towncrier resolves them from the configuration's folder.
+[tool.towncrier]
+name = "grid"
+directory = "."
+filename = "../../docs/changelog/grid.md"
+start_string = "<!-- towncrier release notes start -->\n"
+title_format = "## [grid-{version}] - {project_date}"
+issue_format = "#{issue}"
+template = "../release_entry.md.j2"
+# Every other file in this folder must be a fragment, <issue>.<type>[.<n>].md.
+ignore = ["towncrier.toml"]
+
+# Keep a Changelog 1.1.0's sections, in its order.
+[[tool.towncrier.type]]
+directory = "added"
+name = "Added"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "Changed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "deprecated"
+name = "Deprecated"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "removed"
+name = "Removed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "Fixed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "security"
+name = "Security"
+showcontent = true

@@ -5,6 +5,9 @@ The grid platform: the 500 m grid of PV capacity and its roll-up to substations.
 
 ## [Unreleased]
 
+Pending changes are fragments in changelog.d/grid/; see them with towncrier build --draft --version next --config changelog.d/grid/towncrier.toml.
+<!-- towncrier release notes start -->
+
 ## [grid-0.7.0] - 2026-11-26
 
 The first release the members' site runs from Git: the stack is started from a clean checkout of this tag, with the API and web images built once at the merge and named by digest (decision 0051, slices 1, 2 and 5). The Data page gains its datasets table. **The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.** No estimate and no published figure changes.

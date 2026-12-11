@@ -6,13 +6,8 @@ carries a version in its name.
 
 ## [Unreleased]
 
-### Added
-- **The one metrics store's configuration and its units on `pgdt-svc`** (#482, E28 slice 1; decision 0058). `conf/observability/`
-  holds Prometheus 3's configuration and rules (the ESI host's filesystem, memory and `up`, and the members' API's error-budget burn and
-  p95) and the gateway collector's configuration (OTLP on a Unix socket, the host's metrics, the six-attribute allowlist).
-  `pgdt-prometheus.service` (127.0.0.1:19090, behind a login, 35 days or 10 GB) and `pgdt-otelcol.service` are written disabled,
-  and `install_user_env.sh --role svc` gains their install step. The two binaries are not pinned yet, so the step installs nothing;
-  RUNBOOK, "Observability on ESI (decision 0058)".
+Pending changes are fragments in changelog.d/data-platform/; see them with towncrier build --draft --version next --config changelog.d/data-platform/towncrier.toml.
+<!-- towncrier release notes start -->
 
 ## [data-platform-0.6.3] - 2026-12-11
 

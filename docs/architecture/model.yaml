@@ -1245,8 +1245,8 @@ names:
     readers: >-
       Material for the professor is composed in Japanese (decision 0025): the professor is a reader, not a name in the system.
     # Records never rewritten for a name; the scan does not count them (NAMING_EXEMPT in governance/lint_ratchet.py, with any archive folder).
-    paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "contracts/CHANGELOG.md",
-            "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
+    paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "changelog.d/**",
+            "contracts/CHANGELOG.md", "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
   new:
     # Names that do not exist yet and enter here before code or a document uses them. Fields: name; kind; note. The name is never renamed;
     # an entry moves to the section that holds it once the object exists everywhere.
@@ -1260,6 +1260,8 @@ names:
        note: "the transform layer's NOLOGIN group role of decision 0065; member: dbt_runner"}
     - {name: pgdt_read, kind: database role,
        note: "the read-only layer's NOLOGIN group role of decision 0065; member: pgdt_ci_ro"}
+    - {name: changelog.d, kind: folder,
+       note: "the changelog fragments of decision 0072, one folder per product (changelog.d/<product>/) with its towncrier.toml, and the release entry's template"}
   forbidden:
     # Names that appear nowhere in the tree, in any case: not in a file, not in a path, not here (the project lead's ruling of 2026-12-03, before
     # the publication freeze). Each is held as its length in characters and the sha256 of its lowercase UTF-8 text; governance/lint_ratchet.py

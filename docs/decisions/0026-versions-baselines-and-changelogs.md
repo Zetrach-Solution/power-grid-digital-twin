@@ -2,7 +2,7 @@
 
 - Date: 2026-10-09
 - Decided by: project lead
-- Status: accepted
+- Status: accepted, amended by 0072 (point 5: a change is recorded as a changelog fragment, and the release's last pull request assembles the entry)
 - Amended: 2026-10-10 by the project lead: the estimate has never been released, so its current version is
   `estimate-0.6.5`, not `estimate-6.5.0` (point 1 and Consequences)
 
