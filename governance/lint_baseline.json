@@ -127,7 +127,6 @@
   "governance/lint_ratchet.py",
   "governance/migration_engine_reads.py",
   "governance/policy.py",
-  "governance/review_tests.py",
   "governance/runner_labels.py",
   "governance/verify.py",
   "governance/watchdog.py",

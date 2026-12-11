@@ -827,12 +827,12 @@ concerns:
       ring: assess
       replaces: [governance/as_app.py, orchestration/runners/scaler.py]      # as_app.py: in CI (the agent jobs' runner, worker.py, retired by decision 0066)
       row: "none yet"
-    canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}, governance/review_tests.py]
+    canonical: [governance/as_app.py, {path: governance/review_decision.py, extends: governance/review_route.py}]
     owns: "GitHub writes as the App, and whether a pull request is approved by policy"
     check: manual
     allow: []
     elsewhere:
-      - where: "copies of as_app.py and review_tests.py in the private repository pgdt-ops, governance/"
+      - where: "a copy of as_app.py in the private repository pgdt-ops, governance/"
         second: untracked
         why: "one owner repository; the other imports, or vendors with a hash check"
   decision_records:
