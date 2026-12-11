@@ -1,36 +1,40 @@
-# The checks CI runs (the unit job of .github/workflows/gates.yml): plain ruff and mypy, configured in pyproject.toml. Local hooks rather than the
-# ruff-pre-commit repository: they run the ruff and mypy pinned in requirements_lock.txt, so the commit and the pull request cannot disagree about the
-# version, and they need no network. ruff gets the staged files (--force-exclude keeps pyproject.toml's exclude lists in force for named files);
-# mypy checks the `files` of [tool.mypy], not the staged files, so a type error surfaces at the commit.
+# The fast checks, declared once. The required gate runs this file: the unit job of .github/workflows/gates.yml runs its manual stage less
+# pytest-changed (it runs pytest itself, in the foreground) and web-checks (the web job runs them), on the pull request's range (--from-ref/--to-ref),
+# or --all-files on a manual run (#869). Plain ruff and mypy, configured in pyproject.toml. Local hooks rather than the ruff-pre-commit repository: they
+# run the ruff and mypy pinned in requirements_lock.txt, so the commit and the pull request cannot disagree about the version, and they need no network.
+# ruff and mypy take no file names and always run: ruff checks the whole repository (`.`, under pyproject.toml's exclude lists) and mypy the `files` of
+# [tool.mypy], whatever the change, so the gate keeps linting everything and a type error surfaces at the commit.
 #   .venv/Scripts/python.exe -m pre_commit install
-# The manual stage is the fast checks of a change: the agent job's end-of-run check (.github/onloop/agent_job.prompt.md, rule 7) and anyone's
-# pre-push check. It runs ruff, mypy, the tests the change reaches (CI's own selection, `--changed-from`), the contracts that read no database and,
-# when web/ changed, the web checks, on the committed change against origin/main:
+# The manual stage is the fast checks of a change: the gate's (above), the agent job's end-of-run check (.github/onloop/agent_job.prompt.md, rule 7)
+# and anyone's pre-push check. It runs ruff, mypy, the tests the change reaches (CI's own selection, `--changed-from`), the contracts that read no
+# database and, when web/ changed, the web checks, on the committed change against origin/main:
 #   .venv/bin/python -m pre_commit run --hook-stage manual --from-ref origin/main --to-ref HEAD
-# Every hook runs the `python` on PATH: run it with the venv's bin (Scripts on Windows) first on PATH. pytest and the contracts run as the gate
-# `unit tests (no database)` runs them, without the DT_DB*, DT_DSN* and PG* variables (PGDT_CPUS, the worker count, stays); the caller's shell keeps them.
+# Every hook runs the `python` on PATH: run it with the venv's bin (Scripts on Windows) first on PATH. pytest and the contracts run without the DT_DB*,
+# DT_DSN* and PG* variables (PGDT_CPUS, the worker count, stays), as the gate `unit tests (no database)` runs them; the caller's shell keeps them.
 repos:
   - repo: local
     hooks:
       - id: ruff-check
-        name: ruff check
-        entry: python -m ruff check --force-exclude
+        name: ruff check, the whole repository
+        entry: python -m ruff check .
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
         require_serial: true
       - id: ruff-format
-        name: ruff format --check
-        entry: python -m ruff format --check --force-exclude
+        name: ruff format --check, the whole repository
+        entry: python -m ruff format --check .
         language: system
-        types: [python]
+        pass_filenames: false
+        always_run: true
         require_serial: true
       - id: mypy
         name: mypy over the configured files (pyproject.toml)
         entry: python -m mypy
         language: system
-        types: [python]
-        require_serial: true
         pass_filenames: false
+        always_run: true
+        require_serial: true
       - id: pytest-changed
         name: pytest, the tests the change reaches (no database)
         entry: >-

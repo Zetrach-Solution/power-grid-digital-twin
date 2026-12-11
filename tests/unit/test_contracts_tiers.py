@@ -153,44 +153,67 @@ def test_no_merge_queue_and_the_database_job_runs_on_request_only_with_every_con
     assert 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # a manual run's mode stays empty: every contract
 
 
-def test_the_unit_checks_run_lint_the_contracts_and_the_imports_beside_pytest_and_none_hides_another():
+UNIT_STEP = "pre-commit's manual stage (ruff, mypy, contracts that read no database), imports resolve and pytest (the files the change reaches, on a pull request), side by side"
+
+
+def test_the_unit_checks_run_pre_commit_and_the_imports_beside_pytest_and_none_hides_another():
     job = JOBS["unit"]
     assert job["env"]["DT_DB_CONTAINER"] == "none-no-db" and job["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
-    step = next(s for s in job["steps"] if s.get("name") == "ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")
-    run = step["run"]
+    run = next(s for s in job["steps"] if s.get("name") == UNIT_STEP)["run"]
     assert 'cpus="$(nproc)"' in run and 'check_imports.py --jobs "$cpus"' in run and '-n "$cpus"' in run   # the runner's CPUs
-    # lint, the contracts and the imports in the background, then pytest in the foreground (2026-12-09: no longer a minute before the tests)
-    assert run.index("-m ruff check .") < run.index("-m ruff format --check .") < run.index("-m mypy") < run.index("check_contracts.py --no-db")
-    assert run.index("check_contracts.py --no-db") < run.index("check_imports.py") < run.index("-m pytest")
-    assert run.count("2>&1 &\n") == 3
-    assert 'wait "$lpid" || lint=$?' in run and 'wait "$cpid" || contracts=$?' in run and 'wait "$ipid" || imports=$?' in run and "|| tests=$?" in run   # bash -e does not stop at the first
-    assert run.rstrip().endswith('[ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$lint" = 0 ] && [ "$tests" = 0 ]')
-    assert run.index('cat "$RUNNER_TEMP/contracts.log"') < run.index('cat "$RUNNER_TEMP/imports.log"')                   # each log whole, the contracts first
+    # pre-commit's manual stage and the imports in the background, then pytest in the foreground (2026-12-09: no longer a minute before the tests)
+    assert run.index("-m pre_commit run --hook-stage manual") < run.index("check_imports.py") < run.index("-m pytest")
+    assert 'PATH="$PWD/.venv/bin:$PATH" SKIP=pytest-changed,web-checks .venv/bin/python -m pre_commit run --hook-stage manual "${range[@]}"' in run   # hooks call `python`
+    assert 'range=(--all-files)' in run and 'if [ -n "$BASE_SHA" ]; then range=(--from-ref "$BASE_SHA" --to-ref HEAD); fi' in run
+    for gone in ("-m ruff", "-m mypy", "check_contracts.py"):
+        assert gone not in run, gone                                                              # declared once, in .pre-commit-config.yaml (#869)
+    assert run.count("2>&1 &\n") == 2
+    assert 'wait "$hpid" || hooks=$?' in run and 'wait "$ipid" || imports=$?' in run and "|| tests=$?" in run   # bash -e does not stop at the first
+    assert run.rstrip().endswith('[ "$hooks" = 0 ] && [ "$imports" = 0 ] && [ "$tests" = 0 ]')
+    assert run.index('cat "$RUNNER_TEMP/precommit.log"') < run.index('cat "$RUNNER_TEMP/imports.log"')                  # each log whole, pre-commit's first
     assert job["steps"][0]["with"]["fetch-depth"] == 0                                            # contract C21 reads the history
 
 
-@pytest.mark.parametrize("contracts_rc, imports_rc, tests_rc, lint_rc", [(0, 0, 0, 0), (1, 0, 0, 0), (0, 3, 0, 0), (0, 0, 1, 0), (0, 0, 0, 1), (2, 1, 1, 1)])
-def test_the_side_by_side_step_fails_when_any_check_fails_and_prints_every_log(tmp_path, contracts_rc, imports_rc, tests_rc, lint_rc):
+def test_the_gate_runs_every_manual_hook_but_pytest_and_web_and_lints_the_whole_repository_whatever_the_change():
+    """The gate's SKIP leaves ruff, mypy and the contracts that read no database; each always runs and takes no file names, so a pull request's range
+    narrows none of them: ruff checks `.` and mypy its configured files, as the gate did before it ran pre-commit."""
+    hooks = {h["id"]: h for r in yaml.safe_load((REPO / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"] for h in r["hooks"]}
+    assert set(hooks) - {"pytest-changed", "web-checks"} == {"ruff-check", "ruff-format", "mypy", "contracts-no-db"}
+    for hid in ("ruff-check", "ruff-format", "mypy", "contracts-no-db"):
+        assert hooks[hid]["always_run"] is True and hooks[hid]["pass_filenames"] is False, hid
+        assert "manual" in hooks[hid].get("stages", ["manual"]), hid                             # no `stages`: every stage
+    assert hooks["ruff-check"]["entry"] == "python -m ruff check ." and hooks["ruff-format"]["entry"] == "python -m ruff format --check ."
+    assert hooks["mypy"]["entry"] == "python -m mypy" and "governance/check_contracts.py --no-db" in hooks["contracts-no-db"]["entry"]
+
+
+@pytest.mark.parametrize("hooks_rc, imports_rc, tests_rc, base", [(0, 0, 0, ""), (1, 0, 0, ""), (0, 3, 0, ""), (0, 0, 1, ""), (2, 1, 1, ""), (0, 0, 0, "abc123"), (1, 0, 0, "abc123")])
+def test_the_side_by_side_step_fails_when_any_check_fails_and_prints_every_log(tmp_path, hooks_rc, imports_rc, tests_rc, base):
     """The step itself, run by bash -e as GitHub runs it, against a stand-in for .venv/bin/python that answers each program with a set exit code."""
+    import re
+
     from bash_support import usable_bash
     bash = usable_bash()
     if bash is None:
         pytest.skip("no usable bash")
-    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == "ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")["run"]
+    run = next(s for s in JOBS["unit"]["steps"] if s.get("name") == UNIT_STEP)["run"]
     fake = tmp_path / ".venv" / "bin" / "python"
     fake.parent.mkdir(parents=True)
     fake.write_text("#!/usr/bin/env bash\n"
-                    f'case "$1" in governance/check_contracts.py) echo "contracts said $2"; exit {contracts_rc};; '
-                    f'governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; '
-                    f'-m) if [ "$2" = pytest ]; then echo "pytest said $3 $5 $6"; exit {tests_rc}; fi; echo "lint said $2"; exit {lint_rc};; esac\nexit 99\n', encoding="utf-8", newline="\n")
+                    f'case "$1" in governance/check_imports.py) echo "imports said $2 $3"; exit {imports_rc};; '
+                    f'-m) case "$2" in pytest) echo "pytest said $3 $5 $6 ${{9:-}} ${{10:-}}"; exit {tests_rc};; '
+                    f'pre_commit) echo "pre-commit said ${{*:3}} SKIP=$SKIP first on PATH ${{PATH%%:*}}"; exit {hooks_rc};; esac;; esac\nexit 99\n', encoding="utf-8", newline="\n")
     fake.chmod(0o755)
-    env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "BASE_SHA": ""}
+    env = {**os.environ, "RUNNER_TEMP": str(tmp_path), "BASE_SHA": base}
     cpus = subprocess.run([bash, "--noprofile", "--norc", "-c", "nproc"], env=env, capture_output=True, text=True, timeout=60).stdout.strip()
     r = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=str(tmp_path), env=env, capture_output=True, text=True, timeout=60)
-    assert (r.returncode == 0) == (contracts_rc == 0 and imports_rc == 0 and tests_rc == 0 and lint_rc == 0), r.stdout + r.stderr
-    assert "lint said ruff" in r.stdout and "lint said mypy" in r.stdout and f"ruff check, ruff format --check, mypy (exit {1 if lint_rc else 0})" in r.stdout
-    assert cpus and "contracts said --no-db" in r.stdout and f"imports said --jobs {cpus}" in r.stdout and f"pytest said tests -n {cpus}" in r.stdout   # all four ran and are shown
-    assert f"contracts that read no database (exit {contracts_rc})" in r.stdout and f"imports resolve (exit {imports_rc})" in r.stdout
+    assert (r.returncode == 0) == (hooks_rc == 0 and imports_rc == 0 and tests_rc == 0), r.stdout + r.stderr
+    rng = f"--from-ref {base} --to-ref HEAD" if base else "--all-files"
+    assert f"pre-commit said run --hook-stage manual {rng} SKIP=pytest-changed,web-checks first on PATH " in r.stdout
+    assert re.search(r"first on PATH \S*/\.venv/bin\n", r.stdout), r.stdout                    # the hooks' `python` is the venv's
+    assert f"ruff check, ruff format --check, mypy, contracts that read no database (exit {hooks_rc})" in r.stdout
+    assert cpus and f"imports said --jobs {cpus}" in r.stdout and f"pytest said tests -n {cpus}" in r.stdout   # all three ran and are shown
+    assert ("--changed-from " + base in r.stdout) == bool(base) and f"imports resolve (exit {imports_rc})" in r.stdout
+    assert ("::error::pre-commit" in r.stdout) == (hooks_rc != 0) and ("::error::imports resolve" in r.stdout) == (imports_rc != 0)
     assert ("::error::pytest: exit" in r.stdout) == (tests_rc != 0)
 
 

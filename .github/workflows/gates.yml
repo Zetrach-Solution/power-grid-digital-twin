@@ -163,9 +163,10 @@ jobs:
   # nowhere, so a test that reaches for one fails rather than finding a database). A pull request runs the test files its change
   # reaches (`--changed-from`, tests/conftest.py; governance/contract_scope.py `tests_needed`: the import graph, and the tests that read a changed file as text), or all
   # of them when the rule cannot tell; a manual run, where BASE_SHA is empty, runs the whole suite. The imports check and pytest-xdist size their workers to the
-  # runner's CPUs (nproc). The four run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a
-  # failure of one does not hide another. Lint and types are plain `ruff check .`, `ruff format --check .` and `mypy`, configured in pyproject.toml, over the whole
-  # repository. The job is not skipped by any path condition: a skipped required check counts as passed.
+  # runner's CPUs (nproc). They run side by side in one step (2026-12-09: the contracts' minute no longer comes before the tests), and each is reported, so a
+  # failure of one does not hide another. Lint, types and the contracts that read no database are the manual stage of .pre-commit-config.yaml, declared there once
+  # (#869): `ruff check .`, `ruff format --check .` and `mypy`, configured in pyproject.toml, over the whole repository whatever the change. The job is not skipped
+  # by any path condition: a skipped required check counts as passed.
   unit:
     name: unit tests (no database)
     if: ${{ github.event_name != 'push' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}      # a draft runs nothing; a push runs nothing here (full_suite.yml tests main)
@@ -205,9 +206,12 @@ jobs:
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
 
-      # Lint and types, the contracts that read no database and the imports check run in the background while pytest runs in the foreground (2026-12-09: in
-      # sequence they took about 60 s before the tests started). Their logs are printed whole afterwards; the step fails when any of the four failed.
-      - name: ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side
+      # The fast checks are declared once, in .pre-commit-config.yaml (#869): its manual stage, less pytest (the foreground here) and the web checks (the web job),
+      # is ruff, mypy and the contracts that read no database. pre-commit and the imports check run in the background while pytest runs in the foreground
+      # (2026-12-09: in sequence they took about 60 s before the tests started). Its hooks call the `python` on PATH, so the venv's bin comes first. A pull request
+      # gives pre-commit its range (--from-ref/--to-ref); a manual run, where BASE_SHA is empty, gives --all-files. The logs are printed whole afterwards; the step
+      # fails when any of the three failed.
+      - name: pre-commit's manual stage (ruff, mypy, contracts that read no database), imports resolve and pytest (the files the change reaches, on a pull request), side by side
         env:
           # The suite runs in this step, and this check passes only when it passed: contract C19 is judged here.
           DT_C19_JUDGED_BY: the unit tests job
@@ -215,34 +219,26 @@ jobs:
         # Fails closed: a contract in this set that tries to read the database raises (governance/check_contracts.py --no-db), it is not skipped.
         run: |
           cpus="$(nproc)"
-          ( rc=0
-            .venv/bin/python -m ruff check . || rc=1
-            .venv/bin/python -m ruff format --check . || rc=1
-            .venv/bin/python -m mypy || rc=1
-            exit "$rc" ) > "$RUNNER_TEMP/lint.log" 2>&1 &
-          lpid=$!
-          .venv/bin/python governance/check_contracts.py --no-db > "$RUNNER_TEMP/contracts.log" 2>&1 &
-          cpid=$!
+          range=(--all-files)
+          if [ -n "$BASE_SHA" ]; then range=(--from-ref "$BASE_SHA" --to-ref HEAD); fi
+          PATH="$PWD/.venv/bin:$PATH" SKIP=pytest-changed,web-checks .venv/bin/python -m pre_commit run --hook-stage manual "${range[@]}" > "$RUNNER_TEMP/precommit.log" 2>&1 &
+          hpid=$!
           .venv/bin/python governance/check_imports.py --jobs "$cpus" > "$RUNNER_TEMP/imports.log" 2>&1 &
           ipid=$!
           changed=()
           if [ -n "$BASE_SHA" ]; then changed=(--changed-from "$BASE_SHA"); fi
           tests=0
           .venv/bin/python -m pytest tests -q -n "$cpus" -p no:cacheprovider "${changed[@]}" || tests=$?
-          contracts=0
-          wait "$cpid" || contracts=$?
+          hooks=0
+          wait "$hpid" || hooks=$?
           imports=0
           wait "$ipid" || imports=$?
-          lint=0
-          wait "$lpid" || lint=$?
-          echo "==== ruff check, ruff format --check, mypy (exit $lint)"; cat "$RUNNER_TEMP/lint.log"
-          echo "==== contracts that read no database (exit $contracts)"; cat "$RUNNER_TEMP/contracts.log"
+          echo "==== pre-commit, manual stage: ruff check, ruff format --check, mypy, contracts that read no database (exit $hooks)"; cat "$RUNNER_TEMP/precommit.log"
           echo "==== imports resolve (exit $imports)"; cat "$RUNNER_TEMP/imports.log"
-          if [ "$contracts" != 0 ]; then echo "::error::contracts that read no database: exit $contracts"; fi
+          if [ "$hooks" != 0 ]; then echo "::error::pre-commit (ruff, mypy or the contracts that read no database): exit $hooks"; fi
           if [ "$imports" != 0 ]; then echo "::error::imports resolve: exit $imports"; fi
-          if [ "$lint" != 0 ]; then echo "::error::ruff or mypy: exit $lint"; fi
           if [ "$tests" != 0 ]; then echo "::error::pytest: exit $tests"; fi
-          [ "$contracts" = 0 ] && [ "$imports" = 0 ] && [ "$lint" = 0 ] && [ "$tests" = 0 ]
+          [ "$hooks" = 0 ] && [ "$imports" = 0 ] && [ "$tests" = 0 ]
 
   gates:
     name: contracts, golden, imports (needs the database)
