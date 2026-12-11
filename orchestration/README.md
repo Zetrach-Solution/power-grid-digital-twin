@@ -1,9 +1,9 @@
 # orchestration/
 
-Airflow DAGs for PGDT, the scripts that run Airflow on this host, and the research
-lane's local MLflow tracking server and scoring service (decision 0019 phase 0):
-all in WSL2 Ubuntu-24.04, Linux-native, in parallel with the Windows route (decision
-0009). Owned by the platform engineer (decision 0007, point 5). How to operate
+Airflow DAGs for PGDT, the scripts that run Airflow, and the research lane's local
+MLflow tracking server and scoring service (decision 0019 phase 0). The DAGs run on
+ESI, in the Airflow of the data platform account `pgdt-svc` (RUNBOOK, "The data
+platform on ESI"), the one data scheduler (decision 0070). Owned by the platform engineer (decision 0007, point 5). How to operate
 Airflow: `docs/runbook/airflow_wsl.md`. How to register a research-lane candidate:
 `docs/runbook/research_lane.md`.
 

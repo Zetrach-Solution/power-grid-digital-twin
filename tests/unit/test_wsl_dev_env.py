@@ -1,7 +1,6 @@
 """The development environment in WSL (RUNBOOK, "Development environment (WSL)"): install_linux_env.sh --dev and the project lead's
 root script install_dev_prereqs_root.sh, with its --service-account part (RUNBOOK, "The service account pgdt"). Neither is run for real
-here, since each changes a Linux account; these tests read their bytes, as the tests of the Windows startup script in test_autostart.py
-do, and run the service account part's dry run against stand-ins for id and getent, and for the host's files under PGDT_HOST_ROOT, so that
+here, since each changes a Linux account; these tests read their bytes, and run the service account part's dry run against stand-ins for id and getent, and for the host's files under PGDT_HOST_ROOT, so that
 the dry run answers alike in CI, on Windows and as the account pgdt on the host where it exists (its first scheduled run, 2026-12-02).
 """
 import json

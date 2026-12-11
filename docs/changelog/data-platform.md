@@ -54,6 +54,11 @@ The mesh-to-substation allocation is unchanged in this release; the within-utili
   (`PGDT_CHECK_LANDING_DIR`, kept 35 days), and the new timer `pgdt-prd-check-results` of `pgdt-prd` (04:30) runs the restore check of
   `pgdt_pub_prd` (`restore_check.py --key-numbers source`), loads its rows, then the landing folder, and pings the new Healthchecks
   check `pgdt-check-results-prd` (20 of the free plan's 20). The restore check's throwaway has no network and publishes no port.
+### Removed
+- **The WSL Airflow and its MLflow** (#485, decision 0070). The Windows task `PGDT_StartOrchestration`, the WSL system units
+  `pgdt-airflow.service` and `pgdt-mlflow.service`, and the scripts only they ran leave the repository; Airflow runs on ESI alone, as
+  the `pgdt-svc` user service. Decision 0070 amends 0063: two schedulers, Airflow on ESI for data jobs and systemd timers on ESI for
+  host upkeep. The scheduler count goes from 7 to 6 once the Lead's host steps are applied.
 
 ## [data-platform-0.5.0] - 2026-12-11
 

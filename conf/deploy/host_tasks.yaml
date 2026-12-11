@@ -150,21 +150,6 @@ tasks:
       - command: '${SystemRoot}\System32\conhost.exe'
         arguments: '--headless "powershell.exe" -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PGDT_DB_STACK_DIR}\start_lab_stack.ps1"'
 
-  PGDT_StartOrchestration:
-    purpose: Starts Airflow and MLflow in the WSL Ubuntu account at logon (loopback only)
-    enabled: true
-    triggers: ['at logon, delay PT3M']
-    account: operator
-    logon_type: InteractiveToken
-    run_level: LeastPrivilege
-    time_limit: PT15M
-    actions:
-      - command: '${SystemRoot}\System32\conhost.exe'
-        arguments: '--headless "powershell.exe" -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "${PGDT_DB_STACK_DIR}\start_orchestration.ps1"'
-    # Once pgdt-airflow.service and pgdt-mlflow.service (wsl_services) are enabled, autostart.sh starts no personal copy beside them, and this
-    #   task only starts the distribution, whose systemd then starts them. target (migration step A7): the distribution is started some other
-    #   way and this task retires.
-
   # ---- long-lived services (RUNBOOK, "The long-lived services"); svc_run.ps1 lives in the state folder, not in this repository (review B3)
   PGDT_Svc_ApiLan:
     purpose: Keeps api_lan (127.0.0.1:8001, the members' site rollback upstream) running; 5-minute keep-alive
@@ -206,8 +191,7 @@ pending_checks:
 # timers.target.wants). render prints a unit's text, or with --units the bash that installs them all; compare reads the installed files
 # through ${PGDT_WSL_HOME} (the Linux home as Windows sees it), read only, and never calls wsl. `systemctl --user list-timers` in that
 # account shows when they fire.
-# The system form (render --system-units; migration step A4, RUNBOOK "The service account pgdt"): the same units, and those of wsl_services
-# below, as systemd system units of the runtime's own account pgdt. `%h/pgdt` (the runtime's folder, ~/pgdt above) becomes that account's
+# The system form (render --system-units; migration step A4, RUNBOOK "The service account pgdt"): the same units as systemd system units of the runtime's own account pgdt. `%h/pgdt` (the runtime's folder, ~/pgdt above) becomes that account's
 # home, each .service runs as pgdt after Docker's engine, a .timer is unchanged, and a `${NAME}` is a setting of that account's host env file.
 # A backup .service also gains RequiresMountsFor= its folder (DT_BACKUP_DIR, DT_PUB_BACKUP_DIR or DT_KEYCLOAK_BACKUP_DIR), which in that form
 # is a mount of its D: folder, so systemd mounts it before each run; the user form, below as written, has no such line.
@@ -422,56 +406,6 @@ wsl_timers:
 
         [Install]
         WantedBy=timers.target
-
-# Long-running systemd services of the runtime, in the system form only (render --system-units): each runs its start script in the
-# foreground, which stops its components on SIGTERM (KillMode=mixed gives that signal to the script alone, and the rest a SIGKILL only after
-# TimeoutStopSec) and exits non-zero when a component dies or a listener is beyond loopback, so Restart=on-failure starts it again. Until
-# their cut-over, the personal account's Airflow and MLflow are started by autostart.sh (PGDT_StartOrchestration), which starts no personal
-# copy of a component whose system unit is enabled. Airflow's tasks run sync_clone.sh, which rebuilds .venv under PGDT_HOME (the runtime's
-# folder), and hold its lock in /tmp; PrivateTmp keeps that lock the service's own, apart from any the personal account left there.
-wsl_services:
-  Airflow:
-    command: orchestration/wsl/start_airflow.sh, its four components on loopback, from the runtime clone; AIRFLOW_HOME is ~/airflow-pgdt of the account
-    units:
-      pgdt-airflow.service: |
-        [Unit]
-        Description=PGDT Airflow: api-server, scheduler, dag-processor and triggerer on 127.0.0.1 (orchestration/wsl/start_airflow.sh)
-        After=network-online.target
-        Wants=network-online.target
-
-        [Service]
-        Type=simple
-        WorkingDirectory=%h/pgdt/repo
-        Environment=PGDT_HOME=%h/pgdt
-        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_airflow.sh
-        KillMode=mixed
-        TimeoutStopSec=90
-        Restart=on-failure
-        RestartSec=30
-        PrivateTmp=true
-
-        [Install]
-        WantedBy=multi-user.target
-  MLflow:
-    command: orchestration/wsl/start_mlflow.sh, the tracking server on loopback, from the runtime clone; MLFLOW_HOME is ~/pgdt-mlflow of the account
-    units:
-      pgdt-mlflow.service: |
-        [Unit]
-        Description=PGDT MLflow tracking server on 127.0.0.1 (orchestration/wsl/start_mlflow.sh)
-        After=network-online.target
-        Wants=network-online.target
-
-        [Service]
-        Type=simple
-        WorkingDirectory=%h/pgdt/repo
-        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_mlflow.sh
-        KillMode=mixed
-        TimeoutStopSec=60
-        Restart=on-failure
-        RestartSec=30
-
-        [Install]
-        WantedBy=multi-user.target
 
 # systemd user units of the user-space host: a Linux account with no sudo, such as the account on the shared university server (RUNBOOK, "A
 # user-space host (no sudo)"). orchestration/host/install_user_env.sh reads each unit's text through `render <unit>`, writes it into
@@ -713,8 +647,7 @@ user_host_services:
 # folder), its clone ~/pgdt/repo and that clone's .venv (orchestration/wsl/install_linux_env.sh --env). `install_user_env.sh --role svc`
 # writes these units with user_host_timers above, by the same rules: no placeholder, `%h` and `%t` systemd's. A program that needs a host
 # setting reads it from the account's host env file (~/.config/pgdt/host.env, from conf/deploy/host.env.template) itself: dt/paths.py for
-# Python, conf/deploy/host_env.sh for a shell, never through the unit's text. Each unit sets DOCKER_HOST. The WSL host's units of the same
-# names (wsl_services: pgdt-airflow.service, pgdt-mlflow.service) are another host's; they retire with that host (to-do A10).
+# Python, conf/deploy/host_env.sh for a shell, never through the unit's text. Each unit sets DOCKER_HOST.
 #
 # The three backups are enabled: since to-do E13's cut-over (T0 2026-12-04T01:24:11Z) they are the backups of record of the warehouse and
 # Airflow's metadata database, and the off-site writer of the kinds warehouse and airflow (each kind has one writer on the remote: two
@@ -1066,7 +999,7 @@ svc_host_services:
         WantedBy=default.target
   Airflow:
     command: orchestration/wsl/start_airflow.sh, its four components on loopback, from the clone ~/pgdt/repo; AIRFLOW_HOME is ~/airflow-pgdt of the account; the UI on 127.0.0.1 at the host setting PGDT_AIRFLOW_API_PORT (18080 on this host)
-    # wsl_services' Airflow unit in its user form, after the metadata database's unit. start_airflow.sh stops its components on SIGTERM
+    # Airflow as a user unit, after the metadata database's unit. start_airflow.sh stops its components on SIGTERM
     # (KillMode=mixed) and exits non-zero when one dies or a listener is beyond loopback, so Restart=on-failure starts it again. Its
     # tasks run sync_clone.sh, which holds its lock in /tmp: PrivateTmp keeps that lock this service's own on a shared server.
     # The retention of its task logs, ~/airflow-pgdt/logs, is by age in ~/.config/user-tmpfiles.d/pgdt.conf (install_user_env.sh, role svc).
