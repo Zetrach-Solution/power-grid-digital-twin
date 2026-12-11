@@ -27,8 +27,9 @@ file and refuses docker exec for the role, a DSN with a password, or a DSN of an
 1. `[Lead]` In the Airflow worker's environment on `pgdt-svc`, `command -v psql` names a client: persist loads through psql's `\copy`,
    and `dt/db`'s DSN route runs the local client. Without one, stop here.
 2. `[Lead]` Write the DSN file and the pgpass line, and set `PGDT_ENGINE_DSN_FILE=` to the file's path in `pgdt-svc`'s host env file.
-3. `[Lead]` On the live `pgdt-db`, add `host all pgdt_engine all scram-sha-256` to pg_hba.conf before its reject line, then
-   `select pg_reload_conf()` (a new record gets it from `db/dev_database_init/record_hba.sh`).
+3. `[Lead]` As `pgdt-svc`, `~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles`: the one step
+   that admits `pgdt_migrator` and `pgdt_engine` over TCP together ("Migrations through Flyway"). Run there already, it changes nothing;
+   a record restored from now on has both lines from `db/dev_database_init/record_hba.sh`.
 4. `[Lead]` Apply migration 080 by the release step ("Migrations through Flyway"), with no estimate or load running, then
    `ALTER ROLE pgdt_engine PASSWORD ...` from the secret.
 5. `[Lead]` `python governance/check_role_grants.py --container pgdt-db`: the `engine` probes pass (they are skipped until 080 is applied).

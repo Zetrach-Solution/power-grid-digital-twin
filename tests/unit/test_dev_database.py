@@ -989,7 +989,8 @@ def test_record_hba_keeps_the_local_socket_and_admits_dbt_runner_pgdt_migrator_a
     assert written == ["host all dbt_runner all scram-sha-256", "host all pgdt_migrator all scram-sha-256",
                        "host all pgdt_engine all scram-sha-256", "host all all all reject"]
     assert written == [*d.TCP_ROLE_LINES, d.HBA_REJECT]
-    from dt.db import client                          # Flyway's MIGRATOR_ROLE is held to its line in tests/unit/test_restore_drill.py
+    # Flyway's MIGRATOR_ROLE is held to its line in tests/unit/test_restore_drill.py
+    from dt.db import client
     assert [line.split()[2] for line in d.TCP_ROLE_LINES] == [d.DBT_ROLE, "pgdt_migrator", client.ENGINE_ROLE]
     assert all(line.replace(line.split()[2], d.DBT_ROLE) == written[0] for line in d.TCP_ROLE_LINES)
     assert "grep -E '^[[:space:]]*local[[:space:]]'" in hba and "exit 1" in hba

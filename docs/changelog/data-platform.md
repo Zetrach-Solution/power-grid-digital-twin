@@ -22,12 +22,6 @@ The mesh-to-substation allocation is unchanged in this release; the within-utili
   `pgdt-prometheus.service` (127.0.0.1:19090, behind a login, 35 days or 10 GB) and `pgdt-otelcol.service` are written disabled,
   and `install_user_env.sh --role svc` gains their install step. The two binaries are not pinned yet, so the step installs nothing;
   RUNBOOK, "Observability on ESI (decision 0058)".
-- **The estimate runs as its own login role, `pgdt_engine`** (#807, V9 slice 2; decision 0075, amending 0065). Migration 080 makes the
-  role: it reads the relations the estimate's code reads, writes `lab_data.estimated_demand`, `lab_data.estimation_run` and the two
-  run-registry logs, creates nothing and joins no layer role, with all-rows policies on the two row-secured tables it reads. `dt/db`'s
-  DSN-file route serves it (`DT_DB_ROLE=pgdt_engine`, `PGDT_ENGINE_DSN_FILE`), and `pgdt_pipeline`'s estimate task alone sets it; the
-  estimate no longer runs migration 008 on every published run. No estimate value changes. RUNBOOK, "The pipeline", lists the Lead's
-  steps; until they are done a run with `estimate` true fails at the estimate task, naming the setting (a scheduled run skips it).
 
 ### Changed
 - **A pull request records its change as a changelog fragment, and the release assembles the entry with towncrier** (#772, slice 1 of 2;
