@@ -354,6 +354,10 @@ def test_a_session_in_the_running_database_is_read_only_and_one_in_the_drill_is_
     assert seen[0][:6] == ["docker", "exec", "-i", "-e", apply_pub.READ_ONLY_OPTIONS, LIVE]
     assert seen[1][:4] == ["docker", "exec", "-i", d.DRILL] and "-e" not in seen[1]
     assert seen[2][-4:] == ["-q", "-1", "-f", "-"]
+    for container in (LIVE, d.DRILL, WH_LIVE):                 # a writing warehouse session is the drill copy's only
+        with pytest.raises(ValueError):
+            d.psql_run(container, b"SELECT 1;", write=True)
+    assert len(seen) == 3
 
 
 def test_the_hashes_are_of_the_bytes_on_disk_and_of_the_lf_bytes_git_holds(tmp_path):
@@ -936,3 +940,150 @@ def test_the_options_of_the_warehouse_drill_are_checked_before_anything_runs(cap
     assert d.WH_DRILL in d.DRILL_CONTAINERS and d.WH_DRILL == "pgdt_wh_drill"
     assert d.WH_CONNECTIONS in d.dd.SERVER
     capsys.readouterr()
+
+
+# ---- the rehearsal of the Flyway handover on the warehouse drill copy (--rehearse-handover, #552) --------------------------------------------------
+
+DIGEST = "a" * 64
+NEW = [int(f.name.split("_")[1]) for f in d.flyway_migrate.files_above_baseline("warehouse")]
+PASSWORD = "s3cret-throwaway-password"
+
+
+class HandoverDocker(WhDocker):
+    """WhDocker, and the rehearsal's writing sessions in the copy, Flyway's history table, the ledger and the Flyway containers. `applies` are the
+    versions the faked first migrate records; `again` is what a second migrate records; `kind` is the ledger's relkind afterwards."""
+
+    def __init__(self, applies=None, again=(), kind="v", **kw):
+        super().__init__(**kw)
+        self.applies, self.again, self.kind = NEW if applies is None else applies, list(again), kind
+        self.history, self.ledger, self.order, self.flyway_env = [], {"000", "071", "072"}, [], []
+
+    def psql(self, cmd, data):
+        sql = (data or b"").decode("utf-8")
+        if container_of(cmd) == d.WH_DRILL and apply_pub.READ_ONLY_OPTIONS not in cmd:          # the one writing session, in the copy only
+            assert "-1" in cmd and cmd[:3] == ["docker", "exec", "-i"]
+            self.order.append("handover" if sql == d.HANDOVER.read_text(encoding="utf-8") else "password" if "PASSWORD" in sql else sql)
+            return ok()
+        if sql == d.HISTORY_SQL:
+            return ok("".join(f"{k}|{v:03d}\n" for k, v in self.history).encode())
+        if sql == d.LEDGER_SQL:
+            return ok("".join(f"version|{v}\n" for v in sorted(self.ledger)).encode())
+        if sql == d.LEDGER_KIND_SQL:
+            return ok(f"kind|{self.kind}\n".encode())
+        if sql == d.OWNED_SQL:
+            return ok(b"canonical|40\nmetadata|9\n")
+        return super().psql(cmd, data)
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        if cmd[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in cmd:
+            self.calls.append((cmd, env))
+            command = cmd[-1]
+            self.order.append(command)
+            self.flyway_env.append(env)
+            if command == "baseline":
+                self.history.append(("BASELINE", 72))
+            elif command == "migrate":
+                new = self.applies if not [k for k, _ in self.history if k == "SQL"] else self.again
+                self.history += [("SQL", v) for v in new]
+                self.ledger |= {f"{v:03d}" for v in new}
+            return ok(b"Flyway Community Edition " + d.FLYWAY_VERSION.encode() + b"\n")
+        return super().__call__(cmd, input, env, **kw)
+
+
+def handover_drill(monkeypatch, tmp_path, docker):
+    monkeypatch.setattr(d, "FLYWAY_DIGEST", DIGEST)
+    monkeypatch.setattr(d, "FLYWAY_IMAGE", f"flyway/flyway:{d.FLYWAY_VERSION}@sha256:{DIGEST}")
+    monkeypatch.setattr(d.secrets, "token_urlsafe", lambda n: PASSWORD)
+    return wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--rehearse-handover")
+
+
+def test_the_handover_rehearsal_is_refused_without_pgbackrest(monkeypatch):
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
+    for argv in (["--rehearse-handover"], ["--keycloak", "prd", "--rehearse-handover"]):
+        with pytest.raises(SystemExit) as e:
+            d.main(argv)
+        assert e.value.code == 2
+
+
+def test_the_handover_rehearsal_refuses_an_unpinned_flyway_image_before_anything_runs(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(d, "FLYWAY_DIGEST", "")
+    docker = HandoverDocker()
+    assert wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--rehearse-handover") == 1
+    assert "is not the sha256 digest of flyway/flyway:" in capsys.readouterr().out and docker.calls == []
+
+
+def test_the_handover_rehearsal_runs_its_steps_in_order_and_reports_the_versions_applied(monkeypatch, tmp_path, capsys):
+    docker = HandoverDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 0
+    out = capsys.readouterr().out
+    assert docker.order == ["handover", "password", "info", "baseline", "migrate", "info", "migrate"]
+    calls = [c for c, _ in docker.calls]
+    assert next(i for i, c in enumerate(calls) if "pg_ctl" in c) < next(i for i, c in enumerate(calls) if d.FLYWAY_IMAGE in c)
+    assert calls[-1] == ["docker", "rm", "-f", "-v", d.WH_DRILL] and docker.containers == {}
+    pg_ctl = next(c for c in calls if "pg_ctl" in c)
+    assert "listen_addresses=127.0.0.1" in pg_ctl[pg_ctl.index("-o") + 1]
+    versions = ", ".join(f"{v:03d}" for v in NEW)
+    assert f"handover rehearsal: {versions} applied by Flyway on pgdt_wh_drill" in out and f"Flyway migrate: applied {versions}" in out
+    assert "pgdt_migrator owns canonical 40, metadata 9" in out and "Flyway migrate a second time: nothing applied" in out
+    assert out.splitlines()[-1].startswith("warehouse restore drill and handover rehearsal of pgdt-warehouse clean")
+    assert re.search(r"\d+\. Flyway baseline at 072: \d+ s", out)
+
+
+def test_flyway_joins_the_copys_network_namespace_and_publishes_no_port(monkeypatch, tmp_path):
+    docker = HandoverDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 0
+    runs = [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in c]
+    assert len(runs) == 5
+    for argv in runs:
+        assert argv[argv.index("--network") + 1] == "container:pgdt_wh_drill" and argv.count("--network") == 1
+        assert not {"-p", "--publish", "-P", "--publish-all"} & set(argv) and not [a for a in argv if a.startswith("--publish")]
+        assert f"-url=jdbc:postgresql://127.0.0.1:5432/{d.dd.DEFAULT_DB}" in argv and "-user=pgdt_migrator" in argv
+        assert all(argv[i + 1].endswith(":ro") for i, a in enumerate(argv) if a == "--volume")
+    live_writes = [c for c, _ in docker.calls if c[:2] == ["docker", "exec"] and WH_LIVE in c and "psql" in c and apply_pub.READ_ONLY_OPTIONS not in c]
+    assert live_writes == [], "the running warehouse is only read"
+
+
+def test_the_throwaway_password_is_in_no_argv_and_no_output(monkeypatch, tmp_path, capsys):
+    docker = HandoverDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 0
+    assert PASSWORD not in capsys.readouterr().out
+    assert not any(PASSWORD in " ".join(c) for c, _ in docker.calls)
+    assert docker.flyway_env and all(env[d.FLYWAY_PASSWORD_ENV] == PASSWORD for env in docker.flyway_env)
+    assert all(c[c.index(d.FLYWAY_PASSWORD_ENV) - 1] == "-e" for c, _ in docker.calls if d.FLYWAY_IMAGE in c)
+    psql_env = [(c, env) for c, env in docker.calls if "psql" in c and d.FLYWAY_PASSWORD_ENV in c]   # the session that sets it reads it by name too
+    assert len(psql_env) == 1 and container_of(psql_env[0][0]) == d.WH_DRILL and psql_env[0][1][d.FLYWAY_PASSWORD_ENV] == PASSWORD
+    assert PASSWORD not in d.PASSWORD_SQL and f"\\getenv migrator_password {d.FLYWAY_PASSWORD_ENV}\n" in d.PASSWORD_SQL
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: ok(stderr=b"ERROR: x\nLINE 1: ALTER ROLE pgdt_migrator PASSWORD 'pw-123'", code=3))
+    with pytest.raises(SystemExit) as e:                      # a refused ALTER ROLE echoes its line: the password is blanked
+        d.wh_write("ALTER ROLE pgdt_migrator PASSWORD 'pw-123';", "the password", secret="pw-123")
+    assert "pw-123" not in e.value.code and "***" in e.value.code
+
+
+@pytest.mark.parametrize("docker, expected", [
+    (dict(applies=NEW[:-1]), "FAIL: Flyway migrate: applied"),
+    (dict(again=[999]), "FAIL: Flyway migrate run a second time applied something"),
+    (dict(kind="r"), "FAIL: metadata.schema_migrations after the rehearsal: relkind 'r'"),
+])
+def test_a_rehearsal_that_goes_wrong_fails_naming_its_step_and_removes_the_copy(monkeypatch, tmp_path, capsys, docker, expected):
+    docker = HandoverDocker(**docker)
+    assert handover_drill(monkeypatch, tmp_path, docker) == 1
+    assert expected in capsys.readouterr().out
+    assert docker.containers == {} and [c for c, _ in docker.calls][-1] == ["docker", "rm", "-f", "-v", d.WH_DRILL]
+
+
+def test_a_copy_that_is_not_whole_is_not_rehearsed(monkeypatch, tmp_path, capsys):
+    docker = HandoverDocker(copy=dict(WH_COPY, policies="13"))
+    assert handover_drill(monkeypatch, tmp_path, docker) == 1
+    assert "handover rehearsal: not run, the restore did not come back whole" in capsys.readouterr().out and docker.order == []
+
+
+def test_the_flyway_image_is_the_version_the_hosts_install():
+    text = (REPO / "orchestration" / "host" / "install_user_env.sh").read_text(encoding="utf-8")
+    assert re.search(r"^FLYWAY_VERSION=(\S+)", text, re.M).group(1) == d.FLYWAY_VERSION
+    assert d.FLYWAY_IMAGE.startswith(f"flyway/flyway:{d.FLYWAY_VERSION}@sha256:")
+
+
+def test_the_rehearsals_statements_name_the_migrator_role_of_migrate_py():
+    role = d.flyway_migrate.MIGRATOR_ROLE
+    assert d.OWNED_SQL.count(f"'{role}'::regrole") == 3 and f"ALTER ROLE {role} PASSWORD " in d.PASSWORD_SQL
