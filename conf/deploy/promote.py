@@ -520,8 +520,18 @@ def summary(lines):
             f.write(text)
 
 
+def step_outputs(values, environ=None):
+    """The record's id, product and tag as outputs of the job's step (GITHUB_OUTPUT), which the deploy job of the owning account reads
+    (decision 0073: deploy-svc runs for a data-platform record and finishes it by this id). Nothing outside a job."""
+    path = (os.environ if environ is None else environ).get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write("".join(f"{k}={v}\n" for k, v in values.items()))
+
+
 def record(gh, plan, run_url):
     deployment_id = gh.create_deployment(plan, run_url)
+    step_outputs({"deployment_id": deployment_id, "product": plan["product"], "tag": plan["tag"]})
     gh.set_status(deployment_id, "in_progress", f"{plan['action']} of {plan['tag']} recorded; deploy step on the host", run_url)
     lines = [f"## {plan['action']} {plan['tag']} ({plan['sha']})", "", f"Recorded deployment {deployment_id} in `{ENVIRONMENT}`, status in_progress.", ""]
     if plan["action"] == "rollback":

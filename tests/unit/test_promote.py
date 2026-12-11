@@ -203,6 +203,17 @@ def test_a_data_platform_promotion_needs_no_image_record_and_carries_no_digests(
     assert p["product"] == "data-platform" and "images" not in p
 
 
+def test_a_data_platform_record_is_deployed_by_its_account_and_hands_the_deploy_job_its_id(tmp_path, monkeypatch):
+    """Decision 0073: the record job's outputs tell promote.yml's deploy-svc which record to finish; the steps name no hand deploy."""
+    p = plan(tag="data-platform-0.2.2", changelog_text=DP_CHANGELOG, image_record=None)
+    steps = " ".join(pr.deploy_steps(p, 9))
+    assert "deploy --role svc" in steps and "Serve" not in steps and "deployment_id 9" in steps
+    out = tmp_path / "out"
+    pr.step_outputs({"deployment_id": 9, "product": "data-platform", "tag": "data-platform-0.2.2"}, environ={"GITHUB_OUTPUT": str(out)})
+    assert out.read_text(encoding="utf-8") == "deployment_id=9\nproduct=data-platform\ntag=data-platform-0.2.2\n"
+    pr.step_outputs({"x": 1}, environ={})                                          # outside a job: nothing written
+
+
 def test_an_existing_tag_on_another_commit_is_never_moved():
     with pytest.raises(pr.Refused, match="immutable"):
         plan(existing_tags={**TAGS, "grid-0.6.0": B})
