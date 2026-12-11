@@ -65,8 +65,3 @@ def test_the_database_password_is_masked_right_after_the_route_check_and_never_p
 def test_no_step_of_the_database_job_names_a_container():
     for step in JOBS["gates"]["steps"]:
         assert "DT_DB_CONTAINER" not in (step.get("env") or {}), step.get("name")
-
-
-def test_the_workflow_leaves_the_superuser_ledger():
-    ledger = (ROOT / "governance" / "superuser_literal_debt.txt").read_text(encoding="utf-8").splitlines()
-    assert ".github/workflows/gates.yml" not in [l.strip() for l in ledger]

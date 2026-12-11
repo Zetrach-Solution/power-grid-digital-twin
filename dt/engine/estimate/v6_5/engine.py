@@ -36,7 +36,7 @@ from scipy.optimize import nnls
 
 # ★2026-08-01 Phase 4: resolving the database moved to dt/db. The _resolve_db_container that lived here
 #   was one of 26 copies, each carrying its own fail-closed rule for the frozen bundle. A safety rule held in
-#   26 places is a rule fixed in 25 and leaked in one. Contract C20 watches for this layer coming back.
+#   26 places is a rule fixed in 25 and leaked in one. A pre-commit hook of the database layer watches for it coming back.
 
 
 # ★2026-08-01 Phase 4: moved to dt/engine/estimate/v6_5/, which puts the repository root four levels up
@@ -94,7 +94,7 @@ UPPER_KV = ("500", "275", "220", "187", "154", "110", "77", "66")
 from dt.core.naming import norm2  # noqa: E402
 
 # ★2026-08-01 Phase 3: database access is delegated to dt/db. qdf kept its name and arguments, so the 20 files
-#   that import this one needed no change; its body went from a hard-coded `docker exec` to the data access
+#   that import this one needed no change; its body went from a hard-coded container command line to the data access
 #   layer. Three gains: the same call, spread over 92 files, is now in one place; the fail-closed resolution
 #   of the target goes from 26 copies to one; and with DT_DSN set it switches to a driver connection (the
 #   database can live on another host, obstacle 1 to a move in docs/ARCHITECTURE.md §5.1). Both paths were

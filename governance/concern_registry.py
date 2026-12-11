@@ -8,7 +8,7 @@ database; contract C44 runs it, so CI fails when a second mechanism appears, and
 
   check: auto    with a signature in SIGNATURES below: every tracked file of code or configuration that implements the signature is part
                  of the canonical mechanism or listed under `allow`, or C44 fails. An `allow` entry whose file no longer implements it fails
-                 too, so a second mechanism that is retired leaves the list. With `checked_by` instead: the contract it names (C16a, C20,
+                 too, so a second mechanism that is retired leaves the list. With `checked_by` instead: the contract it names (C16a,
                  C43) holds the concern with its own allow-list or ledger, and this module checks only that the contract exists.
   check: manual  no signature is reliable enough to scan for: every path the concern names must be tracked, nothing more.
 

@@ -24,7 +24,7 @@ from dt.db import retired_names  # noqa: E402
 
 REFUSED = tuple(sorted(retired_names.names_of("pgdt-db")))
 DATABASE = "pgdt_pub"
-# The role that applies migrations and dumps is a named setting, not a literal in a command (governance/superuser_literal_debt.txt may not gain a line).
+# The role that applies migrations and dumps is a named setting, not a literal in a command (the pre-commit hook no-superuser-literal reads this file).
 # The pub container is created with the superuser postgres, which is the default.
 ADMIN = os.environ.get("DT_PUB_ADMIN_USER", "postgres")
 

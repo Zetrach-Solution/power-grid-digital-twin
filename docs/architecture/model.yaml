@@ -896,11 +896,10 @@ concerns:
       row: "none yet"
     canonical: [dt/db/]
     owns: "target resolution that fails closed, the DSN or docker exec route, the reading role, and the write lock"
-    check: auto
-    checked_by: C20
+    check: manual      # the pre-commit hook db-layer-docker holds dt/ and pipelines/ to it (code_structure_rules)
     allow: []
     elsewhere:
-      - where: "scripts in db/, governance/ and conf/ that start psql through docker exec themselves; C20 reads dt/ and pipelines/ only, so no check covers them"
+      - where: "scripts in db/, governance/ and conf/ that start psql through docker exec themselves; the hook db-layer-docker reads dt/ and pipelines/ only, so no check covers them"
         second: untracked
         why: "pgdt_pub has no dt/db route yet, so the db/pub tools reach it themselves"
   map_front_end:
@@ -1111,12 +1110,12 @@ concerns:
   code_structure_rules:
     description: the rules the code's own structure must keep, checked without a database
     target:
-      tool: "import-linter, ruff, semgrep"
+      tool: "import-linter, ruff, semgrep, pre-commit pygrep hooks"
       ring: trial
-      replaces: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py]
+      replaces: [governance/host_paths.py, governance/check_imports.py]
       row: "none yet"
-    canonical: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py, {path: tests/unit/test_import_contracts.py, decision: "0059"}]
-    owns: "the database layer rule (import-linter's db-layer contract holds the database drivers), the host path rule and the import rule"
+    canonical: [{path: .pre-commit-config.yaml, extends: governance/db_layer.py}, governance/host_paths.py, governance/check_imports.py, {path: tests/unit/test_import_contracts.py, decision: "0059"}]
+    owns: "the database layer rule (import-linter's db-layer contract holds the database drivers; the pre-commit pygrep hooks db-layer-docker and no-superuser-literal hold the docker command line and the superuser spelling), the host path rule and the import rule"
     check: manual
     allow: []
     elsewhere: []

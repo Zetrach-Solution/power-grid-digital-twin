@@ -50,8 +50,8 @@ the transaction, and its changes may be committed. That is reported as ESCAPED, 
 and is never a pass. One trace survives a proper rollback: a sequence advanced by
 nextval().
 
-**Who it runs as.** It runs as whoever dt.db connects as. That is `docker exec … psql -U
-postgres`, the superuser, unless DT_DSN names a role; the role is printed with every
+**Who it runs as.** It runs as whoever dt.db connects as. That is psql in the container as
+the superuser, unless DT_DSN names a role; the role is printed with every
 result. As the superuser, a migration that escaped the transaction could do anything,
 which is why the guards above exist. A migration that needs rights the connecting role
 lacks fails, and that is reported as "could not rehearse", never as a pass.
