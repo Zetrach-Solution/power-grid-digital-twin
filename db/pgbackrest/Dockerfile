@@ -13,10 +13,10 @@ FROM ${BASE}
 # Pinned versions, one per Debian release of the base, so the build argument chooses a base and never a version:
 #   bullseye (16): pgbackrest 2.59.1-1.pgdg11+1, from http://apt-archive.postgresql.org/pub/repos/apt/ (the PGDG archive; the same source
 #                  rewrite as db/Dockerfile's pg16 stage, for the same reason: apt.postgresql.org dropped bullseye-pgdg);
-#   trixie (18):   the version current in PGDG trixie on the build day, from the live apt.postgresql.org; written on that day, a placeholder
-#                  until then, which fails the build.
-# A pin that does not resolve, or a base of another release, fails the build loudly; it never installs another version. A new pin is a
-# change to this file and to its tag, and the 16 tag is named in db/dev_database.py (PITR_IMAGE).
+#   trixie (18):   unpinned, from the live apt.postgresql.org: its PGDG trixie version has not been read yet; the first build's log names
+#                  it (dpkg-query below), and the commit after that build pins it here and in the 18 tag.
+# A bullseye pin that does not resolve, or a base of another release, fails the build loudly; it never installs another version. A new pin
+# is a change to this file and to its tag, and the 16 tag is named in db/dev_database.py (PITR_IMAGE).
 #
 # The three directories are made here, owned by postgres, mode 0750. An empty named volume takes the ownership of the directory it is
 # first mounted on, which is what makes the repository volume work under rootless Docker without a chown at run time.
@@ -26,12 +26,13 @@ RUN . /etc/os-release \
     && case "$VERSION_CODENAME" in \
          bullseye) pin=2.59.1-1.pgdg11+1 \
                    && sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgresql.org/pub/repos/apt/#' /etc/apt/sources.list.d/pgdg.list ;; \
-         trixie) pin=FILL-ON-BUILD-DAY ;; \
+         trixie) pin= ;; \
          *) echo "no pgBackRest pin for Debian $VERSION_CODENAME" >&2; exit 1 ;; \
        esac \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
-       pgbackrest="$pin" \
+       "pgbackrest${pin:+=$pin}" \
+    && dpkg-query -W pgbackrest \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest
 

@@ -70,6 +70,7 @@ CONFIG_FILES = (
     "conf/deploy/api.Dockerfile",
     "conf/gateway/Dockerfile.web",
     "db/Dockerfile",
+    "db/Dockerfile.pg18",
     "db/pgbackrest/Dockerfile",
     "conf/deploy/host_tasks.yaml",
 )

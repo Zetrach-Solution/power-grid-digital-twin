@@ -2704,17 +2704,16 @@ The warehouse runs PostgreSQL 16 on Debian 11, which PGDG no longer updates. The
 on a restore of the warehouse of record from its pgBackRest repository. As the development account, with the checkout of the merged
 commit; nothing here changes `pgdt-db`, its volumes, its stanza or its timers.
 
-The images first. `db/Dockerfile` has three targets, and `pg16`, the last, is today's image; `db/pgbackrest/Dockerfile` takes its base
-from `BASE`. Before the first build, the 18 stages' placeholders (`sha256:000...`, `FILL-ON-BUILD-DAY`) are replaced in a commit with the
-digest of `postgis/postgis:18-3.7` (`docker buildx imagetools inspect`) and the versions `apt-cache madison` gives for `libh3-1`,
-`postgresql-18-h3`, `postgresql-16`, `postgresql-16-postgis-3`, `postgresql-16-h3` and `pgbackrest` in a trixie PGDG container. A pin that
-does not resolve stops the work, and is recorded in the pull request; a pin is never loosened.
+The images first. `db/Dockerfile` stays today's 16 image, unchanged; the two 18 images come from `db/Dockerfile.pg18` (targets `pg18`
+and `upgrade`), on `postgis/postgis:18-3.7` pinned by digest; `db/pgbackrest/Dockerfile` takes its base from `BASE`. The PGDG trixie
+packages of those files (`libh3-1`, `postgresql-18-h3`, `postgresql-16`, `postgresql-16-postgis-3`, `postgresql-16-h3` and `pgbackrest`)
+are not pinned yet: each build prints their installed versions (`dpkg-query -W`), and the commit after the first build pins them exactly.
 
 ```bash
 export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
-docker build --no-cache --target pg16    -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/
-docker build --no-cache --target pg18    -t pgdt-postgis-h3:18-3.7-h3.4.2.3 -f db/Dockerfile db/
-docker build --no-cache --target upgrade -t pgdt-pg-upgrade:16-to-18       -f db/Dockerfile db/
+docker build --no-cache                  -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/
+docker build --no-cache --target pg18    -t pgdt-postgis-h3:18-3.7-h3.4.2.3 -f db/Dockerfile.pg18 db/
+docker build --no-cache --target upgrade -t pgdt-pg-upgrade:16-to-18       -f db/Dockerfile.pg18 db/
 docker build --no-cache --build-arg BASE=pgdt-postgis-h3:18-3.7-h3.4.2.3 -t pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v> \
   -f db/pgbackrest/Dockerfile db/pgbackrest/
 docker run --rm pgdt-postgis-h3:16-3.4-h3.4.2.2 postgres --version                # still 16

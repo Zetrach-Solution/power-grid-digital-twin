@@ -612,7 +612,7 @@ WH_KEY_ENV = "PGBACKREST_REPO1_CIPHER_PASS"      # the repository's cipher key r
 WH_ROOT = "/var/lib/postgresql"                  # --upgrade-to: where the 18 images mount WH_VOLUME (their VOLUME); the 16 cluster is moved to 16/data in it
 WH_UPGRADE_REPO_PATH = "/var/lib/pgbackrest-upgrade"   # where WH_UPGRADE_REPO is mounted, beside the live repository, never over it
 WH_UPGRADE_STANZA = "pgdt-upgrade-drill"         # the throwaway stanza in WH_UPGRADE_REPO, never the live one
-WH_OLD = 16                                      # the major the warehouse runs (db/Dockerfile's pg16 stage)
+WH_OLD = 16                                      # the major the warehouse runs (db/Dockerfile)
 WH_UPGRADE_JOBS = 4                              # pg_upgrade --jobs, as pgbackrest.conf's process-max
 WH_SERVER_LOG = "/tmp/drill_server.log"         # the copy's server log (pg_ctl -l), whose tail a failed psql call in the copy prints
 WH_LOG_LINES = 30
@@ -1244,8 +1244,8 @@ def main(argv=None):
     p.add_argument("--rehearse-handover", action="store_true", help="--pgbackrest: after the restore, rehearse the Flyway handover (handover_warehouse.sql, "
                                                                      "baseline, migrate) on the drill copy")
     p.add_argument("--upgrade-to", type=int, choices=(18,), default=None, help="--pgbackrest: after the restore, rehearse pg_upgrade --link of the copy to this major")
-    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/Dockerfile's upgrade target)")
-    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on the pg18 target)")
+    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/Dockerfile.pg18's upgrade target)")
+    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on db/Dockerfile.pg18's pg18 target)")
     a = p.parse_args(argv)
     if a.upgrade_to and not (a.pgbackrest and a.upgrade_image and a.new_image) or (a.upgrade_image or a.new_image) and not a.upgrade_to:
         p.error("--upgrade-to rehearses the major upgrade on a pgBackRest restore: it needs --pgbackrest, --upgrade-image and --new-image, which go with it only")

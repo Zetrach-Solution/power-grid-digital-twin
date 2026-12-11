@@ -1,32 +1,4 @@
-# Three targets (#786, PostgreSQL 16 to 18, slice 1). Each base is pinned by digest and each PGDG package by exact version.
-#   docker build --no-cache --target pg18    -t pgdt-postgis-h3:18-3.7-h3.4.2.3 -f db/Dockerfile db/
-#   docker build --no-cache --target upgrade -t pgdt-pg-upgrade:16-to-18       -f db/Dockerfile db/
-#   docker build --no-cache --target pg16    -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/   (or no --target: pg16 is the last stage)
-# pg16 stays the file's last stage, so a plain `docker build` and conf/deploy/image_digests.py (pgdt-pubdb) build the 16 image as before.
-# The pg16 stage leaves this file in the production-cut slice, once nothing runs 16.
-#
-# pg18: postgis/postgis:18-3.7 on Debian 13 (trixie), from the live apt.postgresql.org (no archive rewrite: trixie is supported). From 18
-# the image's VOLUME is /var/lib/postgresql, not .../data. The digest and the three trixie pins of this file are written on the build day
-# (`docker buildx imagetools inspect postgis/postgis:18-3.7`, `apt-cache madison <package>` in the base): until then they are the
-# placeholders below, which fail the 18 targets loudly at their pull or apt step and never install another version.
-FROM postgis/postgis:18-3.7@sha256:0000000000000000000000000000000000000000000000000000000000000000 AS pg18
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-       libh3-1=FILL-ON-BUILD-DAY \
-       postgresql-18-h3=FILL-ON-BUILD-DAY \
-    && rm -rf /var/lib/apt/lists/*
-
-# upgrade: pg18 plus the 16 server, PostGIS and h3 from PGDG trixie, so pg_upgrade finds the old binaries (/usr/lib/postgresql/16/bin) and
-# every extension library on both sides. Only db/pub/restore_drill.py --upgrade-to and the production cut run it, with no network.
-FROM pg18 AS upgrade
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-       postgresql-16=FILL-ON-BUILD-DAY \
-       postgresql-16-postgis-3=FILL-ON-BUILD-DAY \
-       postgresql-16-h3=FILL-ON-BUILD-DAY \
-    && rm -rf /var/lib/apt/lists/*
-
-FROM postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5 AS pg16
+FROM postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
 
 # h3-pg (https://github.com/postgis/h3-pg): the official PGDG binary package, same
 # GitHub org as PostGIS itself (decision 0019 §1, phase 1 — the grid registry's H3
