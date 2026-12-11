@@ -1049,11 +1049,14 @@ GHCR_WEB = "ghcr.io/zetrach-solution/pgdt-web@" + digest_of("ghcr web")
 
 
 class FakeRegistryHost(FakeUserHost):
-    """FakeUserHost with the verifier and the registry: a pull makes a digest resolvable; `unverified` digests fail the verifier."""
+    """FakeUserHost with the verifier and the registry, as Docker records a pull by digest: the image's Id is its config digest, which never equals
+    the manifest digest; the manifest digest lands in RepoDigests. `unverified` digests fail the verifier; `pulled_as` overrides what a pull records."""
 
     def __init__(self, tmp, unverified=()):
         super().__init__(tmp)
         self.unverified = set(unverified)
+        self.repo = {}                                                     # ref -> its RepoDigests after a pull
+        self.pulled_as = None
 
     def verify(self, ref):
         self.calls.append(("verify", ref))
@@ -1061,8 +1064,15 @@ class FakeRegistryHost(FakeUserHost):
 
     def pull(self, ref):
         self.calls.append(("pull", ref))
-        self.images.add(ref.split("@", 1)[1])
+        self.images.add(digest_of("config of " + ref))                     # the Id: the config digest, not the one in the reference
+        self.repo[ref] = [self.pulled_as or ref]
         return True
+
+    def image_id(self, ref):
+        return digest_of("config of " + ref) if ref in self.repo else super().image_id(ref)
+
+    def repo_digests(self, ref):
+        return self.repo.get(ref, [])
 
 
 def served_bundle(tmp_path):
@@ -1119,6 +1129,54 @@ def test_images_with_nothing_served_or_the_same_digests_is_refused(tmp_path):
     sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
     with pytest.raises(sd.Stop, match="already served"):
         sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+
+
+def test_a_pull_is_matched_by_its_repo_digest_when_the_image_id_differs(tmp_path):
+    """Docker's `image inspect` after `docker pull ghcr.io/...@sha256:<manifest>`: Id is the config digest, RepoDigests holds the manifest digest."""
+    config = digest_of("the image config")
+    manifest = GHCR_API.split("@", 1)[1]
+    payload = {"{{.Id}}": config + "\n",
+               "{{json .RepoDigests}}": json.dumps(["ghcr.io/zetrach-solution/pgdt-api@" + digest_of("an older push"),
+                                                     "ghcr.io/zetrach-solution/pgdt-api@" + manifest]) + "\n"}
+    seen = []
+
+    def run(argv, env=None):
+        seen.append(argv)
+        return Done(0, payload[argv[argv.index("--format") + 1]]) if argv[1:3] == ["image", "inspect"] else Done(1)
+
+    host = sd.UserHost(docker=tmp_path / "no docker", run=run)
+    assert host.image_id(GHCR_API) == config != manifest
+    assert host.repo_digests(GHCR_API) == json.loads(payload["{{json .RepoDigests}}"])
+    assert seen[-1] == ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", GHCR_API]
+    assert sd.pulled_by_digest(GHCR_API, host.repo_digests(GHCR_API))
+    assert not sd.pulled_by_digest(GHCR_API, ["ghcr.io/zetrach-solution/pgdt-api@" + digest_of("an older push")])
+    assert not sd.pulled_by_digest(GHCR_API, [])
+    payload["{{json .RepoDigests}}"] = "null\n"                                                # a locally built image has none
+    assert host.repo_digests(GHCR_API) == []
+    assert sd.UserHost(docker=tmp_path / "no docker", run=lambda argv, env=None: Done(1, "", "No such image")).repo_digests(GHCR_API) == []
+
+
+def test_a_rollback_to_an_images_entry_finds_its_pulls_by_repo_digest(tmp_path):
+    stage, host, _ = served_bundle(tmp_path)
+    first = sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    newer = "ghcr.io/zetrach-solution/pgdt-api@" + digest_of("ghcr api, a later build")
+    sd.user_images(stage, host, newer, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert host.image_id(GHCR_API) != GHCR_API.split("@", 1)[1]                          # the Id would refuse it; RepoDigests finds it
+    back = sd.user_rollback(stage, host, prober=lambda: (True, "ok"))
+    assert back["tag"] == first["tag"] and served(stage)["PGDT_API_IMAGE"] == GHCR_API
+    host.repo.pop(GHCR_API)                                                                # a pull that is gone is still refused
+    sd.user_images(stage, host, newer, GHCR_WEB, prober=lambda: (True, "ok"))
+    with pytest.raises(sd.Stop, match="no longer in the local image store"):
+        sd.user_rollback(stage, host, prober=lambda: (True, "ok"))
+
+
+def test_images_refuses_a_pull_whose_repo_digests_do_not_name_the_pinned_digest(tmp_path):
+    stage, host, first = served_bundle(tmp_path)
+    host.pulled_as = "ghcr.io/zetrach-solution/pgdt-api@" + digest_of("another manifest")
+    restarts = host.restarts
+    with pytest.raises(sd.Stop, match="no RepoDigests entry of .* ends with @sha256:.*nothing was switched"):
+        sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert host.restarts == restarts and served(stage) == sd.served_values(first)
 
 
 class Answer:

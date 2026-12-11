@@ -55,8 +55,9 @@ digest, on rootless Docker, with only the proxy published, on 127.0.0.1:18443, w
             of the deploy log (no tag: served_entry, rollback_target and show skip it). The timer pgdt-prd-quarantine-expiry of host_tasks.yaml runs it.
   images    (#497, slice 3; used once the publishing job pushes images to GHCR) takes two ghcr.io references pinned by @sha256: (a tag is refused),
             verifies each digest's build provenance (verify_command: `gh attestation verify oci://<ref> --repo` this repository) and refuses on a
-            failure before anything is pulled, pulls both by digest, then serves them in place of the served release's API and web pins: the database
-            pin and both volumes stay as served. The probe asks /healthz for 200 with a body and the public copy for 200; a failed one serves the previous
+            failure before anything is pulled, pulls both by digest (each must then carry that digest in its RepoDigests, as in_store checks; the image
+            Id is the config digest), then serves them in place of the served release's API and web pins: the database pin and both volumes stay as
+            served. The probe asks /healthz for 200 with a body and the public copy for 200; a failed one serves the previous
             pins again (switch). The log line is action `images`, its tag `img-<hash of the two digests>`, `replaced` the tag it was served over.
   show      prints the served release (or that none is, and why), the rollback target and the staging volumes that neither of them uses; it changes nothing.
 Each `bundle` and `rollback` appends one line to the deploy log: the time, the action, the outcome, the release's tag, commit, run, pins and volumes, and the
@@ -632,6 +633,17 @@ class UserHost:
         r = self.docker("image", "inspect", "--format", "{{.Id}}", ref)
         return r.stdout.strip() if r.returncode == 0 else None
 
+    def repo_digests(self, ref) -> list[str]:
+        """The image's RepoDigests (`name@sha256:<manifest digest>`), what a pull by digest records; its Id is the config digest, never the manifest's."""
+        r = self.docker("image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+        if r.returncode != 0:
+            return []
+        try:
+            found = json.loads(r.stdout.strip() or "null")
+        except ValueError:
+            return []
+        return [str(d) for d in found] if isinstance(found, list) else []
+
     def load(self, archive) -> bool:
         return self.docker("load", "--input", str(archive)).returncode == 0
 
@@ -957,7 +969,7 @@ def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=No
     prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18, connect=profile.probe_connect(values)))
     current = served_entry(entries)
     for ref in target["images"].values():
-        if host.image_id(ref) != ref.split("@", 1)[1]:
+        if not in_store(host, ref):
             raise Stop(f"{ref} of {target['tag']} is no longer in the local image store: deploy its bundle again instead")
     for v in (target["volume"], target["basemap"]):
         if not host.volume_exists(v):
@@ -1001,6 +1013,21 @@ def images_tag(api, web) -> str:
     return "img-" + hashlib.sha256(f"{api} {web}".encode()).hexdigest()[:12]
 
 
+def pulled_by_digest(ref, repo_digests) -> bool:
+    """Whether a pulled image is the one `ref` pins: one of its RepoDigests ends with the reference's @sha256:<manifest digest>. Docker's image Id is
+    the config digest, which never equals the registry's manifest digest, so it cannot tell."""
+    want = "@" + ref.split("@", 1)[1]
+    return any(str(d).endswith(want) for d in repo_digests)
+
+
+def in_store(host, ref) -> bool:
+    """Whether the local store holds the image `ref` pins: a registry pull (`images`) by its RepoDigests, a loaded bundle image by its Id (with
+    Docker's containerd image store, a loaded image's Id is the digest its pin names)."""
+    if REGISTRY_REF.fullmatch(ref):
+        return pulled_by_digest(ref, host.repo_digests(ref))
+    return host.image_id(ref) == ref.split("@", 1)[1]
+
+
 def user_images(stage, host, api, web, prober=None, now=_now, profile=STAGING) -> dict:
     """`images`: the API and web images of the served release swapped for registry images pinned by digest, each verified for its build provenance
     before anything is pulled; the database, its pin and its volumes stay as served. On a failed probe the previous pins are served again (switch)."""
@@ -1025,8 +1052,8 @@ def user_images(stage, host, api, web, prober=None, now=_now, profile=STAGING) -
     for ref in refs.values():
         if not host.pull(ref):
             raise Stop(f"docker pull {ref} failed: nothing was switched")
-        if host.image_id(ref) != ref.split("@", 1)[1]:
-            raise Stop(digests.NO_PIN.format(ref=ref))
+        if not in_store(host, ref):
+            raise Stop(f"after docker pull, no RepoDigests entry of {ref} ends with @{ref.split('@', 1)[1]}: nothing was switched")
     entry = {"id": max(e.get("id", 0) for e in entries) + 1, "at": now(), "action": "images", "tag": images_tag(api, web), "commit": "",
              "run_id": "", "images": {**current["images"], **refs}, "volume": current["volume"], "basemap": current["basemap"],
              "bundle": current.get("bundle", ""), "previous": current["id"], "replaced": current["tag"]}
