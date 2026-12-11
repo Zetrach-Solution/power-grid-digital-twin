@@ -64,9 +64,12 @@ def test_the_declared_runners_cover_every_selected_label_set_and_no_deploy_runne
 
 # The jobs that stay on self-hosted runners, and why (the project lead, 2026-12-09): every job that needs no database runs on GitHub-hosted runners. The jobs that
 # need the development database run on the runner pool on ESI, in bash, on the runners labelled esi-db (E10), the only ones that reach it; the jobs that need
-# the Windows host stay on its runners (to-do row E8).
+# the Windows host stay on its runners (to-do row E8). The migration job (decision 0064) runs on the pool's runner labelled esi-migrate, the only one that
+# holds the migration role's files, and nothing else does.
 DATABASE_POOL = ["self-hosted", "linux", "x64", "esi-db"]
 DATABASE_JOBS = {("gates.yml", "gates"), ("claude_db.yml", "work")}      # the database agent job (decision 0066)
+MIGRATE_POOL = ["self-hosted", "linux", "x64", "esi-migrate"]
+MIGRATE_JOBS = {("migrate.yml", "migrate")}
 WINDOWS_HOST_JOBS = {
     ("promote.yml", "record"): "reads the host's image records (PGDT_IMAGE_RECORDS) and probes the members' site on the LAN",
     ("build_images.yml", "build"): "builds into the host's Docker image store and writes the image records",
@@ -75,7 +78,7 @@ WINDOWS_HOST_JOBS = {
 
 
 def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_database_job_runs_on_the_pool_in_bash():
-    seen, on_database, bad = set(), set(), []
+    seen, on_database, on_migrate, bad = set(), set(), set(), []
     for f in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         wf = yaml.safe_load(f.read_text(encoding="utf-8"))
         default_shell = ((wf.get("defaults") or {}).get("run") or {}).get("shell")
@@ -92,6 +95,8 @@ def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_data
             text = yaml.safe_dump(job.get("steps", []))
             if labels == DATABASE_POOL:
                 on_database.add((f.name, name))
+            elif labels == MIGRATE_POOL:
+                on_migrate.add((f.name, name))
             else:
                 bad.append(f"{f.name}:{name} runs on {labels}: a job that needs neither the database nor the Windows host runs on ubuntu-latest")
             if runs and any(s.get("shell", shell) != "bash" for s in runs):
@@ -101,6 +106,27 @@ def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_data
     assert not bad, bad
     assert seen == set(WINDOWS_HOST_JOBS), set(WINDOWS_HOST_JOBS) - seen                              # a job that moved or went leaves this list in the same change
     assert on_database == DATABASE_JOBS, on_database                                                 # the database's runners take the database job alone
+    assert on_migrate == MIGRATE_JOBS, on_migrate                                                    # and the migration runner the migration job alone
+
+
+def test_the_migration_job_runs_from_main_only_in_its_environment_one_at_a_time_and_reads_the_repository_only():
+    """Decision 0064: merged migrations, from main, through the environment warehouse-migrations, never two at once, never retried."""
+    wf = yaml.safe_load((ROOT / ".github" / "workflows" / "migrate.yml").read_text(encoding="utf-8"))
+    on = wf.get("on", wf.get(True))
+    assert set(on) == {"push", "workflow_dispatch"} and on["push"]["branches"] == ["main"]
+    assert on["push"]["paths"] == ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/flyway/**"]
+    assert wf["permissions"] == {} and list(wf["jobs"]) == ["migrate"]
+    job = wf["jobs"]["migrate"]
+    assert job["runs-on"] == MIGRATE_POOL and job["environment"] == "warehouse-migrations" and job["permissions"] == {"contents": "read"}
+    assert job["concurrency"] == {"group": "migrate", "cancel-in-progress": False}
+    assert rl.condition(job).startswith("(github.ref == 'refs/heads/main') && ")
+    steps = job["steps"]
+    assert 'GITHUB_REF" = "refs/heads/main"' in steps[0]["run"]                                    # the first step refuses any other ref
+    assert not any("secrets." in yaml.safe_dump(s) for s in steps)                                   # the runner's mounted files, no repository secret
+    apply = steps[-1]["run"]
+    assert "orchestration/with_db_lock.py" in apply and "migrate.main(" in apply                     # the lock's process runs Flyway as its children
+    assert apply.index("for target in warehouse pub") < apply.index("for command in validate migrate") < apply.index("info")
+    assert "GITHUB_STEP_SUMMARY" in apply and "retry" not in apply.lower() and "continue-on-error" not in yaml.safe_dump(job)
 
 
 # A job on a self-hosted runner runs for an event a fork can start only when the event's head is this repository (RUNBOOK, "Runner pool on ESI", fork

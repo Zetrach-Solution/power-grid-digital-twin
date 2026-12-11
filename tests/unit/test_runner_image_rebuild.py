@@ -1,4 +1,5 @@
-"""The scaler's image rebuild (--rebuild-image): main's lock against the sha256 baked in the runner image."""
+"""The scaler's image rebuild (--rebuild-image): main's lock against the sha256 baked in the runner image, and in the migration image when the
+scaler serves esi-migrate."""
 import hashlib
 import importlib.util
 import pathlib
@@ -29,7 +30,8 @@ def _run_factory(baked, calls):
 
 
 def _cfg(**kw):
-    return SimpleNamespace(rebuild_image=True, image="pgdt-runner", dry_run=False, **kw)
+    return SimpleNamespace(**{"rebuild_image": True, "image": "pgdt-runner", "migrate_image": "pgdt-runner-migrate", "dry_run": False,
+                              "labels": ["esi-db"], **kw})
 
 
 def _go(baked, cfg=None, state=None, now=1000):
@@ -62,8 +64,15 @@ def test_no_image_builds_without_prev_tag():
 
 
 def test_dry_run_and_flag_off_build_nothing():
-    assert _builds(_go("0" * 64, SimpleNamespace(rebuild_image=True, image="pgdt-runner", dry_run=True))) == []
-    assert _go("0" * 64, SimpleNamespace(rebuild_image=False, image="pgdt-runner", dry_run=False)) == []
+    assert _builds(_go("0" * 64, _cfg(dry_run=True))) == []
+    assert _go("0" * 64, _cfg(rebuild_image=False)) == []
+
+
+def test_the_migration_image_is_rebuilt_after_the_runner_image_only_when_esi_migrate_is_served():
+    builds = _builds(_go("0" * 64, _cfg(labels=["esi-migrate", "esi-db"])))
+    assert [(b[b.index("--target") + 1], b[b.index("-t") + 1]) for b in builds] == [("runner", "pgdt-runner"), ("migrate", "pgdt-runner-migrate")]
+    assert [b[b.index("--target") + 1] for b in _builds(_go("0" * 64))] == ["runner"]
+    assert scaler.IMAGES == {scaler.IMAGE: "runner", scaler.MIGRATE_IMAGE: "migrate"}
 
 
 def test_checked_at_most_every_interval():

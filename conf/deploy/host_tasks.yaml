@@ -585,15 +585,16 @@ user_host_timers:
 # hand once what the service needs is in place.
 user_host_services:
   runner pool scaler:
-    command: python3 -m orchestration.runners (orchestration/runners/scaler.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); one ephemeral runner container per queued job labelled esi-db, the jobs that need the database (RUNBOOK, "Runner pool on ESI"); every other job runs on GitHub-hosted runners
+    command: python3 -m orchestration.runners (orchestration/runners/scaler.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); one ephemeral runner container per queued job labelled esi-migrate (the migration job on main, at most one) or esi-db, the jobs that need the database (RUNBOOK, "Runner pool on ESI"); every other job runs on GitHub-hosted runners
     # The GitHub App pgdt-runners's key is read by path only (PGDT_RUNNER_APP_KEY): openssl signs with it, and the scaler never reads,
     # prints or logs it, the JWT or a token. Stopping the unit starts no runner and stops none: the running containers finish their jobs.
     # The database runners' folder (PGDT_RUNNER_DB_CREDENTIALS, written by db/dev_database.py) is checked by its entries' modes and mounted
-    # read-only into the esi-db runners alone; the scaler never reads a file in it.
+    # read-only into the esi-db runners alone; the scaler never reads a file in it. The migration role's folder is the host setting
+    # PGDT_RUNNER_MIGRATOR_CREDENTIALS (the account's host env file), checked the same way and mounted into the esi-migrate runner alone.
     units:
       pgdt-runner-scaler.service: |
         [Unit]
-        Description=PGDT runner pool scaler: an ephemeral GitHub Actions runner container for each queued job labelled esi-db
+        Description=PGDT runner pool scaler: an ephemeral GitHub Actions runner container for each queued job labelled esi-migrate or esi-db
         After=docker.service
 
         [Service]
@@ -602,7 +603,7 @@ user_host_services:
         Environment=DOCKER_HOST=unix://%t/docker.sock
         Environment=PGDT_RUNNER_APP_KEY=%h/.config/pgdt/runner-app.pem
         Environment=PGDT_RUNNER_DB_CREDENTIALS=%h/.config/pgdt/dev-db/runner
-        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --label esi-db --max-database-runners 6 --rebuild-image
+        ExecStart=/usr/bin/python3 -s -E -m orchestration.runners --docker %h/bin/docker --label esi-migrate --label esi-db --max-database-runners 6 --rebuild-image
         Restart=on-failure
         RestartSec=30
         TimeoutStopSec=30
