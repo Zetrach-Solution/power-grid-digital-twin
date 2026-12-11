@@ -1017,8 +1017,8 @@ svc_host_services:
     # The container has no restart policy: this unit is what starts it after a restart of the server. No run of db/dev_database.py stops,
     # replaces or swaps it, and this unit neither makes nor removes it: the profile record is the container's one definition (its port,
     # network, volume and server settings). The stop allows the warehouse's own 15 minutes (docker-compose.yml, stop_grace_period) for the
-    # shutdown checkpoint of 16 GB of shared buffers. Code reaches it with `docker exec` (dt/db); dbt, over TCP as dbt_runner alone, on
-    # 127.0.0.1:15432.
+    # shutdown checkpoint of 16 GB of shared buffers. Code reaches it with `docker exec` (dt/db); over TCP on 127.0.0.1:15432, dbt as
+    # dbt_runner, Flyway as pgdt_migrator and the published estimate as pgdt_engine (db/migrate_080), and no other role.
     units:
       pgdt-db.service: |
         [Unit]
