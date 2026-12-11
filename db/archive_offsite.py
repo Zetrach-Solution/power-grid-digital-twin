@@ -52,9 +52,10 @@ rclone is called. rclone is the one on PATH (rclone's own release, pinned by ver
 orchestration/wsl/install_dev_prereqs_root.sh installs; Ubuntu 24.04's is too old); every call has a timeout and an argument list, never a
 shell. Nothing is written locally but the --log file.
 
-The dead-man ping: --healthcheck <name> (offsite-backup-wsl, from the WSL timer pgdt-offsite-backup-wsl at 04:00, after the seal at 02:30 and
-the last backup at 03:15) pings start, then success, or fail with a body naming the kinds and the steps that failed (never a path or
-rclone's text), through archive_warehouse.pinger. --dry-run sends no ping.
+The dead-man ping: --healthcheck <name> pings start, then success, or fail with a body naming the kinds and the steps that failed (never a
+path or rclone's text), through archive_warehouse.pinger. --dry-run sends no ping. The scheduled copies of ESI do not pass it: their units
+ping offsite-backup-svc (pgdt-svc) and offsite-backup-prd (pgdt-prd) by the unit's result. The WSL timer pgdt-offsite-backup-wsl (until
+#744) passes the retired check offsite-backup-wsl, which pings nothing.
 
 Exit codes: 0 every kind's newest archive is on the remote and verified (with --dry-run: would be copied, and fits); 1 anything else.
 """
