@@ -112,7 +112,7 @@ def test_admit_records_the_number_and_the_revision_flag_from_the_event_before_th
     # The model's jobs write no revision flag: result.json holds the number (cross-checked) and the pull request's text.
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))["run"]
-        assert "'{number: $n, title: $t, body: $b, no_commit: $nc, final: $f}'" in bundle and "revision" not in bundle, name
+        assert "'{number: $n, title: $t, body: $b, no_commit: $nc}'" in bundle and "revision" not in bundle, name
 
 
 def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_from_result_json():
@@ -188,16 +188,13 @@ def test_publish_rebases_onto_main_when_main_moved_and_checks_what_it_pushes():
 def test_a_run_that_made_no_commit_fails_on_its_issue_and_loses_agent_work():
     """Issue #756: a run with no commit comments on its issue as the agents App, removes `agent:work` and fails, where it happened."""
     nc_if = "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'true'"
-    # The model's jobs mark the run and keep the final message; they mint no token (test above), so publish does the writing.
+    # The model's jobs mark the run with a boolean only; they mint no token (test above), so publish does the writing.
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
-        steps = _load(name)["jobs"][job]["steps"]
-        assert _action(name, job)["id"] == "claude"
-        bundle = next(s for s in steps if "result.json" in str(s.get("run", "")))
-        assert bundle["env"]["EXEC_FILE"] == "${{ steps.claude.outputs.execution_file }}", name
+        bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))
         run = bundle["run"]
-        assert 'count="$(git rev-list --count "${BASE_SHA}..HEAD")"' in run and 'if [ "$count" -eq 0 ]; then' in run, name
-        assert "jq -r '.[-1].result // \"\" | tostring | .[-1500:]'" in run, name                # the last element's result, last 1,500 characters
-        assert "${EXEC_FILE:-$RUNNER_TEMP/claude-execution-output.json}" in run, name
+        assert 'count="$(git rev-list --count "${BASE_SHA}..HEAD")"' in run and '[ "$count" -gt 0 ] || nc=true' in run, name
+        assert '--argjson nc "$nc"' in run and "EXEC_FILE" not in str(bundle), name
+        assert "execution" not in run and "final" not in run and ".result" not in run, name   # the model's own message is never carried
     steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
     at = {s.get("id"): i for i, s in enumerate(steps)}
     # No bundle, or the marker: either way nothing is published.
@@ -213,12 +210,14 @@ def test_a_run_that_made_no_commit_fails_on_its_issue_and_loses_agent_work():
     assert token["uses"] == app["uses"] and token["with"]["app-id"] == app["with"]["app-id"]
     assert {k for k in token["with"] if k.startswith("permission-")} == {"permission-issues"} and token["with"]["permission-issues"] == "write"
     step = steps[at["no_commit"]]
-    assert step["if"] == nc_if and step["env"]["GH_TOKEN"] == "${{ steps.app_issue.outputs.token }}"
+    assert step["if"] == nc_if and step["env"] == {"GH_TOKEN": "${{ steps.app_issue.outputs.token }}", "N": "${{ steps.result.outputs.number }}"}
     run = step["run"]
     assert run.startswith("set -euo pipefail\n") and "${{" not in run
-    assert 'url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}"' in run and ".[-1500:]" in run
-    assert "No commit: read the result, fix the body, re-label." in run
-    assert 'scan("`+")' in run                                                             # a fence longer than any backtick run: no mention notifies
+    assert 'url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}"' in run
+    # No model output is posted: the comment is fixed text and the run's link, and the step reads nothing of the model's artifact.
+    assert "printf 'This agent run made no commit: %s\\n" in run and '"$url" > "$RUNNER_TEMP/no_commit.md"' in run
+    for model_output in ("$A", "result.json", "work.bundle", ".final", "jq"):
+        assert model_output not in run, model_output
     assert 'gh api "repos/${GITHUB_REPOSITORY}/issues/${N}/comments"' in run
     assert 'gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${N}/labels/agent%3Awork"' in run
     assert run.rstrip().endswith("exit 1")                                                 # the run concludes failure

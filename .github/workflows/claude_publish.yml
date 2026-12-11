@@ -8,7 +8,7 @@
 # or false), comes only from the artifact admit-<run id>, which the job `admit` (claude_admit.yml) uploads from the event before the model runs
 # (checked to be one artifact created before the model's job started, and downloaded by its id), each validated as data; the model's result.json gives the pull request's title and body only, and a number in it that differs from admit's
 # is refused. A run that made no commit (no bundle, or `no_commit` in result.json) publishes nothing: this job comments on the issue as the
-# agents App with the run's link and the model's final message, removes `agent:work` and fails (issue #756). A private key block and the value of
+# agents App (fixed text with the run's link, nothing the model wrote), removes `agent:work` and fails (issue #756). A private key block and the value of
 # CLAUDE_CODE_OAUTH_TOKEN are refused here; any other secret is left to GitHub's push protection, which is on for this repository. A reusable
 # workflow called from those runs did not receive the environment's secret (#729); a top-level job does.
 
@@ -231,8 +231,8 @@ jobs:
             [ "$STATE" = "conflict" ] || exit 1
             echo "::warning::auto-merge is not on for ${pr}: it conflicts with main"
           fi
-      # No commit (issue #756): the run's link and the model's final message on the issue, in a code fence longer than any run of backticks in
-      # it (no mention in it notifies anyone), `agent:work` removed, and the job fails, so the stall is loud where it happened.
+      # No commit (issue #756): a fixed comment with the run's link on the issue (no text of the model's reaches it), `agent:work` removed, and
+      # the job fails, so the stall is loud where it happened.
       - name: a token for the agents App to write to the issue, only on a run that made no commit
         id: app_issue
         if: steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'true'
@@ -247,15 +247,11 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app_issue.outputs.token }}
           N: ${{ steps.result.outputs.number }}
-          A: ${{ runner.temp }}/agent
         run: |
           set -euo pipefail
           url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}"
-          final="$(jq -r '.final // "" | tostring | .[-1500:]' "$A/result.json" 2>/dev/null || true)"
-          jq -n -r --arg url "$url" --arg f "$final" '
-            ([$f | scan("`+") | length] | max // 0) as $t | ("`" * ([$t + 1, 3] | max)) as $fence
-            | "**No commit: read the result, fix the body, re-label.**\n\nThe agent run \($url) made no commit, so nothing was published and `agent:work` is removed. The job reads the title and body of the issue (and the comment that started it), never other comments.\n\nThe final message of the agent, its last 1,500 characters:\n\n\($fence)text\n\(if $f == "" then "(none)" else $f end)\n\($fence)\n"' > "$RUNNER_TEMP/no_commit.md"
+          printf 'This agent run made no commit: %s\n\nNothing was published and `agent:work` is removed. The task is built from the title and body of the issue (and the `@claude` comment that started it), never from other comments; fix the body and re-label `agent:work`.\n' "$url" > "$RUNNER_TEMP/no_commit.md"
           gh api "repos/${GITHUB_REPOSITORY}/issues/${N}/comments" -F "body=@${RUNNER_TEMP}/no_commit.md" > /dev/null
           gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${N}/labels/agent%3Awork" > /dev/null || echo "::warning::#${N} did not carry agent:work"
-          echo "::error::#${N}: the agent run ${url} made no commit; its final message is on the issue and agent:work is removed"
+          echo "::error::#${N}: the agent run ${url} made no commit; the issue has a comment saying so and agent:work is removed"
           exit 1
