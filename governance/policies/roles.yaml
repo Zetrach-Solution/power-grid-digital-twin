@@ -123,6 +123,7 @@ paths:
   docs/DATA_CONTRACT.md: {owner: platform, tier: full, reserved: project_lead_approval}  # charter §5: the project lead's approval either way
   docs/runbook/:     {owner: platform, tier: light}
   docs/changelog/:   {owner: platform, tier: light}   # decision 0026 Consequences: Platform writes docs/changelog/ and owns it; the delivering role writes each release's entry
+  changelog.d/:      {owner: platform, tier: light}   # decision 0072: the changelog fragments and towncrier's configuration; each pull request writes its own fragment
   docs/runbook/airflow_wsl.md: {owner: control_plane, tier: light}  # the orchestration layer's runbook
   docs/ROADMAP.md:   {owner: platform, tier: light}
   docs/BACKLOG.md:   {owner: platform, tier: light}

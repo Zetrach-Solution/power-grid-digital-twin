@@ -6,6 +6,9 @@ carries a version in its name.
 
 ## [Unreleased]
 
+Pending changes are fragments in changelog.d/data-platform/; see them with towncrier build --draft --version next --config changelog.d/data-platform/towncrier.toml.
+<!-- towncrier release notes start -->
+
 ### Added
 - **The one metrics store's configuration and its units on `pgdt-svc`** (#482, E28 slice 1; decision 0058). `conf/observability/`
   holds Prometheus 3's configuration and rules (the ESI host's filesystem, memory and `up`, and the members' API's error-budget burn and

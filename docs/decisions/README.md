@@ -120,6 +120,7 @@ number stays taken here.
 | [0069](0069-the-validation-firewall-is-a-research-rule.md) | The validation firewall is a research rule, not a rule of the system; data-leakage control lives with each model: its model card, its registered evaluation set and lineage | 2026-12-10 | Project lead |
 | [0070](0070-two-schedulers.md) | Two schedulers: Airflow on ESI for data jobs, systemd timers on ESI for host upkeep; code checks run on GitHub events, and the Windows tasks and WSL timers retire with the Windows exit (amends 0063, points 3 and 4) | 2026-12-11 | Project lead |
 | [0071](0071-restic-for-the-small-stores.md) | restic for the small stores, piloted on the Airflow metadata database: one local repository per account, dumps streamed in, the tool's own retention, a weekly check and a restore drill; the 7-Zip writers retire after two clean drills | 2026-12-11 | Lead (issue #530) |
+| [0072](0072-changelog-fragments.md) | A change is recorded as a changelog fragment, and the release assembles the entry with towncrier (amends 0026 §5) | 2026-12-11 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,
