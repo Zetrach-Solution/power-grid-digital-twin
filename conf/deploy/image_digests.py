@@ -6,6 +6,7 @@
     python conf/deploy/image_digests.py show --sha SHA       # the record of one commit, as JSON
     python conf/deploy/image_digests.py pin --sha SHA        # the env-file lines that pin a stack to that commit's images by digest
     python conf/deploy/image_digests.py keep                 # every recorded digest, one per line: what no prune may remove
+    python conf/deploy/image_digests.py prepare --glyphs DIR [--github-output FILE]   # the build inputs beyond the checkout; no Docker, no record folder
 
 Where. One JSON file per commit, `<sha>.json`, in the folder PGDT_IMAGE_RECORDS names: a folder of the host, outside the repository, set in the environment of the
 runner that builds and of whoever reads. There is no default, so a record never lands in a guessed place. A record is written once: a second write for the same commit that
@@ -583,6 +584,23 @@ def ensure_dbt():
     subprocess.run([find_uv(), "sync", "--frozen"], check=True, cwd=folder)
 
 
+def prepare_inputs(glyphs, bb=None) -> dict:
+    """What `docker build` needs beyond the checkout, in this order: dbt's environment when missing, the dataset definitions the pgdt-api image copies
+    (build_bundle.DATASETS) and the glyph folder pgdt-web takes as the build context `glyphs` (made once, or reused). No Docker and no record folder:
+    `build` and a hosted runner (`prepare`) make them with this one function. A step that fails raises RecordError naming the step."""
+    bb = bb or build_bundle()
+    steps = (("dbt's environment", ensure_dbt), ("the dataset definitions", bb.dataset_definitions), ("the glyph folder", lambda: bb.glyph_folder(glyphs)))
+    made = {}
+    for what, step in steps:
+        try:
+            made[what] = step()
+        except subprocess.CalledProcessError as e:
+            raise RecordError(f"{what} could not be made: {e}") from e
+        except SystemExit as e:                                                  # build_bundle's die(): its own message is on stderr already
+            raise RecordError(f"{what} could not be made (build_bundle stopped with exit {e.code})") from e
+    return {"datasets": bb.DATASETS, "glyphs": pathlib.Path(made["the glyph folder"]).resolve()}
+
+
 # ---- the build workflow's step -----------------------------------------------------------------------------------------------------------------------------------------------
 
 def entry_from_inspect(name, sha, info) -> dict:
@@ -647,9 +665,8 @@ def build(sha, source, run_url, folder, glyph_cache=None, docker=None, bb=None, 
     bb = bb or build_bundle()
     prov = provenance(sha, run_url, {n: bb.OWN_IMAGES[n][0] for n in NAMES}, environ)      # before any build: a base image named by tag stops it here
     tools = scanner.tools()                                                                   # and so does a scanner that is not there
-    glyphs = bb.glyph_folder(glyph_cache or f"{bb.release_dir()}/_cache/glyphs")   # build_bundle's own default (Zetrach-Solution/power-grid-dt-history#1864): the cache under PGDT_RELEASE_DIR
-    ensure_dbt()
-    bb.dataset_definitions()
+    # build_bundle's own default (Zetrach-Solution/power-grid-dt-history#1864): the glyph cache under PGDT_RELEASE_DIR
+    glyphs = prepare_inputs(glyph_cache or f"{bb.release_dir()}/_cache/glyphs", bb)["glyphs"]
     names = ["pgdt-api", "pgdt-web"] + ([] if carried else ["pgdt-pubdb"])
     bb.build_images(sha, glyphs, names=names, labels={LABEL_REVISION: sha, LABEL_SOURCE: source})
     images = {}
@@ -687,9 +704,19 @@ def main(argv=None) -> int:
     for name in ("show", "pin"):
         sub.add_parser(name).add_argument("--sha", required=True)
     sub.add_parser("keep")
+    p = sub.add_parser("prepare")
+    p.add_argument("--glyphs", required=True, help="the folder the glyph files are made in, or reused from")
+    p.add_argument("--github-output", default="", help="a file the two lines are appended to ($GITHUB_OUTPUT)")
     a = ap.parse_args(argv)
     try:
-        folder = records_dir()
+        if a.cmd == "prepare":
+            lines = [f"{k}={v}" for k, v in prepare_inputs(a.glyphs).items()]
+            print(NL.join(lines), flush=True)
+            if a.github_output:
+                with open(a.github_output, "a", encoding="utf-8") as f:
+                    f.write(NL.join(lines) + NL)
+            return 0
+        folder = records_dir()                                                   # every other command reads or writes the records
         if a.cmd == "build":
             rec, already = build(a.sha, a.source, a.run, folder, a.glyph_cache or None, scanner=Scanner(a.syft, a.grype), fail_on=a.fail_on)
             if a.summary:
