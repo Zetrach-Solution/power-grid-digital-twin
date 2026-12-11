@@ -22,7 +22,9 @@ ALLOW_DB_WRITE=1`; every task's environment pins the first two empty. The path i
 `pgdt-svc`'s host env file: a file outside the repository, mode 600, whose first line is the role's DSN with no password
 (`host=127.0.0.1 port=15432 dbname=<warehouse> user=pgdt_engine`); the password is in the account's `~/.pgpass`. `dt/db` reads the
 file and refuses docker exec for the role, a DSN with a password, or a DSN of another user. With the setting unset, a run with
-`estimate` true fails at that task, naming it. The run logs `as pgdt_engine (dsn)`. To set it up, once, in this order:
+`estimate` true fails at that task, naming it. The run logs `as pgdt_engine (dsn)`. The superuser route (break-glass access:
+`DT_DB_SUPERUSER=1`, logged; decision 0064) is not the estimate's route, not even when the role's setup is unfinished: a run that
+cannot connect as `pgdt_engine` stops, and the setup below is finished first. To set it up, once, in this order:
 
 1. `[Lead]` In the Airflow worker's environment on `pgdt-svc`, `command -v psql` names a client: persist loads through psql's `\copy`,
    and `dt/db`'s DSN route runs the local client. Without one, stop here.
@@ -35,10 +37,11 @@ file and refuses docker exec for the role, a DSN with a password, or a DSN of an
 5. `[Lead]` `python governance/check_role_grants.py --container pgdt-db`: the `engine` probes pass (they are skipped until 080 is applied).
 6. `[Lead]` The next run with `estimate` true, after a restore point, logs `as pgdt_engine (dsn)` and ends green.
 
-The commands are the fallback, run by hand in a checkout when Airflow is not available:
+The commands are the fallback, run by hand in a checkout when Airflow is not available. Step 1 runs as `pgdt_engine` there too,
+over the same DSN file:
 
 ```bash
-DT_DB_CONTAINER=pgdt-db ALLOW_DB_WRITE=1 \
+DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>" ALLOW_DB_WRITE=1 \
   python pipelines/persist_stage2_fy2024.py     # 1. estimate -> single source of truth
 DT_DB_CONTAINER=pgdt-db python pipelines/sync_canonical.py   # 2. project to canonical
 DT_DB_CONTAINER=pgdt-db python dt/validate/publish_capture.py  # 2b. published capture % (validation side, after 2)
@@ -3338,6 +3341,16 @@ The one-time steps, in this order:
 
 **Undo.** Unset `DT_DB_ROLE` in the sessions (they are back on their earlier route), then the reversal in the header of
 migrate_072, run by the Lead.
+
+### The estimate's role (pgdt_engine, migrate_080)
+
+`pgdt_engine` takes the read-only role's route and writes: a session asks for it with `DT_DB_ROLE=pgdt_engine`, and `dt/db` then
+connects over the DSN on the first line of the file the environment variable `PGDT_ENGINE_DSN_FILE` names, and over nothing else,
+with the same refusals (an unset variable, a missing or empty file, a DSN with a password, a user other than `pgdt_engine`;
+`DT_DSN` and `docker exec` are never used). Its session is not read-only, and a write still needs `ALLOW_DB_WRITE=1`, as on every
+route. Only `pgdt_pipeline`'s `estimate` task, and the same step run by hand, set it; every other task pins `DT_DB_ROLE` and
+`PGDT_ENGINE_DSN_FILE` empty. What the role may read and write, and its one-time setup, are in "The pipeline", "The estimate's
+login". The superuser is break-glass access for the estimate as for everything else.
 
 ## Migrations through Flyway
 
