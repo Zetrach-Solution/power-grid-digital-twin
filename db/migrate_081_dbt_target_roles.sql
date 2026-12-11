@@ -254,7 +254,10 @@ DECLARE
   bad text;
   before_n bigint;
 BEGIN
-  -- the role: its attributes and its statement timeout, an inheriting member of pgdt_transform and of nothing else, and no member of its own
+  -- the role: its attributes and its statement timeout, an inheriting member of pgdt_transform and of nothing else, and no member of its own but one:
+  -- PostgreSQL 16 makes a non-superuser that runs CREATE ROLE a member of the new role WITH ADMIN OPTION, INHERIT FALSE and SET FALSE, granted by the
+  -- bootstrap superuser (oid 10). That implicit membership of the running role, which created dbt_dev_runner in step 3, is the one allowed; any other
+  -- membership in dbt_dev_runner, a SET or INHERIT on that one, or another grantor stops the file
   IF NOT EXISTS (SELECT 1 FROM pg_roles x WHERE x.rolname = 'dbt_dev_runner' AND x.rolcanlogin AND NOT x.rolinherit AND NOT x.rolsuper
                    AND NOT x.rolcreatedb AND NOT x.rolcreaterole AND NOT x.rolreplication AND NOT x.rolbypassrls AND x.rolconnlimit = 2
                    AND 'statement_timeout=15min' = ANY (x.rolconfig)) THEN
@@ -264,10 +267,12 @@ BEGIN
     RAISE EXCEPTION 'migrate_081: no inheriting membership: dbt_dev_runner in pgdt_transform';
   END IF;
   SELECT string_agg(m.member::regrole::text || ' in ' || m.roleid::regrole::text, ', ') INTO bad FROM pg_auth_members m
-   WHERE (m.member IN (to_regrole('dbt_runner'), to_regrole('dbt_dev_runner')) AND m.roleid <> to_regrole('pgdt_transform'))
-      OR m.roleid = to_regrole('dbt_dev_runner');
+   WHERE ((m.member IN (to_regrole('dbt_runner'), to_regrole('dbt_dev_runner')) AND m.roleid <> to_regrole('pgdt_transform'))
+          OR m.roleid = to_regrole('dbt_dev_runner'))
+     AND NOT (m.roleid = to_regrole('dbt_dev_runner') AND m.member = to_regrole(current_user) AND m.grantor = 10
+              AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option);
   IF bad IS NOT NULL THEN
-    RAISE EXCEPTION 'migrate_081: a membership other than the two logins in pgdt_transform: %', bad;
+    RAISE EXCEPTION 'migrate_081: a membership other than the two logins in pgdt_transform and the creating role''s implicit ADMIN on dbt_dev_runner: %', bad;
   END IF;
   IF NOT has_database_privilege('dbt_dev_runner', current_database(), 'CONNECT') THEN
     RAISE EXCEPTION 'migrate_081: dbt_dev_runner cannot connect to the database';

@@ -3,11 +3,12 @@
 The database side is not run here: applying the file on the warehouse of record proves it, and its closing block holds (a) to (e) of the issue. These
 tests keep the committed file in the form Flyway and the rehearsal run, keep the refusal, the lock timeout, the preconditions and the snapshot before any
 change, hold the role's attributes and its one membership, the move by a catalogue loop (never REASSIGN OWNED, nothing dropped), the policy swap and the
-closing assertions, and keep what the file names equal to dbt/grants.yml and dbt/profiles.yml.
+closing assertions (the membership filter is run by SQLite over catalogue rows, the creating role's implicit ADMIN membership among them), and keep what the file names equal to dbt/grants.yml and dbt/profiles.yml.
 """
 
 import pathlib
 import re
+import sqlite3
 import sys
 
 import yaml
@@ -99,6 +100,50 @@ def test_the_role_is_the_dev_targets_login_with_dbt_runners_attributes_and_one_i
         assert message in code, message
     # the two memberships of this file alone are gone before the assertions read the memberships
     assert code.index("REVOKE dbt_dev_runner FROM dbt_runner;") < code.index(ASSERTIONS)
+
+
+MIGRATOR = "pgdt_migrator"                 # the running role on the warehouse (decision 0064), a non-superuser with CREATEROLE
+BOOTSTRAP = 10                             # the bootstrap superuser's oid, the grantor of PostgreSQL 16's implicit ADMIN membership
+
+
+def _bad_memberships(rows):
+    """The closing block's membership filter, run by SQLite over rows of pg_auth_members (role names stand for oids, the grantor's 10 for oid 10)."""
+    code = _code(SQL)
+    head = "INTO bad FROM pg_auth_members m\n"
+    start = code.index(head, code.index(ASSERTIONS)) + len(head)
+    where = code[start : code.index(";", start)].replace("current_user", f"'{MIGRATOR}'")
+    db = sqlite3.connect(":memory:")
+    db.create_function("to_regrole", 1, lambda name: name, deterministic=True)
+    db.execute("CREATE TABLE pg_auth_members (roleid, member, grantor, admin_option, inherit_option, set_option)")
+    db.executemany("INSERT INTO pg_auth_members VALUES (?, ?, ?, ?, ?, ?)", rows)
+    found = db.execute(f"SELECT m.member || ' in ' || m.roleid FROM pg_auth_members m {where} ORDER BY 1").fetchall()
+    db.close()
+    return [r[0] for r in found]
+
+
+LAYER_ROWS = [("pgdt_transform", "dbt_runner", MIGRATOR, False, True, False),
+              ("pgdt_transform", "dbt_dev_runner", MIGRATOR, False, True, False)]
+IMPLICIT = ("dbt_dev_runner", MIGRATOR, BOOTSTRAP, True, False, False)   # CREATE ROLE by a non-superuser with CREATEROLE, PostgreSQL 16
+
+
+def test_the_creating_roles_implicit_admin_membership_passes_the_membership_assertion():
+    assert _bad_memberships(LAYER_ROWS + [IMPLICIT]) == []
+    assert _bad_memberships(LAYER_ROWS) == []                              # a superuser that runs CREATE ROLE gets no such membership
+
+
+def test_every_other_membership_in_dbt_dev_runner_or_of_the_two_logins_stops_the_file():
+    others = {
+        "another member": ("dbt_dev_runner", "dbt_runner", BOOTSTRAP, True, False, False),
+        "another grantor": ("dbt_dev_runner", MIGRATOR, MIGRATOR, True, False, False),
+        "no admin option": ("dbt_dev_runner", MIGRATOR, BOOTSTRAP, False, False, False),
+        "SET left on": ("dbt_dev_runner", MIGRATOR, BOOTSTRAP, True, False, True),
+        "INHERIT left on": ("dbt_dev_runner", MIGRATOR, BOOTSTRAP, True, True, False),
+        "the step 4 grant left": ("dbt_dev_runner", MIGRATOR, MIGRATOR, False, False, True),
+        "dbt_dev_runner in another role": ("pgdt_read", "dbt_dev_runner", BOOTSTRAP, False, True, False),
+        "dbt_runner in another role": ("pgdt_ingest", "dbt_runner", BOOTSTRAP, False, True, False),
+    }
+    for case, row in others.items():
+        assert _bad_memberships(LAYER_ROWS + [IMPLICIT, row]) == [f"{row[1]} in {row[0]}"], case
 
 
 def test_the_objects_of_dbt_dev_move_by_a_catalogue_loop_as_their_owner_and_dbt_prod_is_not_touched():
