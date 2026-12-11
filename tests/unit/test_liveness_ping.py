@@ -171,7 +171,7 @@ def mutant(old, new):
      '         "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",\n'
      '         "check-results", "offsite-backup-wsl",\n'
      '         "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",\n'
-     '         "warehouse-pitr-check-svc", "restore-drill-svc")',
+     '         "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")',
      'NAMES = ("t0",)'),
     ('if not url.startswith("https://"):', 'if not url:'),
     ('return "ok" if 200 <= r.status < 300 else "failed"', 'return "ok"'),

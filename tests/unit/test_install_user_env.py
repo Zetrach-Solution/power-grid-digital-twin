@@ -928,13 +928,15 @@ def _layout(home, role, mode="install"):
 @needs_bash
 def test_airflow_task_logs_have_an_age_retention_for_the_role_svc_only_and_a_second_run_changes_nothing(tmp_path):
     line = "e %h/airflow-pgdt/logs - - - 30d"
+    landing = "e %h/pgdt/landing/check_results - - - 35d"                 # #494: the landing folder keeps 35 days of check-result rows
     for role in ("user", "svc", "prd"):
         home = tmp_path / role
         r = _layout(home, role)
         assert r.returncode == 0, r.stdout + r.stderr
         lines = (home / ".config" / "user-tmpfiles.d" / "pgdt.conf").read_text(encoding="utf-8").splitlines()
         assert ("d %h/pgdt/setup - - - 14d" in lines and "d %h/pgdt/logs - - - 30d" in lines), role
-        assert (line in lines) == (role == "svc"), role
+        assert (line in lines) == (role == "svc") and (landing in lines) == (role == "svc"), role
+        assert not (home / "pgdt" / "landing").exists(), role                 # `e` only ages files: the folder and its ACLs are the operator's
         again = _layout(home, role, "check")                              # the same file: nothing to change
         assert again.returncode == 0 and "pending: 0" in again.stdout, again.stdout + again.stderr
         assert "pgdt.conf" in again.stdout and "ok: " + (home / ".config" / "user-tmpfiles.d" / "pgdt.conf").as_posix() in again.stdout
@@ -1101,7 +1103,8 @@ def test_check_of_the_role_prd_plans_its_units_and_the_backup_tools_and_enables_
         assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
     enabled = set(re.findall(r"^\+ systemctl --user enable --now (\S+)$", out, re.M))
     assert enabled == {"pgdt-docker-hygiene.timer", "pgdt-disk-budget.timer", "pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
-                       "pgdt-prd-offsite-backup.timer", "systemd-tmpfiles-clean.timer"}                  # the ping and every service: written only
+                       "pgdt-prd-offsite-backup.timer", "pgdt-prd-check-results.timer",
+                       "systemd-tmpfiles-clean.timer"}                                                     # the ping and every service: written only
 
 
 @needs_bash

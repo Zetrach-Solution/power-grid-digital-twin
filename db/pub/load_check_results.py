@@ -9,7 +9,8 @@ The input is JSON lines made by dt/publish/check_result.py (a producer writes th
 and one the table cannot see: a member row whose check family dt/core/disclosure_rules.py holds back from members, such as `freshness`, stops the load).
 The table is append-only: this loader inserts and nothing else. Each row has its own result_id, so loading the same file twice adds nothing (ON CONFLICT DO NOTHING); the output says
 how many rows were added and how many of the file are present. A check-result row belongs to no run, so a sealed run does not stop it. It refuses any container not named pgdt_pub*.
-Its normal route is the nightly Airflow DAG pgdt_check_results (orchestration/dags/pgdt_check_results.py), which runs each producer and then this loader with --apply.
+Its normal route is the production account's own timer pgdt-prd-check-results (conf/deploy/host_tasks.yaml prd_host_timers, "check results"): the restore check's rows,
+then every file of the landing folder, where pgdt-svc's DAGs leave theirs. Only the account that owns the database runs it.
 """
 
 import argparse
@@ -80,7 +81,7 @@ def main(argv=None):
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args(argv)
     if args.apply and os.environ.get("ALLOW_DB_WRITE") != "1":
-        sys.exit("refusing to write to the publication database. Set ALLOW_DB_WRITE=1 to opt in; the nightly Airflow DAG pgdt_check_results sets it on this command alone.")
+        sys.exit("refusing to write to the publication database. Set ALLOW_DB_WRITE=1 to opt in; the unit pgdt-prd-check-results sets it on this command alone.")
     rows = read_rows(args.inputs)
     if not rows:
         sys.exit("no rows in the input")

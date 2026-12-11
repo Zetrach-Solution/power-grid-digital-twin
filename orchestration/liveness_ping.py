@@ -2,7 +2,7 @@
 
     python orchestration/liveness_ping.py t0        # the host is alive (the WSL systemd timer pgdt-liveness-ping-wsl)
     python orchestration/liveness_ping.py verify    # the nightly verify finished
-    python orchestration/liveness_ping.py check-results   # the check-result producers ran and their rows are in the table (the DAG pgdt_check_results)
+    python orchestration/liveness_ping.py check-results   # the freshness producer ran and its rows are in the landing folder (the DAG pgdt_check_results)
     python orchestration/liveness_ping.py seal-backups start   # a job began; `fail` says it ended badly (Healthchecks' /start and /fail)
 
 Each check has its own ping URL, kept in a local secret file `$PGDT_STATE_DIR/secrets/healthchecks_<name>.url` (one line). The URL is a credential: anyone who has it can
@@ -16,7 +16,8 @@ is a URL file missing from that account folder, which prints `no url file` with 
 fail a backup. A job that must not be broken by a missing ping runs this as its last, separate step. The ESI account's backup, pgBackRest check
 and drill units ping their checks themselves, as pgdt-pub-backup-wsl does: `start` before the run (ExecStartPre), then success or `fail` by
 $SERVICE_RESULT (ExecStopPost), each its own check: `warehouse-pitr-check-svc` for the hourly pgBackRest check, whose freshness judge also
-catches a failed or missing full, diff or incr backup (they ping nothing themselves), and `restore-drill-svc` for the restore drill.
+catches a failed or missing full, diff or incr backup (they ping nothing themselves), and `restore-drill-svc` for the restore drill. The production
+account pgdt-prd's check results unit pings `check-results-prd` the same way, from its own PGDT_HEALTHCHECKS_DIR.
 The silence is the alarm: Healthchecks raises it when no ping arrives within the check's period plus its grace time (see RUNBOOK, "The outside dead-man switch").
 A caller may send a short body with the ping (`ping(..., body=...)`, a POST): Healthchecks keeps it with the event, so a `fail` can say why. The body is the caller's
 own words (a status code, an exit code); it never carries a URL or a command's output.
@@ -52,7 +53,7 @@ NAMES = ("t0", "verify", "pub-backup-wsl", "seal-backups",
          "members-site", "docker-engine", "members-api", "pub-database", "watchdog-databases", "watchdog-exposure",
          "check-results", "offsite-backup-wsl",
          "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",
-         "warehouse-pitr-check-svc", "restore-drill-svc")
+         "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")
 SIGNALS = ("start", "fail")
 ACCOUNT_SETTING = "PGDT_HEALTHCHECKS_DIR"     # the host setting naming the URL folder of an account with no state folder
 BODY_MAX = 200

@@ -847,15 +847,17 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-warehouse-pitr-check-svc` | the same, from `pgdt-warehouse-pitr-check` (hourly at :20) of `pgdt-svc` | 1 hour, 2 h | `pgbackrest check` and the freshness judge (`check_backup_fresh.py --pgbackrest`) passed: the newest backup is at most 26 h old, the newest full at most 8 days, and WAL archiving works. It carries the outcome of the full, diff and incr backups, which have no check of their own, so a failed or missing backup of any type shows here. While the full backup runs, the unit skips `pgbackrest check` (one journal line) and stays green |
 | `pgdt-restore-drill-svc` | the same, from `pgdt-restore-drill` (the first Sunday 06:00) | 35 days (the longest gap between first Sundays), 10 h (past the unit's 8-hour limit) | the monthly point-in-time restore began and ended clean; the journal has the RTO and RPO |
 | `pgdt-verify` | `liveness_ping.py verify`, the last task (`ping_alive`) of the Airflow DAG `pgdt_verify`, 05:00 daily in Ubuntu | 1 day, 2 h | the night's contracts, golden check and `verify.py` all passed. The task reads its URL file under the state folder the host setting `PGDT_DAG_STATE_DIR` names, which every DAG task gets as `PGDT_STATE_DIR` (`orchestration/pgdt_pins.py`) |
-| `pgdt-check-results` | `liveness_ping.py check-results`, the last task (`ping_alive`) of the Airflow DAG `pgdt_check_results`, 04:00 daily in Ubuntu | 1 day, 1 h | both check-result producers ran and their rows are in `metadata.check_result` of `pgdt_pub`, and the restore check passed (docs/runbook/airflow_wsl.md, "Run `pgdt_check_results`") |
+| `pgdt-check-results` | `liveness_ping.py check-results`, the last task (`ping_alive`) of the Airflow DAG `pgdt_check_results` of `pgdt-svc`, 04:00 daily | 1 day, 1 h | the freshness producer ran and its rows are in the landing folder (docs/runbook/airflow_wsl.md, "Run `pgdt_check_results`") |
+| `pgdt-check-results-prd` | the unit of the systemd user timer `pgdt-prd-check-results` (04:30) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h | the restore check of `pgdt_pub_prd` passed, and its rows and every file of the landing folder are in its `metadata.check_result` ("Production on ESI", "Check results"); the URL file is in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR` |
 | `pgdt-watchdog-databases`, `-exposure` | `governance/watchdog.py`, from `PGDT_DatabaseWatchdog` (declared in `host_tasks.yaml`, registered since 2026-11-27; "The database watchdog") | 600 s, 1,200 s | that check of the watchdog found nothing; a `/fail` ping carries what it found |
 
 Adding a row to the table does not add the ping line to the job; until the job
 has it, its check stays silent and alerts.
 
 **The free plan's limit.** The account is on Healthchecks' free plan, 20 checks
-(`ACCOUNT_CHECK_LIMIT`), and the project spends nothing extra, so `CHECKS` keeps
-one slot free: 19 at most (a unit test holds it there). The pgBackRest backups
+(`ACCOUNT_CHECK_LIMIT`), and the project spends nothing extra. Since
+`pgdt-check-results-prd`, `CHECKS` uses all 20 (a unit test holds it there): a
+new check means retiring one first. The pgBackRest backups
 are monitored by their outcome, not each run: `pgdt-warehouse-pitr-check-svc`
 alone covers the full, diff and incr backups. **Retired checks**:
 `pgdt-warehouse-backup-wsl` (the frozen Windows warehouse's backup: that copy is
@@ -2101,6 +2103,33 @@ and adds `pgdt-prd-restore-drill.timer` to `ROLE_TIMERS[prd]` of `install_user_e
 first Sunday of each month at 06:00, the result in `journalctl --user -u pgdt-prd-restore-drill.service`; a failed run shows in
 `systemctl --user --failed`.
 
+**Check results.** The account that owns a database operates on it (the project lead, 2026-12-11): `pgdt-prd` is the only writer of
+`pgdt_pub_prd`, check results included. The timer `pgdt-prd-check-results` (daily 04:30 Tokyo time, `Persistent=true`, after the 02:50
+backup, the 04:00 off-site copy and `pgdt-svc`'s `pgdt_check_results`, which ends by 04:24) runs one unit: `db/pub/restore_check.py
+--key-numbers source` dumps `pgdt_pub_prd`, restores the dump into its throwaway `pgdt_pub_restore_check` (no network, no port) and
+compares the copy with the source, key numbers included (the clone follows main while the database serves a release, so
+`docs/key_numbers.json` is no reference here); its rows are loaded by `db/pub/load_check_results.py --apply` even when it failed; then
+every `*.jsonl` of the landing folder (the host setting `PGDT_CHECK_LANDING_DIR`), where `pgdt-svc`'s DAGs leave the freshness and
+hand-back rows, is loaded the same way. A file loaded twice adds nothing, and `pgdt-svc` keeps the folder's files 35 days, so a fresh
+release, whose `metadata.check_result` starts empty, is refilled by the next run. A failed restore check fails the unit after its rows
+are loaded, and so does an unreadable landing folder; the unit pings `pgdt-check-results-prd` ("The outside dead-man switch"), and the
+reason is in `journalctl --user -u pgdt-prd-check-results.service`. The operator's steps, once:
+
+```bash
+# 1. as pgdt-svc: the folder, and one read-only ACL for pgdt-prd. If `getfacl ~` fails, the home has no ACLs: stop and report; never widen the home's mode
+mkdir -p ~/pgdt/landing/check_results
+setfacl -m u:pgdt-prd:--x ~ ~/pgdt ~/pgdt/landing
+setfacl -m u:pgdt-prd:r-x ~/pgdt/landing/check_results
+setfacl -d -m u:pgdt-prd:r-- ~/pgdt/landing/check_results
+# then PGDT_CHECK_LANDING_DIR=<that absolute path> in ~/.config/pgdt/host.env
+# 2. as pgdt-prd: the same PGDT_CHECK_LANDING_DIR and a PGDT_HEALTHCHECKS_DIR (mode 0700) in its host env file
+ls "$(. ~/pgdt/repo/conf/deploy/host_env.sh; pgdt_setting PGDT_CHECK_LANDING_DIR)"
+# 3. the Lead: healthchecks_sync.py --apply, then copy check-results-prd.url into pgdt-prd's PGDT_HEALTHCHECKS_DIR
+# 4. as pgdt-prd: one run by hand, then the installer, which enables the timer
+systemctl --user start pgdt-prd-check-results.service; journalctl --user -u pgdt-prd-check-results.service -n 30
+~/pgdt/repo/orchestration/host/install_user_env.sh --role prd
+```
+
 **Rebuilding the database volume.** When the served release's database volume is suspected of damage (the symptom of
 [#438](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/438) is the example: two postgres servers wrote to
 `pgdt-prd-pub-grid-0.7.0` at once, and its files may be inconsistent where nothing looks), run
@@ -2576,7 +2605,7 @@ dead-man switch").
 
 The account has no state folder, so its ping URLs reach it by one hand step, the only one. `orchestration/healthchecks_sync.py --apply`,
 run by the Lead on the Lead's host, creates the checks and writes each URL as `healthchecks_<key>.url` in that host's state folder.
-`CHECKS` declares 19 checks, one under the free plan's 20 (`ACCOUNT_CHECK_LIMIT`); the plan and `--apply` say so before any call if
+`CHECKS` declares 20 checks, the free plan's 20 (`ACCOUNT_CHECK_LIMIT`); the plan and `--apply` say so before any call if
 the account would pass the limit, and a create refused at the limit names its check. `healthchecks_sync.py` never deletes a check, so
 before the first `--apply` the Lead deletes, by hand in Healthchecks, the retired `pgdt-warehouse-backup-wsl` and
 `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure` ("The outside dead-man switch", The free plan's limit).

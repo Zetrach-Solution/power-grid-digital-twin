@@ -1215,6 +1215,46 @@ prd_host_timers:
 
         [Install]
         WantedBy=timers.target
+  check results:
+    schedule: daily 04:30 Tokyo time, Persistent=true
+    command: db/pub/restore_check.py --key-numbers source --results-jsonl <run folder>/restore.jsonl on pgdt_pub_prd, then db/pub/load_check_results.py --apply of that file even when the check failed, then of every *.jsonl of the landing folder (the host setting PGDT_CHECK_LANDING_DIR, where pgdt-svc's DAGs leave their rows), the clone ~/pgdt/repo's copy; the Healthchecks start and end pings in the unit
+    healthchecks: [check-results-prd]
+    enabled: true
+    # The account that owns the publication database is its only writer (RUNBOOK, "Production on ESI", "Check results"). After the night's backup
+    # (02:50) and the off-site copy (04:00), and after pgdt_check_results of pgdt-svc (04:00, ends by 04:24), whose freshness rows it loads. Each
+    # ExecStart= runs only after the one before it succeeded, so the restore check's own exit code is kept in the run folder (RuntimeDirectory=,
+    # removed when the unit stops) and judged by the last line: its rows are loaded and the landing folder taken in even when it failed. A file
+    # loaded twice adds nothing (ON CONFLICT DO NOTHING), and the folder keeps 35 days, so a fresh release's empty table is refilled.
+    units:
+      pgdt-prd-check-results.service: |
+        [Unit]
+        Description=PGDT production check results: the restore check of pgdt_pub_prd and the landing folder's rows, loaded into its metadata.check_result (writes only its throwaway pgdt_pub_restore_check and that table)
+        After=docker.service pgdt-prd-pubdb.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        Environment=DT_PUB_CONTAINER=pgdt_pub_prd
+        RuntimeDirectory=pgdt-prd-check-results
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py check-results-prd start
+        ExecStart=/bin/sh -c '%h/pgdt/repo/.venv/bin/python db/pub/restore_check.py --key-numbers source --results-jsonl %t/pgdt-prd-check-results/restore.jsonl; echo $$? > %t/pgdt-prd-check-results/restore.rc'
+        ExecStart=/bin/sh -c 'if [ -s %t/pgdt-prd-check-results/restore.jsonl ]; then ALLOW_DB_WRITE=1 %h/pgdt/repo/.venv/bin/python db/pub/load_check_results.py %t/pgdt-prd-check-results/restore.jsonl --apply; fi'
+        ExecStart=/bin/bash -c '. conf/deploy/host_env.sh; d="$$(pgdt_setting PGDT_CHECK_LANDING_DIR)"; if [ -z "$$d" ] || [ ! -r "$$d" ] || [ ! -x "$$d" ]; then echo "the landing folder, the host setting PGDT_CHECK_LANDING_DIR, is not set or not readable" >&2; exit 1; fi; set -- "$$d"/*.jsonl; if [ ! -e "$$1" ]; then echo "the landing folder holds no rows"; exit 0; fi; ALLOW_DB_WRITE=1 %h/pgdt/repo/.venv/bin/python db/pub/load_check_results.py "$$@" --apply'
+        ExecStart=/bin/sh -c 'rc="$$(cat %t/pgdt-prd-check-results/restore.rc 2>/dev/null || echo none)"; if [ "$$rc" != 0 ]; then echo "the restore check failed (exit $$rc); its rows are loaded" >&2; exit 1; fi'
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py check-results-prd; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py check-results-prd fail; fi; exit 0'
+        TimeoutStartSec=1h
+      pgdt-prd-check-results.timer: |
+        [Unit]
+        Description=PGDT production check results, daily 04:30 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 04:30:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
   availability ping:
     schedule: every PT5M
     command: orchestration/availability_ping.py, the clone ~/pgdt/repo's copy, against the members' origin (the host setting PGDT_MEMBERS_SITE_ORIGIN) and the container pgdt_pub_prd; written, disabled until the checks of its own exist
