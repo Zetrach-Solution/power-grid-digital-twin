@@ -50,8 +50,8 @@ render      Prints, for one declared task or all of them, the PowerShell that sa
             For a WSL unit's file name it prints that unit's text, its placeholders resolved, ready to be written to the unit's file; with
             --units, the bash that saves each installed unit beside it and writes the declared text, then reloads the account's systemd. It
             enables, disables, starts and stops nothing.
-            With --system-units, the bash (for sudo, in Ubuntu) that installs the system form of the same units and of wsl_services (Airflow,
-            MLflow) in /etc/systemd/system, for the runtime's own account pgdt (migration step A4): `%h/pgdt`, the runtime's folder (~/pgdt of
+            With --system-units, the bash (for sudo, in Ubuntu) that installs the system form of the same units in
+            /etc/systemd/system, for the runtime's own account pgdt (migration step A4): `%h/pgdt`, the runtime's folder (~/pgdt of
             the personal account in the user form), becomes that account's home /var/lib/pgdt; each .service gains User=pgdt, Group=pgdt,
             UMask=0027 (its files readable by the group pgdt, which the personal account joins, and by no one else) and After=docker.service,
             and one that sets a backup folder of SYSTEM_MOUNTS in an Environment= line gains RequiresMountsFor= that folder: in the system
@@ -172,7 +172,7 @@ HOST_ROLES = {"user": (USER_HOST_SECTION, USER_HOST_SERVICES), "svc": (USER_HOST
 HOST_TIMER_SECTIONS = (USER_HOST_SECTION, SVC_HOST_SECTION, PRD_HOST_SECTION)
 HOST_SERVICE_SECTIONS = (USER_HOST_SERVICES, SVC_HOST_SERVICES, PRD_HOST_SERVICES)
 
-# The system form of the same units and of wsl_services (render --system-units): the runtime's own account (migration step A4).
+# The system form of the same units (render --system-units): the runtime's own account (migration step A4).
 SERVICE_ACCOUNT = "pgdt"
 SERVICE_HOME = "/var/lib/pgdt"                                                    # its home, made by install_dev_prereqs_root.sh --service-account
 SYSTEM_UNIT_DIR = "/etc/systemd/system"
@@ -288,7 +288,7 @@ def check_names():
 
 
 def load(path=DECLARED):
-    """The declared file, checked for shape: {accounts, scope, not_pgdt, tasks, pending_checks, wsl_timers, wsl_services, user_host_timers,
+    """The declared file, checked for shape: {accounts, scope, not_pgdt, tasks, pending_checks, wsl_timers, user_host_timers,
     user_host_services, svc_host_timers, svc_host_services, prd_host_timers, prd_host_services}. Raises ValueError naming the first fault."""
     doc = yaml.safe_load(pathlib.Path(path).read_text(encoding="utf-8")) or {}
     accounts = doc.get("accounts") or {}
@@ -338,8 +338,8 @@ def load(path=DECLARED):
     for name in doc.get("not_pgdt") or {}:
         if name in tasks:
             raise ValueError(f"{path}: {name} is both a task and not PGDT's")
-    # One set of unit names per host: the WSL account's (wsl_timers, wsl_services) and the user-space host's (its six sections). Within
-    # a host a name is one text; the two hosts may each have a unit of one name (pgdt-airflow.service), which render tells apart by section.
+    # One set of unit names per host: the WSL account's (wsl_timers) and the user-space host's (its six sections). Within a host a name is
+    # one text; the two hosts may each have a unit of one name, which render tells apart by section.
     seen_units = {"wsl": set(), "user-space": set()}
 
     def check_unit(where, unit, text, host="wsl"):
@@ -371,8 +371,7 @@ def load(path=DECLARED):
                 check_unit(where, unit, text, "wsl" if section == "wsl_timers" else "user-space")
                 if section in HOST_TIMER_SECTIONS and PLACEHOLDER.search(text):
                     raise ValueError(f"{where}: {unit} names a placeholder; the user-space host's units are installed as declared, so they name none")
-    for section, what in (("wsl_services", "WSL service"), (USER_HOST_SERVICES, "user-space host service"),
-                          (SVC_HOST_SERVICES, "data platform account service"), (PRD_HOST_SERVICES, "production account service")):
+    for section, what in ((USER_HOST_SERVICES, "user-space host service"), (SVC_HOST_SERVICES, "data platform account service"), (PRD_HOST_SERVICES, "production account service")):
         for name, service in (doc.get(section) or {}).items():
             where = f"{path}: {what} {name}"
             if not isinstance(service, dict) or set(service) != SERVICE_FIELDS:
@@ -381,12 +380,11 @@ def load(path=DECLARED):
             if not isinstance(units, dict) or not units or not all(str(u).endswith(".service") for u in units):
                 raise ValueError(f"{where}: `units` must map each .service file name to its text (a long-running service has no timer)")
             for unit, text in units.items():
-                check_unit(where, unit, text, "wsl" if section == "wsl_services" else "user-space")
-                if section in HOST_SERVICE_SECTIONS and PLACEHOLDER.search(text):
+                check_unit(where, unit, text, "user-space")
+                if PLACEHOLDER.search(text):
                     raise ValueError(f"{where}: {unit} names a placeholder; the user-space host's units are installed as declared, so they name none")
     return {"accounts": accounts, "scope": [str(p) for p in scope], "not_pgdt": dict(doc.get("not_pgdt") or {}), "tasks": tasks,
             "pending_checks": dict(doc.get("pending_checks") or {}), "wsl_timers": dict(doc.get("wsl_timers") or {}),
-            "wsl_services": dict(doc.get("wsl_services") or {}),
             **{section: dict(doc.get(section) or {}) for section in (*HOST_TIMER_SECTIONS, *HOST_SERVICE_SECTIONS)}}
 
 
@@ -407,7 +405,6 @@ def placeholders(declared):
                 walk(v)
     walk(declared["tasks"])
     walk(declared["wsl_timers"])
-    walk(declared.get("wsl_services") or {})
     return found
 
 
@@ -566,13 +563,6 @@ def render_units(declared, value):
     return "\n".join(out) + "\n"
 
 
-def system_units(declared):
-    """{unit file name: (entry name, declared text)} of the system form: every unit of wsl_timers, then every unit of wsl_services."""
-    out = units(declared)
-    out.update({u: (name, text) for name, service in (declared.get("wsl_services") or {}).items() for u, text in service["units"].items()})
-    return out
-
-
 def system_text(unit, text):
     """A declared unit's text in the system form: `%h/pgdt` becomes the service account's home (systemd's %h in a system unit is root's,
     whatever User= says); a .service gains the lines of SYSTEM_ADD at the end of their sections, and RequiresMountsFor= each folder of
@@ -633,9 +623,9 @@ def service_resolver(overrides=None, home=None):
 
 
 def render_system_units(declared, value):
-    """The bash, for sudo in Ubuntu, that installs the system form of every unit of wsl_timers and wsl_services in SYSTEM_UNIT_DIR: each
-    installed file is saved first, then systemd reloads and the rollback is printed. It enables, disables, starts and stops nothing."""
-    declared_units = system_units(declared)
+    """The bash, for sudo in Ubuntu, that installs the system form of every unit of wsl_timers in SYSTEM_UNIT_DIR: each installed file is
+    saved first, then systemd reloads and the rollback is printed. It enables, disables, starts and stops nothing."""
+    declared_units = units(declared)
     out = ["# Printed by governance/host_tasks.py render --system-units from conf/deploy/host_tasks.yaml. Nothing has been installed.",
            f"# Run it with sudo bash in Ubuntu (WSL), after reading it: it writes the units of the service account {SERVICE_ACCOUNT} to {SYSTEM_UNIT_DIR},",
            "# saving each installed unit first as <unit>.before_<stamp> beside it, reloads systemd and prints how to undo it.",
@@ -1513,7 +1503,7 @@ def main(argv=None):
     r.add_argument("--all", action="store_true", help="every declared task")
     r.add_argument("--units", action="store_true", help="the bash that installs every declared WSL unit")
     r.add_argument("--system-units", action="store_true",
-                   help="the bash (for sudo) that installs those units, and wsl_services, as the service account's system units")
+                   help="the bash (for sudo) that installs those units as the service account's system units")
     r.add_argument("--set", action="append", default=[], metavar="NAME=VALUE", help="a unit placeholder's value for this run")
     r.add_argument("--declared", default=str(DECLARED), help=argparse.SUPPRESS)
     k = sub.add_parser("checkout", help="move the jobs checkout (PGDT_JOBS_CHECKOUT) or the ops checkout (PGDT_OPS_CHECKOUT) to a merged "

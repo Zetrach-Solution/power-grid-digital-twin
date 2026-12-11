@@ -446,7 +446,6 @@
   "governance/role_probes.py": 34,
   "governance/safe_start_docker.ps1": 1,
   "governance/start_lab_stack.ps1": 6,
-  "governance/start_orchestration.ps1": 2,
   "governance/undeclared_tables_baseline.txt": 122,
   "governance/verify.py": 2,
   "orchestration/dags/pgdt_dbt.py": 2,

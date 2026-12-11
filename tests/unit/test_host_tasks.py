@@ -44,7 +44,8 @@ def value(name):
 
 def test_the_declared_file_loads_and_every_task_is_in_scope():
     d = ht.load(DECLARED)
-    assert len(d["tasks"]) >= 9
+    assert len(d["tasks"]) >= 8
+    assert "PGDT_StartLabStack" in d["tasks"] and not any(n.endswith("Orchestration") for n in d["tasks"])   # decision 0070
     assert all(any(n.startswith(p) for p in d["scope"]) for n in d["tasks"])
     assert set(d["accounts"]) == {"operator"}
     for name, task in d["tasks"].items():
@@ -1077,7 +1078,7 @@ def test_render_prints_a_user_host_unit_as_declared_and_compare_and_the_wsl_form
     `render <unit>`, with no host setting at hand; none of them is a WSL unit, so neither render --units, --system-units nor compare names it."""
     d = ht.load(DECLARED)
     host_units = ht.user_host_units(d)
-    assert host_units and not set(host_units) & set(ht.system_units(d))
+    assert host_units and not set(host_units) & set(ht.units(d))
     for unit, (_, text) in host_units.items():
         rc, out = _run(monkeypatch, capsys, ["render", unit])
         assert rc == 0 and out == text, unit
@@ -1107,9 +1108,7 @@ def test_a_malformed_user_host_timer_is_refused(tmp_path, change, message):
 def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enables_the_housekeeping_timers_and_the_backups(monkeypatch, capsys):
     """The data platform account pgdt-svc's units (to-do E13), read by install_user_env.sh --role svc as the user account's are. Its role has the
     housekeeping timers of user_host_timers, then svc_host_timers, the three backups enabled and the restore drill written disabled, then
-    svc_host_services. The WSL host's Airflow and
-    MLflow units carry the same file names: a name is one text per host, so `render <name>` prints the user-space host's, and
-    render --system-units the WSL host's."""
+    svc_host_services. Airflow and MLflow run there alone: the WSL host declares no unit of theirs (decision 0070)."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
     assert list(svc)[:6] == list(ht.user_host_units(d, "user"))[:6]
@@ -1117,8 +1116,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     for unit, (_, text) in svc.items():
         rc, out = _run(monkeypatch, capsys, ["render", unit])
         assert rc == 0 and out == text, unit
-    assert set(svc) & set(ht.system_units(d)) == {"pgdt-airflow.service", "pgdt-mlflow.service"}
-    assert svc["pgdt-airflow.service"][1] != ht.system_units(d)["pgdt-airflow.service"][1]
+    assert not set(svc) & set(ht.units(d))                                      # no WSL unit of Airflow or MLflow
     assert ht.enabled_host_timers(d, "user") == ["pgdt-docker-hygiene.timer", "pgdt-disk-budget.timer"]
     assert ht.enabled_host_timers(d, "svc") == ht.enabled_host_timers(d, "user") + ["pgdt-warehouse-backup.timer", "pgdt-airflow-db-backup.timer",
                                                                                    "pgdt-offsite-backup.timer"]
@@ -1417,27 +1415,7 @@ def test_every_declared_svc_timer_has_a_calendar_line():
     assert d[ht.SVC_HOST_SECTION] and all(ht.timer_calendars(entry) for entry in d[ht.SVC_HOST_SECTION].values())
 
 
-# ---- the system form (render --system-units): the same units, and wsl_services, as system units of the service account pgdt
-
-SAMPLE_SERVICES = """\
-wsl_services:
-  sample server:
-    command: orchestration/wsl/start_mlflow.sh
-    units:
-      pgdt-sample-server.service: |
-        [Unit]
-        Description=sample server
-        After=network-online.target
-
-        [Service]
-        Type=simple
-        Environment=PGDT_HOME=%h/pgdt
-        ExecStart=/bin/bash %h/pgdt/repo/orchestration/wsl/start_mlflow.sh
-        Restart=on-failure
-
-        [Install]
-        WantedBy=multi-user.target
-"""
+# ---- the system form (render --system-units): the same units as system units of the service account pgdt
 
 # The system form of the sample, byte for byte: %h/pgdt is the service account's home, each .service runs as pgdt after Docker's engine
 # with files only its group reads, and the timer is the user form's text.
@@ -1464,42 +1442,23 @@ OnUnitActiveSec=5min
 [Install]
 WantedBy=timers.target
 """,
-    "pgdt-sample-server.service": """\
-[Unit]
-Description=sample server
-After=network-online.target
-After=docker.service
-
-[Service]
-Type=simple
-Environment=PGDT_HOME=/var/lib/pgdt
-ExecStart=/bin/bash /var/lib/pgdt/repo/orchestration/wsl/start_mlflow.sh
-Restart=on-failure
-User=pgdt
-Group=pgdt
-UMask=0027
-
-[Install]
-WantedBy=multi-user.target
-""",
 }
 
 
 @pytest.fixture
-def with_services(tmp_path):
+def with_units(tmp_path):
     p = tmp_path / "host_tasks.yaml"
-    p.write_text(SAMPLE_DECLARED + SAMPLE_UNITS + SAMPLE_SERVICES, encoding="utf-8")
+    p.write_text(SAMPLE_DECLARED + SAMPLE_UNITS, encoding="utf-8")
     return p
 
 
-def test_render_system_units_prints_the_system_form_byte_for_byte_and_installs_nothing_itself(with_services, tmp_path, monkeypatch, capsys):
+def test_render_system_units_prints_the_system_form_byte_for_byte_and_installs_nothing_itself(with_units, tmp_path, monkeypatch, capsys):
     _no_settings(monkeypatch, tmp_path)
-    rc, out = _run(monkeypatch, capsys, ["render", "--system-units", "--declared", str(with_services), "--set", f"PGDT_DAG_STATE_DIR={STATE}"])
+    rc, out = _run(monkeypatch, capsys, ["render", "--system-units", "--declared", str(with_units), "--set", f"PGDT_DAG_STATE_DIR={STATE}"])
     assert rc == 0 and out.startswith("# Printed by governance/host_tasks.py render --system-units"), out
     blocks = re.findall(r"# ---- (\S+) \(([^)]*)\)\n(.*?)\ncat > \"\$dir/(\S+)\" <<'PGDT_UNIT_END'\n(.*?)\nPGDT_UNIT_END\n", out, re.S)
     assert [(u, entry, target) for u, entry, _, target, _ in blocks] == [
-        ("pgdt-sample.service", "sample twin", "pgdt-sample.service"), ("pgdt-sample.timer", "sample twin", "pgdt-sample.timer"),
-        ("pgdt-sample-server.service", "sample server", "pgdt-sample-server.service")]
+        ("pgdt-sample.service", "sample twin", "pgdt-sample.service"), ("pgdt-sample.timer", "sample twin", "pgdt-sample.timer")]
     assert {u: body + "\n" for u, _, _, _, body in blocks} == SYSTEM_SAMPLE
     for u, _, save, _, _ in blocks:                                          # each installed unit is saved before it is written
         assert save == f'if [ -e "$dir/{u}" ]; then cp -p "$dir/{u}" "$dir/{u}.before_$stamp"; fi'
@@ -1507,13 +1466,11 @@ def test_render_system_units_prints_the_system_form_byte_for_byte_and_installs_n
     assert "dir=/etc/systemd/system" in code and 'stamp="$(date +%Y%m%d_%H%M%S)"' in code
     assert code.index('[ "$(id -u)" = 0 ] || { echo "run it with sudo: it writes /etc/systemd/system" >&2; exit 1; }') < code.index("dir=/etc/systemd/system")
     assert [ln for ln in code if ln.startswith("systemctl ")] == ["systemctl daemon-reload", "systemctl list-timers 'pgdt-*' --all --no-pager"]
-    assert "for u in pgdt-sample.service pgdt-sample.timer pgdt-sample-server.service; do" in code     # the printed rollback names every unit
+    assert "for u in pgdt-sample.service pgdt-sample.timer; do" in code     # the printed rollback names every unit
     assert '  if [ -e "$dir/$u.before_$stamp" ]; then echo "  mv $dir/$u.before_$stamp $dir/$u"; else echo "  systemctl disable --now $u; rm $dir/$u"; fi' in code
-    rc, out = _run(monkeypatch, capsys, ["render", "--units", "--declared", str(with_services), "--set", f"PGDT_DAG_STATE_DIR={STATE}"])
-    assert rc == 0 and "pgdt-sample-server" not in out                        # the user form is unchanged: wsl_services have no user form
 
 
-def test_the_system_form_takes_its_placeholders_from_the_service_accounts_host_env_file_only(with_services, tmp_path, monkeypatch, capsys):
+def test_the_system_form_takes_its_placeholders_from_the_service_accounts_host_env_file_only(with_units, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PGDT_DAG_STATE_DIR", "[the running account's value]")
     home = tmp_path / "pgdt"
     home.joinpath(*ht.UNIT_HOST_ENV).parent.mkdir(parents=True)
@@ -1526,7 +1483,7 @@ def test_the_system_form_takes_its_placeholders_from_the_service_accounts_host_e
         ht.service_resolver(home=str(tmp_path / "nowhere"))("PGDT_DAG_STATE_DIR")
     assert ht.service_resolver({"DT_BACKUP_DIR": "[set]"}, home=str(tmp_path / "nowhere"))("DT_BACKUP_DIR") == "[set]"
     monkeypatch.setattr(ht, "SERVICE_HOME", str(tmp_path / "nowhere"))
-    rc, out = _run(monkeypatch, capsys, ["render", "--system-units", "--declared", str(with_services)])
+    rc, out = _run(monkeypatch, capsys, ["render", "--system-units", "--declared", str(with_units)])
     assert rc == 2 and out == ""                                              # the running account's value is never taken
 
 
@@ -1540,27 +1497,12 @@ def test_the_system_form_refuses_what_it_cannot_place(unit, text, message):
         ht.system_text(unit, text)
 
 
-@pytest.mark.parametrize("change, message", [
-    (lambda s: s.update(colour="red"), "needs exactly"),
-    (lambda s: s["units"].update({"pgdt-sample-server.timer": "[Timer]\n"}), "each .service file name"),
-    (lambda s: s["units"].update({"pgdt-sample.service": "[Unit]\n"}), "is declared twice"),
-])
-def test_a_malformed_wsl_service_is_refused(tmp_path, change, message):
-    doc = yaml.safe_load(SAMPLE_DECLARED + SAMPLE_UNITS + SAMPLE_SERVICES)
-    change(doc["wsl_services"]["sample server"])
-    p = tmp_path / "bad.yaml"
-    p.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    with pytest.raises(ValueError, match=re.escape(message)):
-        ht.load(p)
-
-
 def test_the_declared_system_form_runs_every_service_as_pgdt_from_its_clone():
-    """The declared file's system form: every unit of wsl_timers and the long-running Airflow and MLflow services; each .service as pgdt,
-    after Docker's engine, from ~pgdt/repo and nothing of a personal home; each timer the user form's text; Airflow and MLflow restart on
-    failure and run a start script that exists."""
+    """The declared file's system form: every unit of wsl_timers, and no Airflow or MLflow (they run on ESI alone, decision 0070); each
+    .service as pgdt, after Docker's engine, from ~pgdt/repo and nothing of a personal home; each timer the user form's text."""
     d = ht.load(DECLARED)
-    system = ht.system_units(d)
-    assert set(system) == set(ht.units(d)) | {"pgdt-airflow.service", "pgdt-mlflow.service"}
+    system = ht.units(d)
+    assert system and not {"pgdt-airflow.service", "pgdt-mlflow.service"} & set(system)
     for unit, (_, text) in system.items():
         body = ht.system_text(unit, text)
         assert "%h" not in body and "/home/" not in body, unit
@@ -1572,14 +1514,6 @@ def test_the_declared_system_form_runs_every_service_as_pgdt_from_its_clone():
             assert lines.count(line) == 1, (unit, line)
         assert lines.index("After=docker.service") < lines.index("[Service]") < lines.index("User=pgdt")
         assert "/var/lib/pgdt/repo" in body, unit
-    for unit, script in (("pgdt-airflow.service", "start_airflow.sh"), ("pgdt-mlflow.service", "start_mlflow.sh")):
-        body = ht.system_text(unit, system[unit][1])
-        assert f"ExecStart=/bin/bash /var/lib/pgdt/repo/orchestration/wsl/{script}" in body and (ROOT / "orchestration" / "wsl" / script).is_file()
-        assert "Restart=on-failure" in body and "KillMode=mixed" in body and "WantedBy=multi-user.target" in body
-    airflow = ht.system_text("pgdt-airflow.service", system["pgdt-airflow.service"][1])
-    assert "Environment=PGDT_HOME=/var/lib/pgdt" in airflow, "sync_clone.sh rebuilds .venv with the uv of PGDT_HOME/tools"
-    assert "PrivateTmp=true" in airflow, "the DAGs' sync lock in /tmp stays apart from any the personal account left there"
-    assert not ht.placeholders({"tasks": {}, "wsl_timers": {}, "wsl_services": d["wsl_services"]})
 
 
 def test_a_backup_service_of_the_system_form_requires_the_mount_of_its_folder_and_the_user_form_does_not():
@@ -1594,7 +1528,7 @@ def test_a_backup_service_of_the_system_form_requires_the_mount_of_its_folder_an
         ht.system_text("pgdt-x.service", text.split("\n\n", 1)[1])
     d = ht.load(DECLARED)
     mounted = {}
-    for unit, (_, user_text) in ht.system_units(d).items():
+    for unit, (_, user_text) in ht.units(d).items():
         assert "RequiresMountsFor" not in user_text, unit                              # the declared (user) form never needs a system mount
         body = ht.system_text(unit, user_text)
         lines = body.splitlines()
