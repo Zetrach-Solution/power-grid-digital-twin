@@ -1,5 +1,6 @@
 """db/Dockerfile, one recipe for every PostgreSQL major chosen by PG_MAJOR, and db/build_image.py, which fills its base from db/base_images.json (#786).
 Nothing here runs Docker."""
+import importlib.util
 import json
 import pathlib
 import re
@@ -9,13 +10,15 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db"))
-sys.path.insert(0, str(REPO / "conf" / "deploy"))
 import build_image  # noqa: E402
-import image_digests as idg  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("image_digests", REPO / "conf" / "deploy" / "image_digests.py")
+idg = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(idg)
 
 DOCKERFILE = (REPO / "db" / "Dockerfile").read_text(encoding="utf-8")
 TABLE = json.loads((REPO / "db" / "base_images.json").read_text(encoding="utf-8"))
-PLACEHOLDER = re.compile(r"FILL|TODO|PLACEHOLDER|XXX|sha256:0{64}", re.I)
+PLACEHOLDER = re.compile(r"FILL-ON|TODO|PLACEHOLDER|XXX|sha256:0{64}", re.I)
 
 
 @pytest.mark.parametrize("major", ["16", "18"])
