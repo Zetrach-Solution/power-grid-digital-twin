@@ -2767,30 +2767,30 @@ on a restore of the warehouse of record from its pgBackRest repository. As the d
 commit; nothing here changes `pgdt-db`, its volumes, its stanza or its timers.
 
 The images first. One `db/Dockerfile` builds every major, chosen by the build argument `PG_MAJOR`; `db/base_images.json` holds each
-major's base image and digest. A plain build is today's 16 image (its defaults are the table's `16` entry); `db/build_image.py` builds
-the 18 server and the `upgrade` target on the base the table names for 18; `db/pgbackrest/Dockerfile` takes its base from `BASE`. The PGDG trixie
-packages of those files (`libh3-1`, `postgresql-18-h3`, `postgresql-16`, `postgresql-16-postgis-3`, `postgresql-16-h3` and `pgbackrest`)
-are not pinned yet: each build prints their installed versions (`dpkg-query -W`), and the commit after the first build pins them exactly.
+major's base image and digest. A plain build is today's 16 image (its defaults are the table's `16` entry). The drill's `--build` builds
+the three 18 images it runs, through the module `db/build_image.py`, each `--no-cache`: the 18 server on the base the table names for 18
+(tagged as `--new-image` without its `-pgbackrest<v>` suffix), the `upgrade` target (`--upgrade-image`), and `db/pgbackrest/Dockerfile`
+with `BASE` the 18 server (`--new-image`). The PGDG trixie packages of those files (`libh3-1`, `postgresql-18-h3`, `postgresql-16`,
+`postgresql-16-postgis-3`, `postgresql-16-h3` and `pgbackrest`) are not pinned yet: each build prints their installed versions
+(`dpkg-query -W`), and the commit after the first build pins them exactly. The 16 image stays as it is:
 
 ```bash
 export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
-docker build --no-cache                  -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/
-python db/build_image.py --pg-major 18                  -t pgdt-postgis-h3:18-3.7-h3.4.2.3
-python db/build_image.py --pg-major 18 --target upgrade -t pgdt-pg-upgrade:16-to-18
-docker build --no-cache --build-arg BASE=pgdt-postgis-h3:18-3.7-h3.4.2.3 -t pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v> \
-  -f db/pgbackrest/Dockerfile db/pgbackrest/
+docker build --no-cache -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/
 docker run --rm pgdt-postgis-h3:16-3.4-h3.4.2.2 postgres --version                # still 16
 docker run --rm pgdt-postgis-h3:16-3.4-h3.4.2.2 dpkg-query -W postgresql-16-h3      # still h3 4.2.2
 ```
 
-Then the drill, against the stanza of the development warehouse (or the rehearsal container of "The rehearsal on ESI development"):
+Then the drill, against the stanza of the development warehouse (or the rehearsal container of "The rehearsal on ESI development");
+`--build` on the first run, and again whenever `db/Dockerfile`, `db/pgbackrest/Dockerfile` or `db/base_images.json` changes:
 
 ```bash
 python db/pub/restore_drill.py --pgbackrest <stanza> --container <container> [--env-file FILE] \
-  --upgrade-to 18 --upgrade-image pgdt-pg-upgrade:16-to-18 --new-image pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v>
+  --upgrade-to 18 --build --upgrade-image pgdt-pg-upgrade:16-to-18 --new-image pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v>
 ```
 
-It runs the usual drill first, on the labelled named volume `pgdt_wh_drill_data`, mounted at the 16 PGDATA as the record's data volume
+The builds come first and print each `docker build` command before it runs; a build that fails stops the drill before anything is
+restored. It then runs the usual drill, on the labelled named volume `pgdt_wh_drill_data`, mounted at the 16 PGDATA as the record's data volume
 is. Only a copy that comes back whole is upgraded: a throwaway stanza `pgdt-upgrade-drill` in the throwaway repository volume
 `pgdt_wh_drill_repo`, the copy stopped, its files moved into `16/data` on the same volume, `initdb` of `18/data` with the old cluster's
 encoding, locale, WAL segment size and checksum setting (`--no-data-checksums` for ours: 18 turns them on by default), `pg_upgrade --link

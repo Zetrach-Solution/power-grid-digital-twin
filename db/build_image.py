@@ -1,22 +1,27 @@
-"""Build db/Dockerfile for one PostgreSQL major, its base image and digest taken from db/base_images.json (#786).
+"""Build db/Dockerfile for one PostgreSQL major, its base image and digest taken from db/base_images.json (#786). A module, not a program: the entry
+point that needs the images builds them through it (the lint ratchet's rule of 2026-11-30 admits no new runnable script).
 
-    python db/build_image.py --pg-major 18                  -t pgdt-postgis-h3:18-3.7-h3.4.2.3
-    python db/build_image.py --pg-major 18 --target upgrade -t pgdt-pg-upgrade:16-to-18
-    python db/build_image.py --pg-major 18 --print          -t TAG     # the docker build command, not run
+The major upgrade rehearsal builds the three images it runs, then rehearses (RUNBOOK, "Major upgrade rehearsal"):
 
-A plain `docker build -f db/Dockerfile db/` is the 16 image: the Dockerfile's defaults are the table's "16" entry. Every build here is
---no-cache, so a cached layer never stands in for a package source that has gone away."""
-import argparse
+    python db/pub/restore_drill.py --pgbackrest <stanza> --container <container> --upgrade-to 18 --build \
+      --upgrade-image pgdt-pg-upgrade:16-to-18 --new-image pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v>
+
+rehearsal_commands names them, in order: the 18 server image (db/Dockerfile's last stage, tagged as the new image without its `-pgbackrest<v>`
+suffix: pgdt-postgis-h3:18-3.7-h3.4.2.3), the `upgrade` target with both majors' binaries (--upgrade-image), and db/pgbackrest/Dockerfile on the 18
+server image (--new-image). A plain `docker build -f db/Dockerfile db/` is the 16 image: the Dockerfile's defaults are the table's "16" entry. Every
+build here is --no-cache, so a cached layer never stands in for a package source that has gone away."""
 import json
 import pathlib
 import re
 import shlex
 import subprocess
-import sys
 
 DB = pathlib.Path(__file__).resolve().parent
 TABLE = DB / "base_images.json"
+PGBACKREST = DB / "pgbackrest"
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+NEW_IMAGE = re.compile(r"(?P<server>[^\s@:]+:[^\s@:]+?)-pgbackrest[0-9A-Za-z_.-]*")   # <server image>-pgbackrest<v>, db/pgbackrest/Dockerfile's tag
+BUILD_TIMEOUT = 2 * 3600                         # seconds for one `docker build --no-cache`
 
 
 def base_image(major: str, table: pathlib.Path = TABLE) -> str:
@@ -43,19 +48,32 @@ def command(major: str, tag: str, target: str | None = None) -> list[str]:
             "-t", tag, "-f", str(DB / "Dockerfile"), str(DB)]
 
 
-def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--pg-major", required=True, help="a key of db/base_images.json")
-    p.add_argument("--target", choices=["server", "upgrade"], default=None, help="the stage (default: the server image)")
-    p.add_argument("-t", "--tag", required=True)
-    p.add_argument("--print", action="store_true", help="print the command, do not run it")
-    a = p.parse_args(argv)
-    cmd = command(a.pg_major, a.tag, a.target)
-    if a.print:
-        print(shlex.join(cmd))
-        return 0
-    return subprocess.run(cmd).returncode
+def pgbackrest_command(base: str, tag: str) -> list[str]:
+    """`docker build` of db/pgbackrest/Dockerfile on the server image `base`, tagged `tag`."""
+    return ["docker", "build", "--no-cache", "--build-arg", f"BASE={base}", "-t", tag, "-f", str(PGBACKREST / "Dockerfile"), str(PGBACKREST)]
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def server_tag(major: str, new_image: str) -> str:
+    """The server image under the pgBackRest image `new_image`: its tag without the `-pgbackrest<v>` suffix, which must start with the major
+    (pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v> gives pgdt-postgis-h3:18-3.7-h3.4.2.3). Any other name is refused."""
+    m = NEW_IMAGE.fullmatch(new_image)
+    if not m or not m["server"].split(":", 1)[1].startswith(f"{major}-"):
+        raise SystemExit(f"the new image {new_image} is not <name>:{major}-<versions>-pgbackrest<v>, so the {major} server image under it has no tag to build")
+    return m["server"]
+
+
+def rehearsal_commands(major: str, upgrade_image: str, new_image: str) -> list[list[str]]:
+    """The builds of the major upgrade rehearsal, in order: the `major` server image, the `upgrade` target tagged `upgrade_image`, and the pgBackRest
+    layer on the server image tagged `new_image`."""
+    server = server_tag(major, new_image)
+    return [command(major, server), command(major, upgrade_image, "upgrade"), pgbackrest_command(server, new_image)]
+
+
+def build(commands: list[list[str]], timeout: int = BUILD_TIMEOUT) -> None:
+    """Run each `docker build` in order, its command line printed first and its output on the console (each build prints the versions it
+    installed). The first that fails stops the rest, naming it."""
+    for cmd in commands:
+        print("$ " + shlex.join(cmd), flush=True)
+        r = subprocess.run(cmd, timeout=timeout)
+        if r.returncode != 0:
+            raise SystemExit(f"docker build of {cmd[cmd.index('-t') + 1]} failed (exit {r.returncode})")

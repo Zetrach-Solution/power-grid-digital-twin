@@ -1,9 +1,10 @@
 # One recipe for every PostgreSQL major the project runs (#786), chosen by the build argument PG_MAJOR; db/base_images.json is the table of
 # each major's base image and digest. A plain build is the 16 image the warehouse and pgdt-pubdb run: PG_MAJOR and BASE_IMAGE default to the
 # table's "16" entry (a unit test holds the two equal), so conf/deploy/image_digests.py records the same base for it. Another major is built
-# through db/build_image.py, which fills BASE_IMAGE from the table:
-#   python db/build_image.py --pg-major 18                  -t pgdt-postgis-h3:18-3.7-h3.4.2.3
-#   python db/build_image.py --pg-major 18 --target upgrade -t pgdt-pg-upgrade:16-to-18
+# through the module db/build_image.py, which fills BASE_IMAGE from the table; the upgrade rehearsal builds its 18 server image and its
+# `upgrade` target with it (RUNBOOK, "Major upgrade rehearsal"):
+#   python db/pub/restore_drill.py --pgbackrest <stanza> --container <container> --upgrade-to 18 --build \
+#     --upgrade-image pgdt-pg-upgrade:16-to-18 --new-image pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v>
 # The 18 builds serve only the upgrade rehearsal (db/pub/restore_drill.py --upgrade-to 18) until the production cut.
 ARG PG_MAJOR=16
 ARG BASE_IMAGE=postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5

@@ -4,7 +4,7 @@
     python db/pub/restore_drill.py [--archive FILE] [--stage DIR] [--env-file FILE] [--rehearse-handover]  # the publication database (DT_PUB_CONTAINER)
     python db/pub/restore_drill.py --keycloak STACK [--archive FILE] [--stage DIR] [--env-file FILE]       # Keycloak's PostgreSQL of a stack (prd)
     python db/pub/restore_drill.py --pgbackrest STANZA --container NAME [--env-file FILE] [--rehearse-handover]   # the warehouse of record's pgBackRest repository (pgdt-db)
-    python db/pub/restore_drill.py --pgbackrest STANZA --container NAME --upgrade-to 18 --upgrade-image TAG --new-image TAG   # and the major upgrade on its copy
+    python db/pub/restore_drill.py --pgbackrest STANZA --container NAME --upgrade-to 18 [--build] --upgrade-image TAG --new-image TAG   # and the major upgrade on its copy
     python db/pub/restore_drill.py --restic airflow [--env-file FILE]                                          # a small store's restic repository (pgdt_airflow_db)
 
 A backup nobody has restored is a hope. This does RUNBOOK.md's "Restore" end to end and says how long it took, so the recovery time is measured, not guessed, and how
@@ -57,7 +57,10 @@ rehearsed on the copy, which keeps the warehouse of record's system_identifier, 
      must apply nothing; the password reaches Flyway by environment name;
  10. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
 With --upgrade-to 18 --upgrade-image TAG --new-image TAG (#786; by hand, never by the timer), the copy lives on the labelled named volume pgdt_wh_drill_data,
-mounted at the 16 PGDATA as the record's data volume is, and only when it came back whole is the major upgrade of the production cut rehearsed on it:
+mounted at the 16 PGDATA as the record's data volume is, and only when it came back whole is the major upgrade of the production cut rehearsed on it.
+With --build, the three images it runs are built first, --no-cache, before anything is restored (db/build_image.py's rehearsal_commands): the 18
+server image (the --new-image tag without its -pgbackrest<v> suffix), --upgrade-image (db/Dockerfile's `upgrade` target) and --new-image
+(db/pgbackrest/Dockerfile on the 18 server image); a build that fails stops the drill. Without it, the images must exist:
   U1. `pgbackrest stanza-create` of a throwaway stanza (pgdt-upgrade-drill) in a throwaway repository volume (pgdt_wh_drill_repo), never the live ones;
   U2. stop the copy cleanly, read pg_controldata, and move the 16 cluster into 16/data on the same volume (one mv, the cut's step);
   U3. in pgdt_wh_upgrade from --upgrade-image, --network none, the volume at /var/lib/postgresql: initdb of 18/data with the old cluster's encoding, locale,
@@ -103,6 +106,7 @@ sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / "flyway")]      #
 import apply_pub  # noqa: E402  (it puts the repository root on the path)
 import archive_keycloak as akc  # noqa: E402
 import archive_pub as ap  # noqa: E402
+import build_image  # noqa: E402  (db/build_image.py: the images of --upgrade-to, built with --build)
 import dev_database as dd  # noqa: E402  (the warehouse's server settings and database name, for the pgBackRest drill)
 import migrate as flyway_migrate  # noqa: E402  (db/flyway/migrate.py: the warehouse's Flyway configuration and the files above its baseline)
 import restic_store  # noqa: E402  (db/restic_store.py: the small stores' restic repository, for the --restic drill)
@@ -538,7 +542,12 @@ def warehouse_drill(a, step):
     if a.rehearse_handover and not flyway_pinned():
         sys.exit(f"--rehearse-handover: FLYWAY_DIGEST in {pathlib.Path(__file__).name} is not the sha256 digest of flyway/flyway:{FLYWAY_VERSION}; "
                  "the rehearsal never runs an image by its tag alone")
+    builds = build_image.rehearsal_commands(str(a.upgrade_to), a.upgrade_image, a.new_image) if a.build else []   # a tag it cannot build stops here
     docker_answers()
+    if builds:                                        # before the space check, which then sees the disk the images took
+        t = time.monotonic()
+        build_image.build(builds)
+        step(f"built {', '.join(cmd[cmd.index('-t') + 1] for cmd in builds)}, --no-cache", t)
     exec_live = ["docker", "exec", "-u", "postgres", live_name]
     info = json.loads(wh_run([*exec_live, "pgbackrest", f"--stanza={stanza}", "--output=json", "info"], WH_TIMEOUT["docker"], f"pgbackrest info in {live_name}"))
     newest = newest_backup(info, stanza)
@@ -1162,11 +1171,15 @@ def main(argv=None):
                                                                      "the Flyway handover (handover_warehouse.sql or handover_pub.sql, baseline, the "
                                                                      "release's validate, migrate and info) on the drill copy")
     p.add_argument("--upgrade-to", type=int, choices=(18,), default=None, help="--pgbackrest: after the restore, rehearse pg_upgrade --link of the copy to this major")
-    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/build_image.py --pg-major 18 --target upgrade)")
-    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on db/build_image.py --pg-major 18)")
+    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/Dockerfile's upgrade target)")
+    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on the new major's "
+                                                     "db/Dockerfile), tagged <server image>-pgbackrest<v> when --build builds it")
+    p.add_argument("--build", action="store_true", help="--upgrade-to: first build the new major's server image, --upgrade-image and --new-image, --no-cache "
+                                                        "(db/build_image.py)")
     a = p.parse_args(argv)
-    if a.upgrade_to and not (a.pgbackrest and a.upgrade_image and a.new_image) or (a.upgrade_image or a.new_image) and not a.upgrade_to:
-        p.error("--upgrade-to rehearses the major upgrade on a pgBackRest restore: it needs --pgbackrest, --upgrade-image and --new-image, which go with it only")
+    if a.upgrade_to and not (a.pgbackrest and a.upgrade_image and a.new_image) or (a.upgrade_image or a.new_image or a.build) and not a.upgrade_to:
+        p.error("--upgrade-to rehearses the major upgrade on a pgBackRest restore: it needs --pgbackrest, --upgrade-image and --new-image, which go with it "
+                "only, as --build does")
     if a.upgrade_to and a.rehearse_handover:
         p.error("--upgrade-to and --rehearse-handover are rehearsed in separate runs")
     if a.rehearse_handover and (a.keycloak or a.restic):

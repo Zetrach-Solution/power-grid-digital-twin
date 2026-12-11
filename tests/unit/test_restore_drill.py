@@ -1232,8 +1232,8 @@ class UpgradeDocker(WhDocker):
         return super().__call__(cmd, input, env, **kw)
 
 
-def upgrade_drill(monkeypatch, tmp_path, docker, free=500 * GIB):
-    return wh_drill(monkeypatch, tmp_path, docker, free, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE)
+def upgrade_drill(monkeypatch, tmp_path, docker, free=500 * GIB, *args):
+    return wh_drill(monkeypatch, tmp_path, docker, free, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE, *args)
 
 
 def test_the_upgrade_containers_are_throwaways_without_network_on_the_named_volume_and_only_the_drill_sees_the_live_repository_read_only():
@@ -1361,8 +1361,45 @@ def test_the_upgrade_options_go_together_and_with_pgbackrest_only(capsys):
     for argv in (base + ["--upgrade-to", "18"], base + ["--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
                  ["--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
                  base + ["--upgrade-to", "19", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE],
-                 base + ["--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE, "--rehearse-handover"]):
+                 base + ["--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", NEW_IMAGE, "--rehearse-handover"],
+                 base + ["--build"], ["--build"]):
         with pytest.raises(SystemExit) as e:
             d.main(argv)
         assert e.value.code == 2
     capsys.readouterr()
+
+
+def test_build_builds_the_rehearsals_three_images_through_build_image_before_anything_is_restored(monkeypatch, tmp_path, capsys):
+    docker = UpgradeDocker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--build") == 0
+    out = capsys.readouterr().out
+    calls = [c for c, _ in docker.calls]
+    builds = [c for c in calls if c[:2] == ["docker", "build"]]
+    assert builds == d.build_image.rehearsal_commands("18", UP_IMAGE, NEW_IMAGE)
+    assert [b[b.index("-t") + 1] for b in builds] == ["pgdt-postgis-h3:18-3.7-h3.4.2.3", UP_IMAGE, NEW_IMAGE]
+    assert builds[-1][builds[-1].index("--build-arg") + 1] == "BASE=pgdt-postgis-h3:18-3.7-h3.4.2.3", "the pgBackRest layer goes on the 18 server just built"
+    last_build = calls.index(builds[-1])
+    assert last_build < next(i for i, c in enumerate(calls) if "pgbackrest" in c and "info" in c), "built before the drill reads the repository"
+    assert all(c[:2] != ["docker", "build"] for c in calls[last_build + 1:])
+    assert "$ docker build --no-cache" in out and out.splitlines()[-1].endswith("upgrade rehearsal of pgdt-warehouse clean: 7,378 rows in 2 tables")
+    docker = UpgradeDocker()
+    assert upgrade_drill(monkeypatch, tmp_path, docker) == 0 and not [c for c, _ in docker.calls if c[:2] == ["docker", "build"]], "no --build, no build"
+    capsys.readouterr()
+
+
+def test_a_build_that_fails_or_a_new_image_tag_it_cannot_build_stops_the_drill_before_anything_is_restored(monkeypatch, tmp_path, capsys):
+    class FailingBuild(UpgradeDocker):
+        def __call__(self, cmd, input=None, env=None, **kw):
+            if list(cmd)[:2] == ["docker", "build"] and "--target" in cmd:
+                self.calls.append((list(cmd), env))
+                return ok(code=1)
+            return super().__call__(cmd, input, env, **kw)
+    docker = FailingBuild()
+    assert upgrade_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--build") == 1
+    assert capsys.readouterr().out.splitlines()[-1] == f"FAIL: docker build of {UP_IMAGE} failed (exit 1)"
+    assert len([c for c, _ in docker.calls if c[:2] == ["docker", "build"]]) == 2, "the pgBackRest layer is not built on a failed build"
+    assert not [c for c, _ in docker.calls if "pgbackrest" in c or c[:2] == ["docker", "run"]] and docker.containers == {}
+    docker = UpgradeDocker()
+    assert wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", "pgdt-postgis-h3:16-3.4",
+                    "--build") == 1
+    assert "is not <name>:18-<versions>-pgbackrest<v>" in capsys.readouterr().out and docker.calls == [], "refused before Docker is asked"
