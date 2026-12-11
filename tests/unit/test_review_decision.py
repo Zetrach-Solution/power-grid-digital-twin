@@ -2,6 +2,7 @@
 import json
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
@@ -139,13 +140,95 @@ def test_the_diff_is_built_per_file_without_the_generated_files():
     assert 'head -n "$DIFF_LINES"' in step and "[The diff was cut here: only the first part is shown" in step and 'echo "truncated=${DIFF_LINES}"' in step
 
 
-def test_gitattributes_marks_every_lock_file_generated():
-    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
-    locks = [p for p in tracked if re.search(r"(\.lock|[-_]lock\.(json|ya?ml|txt))$", p)]
-    assert {"web/package-lock.json", "requirements_lock.txt", "dbt/uv.lock", "dbt/package-lock.yml"} <= set(locks)
-    out = subprocess.run(["git", "check-attr", "linguist-generated", "--", *locks], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    unmarked = [line for line in out.splitlines() if not line.endswith((": set", ": true"))]
-    assert not unmarked, unmarked
-    # the attribute names lock files only: source with "lock" in its name stays in the review
-    out = subprocess.run(["git", "check-attr", "linguist-generated", "--", "dt/db/lock.py"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
-    assert out.strip().endswith(": unspecified")
+def test_only_web_package_lock_is_marked_generated():
+    # The lock is the dependency truth (the review of PR #811): the small locks stay in the review as diffs, and web/package-lock.json alone, too
+    # large for the API's diff, is left out of it and summarised instead.
+    tracked = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True).stdout
+    out = subprocess.run(["git", "check-attr", "-z", "--stdin", "linguist-generated"], cwd=ROOT, input=tracked, capture_output=True, check=True).stdout
+    fields = out.decode("utf-8").split("\0")
+    marked = {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in ("set", "true")}
+    assert marked == {"web/package-lock.json"}, marked
+    for small in ("requirements_lock.txt", "dbt/uv.lock", "dbt/package-lock.yml"):
+        assert small in tracked.decode("utf-8").split("\0") and small not in marked
+
+
+def test_the_dependency_summary_step_reads_both_locks_and_flags_the_risky_changes():
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    steps = yaml.safe_load(text)["jobs"]["review"]["steps"]
+    ids = [s.get("id") for s in steps]
+    assert ids.index("diff") < ids.index("deps") < ids.index("model")       # in the prompt before the model reads it
+    deps = steps[ids.index("deps")]
+    assert deps["env"]["LOCK"] == "web/package-lock.json" and "GH_TOKEN" in deps["env"]
+    run = deps["run"]
+    assert 'rest_raw "contents/$1?ref=$2"' in run and '"$base"' in run and '"$HEAD_SHA"' in run and "could not be read at $2: no review" in run
+    assert "--argjson cap 300 -f .github/scripts/lock_summary.jq" in run and '>> "$t/prompt.txt"' in run
+    jq = (ROOT / ".github" / "scripts" / "lock_summary.jq").read_text(encoding="utf-8")
+    assert 'startswith("https://registry.npmjs.org/")' in jq and "integrity changed without a version change" in jq
+    assert "$un[:$cap]" in jq and "more unflagged changes left out" in jq and "($fl[] | .line)" in jq      # the flagged ones are never capped
+    assert "rest_raw()" in (ROOT / ".github" / "scripts" / "github_rest.sh").read_text(encoding="utf-8")
+
+
+BASE_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "web", "version": "0.1.0"},
+    "node_modules/react": {"version": "18.3.1", "resolved": "https://registry.npmjs.org/react/-/react-18.3.1.tgz", "integrity": "sha512-A"},
+    "node_modules/left-pad": {"version": "1.3.0", "resolved": "https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz", "integrity": "sha512-L"},
+    "node_modules/quiet": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/quiet/-/quiet-2.0.0.tgz", "integrity": "sha512-Q"},
+    "node_modules/gone": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/gone/-/gone-1.0.0.tgz", "integrity": "sha512-G"},
+}}
+HEAD_LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "web", "version": "0.1.0"},
+    "node_modules/react": {"version": "19.0.0", "resolved": "https://registry.npmjs.org/react/-/react-19.0.0.tgz", "integrity": "sha512-B"},
+    "node_modules/left-pad": {"version": "1.3.0", "resolved": "https://evil.example/left-pad-1.3.0.tgz", "integrity": "sha512-X"},
+    "node_modules/quiet": {"version": "2.0.0", "resolved": "https://registry.npmjs.org/quiet/-/quiet-2.0.0.tgz", "integrity": "sha512-Z"},
+    "node_modules/new/node_modules/dep": {"version": "0.0.1", "resolved": "https://registry.npmjs.org/dep/-/dep-0.0.1.tgz", "integrity": "sha512-D"},
+}}
+
+
+def lock_summary(base, head, cap):
+    """A Python copy of .github/scripts/lock_summary.jq's rule, so the rule is tested where jq is not installed (the Windows host)."""
+    old, new = base.get("packages") or {}, head.get("packages") or {}
+    rows = []
+    for k in sorted(set(old) | set(new)):
+        o, n = old.get(k), new.get(k)
+        if o == n:
+            continue
+        flags = []
+        if n is not None and n.get("resolved") is not None and n["resolved"] != (o or {}).get("resolved") \
+                and not n["resolved"].startswith("https://registry.npmjs.org/"):
+            flags.append(f"resolved off registry.npmjs.org: {n['resolved']}")
+        if o is not None and n is not None and o.get("version") == n.get("version") and o.get("integrity") != n.get("integrity"):
+            flags.append("integrity changed without a version change")
+        name = "(root)" if k == "" else re.sub(r"^node_modules/", "", k)
+        line = f"{name} {(o or {}).get('version') or '(none)'} -> {(n or {}).get('version') or '(none)'}"
+        rows.append((bool(flags), line + ("  FLAGGED: " + "; ".join(flags) if flags else "")))
+    fl, un = [r for f, r in rows if f], [r for f, r in rows if not f]
+    out = [f"{len(rows)} packages added, removed or changed; {len(fl)} flagged", *fl, *un[:cap]]
+    return out + ([f"[{len(un) - cap} more unflagged changes left out]"] if len(un) > cap else [])
+
+
+EXPECTED = [
+    "5 packages added, removed or changed; 2 flagged",
+    "left-pad 1.3.0 -> 1.3.0  FLAGGED: resolved off registry.npmjs.org: https://evil.example/left-pad-1.3.0.tgz; integrity changed without a version change",
+    "quiet 2.0.0 -> 2.0.0  FLAGGED: integrity changed without a version change",
+    "gone 1.0.0 -> (none)",
+    "new/node_modules/dep (none) -> 0.0.1",
+    "react 18.3.1 -> 19.0.0",
+]
+
+
+def test_the_lock_summary_rule_on_fixtures():
+    assert lock_summary(BASE_LOCK, HEAD_LOCK, 300) == EXPECTED
+    capped = lock_summary(BASE_LOCK, HEAD_LOCK, 1)
+    assert capped[:4] == EXPECTED[:4] and capped[4:] == ["[2 more unflagged changes left out]"]          # the flagged lines survive the cap
+    assert lock_summary({}, HEAD_LOCK, 300)[0] == "5 packages added, removed or changed; 1 flagged"       # an added lock: every package is new
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq is not installed here (it is on GitHub's ubuntu-latest runners)")
+def test_the_lock_summary_jq_program_matches_the_rule(tmp_path):
+    for name, data in (("b.json", BASE_LOCK), ("h.json", HEAD_LOCK)):
+        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
+    for cap in (300, 1):
+        out = subprocess.run(["jq", "-r", "-n", "--slurpfile", "b", str(tmp_path / "b.json"), "--slurpfile", "h", str(tmp_path / "h.json"),
+                              "--argjson", "cap", str(cap), "-f", str(ROOT / ".github" / "scripts" / "lock_summary.jq")],
+                             capture_output=True, text=True, check=True).stdout
+        assert out.splitlines() == lock_summary(BASE_LOCK, HEAD_LOCK, cap)
