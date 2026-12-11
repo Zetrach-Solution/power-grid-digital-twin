@@ -984,7 +984,8 @@ else:
           f"{len(_c43_dec)} declared by dbt; baseline of {_c43_asof}, {len(_c43_base)} undeclared and listed ({_c43_listed}); {_c43_growth}; "
           f"left out: the schemas {', '.join(sorted(_dtb.OUT_OF_SCOPE_SCHEMAS))} and pg_*, then {_c43_out}; self-test bites ({len(_c43_st) - 1} faults)"
           + (f"; not judged gone here: {len(_c43_unheld)} listed lines of {', '.join(_c43_absent)}, which this server, the development copy, "
-             f"withholds; judged on the warehouse" if _c43_unheld else ""))
+             f"withholds; judged on the warehouse" if _c43_unheld else "")
+          + ("" if _c43_copy else f"; the copy's mark {_c43_setting} is not set on this server: every line judged, as on the warehouse"))
 
 # C44 One canonical mechanism per registered concern (the concern registry, `concerns` in docs/architecture/model.yaml; the architecture review of 2026-11-26)
 #   For each concern with a signature (a backup is a call of pg_dump, a scheduled task is a registration, an alert is a Slack, mail or Healthchecks

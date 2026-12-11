@@ -172,8 +172,10 @@ def test_a_clone_detached_anywhere_else_is_refused_with_exit_3_and_moved_not_at_
     _g(world["clone"], "fetch", "-q", "origin")
     _g(world["clone"], "checkout", "-q", "--detach", world["c1"])
     _record(world, _moved(c2, "data-platform-0.2.0"))                                 # the record pins c2, the clone is at c1
+    _g(world["clone"], "tag", "data-platform-0.1.0", world["c1"])                    # at a release tag, but not by the recorded move
     r = _sync(world)
-    assert r.returncode == 3 and "not main: refusing" in r.stdout and "pinned" not in r.stdout
+    assert r.returncode == 3 and "not main: refusing" in r.stdout and "pinned at" not in r.stdout
+    assert f"detached at {world['c1'][:7]} (tag data-platform-0.1.0)" in r.stdout and "checkout --target clone" in r.stdout
     assert _g(world["clone"], "rev-parse", "HEAD") == world["c1"]
 
 

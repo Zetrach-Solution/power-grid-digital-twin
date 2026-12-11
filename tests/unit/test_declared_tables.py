@@ -245,6 +245,8 @@ def test_the_runner_reads_the_copy_s_mark_before_it_sets_anything_aside():
     c43 = src[src.index("# C43 "):src.index("# C44 ")]
     assert "_c43_copy = _dtb.on_copy(q(_dtb.COPY_SQL, (_c43_setting,)), _c43_value)" in c43
     assert c43.index("_c43_copy = ") < c43.index("if _c43_copy:") < c43.index("_dtb.PRESENT_SQL") < c43.index("_dtb.unheld(_c43_base, _c43_absent, _c43_copy)")
+    # a server without the mark (the warehouse of record) is named in the verdict line with the setting it lacks, never an error (#853)
+    assert '("" if _c43_copy else f"; the copy\'s mark {_c43_setting} is not set on this server' in c43
 
 
 COMPARISON = "    undeclared = sorted(catalogue - dbt_declared - set(baseline))\n"
@@ -329,6 +331,29 @@ def test_the_locked_packages_are_installed_before_the_parse(tmp_path, monkeypatc
     with pytest.raises(dtb.ManifestError, match="dbt deps failed"):
         dtb.parse_manifest(tmp_path / "again")
     assert ran == [["deps"]]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the checkout's dbt lock is POSIX only")
+def test_no_other_dbt_deps_can_run_while_the_packages_are_in_use(tmp_path, monkeypatch):
+    """`dbt deps` removes a package before it unpacks it again: while one command uses the packages, another process cannot take the lock
+    (pgdt_verify's manual run of 2026-12-10 failed the C36 `dbt ls` test beside C43's parse in another pytest worker)."""
+    import fcntl
+    ran = _stand_in_dbt(tmp_path, monkeypatch)
+
+    def free():
+        with open(dtb.lock_path(tmp_path), "a") as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)        # a separate open file description: blocked by the holder's flock
+            except BlockingIOError:
+                return False
+            fcntl.flock(f, fcntl.LOCK_UN)
+            return True
+
+    with dtb.packages_installed(tmp_path) as exe:
+        assert exe == dtb.dbt_executable(tmp_path) and ran == [["deps"]]
+        assert not free()
+    assert free()
+    assert dtb.lock_path(tmp_path) != dtb.lock_path(tmp_path / "other") and not dtb.lock_path(REPO).is_relative_to(REPO)    # never a file of the tree
 
 
 def test_a_missing_dbt_environment_is_an_error_not_an_empty_declaration(tmp_path):

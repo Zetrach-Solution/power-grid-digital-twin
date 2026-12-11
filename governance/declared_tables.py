@@ -35,13 +35,16 @@ is deleted, so the list shrinks as the work is done. A line that the list's firs
 grows (first_version reads that version from git). On the development copy, told by its own mark (COPY_SQL), which the warehouse never carries, a
 baseline line of a withheld schema the copy lacks is not judged gone, and the verdict says how many were set aside (unheld).
 """
+import contextlib
 import functools
+import hashlib
 import importlib.util
 import json
 import os
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 import yaml
@@ -306,20 +309,53 @@ def dbt_executable(root=ROOT):
     return next((p for p in (folder / "Scripts" / "dbt.exe", folder / "bin" / "dbt") if p.is_file()), None)
 
 
-def parse_manifest(root=ROOT, timeout=600):
-    """dbt's manifest of this working tree: `dbt deps` (the packages of dbt/package-lock.yml, which a parse needs), then `dbt parse
-    --no-partial-parse` with dbt's own locked environment, into a fresh folder, so a manifest left in dbt/target by an earlier parse can never
-    answer. Raises ManifestError."""
+def lock_path(root=ROOT):
+    """The file of the checkout's dbt lock (_checkout_lock): in the temporary folder, keyed by the checkout, so it is never a file of the tree."""
+    key = hashlib.sha256(str(pathlib.Path(root).resolve()).encode("utf-8")).hexdigest()[:16]
+    return pathlib.Path(tempfile.gettempdir()) / f"pgdt_dbt_{key}.lock"
+
+
+@contextlib.contextmanager
+def _checkout_lock(root):
+    """One dbt command at a time in a checkout's dbt/ folder, across processes. `dbt deps` deletes dbt/dbt_packages/<package> before it
+    unpacks it again, so a parse or an `ls` that ran beside it, as two pytest workers of verify.py do, could find no dbt_utils and fail
+    (pgdt_verify, manual run of 2026-12-10). POSIX only; elsewhere it holds nothing."""
+    if sys.platform == "win32":
+        yield
+        return
+    import fcntl
+    with open(lock_path(root), "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+@contextlib.contextmanager
+def packages_installed(root=ROOT, timeout=600):
+    """dbt's executable, with the packages of dbt/package-lock.yml installed by `dbt deps` (a parse or an `ls` needs them), and the checkout's
+    dbt lock held until the block ends, so no other `dbt deps` removes them under the command run in it. Raises ManifestError."""
     exe = dbt_executable(root)
     if exe is None:
         raise ManifestError("dbt/.venv holds no dbt: run `uv sync --frozen` in dbt/ once (it installs dbt/uv.lock)")
-    with tempfile.TemporaryDirectory(prefix="pgdt_c43_") as tmp:
-        for step in (["deps"], ["parse", "--no-partial-parse", "--target-path", tmp, "--log-path", tmp]):
-            p = subprocess.run([str(exe), *step],
-                               cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV, "DBT_LOG_PATH": tmp}, capture_output=True,
-                               text=True, encoding="utf-8", errors="replace", timeout=timeout)
-            if p.returncode:
-                raise ManifestError(f"dbt {step[0]} failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-400:]}")
+    with _checkout_lock(root), tempfile.TemporaryDirectory(prefix="pgdt_dbt_deps_") as log:
+        p = subprocess.run([str(exe), "deps"], cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV, "DBT_LOG_PATH": log},
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        if p.returncode:
+            raise ManifestError(f"dbt deps failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-400:]}")
+        yield exe
+
+
+def parse_manifest(root=ROOT, timeout=600):
+    """dbt's manifest of this working tree: `dbt deps` (packages_installed), then `dbt parse --no-partial-parse` with dbt's own locked
+    environment, into a fresh folder, so a manifest left in dbt/target by an earlier parse can never answer. Raises ManifestError."""
+    with packages_installed(root, timeout) as exe, tempfile.TemporaryDirectory(prefix="pgdt_c43_") as tmp:
+        p = subprocess.run([str(exe), "parse", "--no-partial-parse", "--target-path", tmp, "--log-path", tmp],
+                           cwd=str(pathlib.Path(root) / "dbt"), env={**os.environ, **PARSE_ENV, "DBT_LOG_PATH": tmp}, capture_output=True,
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout)
+        if p.returncode:
+            raise ManifestError(f"dbt parse failed (exit {p.returncode}): {(p.stdout + p.stderr).strip()[-400:]}")
         try:
             return json.loads((pathlib.Path(tmp) / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:

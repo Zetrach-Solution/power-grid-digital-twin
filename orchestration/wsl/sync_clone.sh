@@ -48,7 +48,15 @@ if last:
 ' "$record" 2>/dev/null) || last=""
   if [ -n "$last" ] && [ "${last%% *}" = "$(git rev-parse HEAD)" ]; then pinned="${last#* }"; fi
 fi
-if [ "$branch" != "main" ] && [ -z "$pinned" ]; then echo "[sync] $REPO is on '$branch', not main: refusing"; exit 3; fi
+if [ "$branch" != "main" ] && [ -z "$pinned" ]; then
+  echo "[sync] $REPO is on '$branch', not main: refusing"
+  if [ "$branch" = "HEAD" ]; then      # detached but not pinned: say where it is and how a release tag becomes the clone's pin
+    at=$(git tag --points-at HEAD | tr '\n' ' ')
+    echo "[sync] detached at $(git rev-parse --short HEAD)${at:+ (tag ${at% })}, which is not where the newest successful line of $record put it;"
+    echo "[sync] pin it with: python -I governance/host_tasks.py checkout --target clone --role <role> --to <tag> (RUNBOOK, \"The clone of an ESI account\")"
+  fi
+  exit 3
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "[sync] $REPO has tracked changes: refusing"; git status --short --untracked-files=no | head -10; exit 3
 fi
