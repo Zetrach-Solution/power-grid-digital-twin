@@ -2276,7 +2276,7 @@ def test_migrate_runs_validate_migrate_info_under_the_lock_and_stops_at_the_firs
     assert lock.calls[0] == ("acquire", dsn, None) and lock.calls[-1] == ("release", "token")   # the advisory lock on that database
     assert ht.os.environ["DT_DB_ROLE"] == "pgdt_ci_ro" and "DT_DSN" not in ht.os.environ        # the process's own route is back
     if fail_at:
-        assert said[-1].startswith(f"failed: flyway {fail_at} exited 1") and "nothing retries" in said[-1]
+        assert said[-1].startswith(f"failed: flyway {fail_at} on warehouse exited 1") and "nothing retries" in said[-1]
 
 
 def test_migrate_runs_nothing_when_the_lock_is_held():
@@ -2313,3 +2313,104 @@ def test_migrate_refuses_a_dsn_that_is_not_this_hosts_loopback(monkeypatch, tmp_
     f.write_text("host=127.0.0.1 port=5432 dbname=w user=postgres\n", encoding="utf-8")
     with pytest.raises(SystemExit):                                                    # dt/db's reader: not the migration role
         ht.migrator_dsn(f)
+
+
+# ---- migrate: every target the host declares, pgdt_pub after the warehouse (#832)
+
+
+def _flyway_migrate():
+    spec = importlib.util.spec_from_file_location("flyway_migrate_for_targets", ROOT / "db" / "flyway" / "migrate.py")
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+    return migrate
+
+
+def test_the_release_targets_are_migrate_pys_targets_with_their_settings_warehouse_first():
+    migrate = _flyway_migrate()
+    assert list(ht.MIGRATE_TARGETS) == ["warehouse", "pub"] and ht.REQUIRED_TARGET == "warehouse"
+    assert ht.MIGRATE_TARGETS == {t: migrate.TARGETS[t]["setting"] for t in ht.MIGRATE_TARGETS}
+    assert ht.MIGRATOR_SETTING == "PGDT_MIGRATOR_DSN_FILE"
+    with pytest.raises(ValueError):
+        ht.migrate_argv("info", target="dbt")
+
+
+def test_the_target_list_follows_the_host_setting():
+    settings = {"PGDT_MIGRATOR_DSN_FILE": "/k/wh", "PGDT_PUB_MIGRATOR_DSN_FILE": "/k/pub"}
+    assert ht.migrate_targets(settings.get) == [("warehouse", "/k/wh"), ("pub", "/k/pub")]
+    assert ht.migrate_targets({"PGDT_MIGRATOR_DSN_FILE": "/k/wh", "PGDT_PUB_MIGRATOR_DSN_FILE": ""}.get) == [("warehouse", "/k/wh")]
+    assert ht.migrate_targets({"PGDT_MIGRATOR_DSN_FILE": "/k/wh"}.get) == [("warehouse", "/k/wh")]
+    with pytest.raises(ht.Refused, match="PGDT_MIGRATOR_DSN_FILE is not set"):                  # the warehouse is never optional
+        ht.migrate_targets({"PGDT_PUB_MIGRATOR_DSN_FILE": "/k/pub"}.get)
+
+
+def test_the_pub_run_uses_pub_toml_and_the_same_release_flags(monkeypatch, tmp_path):
+    migrate = _flyway_migrate()
+    for step in ht.MIGRATE_STEPS:
+        assert ht.migrate_argv(step, target="pub")[5:] == ["--target", "pub", "--release", step]
+    env = ht.migrate_env("/k/pub", environ={"PATH": "/usr/bin"}, home=tmp_path, target="pub")
+    assert env["PGDT_PUB_MIGRATOR_DSN_FILE"] == "/k/pub" and "PGDT_MIGRATOR_DSN_FILE" not in env
+    ran, targets = [], []
+    monkeypatch.setattr(migrate, "connection", lambda target: targets.append(target) or ("jdbc:postgresql://127.0.0.1:5432/pgdt_pub", "pgdt_migrator"))
+    monkeypatch.setattr(migrate.shutil, "which", lambda name: "/usr/bin/flyway")
+    monkeypatch.setattr(migrate.subprocess, "run", lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0))
+    for target in ht.MIGRATE_TARGETS:
+        for step in ht.MIGRATE_STEPS:
+            assert migrate.main(ht.migrate_argv(step, target=target)[5:]) == 0
+    assert targets == ["warehouse"] * 3 + ["pub"] * 3
+    configs = [next(a for a in argv if a.startswith("-configFiles=")) for argv in ran]
+    assert configs == [f"-configFiles={migrate.TARGETS['warehouse']['config']}"] * 3 + [f"-configFiles={migrate.TARGETS['pub']['config']}"] * 3
+    assert migrate.TARGETS["pub"]["config"].name == "pub.toml"
+    flags = [(argv[-1], [a for a in argv if a.startswith("-ignoreMigrationPatterns")]) for argv in ran]
+    assert flags[:3] == flags[3:] == [(s, list(migrate.release_flags(s))) for s in ht.MIGRATE_STEPS]
+
+
+def _migrate_both(monkeypatch, tmp_path, fail=None, refuse=None):
+    """migrate_main with both targets declared; `fail` is (target, step) whose Flyway run exits 1, `refuse` a target whose DSN is refused."""
+    _no_settings(monkeypatch, tmp_path)
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", "/k/wh")
+    monkeypatch.setenv("PGDT_PUB_MIGRATOR_DSN_FILE", "/k/pub")
+    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path))
+
+    def dsn(dsn_file, target="warehouse"):
+        if target == refuse:
+            raise ht.Refused(f"the DSN of {target} is not this host's")
+        return f"host=127.0.0.1 port=5432 dbname={target} user=pgdt_migrator"
+
+    monkeypatch.setattr(ht, "migrator_dsn", dsn)
+    lock, ran = _Lock(), []
+
+    def run(argv, env):
+        target = argv[argv.index("--target") + 1]
+        ran.append((target, argv[-1]))
+        assert env[ht.MIGRATE_TARGETS[target]] == {"warehouse": "/k/wh", "pub": "/k/pub"}[target]
+        return 1 if (target, argv[-1]) == fail else 0
+
+    return ht.migrate_main(None, lock=lock, run=run), ran, lock
+
+
+def test_migrate_runs_every_declared_target_in_order_each_under_its_own_lock(monkeypatch, tmp_path, capsys):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path)
+    steps = list(ht.MIGRATE_STEPS)
+    assert rc == 0 and ran == [("warehouse", s) for s in steps] + [("pub", s) for s in steps]
+    acquired = [c[1] for c in lock.calls if c[0] == "acquire"]
+    assert acquired == ["host=127.0.0.1 port=5432 dbname=warehouse user=pgdt_migrator", "host=127.0.0.1 port=5432 dbname=pub user=pgdt_migrator"]
+    assert [c[0] for c in lock.calls] == ["acquire", "release", "acquire", "release"]
+    out = capsys.readouterr().out
+    assert "release migration targets, in order: warehouse, pub" in out and "migrated warehouse:" in out and "migrated pub:" in out
+
+
+@pytest.mark.parametrize("fail", [("warehouse", "validate"), ("warehouse", "info"), ("pub", "migrate")])
+def test_a_failure_on_one_target_stops_the_step_and_names_the_target(monkeypatch, tmp_path, capsys, fail):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path, fail=fail)
+    assert rc == 1 and ran[-1] == fail
+    out = capsys.readouterr().out
+    assert f"failed: flyway {fail[1]} on {fail[0]} exited 1" in out and f"the release's migration stopped at {fail[0]}" in out
+    if fail[0] == "warehouse":
+        assert not [t for t, _ in ran if t == "pub"] and "not run: pub" in out
+    assert lock.calls[-1] == ("release", "token")
+
+
+def test_a_refused_pub_dsn_stops_the_step_before_any_target_is_migrated(monkeypatch, tmp_path, capsys):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path, refuse="pub")
+    assert rc == 2 and ran == [] and lock.calls == []
+    assert "refused: the DSN of pub is not this host's" in capsys.readouterr().out
