@@ -1093,3 +1093,18 @@ def test_the_flyway_image_is_the_version_the_hosts_install():
 def test_the_rehearsals_statements_name_the_migrator_role_of_migrate_py():
     role = d.flyway_migrate.MIGRATOR_ROLE
     assert d.OWNED_SQL.count(f"'{role}'::regrole") == 3 and f"ALTER ROLE {role} PASSWORD " in d.PASSWORD_SQL
+
+
+def test_error_first_keeps_the_error_line_when_the_echoed_statement_is_long():
+    err = "psql:<stdin>:399: ERROR:  operator is not unique: text || \"char\"\nHINT:  add casts\nQUERY: " + "x" * 5000
+    out = d.error_first(err)
+    assert out.startswith("psql:<stdin>:399: ERROR:  operator is not unique") and "HINT:" in out and out.endswith("x" * 600)
+    assert d.error_first("plain failure") == "plain failure"
+
+
+def test_the_handover_never_concatenates_a_char_column_uncast():
+    # 2026-12-11: `text || d.defaclobjtype` (type \"char\") is ambiguous on PostgreSQL 16 and stopped #552's rehearsal.
+    sql = (d.HANDOVER).read_text(encoding="utf-8")
+    import re as _re
+    assert not _re.search(r"\|\|\s*\w+\.defaclobjtype(?!::text)", sql)
+    assert not _re.search(r"\w+\.defaclobjtype\s*\|\|", sql)

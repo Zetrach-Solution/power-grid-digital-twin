@@ -371,7 +371,7 @@ BEGIN
   END LOOP;
 
   -- every default privilege of the superuser in those schemas is pgdt_migrator's too
-  SELECT string_agg(DISTINCT n.nspname || ':' || d.defaclobjtype || ':' || x.privilege_type || ':' || CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END, ', ') INTO bad
+  SELECT string_agg(DISTINCT n.nspname || ':' || d.defaclobjtype::text || ':' || x.privilege_type || ':' || CASE WHEN x.grantee = 0 THEN 'PUBLIC' ELSE x.grantee::regrole::text END, ', ') INTO bad
     FROM pg_default_acl d
     JOIN pg_namespace n ON n.oid = d.defaclnamespace
     JOIN pg_roles r ON r.oid = d.defaclrole
