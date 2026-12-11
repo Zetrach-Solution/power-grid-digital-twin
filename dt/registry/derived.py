@@ -27,7 +27,6 @@ LF_REAL moved from 0.4213 to 0.4058, and here is what went into it".
 """
 
 import json
-import os
 import pathlib
 import time
 from typing import Any, TypeVar
@@ -36,9 +35,6 @@ T = TypeVar("T")
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 STORE = ROOT / "artifacts" / "calibration"
-# The environment variable that names the pipeline run writing the record: pgdt_pipeline's station_levels task sets
-# it to the Airflow run's id, and record() keeps it as _meta.run_id.
-RUN_ID_ENV = "PGDT_RUN_ID"
 
 
 def path(version: str = "v6_5") -> pathlib.Path:
@@ -55,19 +51,19 @@ def record(version: str, name: str, value: T, how: str, inputs: dict[str, Any] |
 
     `how` is not decoration. A bare number cannot be checked; a number with its
     formula can be recomputed by someone who doubts it, which is the whole point.
+
+    The file is tracked, so it is written only when the entry is new or differs from the stored one (compared as
+    JSON, the form it is stored in). A run that derives the same quantity again leaves the file, `_meta.updated`
+    included, as it was, and the checkout clean (#846).
     """
-    STORE.mkdir(parents=True, exist_ok=True)
+    entry = {"value": value, "how": how, "inputs": inputs or {}}
     doc = load(version)
+    if name in doc and doc[name] == json.loads(json.dumps(entry, ensure_ascii=False)):
+        return value
+    STORE.mkdir(parents=True, exist_ok=True)
     doc.setdefault("_meta", {})["model_version"] = version
     doc["_meta"]["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    # The pipeline run that wrote the record (RUN_ID_ENV), so a record can be traced to its run; a write outside a
-    # pipeline run removes an older run's id rather than leave it beside a newer value.
-    run_id = os.environ.get(RUN_ID_ENV, "").strip()
-    if run_id:
-        doc["_meta"]["run_id"] = run_id
-    else:
-        doc["_meta"].pop("run_id", None)
-    doc[name] = {"value": value, "how": how, "inputs": inputs or {}}
+    doc[name] = entry
     path(version).write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return value
 

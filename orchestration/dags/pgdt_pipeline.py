@@ -11,9 +11,9 @@ gives; a red task skips the ones after it.
    `national_verdict_v6.csv` and the derived constants LF_REAL and PLOAD_SCALE (`artifacts/calibration/v6_5.json`, dt.registry.derived). The
    file is per-station data and is not tracked (DATA_CONTRACT §5.4), so the host that runs the estimate builds it here rather than receive
    it from another host (#846). It runs only when `estimate` is true, and is skipped (exit 99) with it otherwise, so a scheduled run
-   rebuilds nothing. Its environment sets PGDT_RUN_ID to the Airflow run's id, which dt.registry.derived records as the record's
-   `_meta.run_id`. It reads the database and writes none of it, so it does not read the lock. The run registry hashes the file as an
-   input of the estimate: a rebuild that differs from the last registration is refused by the estimate until `accept_input_change`
+   rebuilds nothing. dt.registry.derived rewrites the record only when a constant changes, so a rebuild of the same constants leaves
+   the clone clean and the estimate can register. It reads the database and writes none of it, so it does not read the lock. The run
+   registry hashes the file as an input of the estimate: a rebuild that differs from the last registration is refused by the estimate until `accept_input_change`
    gives the reason, and contract C16b in check_contracts compares the file with its pin. `p0_phantom_lf.py --check` compares a
    rebuild with that pin without writing anything.
 3. **estimate**: `ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py` as pgdt_engine (see "Which writes are unlocked"), which replaces the published estimate. It runs only when the run's param
@@ -205,10 +205,8 @@ NO_ENGINE_DSN = (
     "echo \"refusing to run: the host setting PGDT_ENGINE_DSN_FILE (the file that holds pgdt_engine's DSN) is not set, in the environment "
     'or in the host env file (conf/deploy/host.env.template)" >&2; exit 1'
 )
-# The estimate's level file, built on this host before the estimate (the docstring's task 2, #846): skipped with the estimate. PGDT_RUN_ID
-# (dt/registry/derived.py RUN_ID_ENV) names the run in the derived-constant record; Airflow renders the run's id into the task's environment.
+# The estimate's level file, built on this host before the estimate (the docstring's task 2, #846): skipped with the estimate.
 LEVELS_MODULE = "dt.calib.p0_phantom_lf"  # run as a module, never a script path (pgdt_pins.call)
-LEVELS_ENV = {"PGDT_RUN_ID": "{{ run_id }}"}
 LEVELS_BODY = (
     f'if [ "{ESTIMATE}" != 1 ]; then echo "estimate is false (the default): the level file is not rebuilt"; exit {SKIPPED}; fi; '
     + call(LEVELS_MODULE)
@@ -326,7 +324,7 @@ with DAG(
         )
     )
     levels = step(
-        "station_levels", LEVELS_BODY, 30, skip=SKIPPED, env=LEVELS_ENV
+        "station_levels", LEVELS_BODY, 30, skip=SKIPPED
     )  # reads the database and fits one classifier; skipped with the estimate
     estimate = step(
         "estimate", ESTIMATE_BODY, 90, skip=SKIPPED, env=ACCEPT_INPUT_CHANGE_ENV

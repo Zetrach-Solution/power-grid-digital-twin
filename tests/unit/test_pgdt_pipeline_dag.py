@@ -229,17 +229,6 @@ def test_the_level_file_is_built_before_the_estimate_and_skipped_with_it(dag):
     assert (REPO / "dt" / "calib" / "p0_phantom_lf.py").is_file() and (REPO / "dt" / "calib" / "__init__.py").is_file()   # -m finds it
 
 
-def test_the_level_build_names_the_run_in_the_derived_record(dag):
-    from dt.registry import derived
-
-    _, tasks = dag
-    env = tasks["station_levels"].kw["env"]
-    assert env[derived.RUN_ID_ENV] == "{{ run_id }}" and _render(env[derived.RUN_ID_ENV], True) == "manual__test"
-    for task_id, t in tasks.items():
-        if task_id != "station_levels" and t.kind == "BashOperator":
-            assert derived.RUN_ID_ENV not in t.kw["env"], task_id
-
-
 def test_the_hand_back_is_the_runs_teardown_and_no_task_runs_after_a_failure_as_all_done(dag):
     _, tasks = dag
     hand_back = tasks["hand_back"]
