@@ -1,6 +1,9 @@
 """The one entry point to Flyway for the warehouse and for pgdt_pub: the CI job's and the operator's.
 
-    PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub info|validate|migrate|baseline
+    PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub [--release] info|validate|migrate|baseline
+
+`--release` is the release step's call (governance/host_tasks.py migrate): it adds release_flags(command), which admits pending migrations to
+`validate` and changes no other command. An operator's own `validate`, without it, still reports pending migrations as errors.
 
 This module has no `__main__` guard on purpose: the entry-point ratchet (governance/lint_ratchet.py) admits no new runnable script, so the launcher
 above calls `main`, as the CI job of decision 0064's slice 4 does.
@@ -40,6 +43,12 @@ MIGRATOR_ROLE = "pgdt_migrator"
 # The warehouse of record's system_identifier: the pin of migrate_073 and dbt/dbt_project.yml.
 WAREHOUSE_SYSTEM_IDENTIFIER = "7715257019992313899"
 PUB_DATABASE = "pgdt_pub"
+# The release's `validate` runs before its `migrate`, so the files it is about to apply are pending. Flyway's validate counts a pending migration
+# as an error unless ignoreMigrationPatterns admits it (the default admits `*:future` only): #552's production run of 2026-12-11 stopped there,
+# after the baseline and before anything was applied. The release admits pending and nothing else: missing, ignored and failed stay errors, and
+# so does future (a database ahead of the release). `migrate`'s own validateOnMigrate is left as Flyway has it. Not in the toml files, so that an
+# operator's `validate` still reports pending migrations. db/pub/restore_drill.py's handover rehearsal runs the release's sequence with these flags.
+RELEASE_FLAGS = {"validate": ("-ignoreMigrationPatterns=*:pending",)}
 
 # folder, file-name pattern (group 1 is the version), configuration file, the host setting of the DSN file
 TARGETS = {
@@ -142,14 +151,20 @@ def _require_warehouse_of_record(dsn: str, setting: str) -> None:
                 os.environ[k] = v
 
 
-def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, user: str) -> list[str]:
-    """The Flyway command line: no shell, and no secret (the password is the pgpass file's)."""
+def release_flags(command: str) -> tuple[str, ...]:
+    """The flags the release step adds to one Flyway command (RELEASE_FLAGS): the one source for the release and for its rehearsal."""
+    return RELEASE_FLAGS.get(command, ())
+
+
+def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, user: str, release: bool = False) -> list[str]:
+    """The Flyway command line: no shell, and no secret (the password is the pgpass file's). `release` adds release_flags(command)."""
     return [
         "flyway",
         f"-configFiles={TARGETS[target]['config']}",
         f"-locations=filesystem:{location.as_posix()}",          # forward slashes on every host: Flyway reads them on Windows too
         f"-url={url}",
         f"-user={user}",
+        *(release_flags(command) if release else ()),
         command,
     ]
 
@@ -157,6 +172,7 @@ def flyway_argv(target: str, command: str, location: pathlib.Path, url: str, use
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="db/flyway/migrate.py", description=__doc__.split("\n\n")[0])
     ap.add_argument("--target", required=True, choices=sorted(TARGETS))
+    ap.add_argument("--release", action="store_true", help="the release step's call: validate admits pending migrations (release_flags)")
     ap.add_argument("command", choices=COMMANDS)
     args = ap.parse_args(argv)
 
@@ -166,4 +182,4 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix=f"flyway_{args.target}_") as tmp:
         location = pathlib.Path(tmp)
         stage(args.target, location)
-        return subprocess.run(flyway_argv(args.target, args.command, location, url, user), check=False).returncode
+        return subprocess.run(flyway_argv(args.target, args.command, location, url, user, release=args.release), check=False).returncode

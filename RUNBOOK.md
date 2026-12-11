@@ -3353,7 +3353,9 @@ bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # install
 ```
 
 `migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator` over the DSN file the host setting `PGDT_MIGRATOR_DSN_FILE`
-names (the operator's part, #552, makes the role and the file). It refuses a DSN that does not connect to 127.0.0.1, and holds the
+names (the operator's part, #552, makes the role and the file). It calls `migrate.py` with `--release`, whose `validate` adds
+`-ignoreMigrationPatterns=*:pending` (`release_flags` in `migrate.py`): the files the release is about to apply are pending, and
+Flyway's `validate` counts a pending file as an error otherwise. Nothing else is admitted. It refuses a DSN that does not connect to 127.0.0.1, and holds the
 database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting `PGDT_DAG_STATE_DIR`, and the advisory
 lock on the warehouse) from the first step to the last. A failed step stops the release with exit 1; nothing retries it. pgdt_pub's
 release step, in `pgdt-prd`, is a later slice: until then `--target pub` is run by hand.
@@ -3361,8 +3363,8 @@ release step, in `pgdt-prd`, is a later slice: until then `--target pub` is run 
 - **Reading `info`**: one row per version. `Success` is applied (the release log shows each with its date), `Pending` is a file above
   the newest applied version that `migrate` has not applied, and `Baseline` is the baseline row. On PostgreSQL a file that fails is
   rolled back with its history row in one transaction, so after a failed `migrate` it is still `Pending`.
-- **A failed `validate`** means an applied file and its recorded checksum or name no longer agree, or an applied version is missing
-  from `db/`. `migrate` was not run. Do not run `repair` from the release: find the commit that changed or removed the applied file
+- **A failed `validate`** means an applied file and its recorded checksum or name no longer agree, an applied version is missing
+  from `db/`, or the history records a version newer than any file in the release. `migrate` was not run. Do not run `repair` from the release: find the commit that changed or removed the applied file
   (`git log -- db/<file>`) and revert it in a pull request (a change to the schema is a new migration), then release again.
 
 The operator calls the same file by hand:
@@ -3375,6 +3377,7 @@ The module has no `__main__` guard (the entry-point ratchet admits no new runnab
 
 - `info` lists what Flyway knows of the target: the history table `metadata.flyway_schema_history`, and the pending files.
 - `validate` checks the applied entries against the files and the file names (`validateMigrationNaming`), and changes nothing.
+  Called by hand, without `--release`, it also reports each pending file as an error.
 - `migrate` applies the pending files in version order, each in one transaction. It never runs out of order, and `clean` is disabled.
 - `baseline` writes the baseline entry (072 for the warehouse, 011 for pgdt_pub) once. It is the operator's, by hand, and
   `baselineOnMigrate` is off: see `operator_478.md`.
@@ -3419,8 +3422,9 @@ it. After the monthly drill's checks come back clean, the same run applies `hand
 in one transaction, admits `pgdt_migrator` and `pgdt_engine` in the copy's `pg_hba.conf` with `record admit-tcp-roles`'s own function, gives
 `pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
 official Flyway image, pinned by digest in `restore_drill.py` (`FLYWAY_DIGEST`, the version of `install_user_env.sh`), inside the
-copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, `migrate`
-(every file above it), `info`, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
+copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, then the
+release step's own sequence with its own flags (`release_flags`): `validate`, `migrate` (every file above it) and `info`; then a second
+`migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
 view that keeps its old rows and shows the new versions. It prints what `pgdt_migrator` owns per schema, the versions applied and the
 seconds per step. Any failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes
 the flag. Run #552 on production only after a clean rehearsal from the same checkout.
