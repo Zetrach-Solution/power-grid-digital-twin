@@ -172,21 +172,30 @@ jobs:
     steps:
       # No checkout: the account's clone is the code that deploys, and the move below moves it.
       - name: wait for the window and for no DAG run
+        # Fails closed: a CLI call that fails, or prints no JSON, counts as busy, never as "no run".
         run: |
+          count() {   # stdin: Airflow CLI output whose last line is a JSON list; prints its length, or exits 1
+            tail -n 1 | .venv/bin/python -c 'import json, sys; v = json.loads(sys.stdin.read()); assert isinstance(v, list); print(len(v))'
+          }
           for i in $(seq 1 72); do
             hm=$(TZ=Asia/Tokyo date +%H%M)
             busy=0
-            if [ "$hm" -ge 0145 ] && [ "$hm" -lt 0700 ]; then busy=1; fi
+            if [ "$hm" -ge 0145 ] && [ "$hm" -lt 0700 ]; then busy=1; echo "waiting: $hm Tokyo time is inside 01:45-07:00"; fi
             if [ "$busy" = 0 ]; then
-              # JSON on the last line: the CLI prints Python warnings on stdout before it.
-              for d in $(bash ~/pgdt/setup/svc_airflow.sh dags list -o json 2>/dev/null | tail -n 1 | .venv/bin/python -c 'import json, sys; print(" ".join(x["dag_id"] for x in json.load(sys.stdin)))'); do
+              if ! dags=$(bash ~/pgdt/setup/svc_airflow.sh dags list -o json 2>/dev/null | tail -n 1 | .venv/bin/python -c 'import json, sys; v = json.loads(sys.stdin.read()); assert v; print(" ".join(x["dag_id"] for x in v))'); then
+                busy=1; echo "waiting: the DAG list could not be read"
+              fi
+              for d in $dags; do
                 for st in running queued; do
-                  n=$(bash ~/pgdt/setup/svc_airflow.sh dags list-runs "$d" --state "$st" -o json 2>/dev/null | tail -n 1 | .venv/bin/python -c 'import json, sys; t = sys.stdin.read().strip(); print(len(json.loads(t)) if t.startswith("[") else 0)')
-                  if [ "$n" -gt 0 ]; then busy=1; echo "waiting: $d has a run $st"; fi
+                  if ! n=$(bash ~/pgdt/setup/svc_airflow.sh dags list-runs "$d" --state "$st" -o json 2>/dev/null | count); then
+                    busy=1; echo "waiting: the runs of $d could not be read"
+                  elif [ "$n" -gt 0 ]; then
+                    busy=1; echo "waiting: $d has a run $st"
+                  fi
                 done
               done
             fi
-            if [ "$busy" = 0 ]; then echo "window open at $hm Tokyo time"; exit 0; fi
+            if [ "$busy" = 0 ]; then echo "window open at $hm Tokyo time, no DAG run"; exit 0; fi
             sleep 300
           done
           echo "::error::no window within 6 hours"; exit 1
