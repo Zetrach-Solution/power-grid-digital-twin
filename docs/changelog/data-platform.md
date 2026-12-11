@@ -6,6 +6,11 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.6.2] - 2026-12-11
+
+The warehouse's handover rehearsal pins the Flyway image by digest, so it can run; CI refuses an unpinned image.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
 ### Fixed
 - **`restore_drill.py --rehearse-handover` pins the Flyway image by digest** (#552). The pin shipped empty in 0.6.1, so the
   rehearsal refused before restoring anything; a unit test now refuses an unpinned image in CI.
