@@ -93,9 +93,9 @@ SEVEN_ZIP_URL=https://github.com/ip7z/7zip/releases/download/$SEVEN_ZIP_VERSION/
 SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e  # the digest GitHub publishes for the release asset 7z2606-linux-x64.tar.xz (1,575,552 bytes)
 # restic (BSD-2-Clause; decision 0071): the release's bzip2-compressed binary. Its pin is the Lead's to fill in from the release's SHA256SUMS
 # (issue #530, Pins); while either value is empty, backup_tools installs no restic and names it in `not done`.
-RESTIC_VERSION=
+RESTIC_VERSION=0.20.0
 RESTIC_URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2
-RESTIC_SHA256=                                                                     # the release's SHA256SUMS, its line for restic_<version>_linux_amd64.bz2
+RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7     # the release's SHA256SUMS, its line for restic_<version>_linux_amd64.bz2
 FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
 FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
 FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
