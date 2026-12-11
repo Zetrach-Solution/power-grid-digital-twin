@@ -6,14 +6,29 @@ carries a version in its name.
 
 ## [Unreleased]
 
+## [data-platform-0.6.1] - 2026-12-11
+
+The warehouse's restore drill can rehearse the Flyway handover on its throwaway copy, so the handover reaches the warehouse of
+record only after a clean rehearsal from the same checkout. The WSL scheduler stack is retired, and staging deploys by digest.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
 ### Added
+- **`restore_drill.py --pgbackrest ... --rehearse-handover`** (#778, #779; decision 0064). After the drill's checks come back clean,
+  it applies `handover_warehouse.sql` to the throwaway copy, gives `pgdt_migrator` a random password there only, and runs the
+  digest-pinned official Flyway image in the copy's own network namespace: `info`, `baseline`, `migrate`, `info`, and a second
+  `migrate` that must apply nothing. The timer never passes the flag.
 - **The off-site copy gains an append-only mode** (#486, slice 1). `PGDT_OFFSITE_RETENTION=storage` makes `db/archive_offsite.py`
   copy and verify as before but build no rclone command that deletes: no pruning beyond `PGDT_OFFSITE_KEEP`, no removal of a copy
   that fails verification (the kind fails by name), no `--onedrive-hard-delete` or `--onedrive-no-versions`; the remote's retention
   policy deletes. Empty or `client` keeps today's behaviour. No host sets `storage` until the laboratory's remote and its retention
   policy exist (slices 2 to 4).
 
+### Changed
+- **Staging deploys the API and web images by digest after verifying their build provenance** (#497 slice 3, #770).
+- **An agent run that made no commit fails on its issue** (#756, #762): a fixed-text comment, `agent:work` removed, a red run.
+
 ### Removed
+- **The WSL Airflow and MLflow** (#485 slice 1, #766; decision 0070): one scheduler remains, on ESI.
 - **`governance/review_tests.py` and its test** (#785; decision 0066). The old CI Reviewer's summary of the unit-test job had no caller
   since the reviewer moved to claude-code-action; the ruleset's required check `unit tests (no database)` holds the merge by itself.
 
