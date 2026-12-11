@@ -43,10 +43,10 @@ def test_the_script_only_reads_the_live_database_through_the_guarded_functions()
     # lib.sh rule 5: the live database is read with pg_dump / pg_dumpall through reh_from_live, never with psql, and the script
     # starts, stops and removes containers only through the labelled-throwaway functions.
     assert "docker " not in SCRIPT.replace("a throwaway", "")
-    assert "pgdt-db" not in SCRIPT.replace("DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --apply", "")
+    assert "pgdt-db" not in SCRIPT
     assert "reh_from_live pg_dump " in SCRIPT and "reh_from_live psql" not in SCRIPT
-    assert "ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1" in SCRIPT                  # printed for the operator, never executed
-    assert "apply_migrations.py --apply\"" in SCRIPT                         # the only mention is inside say "..."
+    assert "ALLOW_DB_WRITE" not in SCRIPT and "apply_migrations" not in SCRIPT   # #553: no hand-written runner; Flyway applies live
+    assert 'say "live: Flyway applies it in the release step (db/flyway/migrate.py' in SCRIPT and "--rehearse-handover" in SCRIPT
 
 
 def test_the_script_stops_on_a_failed_migration_or_a_second_run_that_changes_anything():
@@ -65,6 +65,8 @@ def test_the_script_stops_on_a_failed_migration_or_a_second_run_that_changes_any
     (["035", "--name", "frozen_baseline"], {"PGDT_STATE_DIR": "x"}, "throwaway name"),
     (["035"], {"PGDT_STATE_DIR": ""}, "PGDT_STATE_DIR"),
     (["999"], {"PGDT_STATE_DIR": "x"}, "exactly one"),
+    (["013"], {"PGDT_STATE_DIR": "x"}, "at or below Flyway's baseline"),          # the incident migration: Flyway never applies it
+    (["072"], {"PGDT_STATE_DIR": "x"}, "at or below Flyway's baseline 072"),
 ])
 def test_it_refuses_before_docker_is_asked_anything(tmp_path, args, env, why):
     log = tmp_path / "calls.log"

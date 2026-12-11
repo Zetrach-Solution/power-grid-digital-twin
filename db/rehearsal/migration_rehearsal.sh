@@ -20,7 +20,9 @@
 #      second run must change nothing).
 #   5. report.md and report.json next to the snapshot: relations created, tables whose contents changed, tables the migration
 #      names that the copy did not have, timings, the verdict. Exit 0 only when the verdict is PASS.
-# It prints the live command last. Applying live is a separate step, on the Operator's go; this script does not do it.
+# A version at or below Flyway's baseline (db/flyway/warehouse.toml) is refused: Flyway never applies it. It prints the live route last:
+# Flyway applies the migration in the release step (db/flyway/migrate.py), which this script does not run; the release's own sequence is
+# rehearsed on a restored copy of the warehouse with db/pub/restore_drill.py --rehearse-handover.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
 . "$HERE/lib.sh"
@@ -47,7 +49,11 @@ MROOT=${REH_MIGRATION_ROOT:-$ROOT}        # the checkout that holds the migratio
 files=("$MROOT"/db/migrate_${V}_*.sql)
 [ ${#files[@]} -eq 1 ] || reh_die "expected exactly one db/migrate_${V}_*.sql, found ${#files[@]}"
 MIG=${files[0]}
-if grep -qE "^[[:space:]]*$V[[:space:]]*\|" "$ROOT/db/SEALED.txt" 2>/dev/null; then reh_die "migration $V is sealed (db/SEALED.txt)"; fi
+# Flyway applies only the files above the warehouse's baseline (db/flyway/migrate.py): one at or below it is never applied again, so there is
+# nothing to rehearse (013 and 014, the incident of 2026-07-28 and its reversal, are among them: contract C26).
+BASELINE=$(sed -nE 's/^baselineVersion[[:space:]]*=[[:space:]]*"([0-9]+)".*/\1/p' "$ROOT/db/flyway/warehouse.toml")
+[[ "$BASELINE" =~ ^[0-9]+$ ]] || reh_die "cannot read baselineVersion from db/flyway/warehouse.toml"
+if [ $((10#$V)) -le $((10#$BASELINE)) ]; then reh_die "migration $V is at or below Flyway's baseline $BASELINE: Flyway never applies it"; fi
 
 IMAGE=${REH_IMAGE:-$REH_POSTGIS}
 STAMP=$(date +%Y%m%dT%H%M%S)
@@ -189,7 +195,7 @@ printf '{"migration":"%s","verdict":"%s","snapshot_sha256":"%s","created":"%s","
 [ "$KEEP" = 1 ] || reh_rm "$N"
 say "$verdict. Report: $OUT/report.md"
 if [ "$verdict" = PASS ]; then
-  say "live (on the Operator's go): ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --apply"
+  say "live: Flyway applies it in the release step (db/flyway/migrate.py --target warehouse --release validate, then migrate); rehearse that on a restored copy first: db/pub/restore_drill.py --pgbackrest STANZA --container NAME --rehearse-handover"
   exit 0
 fi
 exit 1
