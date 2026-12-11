@@ -6,6 +6,13 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Added
+- **The off-site copy gains an append-only mode** (#486, slice 1). `PGDT_OFFSITE_RETENTION=storage` makes `db/archive_offsite.py`
+  copy and verify as before but build no rclone command that deletes: no pruning beyond `PGDT_OFFSITE_KEEP`, no removal of a copy
+  that fails verification (the kind fails by name), no `--onedrive-hard-delete` or `--onedrive-no-versions`; the remote's retention
+  policy deletes. Empty or `client` keeps today's behaviour. No host sets `storage` until the laboratory's remote and its retention
+  policy exist (slices 2 to 4).
+
 ## [data-platform-0.6.0] - 2026-12-11
 
 Flyway becomes the release's migration step on the service account, and the warehouse's migration history moves into Flyway. dbt

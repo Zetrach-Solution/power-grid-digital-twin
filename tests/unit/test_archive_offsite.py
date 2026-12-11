@@ -30,7 +30,7 @@ SECRET_REFRESH = "M." + "C5" + "planted-refresh." + "0123456789abcdef" * 2
 SECRET_CLIENT = "planted" + "-client-value"
 DRIVE_ID = "planted" + "0drive0id"
 SETTINGS = ("DT_BACKUP_DIR", "DT_PUB_BACKUP_DIR", "DT_KEYCLOAK_BACKUP_DIR", oc.REMOTE_SETTING, oc.FOLDER_SETTING, oc.CONFIG_SETTING,
-            oc.KEEP_SETTING, oc.KINDS_SETTING)
+            oc.KEEP_SETTING, oc.KINDS_SETTING, oc.RETENTION_SETTING)
 
 
 def seven_zip(coders=(AES, LZMA), plain_header=False, payload=b"\x00" * 64):
@@ -507,3 +507,73 @@ def test_the_production_account_copies_pub_and_its_own_keycloak_archives(world, 
     assert world.run(**{oc.KINDS_SETTING: "pub,keycloak", oc.FOLDER_SETTING: "pgdt_offsite_prd", "DT_BACKUP_DIR": None}) == 0
     assert [c[1] for c in world.commands("copyto")] == [f"onedrive:pgdt_offsite_prd/keycloak/{prd}", f"onedrive:pgdt_offsite_prd/pub/{PUB}"]
     assert "ok: the newest archive of each of the 2 kinds is on onedrive:pgdt_offsite_prd, verified" in capsys.readouterr().out
+
+
+# ---- append-only mode: the storage's retention policy deletes, never the writer (#486) ----------------------------------------------------
+DELETING = ("delete", "deletefile", "purge", "rmdir", "rmdirs", "cleanup", "move", "moveto", "sync", "--onedrive-hard-delete",
+            "--onedrive-no-versions", "--max-age", "--min-age", "--delete-before", "--delete-during", "--delete-after", "--delete-excluded")
+
+
+def deleting_args(world):
+    """Every argument of every rclone call that deletes, or that names a flag of a deletion or a pruning."""
+    return [a for c in world.calls() for a in c[2:] if a in DELETING or a.startswith(("--max-age", "--min-age", "--delete"))]
+
+
+def test_in_storage_mode_a_night_over_every_kind_issues_no_deleting_command(world, capsys):
+    for kind in ("warehouse", "airflow", "pub", "keycloak"):
+        world.seed(kind, warehouse_names(23, 24, 25, 26, 27, 28, 29) if kind == "warehouse" else [])
+    assert world.run(**{oc.RETENTION_SETTING: "storage", oc.KEEP_SETTING: "1"}) == 0
+    assert [pathlib.Path(c[0]).name for c in world.commands("copyto")] == [KEYCLOAK, WAREHOUSE_NEW, PUB, AIRFLOW]
+    assert {tuple(c[2:]) for c in world.commands("copyto")} == {("--checksum",)}
+    assert deleting_args(world) == []
+    assert world.remote("warehouse") == sorted(warehouse_names(23, 24, 25, 26, 27, 28, 29) + [WAREHOUSE_NEW]), "nothing pruned"
+    out = capsys.readouterr().out
+    assert "retention: by the storage's policy; this run deletes nothing" in out
+    assert out.count("retention: by the storage's policy") == 5 and "deleted" not in out.replace("deletes nothing", "")
+    assert world.pings[-1] == ("offsite-backup-wsl", "", "")
+
+
+def test_in_storage_mode_a_copy_that_does_not_verify_fails_by_name_and_nothing_is_deleted(world, capsys):
+    world.seed("warehouse", warehouse_names(27, 28, 29))
+    world.scenario({"about": {"free": 14 << 30}, "corrupt": True})
+    assert world.run(**{oc.RETENTION_SETTING: "storage"}) == 1
+    err = capsys.readouterr().err
+    assert f"{WAREHOUSE_NEW} on the remote does not match its size and quickxor hash" in err
+    assert "left for the storage's retention policy to expire, and nothing was deleted" in err
+    assert deleting_args(world) == []
+    assert world.remote("warehouse") == sorted(warehouse_names(27, 28, 29) + [WAREHOUSE_NEW]), "the unverified copy stays, by name"
+    assert world.pings[-1][2] == "exit 1: keycloak (verification), warehouse (verification), pub (verification), airflow (verification)"
+
+
+def test_in_storage_mode_a_dry_run_names_no_deletion(world, capsys):
+    world.seed("warehouse", warehouse_names(26, 27, 28, 29))
+    assert world.run("--dry-run", **{oc.RETENTION_SETTING: "storage"}) == 0
+    out = capsys.readouterr().out
+    assert f"would copy {WAREHOUSE_NEW}" in out and "would delete" not in out
+    assert deleting_args(world) == [] and world.commands("copyto") == []
+
+
+@pytest.mark.parametrize("value", ["", "client", " Client "])
+def test_client_mode_is_the_default_and_still_prunes(world, value):
+    world.seed("warehouse", warehouse_names(26, 27, 28, 29))
+    assert world.run(**{oc.RETENTION_SETTING: value}) == 0
+    assert len(world.commands("deletefile")) == 2
+
+
+def test_a_malformed_retention_is_refused_before_rclone_is_called(world, capsys):
+    assert world.run(**{oc.RETENTION_SETTING: "append"}) == 1
+    assert f"{oc.RETENTION_SETTING} must be client or storage (empty for client)" in capsys.readouterr().err
+    assert world.calls() == []
+
+
+def test_a_sharepoint_document_library_is_probed_as_onedrive():
+    """rclone's onedrive backend serves a SharePoint document library (drive_type = documentLibrary); the probe reads the backend's type
+    from `listremotes --long`, never the drive type, so the library passes as OneDrive does and its hash is still QuickXorHash."""
+    answers = {"version": "rclone v1.75.2\n", "listremotes": "lab_backup:   onedrive\n",
+               "backend": json.dumps({"Hashes": ["quickxor"]})}
+
+    def rc(args, what, timeout, step, **_):
+        return 0, answers[args[0]]
+
+    got = oc.probe(rc, "lab_backup")
+    assert (got["type"], got["hash"]) == ("onedrive", "quickxor")

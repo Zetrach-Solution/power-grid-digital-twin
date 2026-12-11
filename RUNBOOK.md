@@ -692,6 +692,18 @@ file `PGDT_RCLONE_CONFIG_FILE` names; the program never prints it, and rclone's 
 configuration's values and anything token-like taken out. Under Linux the file must belong to the account that runs the timer and
 have mode 0600, or the run stops before rclone is called; rclone rewrites it when it refreshes the token.
 
+**Append-only mode** (#486). `PGDT_OFFSITE_RETENTION` in the host env file names who deletes on the remote. Empty or `client`, the
+run deletes as above (steps 3 and 4); every host writing the personal OneDrive stays in this mode. `storage` makes the copy an
+append-only copy (`docs/GLOSSARY.md`): steps 1 to 3 run unchanged (the encryption proof, the free-space refusal, the upload and its
+verification), but the run builds no rclone command that deletes. Step 4 is skipped and each kind's line ends `retention: by the
+storage's policy`; a copy that does not verify is not deleted either: the kind fails by name (`warehouse (verification)`) and the
+remote's retention policy expires the bad copy; neither `--onedrive-hard-delete` nor `--onedrive-no-versions` is passed, and
+`PGDT_OFFSITE_KEEP` is not read. The free-space refusal still pages, so a remote that fills is never hit. The remote may be a
+SharePoint document library: rclone's `onedrive` backend serves it (`drive_type = documentLibrary`), its hash is still QuickXorHash,
+and the run checks the backend's type, never the drive type. **Set `storage` only once the remote's retention policy is in place and
+verified** (a deleted test file found in the Preservation Hold library; #486, slice 2): on a remote with no such policy, nothing
+would ever delete the old archives, and the free-space refusal would be the first sign.
+
 **Room on the OneDrive.** The remote must hold `PGDT_OFFSITE_KEEP` archives of each kind and, during an upload, one more of that kind.
 With the sizes above (a warehouse archive about 2.4 GB, a publication one about 1.7 GB, the other two small), one night is about
 4.1 GB: the default of 3 holds about 12.3 GB, about 15 GB at the peak of an upload, under 2 % of 1 TB. Each night more kept costs
