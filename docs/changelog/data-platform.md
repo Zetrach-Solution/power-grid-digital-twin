@@ -17,6 +17,11 @@ carries a version in its name.
   `tests/unit/test_import_contracts.py` runs `lint-imports` over pyproject.toml's `[tool.importlinter]`, so the `db-layer` contract (only
   `dt.db` imports a database driver) is enforced for the first time; a change to `dt/` or pyproject.toml selects the test. C16c (the engine
   imports) is gone: `tests/unit/test_engine_smoke.py` imports and runs the engine in the unit job. The runner holds 26 contracts.
+### Changed
+- **dbt's not-empty checks are `dbt_utils.at_least_one` in `dbt/models/schema.yml`** (#493, decision 0059), on the first key column of
+  11 models, in place of 11 hand-written `dbt/tests/<model>_not_empty.sql` files; `scaffold_model` prints the test in the schema entry
+  and no test file. `station_features_not_empty.sql` stays singular, since it checks each product. No model, estimate or published
+  figure changes.
 
 ## [data-platform-0.5.0] - 2026-12-11
 
