@@ -75,6 +75,28 @@ def test_importing_verify_runs_no_stage_and_its_engine_program_compiles():
     compile(v.SMOKE, "<verify smoke>", "exec")
 
 
+def test_the_unit_tests_step_runs_the_whole_suite_with_pytest_and_reports_one_line():
+    seen, lines = [], []
+
+    def report(stage, ok, detail=""):
+        lines.append((stage, ok, detail))
+        return ok
+    runner = lambda cmd: (seen.append(cmd), _Done(0, "....\n12 passed in 3.0s\n"))[1]          # noqa: E731
+    assert v.unit_tests(report, runner=runner)
+    assert seen == [[str(v.PY), "-m", "pytest", "tests", "-q", "-n", "auto", "-p", "no:cacheprovider"]]
+    assert lines == [("unit tests", True, "12 passed in 3.0s")]
+    assert not v.unit_tests(report, runner=lambda cmd: _Done(1, "FAILED tests/unit/test_x.py::t\n1 failed in 1.0s\n"))
+    assert lines[-1] == ("unit tests", False, "1 failed in 1.0s")
+    assert not v.unit_tests(report, runner=lambda cmd: _Done(4)) and "exited 4" in lines[-1][2]       # no output is a failure that says how it ended
+
+
+def test_the_unit_tests_step_runs_with_and_without_no_contracts():
+    src = pathlib.Path(v.__file__).read_text(encoding="utf-8")
+    stage = src[src.index('head("1c. Unit tests'):src.index('head("1b. Agent role')]
+    assert "unit_tests(report)" in stage and "--no-contracts" not in stage                              # outside the contracts' branch: pgdt_verify runs the suite once
+    assert "check_contracts" not in stage
+
+
 def test_the_handover_stage_runs_without_a_database_and_fails_closed_on_it():
     seen = {}
     record = lambda stage, ok, detail="": seen.setdefault(stage, ok)          # noqa: E731

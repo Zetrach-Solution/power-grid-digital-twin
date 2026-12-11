@@ -126,7 +126,7 @@ KEEP_ENV = {"PGDT_CPUS"}  # PGDT_* is not a database variable: the worker count 
 def check_env(check: Check, environ: dict[str, str] | None = None) -> dict[str, str]:
     """The environment a check runs in. The unit suite runs as the gate `unit tests (no database)` runs it: without DT_DB*, DT_DSN and PG*
     variables (the agent container sets them for the model's read-only role; tests such as test_dsn_route assume none). Only the pytest
-    process loses them, and the no-database contracts, whose C19 runs the whole unit suite; the model's own shell keeps them."""
+    process loses them, and the no-database contracts, which that job also runs with no database to reach; the model's own shell keeps them."""
     env = dict(os.environ if environ is None else environ)
     if check.group in ("pytest", "contracts"):
         for k in list(env):

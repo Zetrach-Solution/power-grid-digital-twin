@@ -32,6 +32,5 @@ def test_the_timings_file_is_written_only_when_asked_and_carries_every_contract(
     assert '"contracts": [{"name": n, "seconds": s} for n, s in TIMES]' in tail and '"total_s"' in tail
 
 
-def test_c19_runs_pytest_in_parallel_when_xdist_is_installed_and_serially_when_it_is_not():
-    block = SRC.split("if _src is None:", 1)[1].split("_ok, _detail = _ur.verdict", 1)[0]
-    assert '_par = ["-n", "8"] if __import__("importlib.util").util.find_spec("xdist") else []' in block and "*_par" in block
+def test_the_runner_starts_no_pytest():
+    assert '"pytest"' not in SRC                                      # the unit suite has one runner, pytest itself, in the unit job and verify.py (#492)

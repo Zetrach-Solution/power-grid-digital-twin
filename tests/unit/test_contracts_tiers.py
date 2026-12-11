@@ -31,7 +31,7 @@ def test_the_two_tiers_partition_every_contract_section_and_the_split_is_derived
     no_db = cs.no_db_ids(SRC)
     assert len(ids) == len(set(ids)) and set(no_db) | cs.DB_CONTRACTS == set(ids)
     assert not set(no_db) & cs.DB_CONTRACTS and cs.DB_CONTRACTS <= set(ids)                  # a database contract is a section; no section is in both
-    assert len(no_db) == 9 and {"C19", "C27", "C29", "C44"} <= set(no_db)      # 9 sections hold the 10 file-only checks (C16a-b)
+    assert len(no_db) == 8 and {"C27", "C29", "C44"} <= set(no_db)      # 8 sections hold the 9 file-only checks (C16a-b)
     assert "no_db_ids" in (REPO / "governance" / "contract_scope.py").read_text(encoding="utf-8") and "NO_DB_CONTRACTS" not in SRC     # no second list
 
 
@@ -41,7 +41,7 @@ def test_each_tier_cuts_exactly_the_other_half_and_the_cut_source_is_valid():
     skip_db_only, _ = cs.plan(SRC, None, state=False, fast=False, tier="db-only")
     assert set(skip_no_db) == cs.DB_CONTRACTS                                                       # nothing a database contract reads from was kept alive: the no-database half is independent
     kept_for_a_reader = ids - cs.DB_CONTRACTS - set(skip_db_only)
-    assert set(skip_db_only) <= ids - cs.DB_CONTRACTS and kept_for_a_reader <= {"C16", "C19"}       # a database contract reads a name those define (C16: `_root`), so the database job runs them as well (a few seconds)
+    assert set(skip_db_only) <= ids - cs.DB_CONTRACTS and kept_for_a_reader <= {"C16"}       # a database contract reads a name it defines (`_root`), so the database job runs it as well (a few seconds)
     assert set(skip_no_db) | (ids - cs.DB_CONTRACTS) == ids                                         # together: every contract runs at least once
     assert "no-database tier" in why
     for skip in (skip_no_db, skip_db_only):
@@ -67,7 +67,7 @@ def _undefined_names(source):
 
 
 def test_no_kept_section_of_either_tier_reads_a_name_that_only_a_cut_section_defines():
-    """The database job once died with `NameError: _root` (2026-11-24): C16 defines it, the db-only tier cut C16, C19 read it. The cut source must have no undefined name."""
+    """The database job once died with `NameError: _root` (2026-11-24): C16 defines it, the db-only tier cut C16, a later section read it. The cut source must have no undefined name."""
     for tier in ("no-db", "db-only"):
         skip, _ = cs.plan(SRC, None, state=False, fast=False, tier=tier)
         rc, out = _undefined_names(cs.cut(SRC, skip, state_ids=skip, state_label="not run in this job"))
@@ -88,7 +88,7 @@ def _planted(tmp_path, body):
 
 
 def _run(script):
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(REPO), "DT_DB_CONTAINER": "none-no-db", "DT_DSN": "", "DT_C19_JUDGED_BY": "the unit tests job", "GITHUB_ACTIONS": "true"}
+    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": str(REPO), "DT_DB_CONTAINER": "none-no-db", "DT_DSN": ""}
     return subprocess.run([sys.executable, str(script), "--no-db"], cwd=str(script.parent.parent), env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
 
 
@@ -105,9 +105,9 @@ def test_a_no_database_contract_that_starts_psql_or_docker_is_an_error_not_a_ski
 
 def test_a_clean_no_database_run_passes_every_contract_of_its_half_and_cuts_the_rest():
     r = subprocess.run([sys.executable, str(REPO / "governance" / "check_contracts.py"), "--no-db"], cwd=str(REPO), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600,
-                       env={**os.environ, "PYTHONUTF8": "1", "DT_DB_CONTAINER": "none-no-db", "DT_DSN": "", "DT_C19_JUDGED_BY": "the unit tests job", "GITHUB_ACTIONS": "true"})
+                       env={**os.environ, "PYTHONUTF8": "1", "DT_DB_CONTAINER": "none-no-db", "DT_DSN": ""})
     assert r.returncode == 0, r.stdout[-600:] + r.stderr[-400:]
-    assert "not run in this job" in r.stdout and "  FAIL  " not in r.stdout and "all 3 mentions say 26" in r.stdout
+    assert "not run in this job" in r.stdout and "  FAIL  " not in r.stdout and "all 3 mentions say 25" in r.stdout
 
 
 def test_the_database_job_condition_and_the_push_trigger():
@@ -151,8 +151,6 @@ def test_no_merge_queue_and_the_database_job_runs_on_request_only_with_every_con
     assert "needs.changes.outputs.web != 'false'" in JOBS["web"]["if"]
     run = _step("gates", "contracts and the golden reference")["run"]
     assert 'if [ "$GITHUB_EVENT_NAME" = pull_request ]; then mode=(--db-only); fi' in run and 'if [ "$GITHUB_EVENT_NAME" = push ]; then mode=(--skip-state); fi' in run   # a manual run's mode stays empty: every contract
-    env = _step("gates", "contracts and the golden reference")["env"]
-    assert env["DT_C19_JUDGED_BY"] == "${{ github.event_name == 'pull_request' && 'the unit tests job' || 'full_suite.yml, which runs the whole suite on a push to main' }}"
 
 
 def test_the_unit_checks_run_lint_the_contracts_and_the_imports_beside_pytest_and_none_hides_another():
@@ -160,7 +158,6 @@ def test_the_unit_checks_run_lint_the_contracts_and_the_imports_beside_pytest_an
     assert job["env"]["DT_DB_CONTAINER"] == "none-no-db" and job["env"]["DT_DSN"] == ""   # every step of the job, none reaches a database
     step = next(s for s in job["steps"] if s.get("name") == "ruff and mypy, contracts that read no database, imports resolve and pytest (the files the change reaches, on a pull request), side by side")
     run = step["run"]
-    assert step["env"]["DT_C19_JUDGED_BY"] == "the unit tests job"
     assert 'cpus="$(nproc)"' in run and 'check_imports.py --jobs "$cpus"' in run and '-n "$cpus"' in run   # the runner's CPUs
     # lint, the contracts and the imports in the background, then pytest in the foreground (2026-12-09: no longer a minute before the tests)
     assert run.index("-m ruff check .") < run.index("-m ruff format --check .") < run.index("-m mypy") < run.index("check_contracts.py --no-db")

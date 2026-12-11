@@ -148,8 +148,9 @@ def test_each_task_runs_the_runbooks_command_and_the_runbook_lists_them_in_the_s
 
 
 def test_the_claims_accounts_are_rendered_after_the_figures_and_before_the_contracts(dag):
-    """The run of 2026-11-28 ended red at check_contracts alone: key_numbers wrote a new docs/key_numbers.json, and C19's claims test found the
-    validation account still rendered from the old one. claims_accounts re-renders it in between, with the check's own render(), no database."""
+    """The run of 2026-11-28 ended red at check_contracts alone: key_numbers wrote a new docs/key_numbers.json, and the claims test found the
+    validation account still rendered from the old one. claims_accounts re-renders it in between, with the check's own render(), no database;
+    the claims test itself runs in the hand-back pull request's unit job."""
     module, tasks = dag
     assert ORDER.index("key_numbers") + 1 == ORDER.index("claims_accounts") == ORDER.index("check_contracts") - 1
     assert ("key_numbers", "claims_accounts") in _Task.edges and ("claims_accounts", "check_contracts") in _Task.edges

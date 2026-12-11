@@ -137,7 +137,7 @@ def test_finish_writes_a_record_only_for_a_clean_pass_and_removes_the_old_one_ot
 
 
 def test_failed_state_ids_reads_the_contract_id_from_the_check_name():
-    fails = [("C30 flows", "x"), ("C2a part", "y"), ("C15 other", "z"), ("C19 tests", "w")]
+    fails = [("C30 flows", "x"), ("C2a part", "y"), ("C15 other", "z"), ("C20 layer", "w")]
     assert sc.failed_state_ids(fails, cs.STATE_CONTRACTS) == {"C30", "C2"}
 
 
@@ -303,29 +303,3 @@ def test_a_module_imported_before_the_hook_is_not_recorded_so_state_sections_imp
     rec = _run_sections(tmp_path, {"C1": "import preloaded_helper; preloaded_helper.f()"})
     monkeypatch.delitem(sys.modules, "preloaded_helper", raising=False)
     assert "preloaded_helper.py" not in rec.files and not rec.uncacheable
-
-def _pyrun_from_source():
-    """check_contracts.py is a script (importing it runs the contracts), so its _pyrun is taken from the source and run on its own."""
-    import ast
-    import os
-    src = (ROOT / "governance" / "check_contracts.py").read_text(encoding="utf-8")
-    fn = next(n for n in ast.parse(src).body if isinstance(n, ast.FunctionDef) and n.name == "_pyrun")
-    scope = {"_sp": subprocess, "__builtins__": __builtins__}
-    exec(compile(ast.Module([fn], []), "check_contracts.py", "exec"), scope)
-    return scope["_pyrun"], os
-
-
-def test_a_child_started_with_unset_does_not_inherit_those_variables_and_one_without_it_does(monkeypatch):
-    pyrun, os = _pyrun_from_source()
-    monkeypatch.setenv(sc.ENV_PATH, "C:/real/record.json")
-    monkeypatch.setenv(sc.ENV_REUSE, "1")
-    show = [sys.executable, "-c", "import os; print(os.environ.get('" + sc.ENV_PATH + "'), os.environ.get('" + sc.ENV_REUSE + "'))"]
-    assert pyrun(show, unset=(sc.ENV_PATH, sc.ENV_REUSE)).stdout.split() == ["None", "None"]
-    assert pyrun(show).stdout.split() == ["C:/real/record.json", "1"]                  # without unset the child still inherits them: nothing else changed
-
-
-def test_both_unit_test_launches_of_c19_leave_the_gates_cache_variables_out_of_pytest():
-    src = (ROOT / "governance" / "check_contracts.py").read_text(encoding="utf-8").replace(chr(13) + chr(10), chr(10))
-    assert '_STATE_CACHE_ENV = ("' + sc.ENV_PATH + '", "' + sc.ENV_REUSE + '")' in src
-    c19 = src[src.index("# C19 "):src.index('check("C19 ')]
-    assert c19.count("unset=_STATE_CACHE_ENV") == 2 and c19.count('"pytest"') == 2

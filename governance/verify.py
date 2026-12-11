@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One run that says whether this project is healthy: the first thing to run when you take it over.
 
-  python governance/verify.py                    # environment, contracts, SSOT, engine (about a minute)
+  python governance/verify.py                    # environment, contracts, unit tests, SSOT, engine
   python governance/verify.py --handover         # also stage 0c, taking the project over: materials, memory, .env, raw data, branches
 
 Design:
@@ -190,6 +190,17 @@ def handover(report, warn, container):
          f"{len(trees)}: " + " / ".join(pathlib.Path(t.split()[0]).name for t in trees if t.split()))
 
 
+# Stage 1c: the whole unit suite, run by pytest itself (no contract wraps it). It runs with and without --no-contracts, so pgdt_verify's verify task runs it once.
+UNIT_TESTS = ("-m", "pytest", "tests", "-q", "-n", "auto", "-p", "no:cacheprovider")
+
+
+def unit_tests(report, runner=None):
+    """Stage 1c's one line: the unit suite passes. run() drops the state-cache variables, so no test reads or writes the gate's record."""
+    r = (runner or run)([str(PY), *UNIT_TESTS])
+    tail = (r.stdout + r.stderr).strip().splitlines()
+    return report("unit tests", r.returncode == 0, tail[-1][:200] if tail else f"pytest exited {r.returncode} with no output")
+
+
 # Stage 3's engine run, as a child's program text: it starts at the left margin, since python -c reads it as a module.
 SMOKE = r"""
 import sys, collections
@@ -303,6 +314,10 @@ def main():
             _tail = (r.stdout + r.stderr).strip()[-200:]
             report("the contracts run to the end", False, f"the contracts child ended with exit code {r.returncode} and no result line; "
                                                + (f"its last output: {_tail}" if _tail else "it printed nothing at all (killed before it wrote?)"))
+
+    # ── 1c. Unit tests ──
+    head("1c. Unit tests (pytest)")
+    unit_tests(report)
 
     # ── 1b. Agent role permissions ──
     # check_role_grants.py was run only by hand. On 2026-09-11 migrate_019 widened

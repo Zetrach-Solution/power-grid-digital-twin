@@ -9,7 +9,7 @@ Five tasks, in order; a red task skips the ones after it:
 3. **golden_check**: `governance/golden.py --check`, which re-reads the stored state
    and compares it with the frozen golden reference.
 4. **verify**: `governance/verify.py --no-contracts`, the handover check: environment, host,
-   role permissions, published figures and a live engine run.
+   role permissions, the unit test suite (pytest), published figures and a live engine run.
 5. **ping_alive**: `orchestration/liveness_ping.py verify`, one HTTPS GET to the outside dead-man switch (Healthchecks.io) saying the night finished. It runs only when every
    task before it passed, so a red night sends no ping and the missing ping is the alarm. Nothing but the request leaves the host.
    The check is `pgdt-verify` of `orchestration/healthchecks_sync.py`, and its URL file is `$PGDT_STATE_DIR/secrets/healthchecks_verify.url`,

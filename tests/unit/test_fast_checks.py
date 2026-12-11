@@ -44,7 +44,7 @@ def test_the_unit_suite_runs_without_the_database_variables_and_other_checks_kee
     environ = {"DT_DSN": "x", "DT_DB_CONTAINER": "c", "DT_DB_ROLE": "r", "PGHOST": "h", "PGDT_CI_RO_DSN_FILE": "f", "PGDT_CPUS": "4", "PATH": "/bin"}
     got = fc.check_env(fc.Check("pytest", ("a",), "pytest"), environ)
     assert got == {"PGDT_CPUS": "4", "PATH": "/bin"}
-    assert fc.check_env(fc.Check("contracts (no database)", ("a",), "contracts"), environ) == got   # C19 runs the whole suite
+    assert fc.check_env(fc.Check("contracts (no database)", ("a",), "contracts"), environ) == got   # as the unit job runs them: no database to reach
     assert fc.check_env(fc.Check("ruff", ("a",), "ruff"), environ) == environ
 
 
