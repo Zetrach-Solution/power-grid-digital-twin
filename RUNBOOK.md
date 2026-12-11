@@ -16,8 +16,8 @@ whose only change is the generation stamp of `docs/key_numbers.json` writes no p
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
 **The estimate's login (migrate_080, decision 0075).** The `estimate` task runs `persist_stage2_fy2024.py` as `pgdt_engine`, a login
-role that reads what the estimate reads, writes `lab_data.estimated_demand`, `lab_data.estimation_run` and the two run-registry logs,
-creates nothing and joins no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
+role that reads what the estimate reads, writes the estimate, its run records and the two run-registry logs, creates nothing and joins
+no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
 ALLOW_DB_WRITE=1`; every task's environment pins the first two empty. The path is the host setting `PGDT_ENGINE_DSN_FILE` of
 `pgdt-svc`'s host env file: a file outside the repository, mode 600, whose first line is the role's DSN with no password
 (`host=127.0.0.1 port=15432 dbname=<warehouse> user=pgdt_engine`); the password is in the account's `~/.pgpass`. `dt/db` reads the

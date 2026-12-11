@@ -13,6 +13,7 @@ from role_probes import (  # noqa: E402
     ENGINE,
     ENGINE_PRESENT_SQL,
     EST,
+    ESTIMATES,
     GRID_PROBES,
     LAYERS,
     PLAT,
@@ -23,7 +24,8 @@ from role_probes import (  # noqa: E402
     stray_writes_sql,
 )
 
-_WRITE = re.compile(r"^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE)\s+([a-z_]+)\.([a-z_]+)", re.I)
+# the schema may be a quoted identifier: the engine's probes compose the estimates schema with psycopg.sql
+_WRITE = re.compile(r"^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM|CREATE\s+TABLE)\s+\"?([a-z_]+)\"?\.([a-z_]+)", re.I)
 REGISTRY = ("lab_data.run_registration", "lab_data.run_input", "lab_data.champion")
 
 
@@ -110,15 +112,18 @@ def test_a_grid_probe_never_selects_star():
 
 # ---- pgdt_engine, the published estimate's login (db/migrate_080) ----------------------------------------------------------------------
 
-ENGINE_WRITES = {"lab_data.estimated_demand", "lab_data.estimation_run", "lab_data.run_registration", "lab_data.run_input"}
+ENGINE_WRITES = {f"{ESTIMATES}.{t}" for t in ("estimated_demand", "estimation_run", "run_registration", "run_input")}
+Q = f'"{ESTIMATES}"'                                                 # the estimates schema as the engine's probes write it
 
 
 def test_the_engine_reads_an_input_and_writes_the_estimate_and_a_registration():
     ok = _probes(ENGINE, "ok")
     assert any(sql.startswith("SELECT") and ("canonical." in sql or "public_data." in sql) for sql in ok)
-    assert "DELETE FROM lab_data.estimated_demand WHERE false;" in ok
-    assert any(sql.startswith("INSERT INTO lab_data.estimated_demand ") for sql in ok)
-    assert any(sql.startswith("INSERT INTO lab_data.run_registration ") for sql in ok)
+    assert f"SELECT count(*) FROM (SELECT 1 FROM {Q}.substation_master LIMIT 1) s;" in ok
+    assert f"DELETE FROM {Q}.estimated_demand WHERE false;" in ok
+    assert f"INSERT INTO {Q}.estimated_demand SELECT * FROM {Q}.estimated_demand WHERE false;" in ok
+    assert f"INSERT INTO {Q}.run_registration SELECT * FROM {Q}.run_registration WHERE false;" in ok
+    assert f"UPDATE {Q}.estimation_run SET notes = notes WHERE false;" in ok
     for sql in ok:                                                   # every write it may make is one of the four of migrate_080
         m = _WRITE.match(sql)
         if m:
@@ -131,14 +136,14 @@ def test_the_engine_is_refused_canonical_public_data_ddl_and_a_comment():
     assert {"canonical", "public_data"} <= schemas
     assert any(sql.startswith("INSERT INTO canonical.") for sql in denied)
     assert any(sql.startswith("INSERT INTO public_data.") for sql in denied)
-    assert f"CREATE TABLE lab_data.{PROBE}(x int);" in denied
-    assert "COMMENT ON TABLE lab_data.estimated_demand IS 'probe';" in denied
-    assert any(sql.startswith("INSERT INTO lab_data.champion ") for sql in denied)
+    assert f"CREATE TABLE {Q}.{PROBE}(x int);" in denied
+    assert f"COMMENT ON TABLE {Q}.estimated_demand IS 'probe';" in denied
+    assert f"INSERT INTO {Q}.champion SELECT * FROM {Q}.champion WHERE false;" in denied
 
 
 def test_the_engine_joins_no_layer_writes_no_append_and_its_probes_need_the_role():
     assert ENGINE not in LAYERS and ENGINE not in APPENDS                       # decision 0065 point 4; its writes are its own grants
-    assert READS[ENGINE] == ("lab_data",)                                       # where its two row-secured tables are
+    assert READS[ENGINE] == (ESTIMATES,)                                        # where its two row-secured tables are
     assert ENGINE_PRESENT_SQL == "SELECT to_regrole('pgdt_engine') IS NOT NULL"
     assert not [sql for _, _, sql in PROBES[ENGINE] if needs_grid(sql)]
 

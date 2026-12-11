@@ -17,15 +17,17 @@ sys.path.insert(0, str(REPO / "governance"))
 import migration_engine_reads as mer  # noqa: E402
 import migration_txn  # noqa: E402
 
+from dt.db.client import ESTIMATES_SCHEMA as S  # noqa: E402  (the estimates schema's physical name, written once)
+
 FILE = REPO / "db" / "migrate_080_engine_role.sql"
 SQL = FILE.read_text(encoding="utf-8")
 RECORD_ID = "7715257019992313899"          # the warehouse of record on ESI (dbt/dbt_project.yml pinned_system_identifier)
 WINDOWS_ID = "7652183840304943142"         # the retired Windows server: no new migration is pinned to it
 WRITES = {
-    "lab_data.estimated_demand": {"DELETE", "INSERT"},
-    "lab_data.estimation_run": {"INSERT", "UPDATE"},
-    "lab_data.run_registration": {"INSERT"},
-    "lab_data.run_input": {"INSERT"},
+    f"{S}.estimated_demand": {"DELETE", "INSERT"},
+    f"{S}.estimation_run": {"INSERT", "UPDATE"},
+    f"{S}.run_registration": {"INSERT"},
+    f"{S}.run_input": {"INSERT"},
 }
 POLICIES = [
     ("p_run_pgdt_engine_read", "estimation_run", "SELECT", "USING (true)"),
@@ -40,7 +42,7 @@ CLOSURE = [
     "dt/registry/runs.py",
     "dt/registry/fingerprint.py",
 ]
-_REL = re.compile(r"\b((?:lab_data|public_data|canonical|metadata|validation|grid|proprietary)\.[a-z_][a-z0-9_]*)\b")
+_REL = re.compile(rf"\b((?:{S}|public_data|canonical|metadata|validation|grid|proprietary)\.[a-z_][a-z0-9_]*)\b")
 
 
 def _code(sql):
@@ -125,8 +127,8 @@ def test_it_grants_exactly_the_four_writes_and_the_one_sequence():
             if p.strip() != "SELECT":
                 granted.setdefault(rel, set()).add(p.strip())
     assert granted == WRITES
-    assert re.findall(r"^\s*GRANT USAGE ON SEQUENCE (\S+) TO pgdt_engine;", code, re.M) == ["lab_data.run_registration_reg_id_seq"]
-    assert sorted(re.findall(r"[(]'(lab_data\.\w+)', '(\w+)'[)]", code[code.index("m080_declared_write"):code.index("m080_readable")])) == sorted(
+    assert re.findall(r"^\s*GRANT USAGE ON SEQUENCE (\S+) TO pgdt_engine;", code, re.M) == [f"{S}.run_registration_reg_id_seq"]
+    assert sorted(re.findall(rf"[(]'({S}\.\w+)', '(\w+)'[)]", code[code.index("m080_declared_write"):code.index("m080_readable")])) == sorted(
         (rel, p) for rel, ps in WRITES.items() for p in ps)
 
 
@@ -141,11 +143,11 @@ def test_no_create_no_comment_on_a_table_and_no_reassign():
 
 def test_the_four_policies_are_all_rows_and_no_other_is_made():
     code = _code(SQL)
-    made = re.findall(r"^\s*CREATE POLICY (\w+) ON lab_data\.(\w+) FOR (\w+) TO pgdt_engine (.+);$", code, re.M)
+    made = re.findall(rf"^\s*CREATE POLICY (\w+) ON {S}\.(\w+) FOR (\w+) TO pgdt_engine (.+);$", code, re.M)
     assert made == POLICIES
     assert len(re.findall(r"^\s*CREATE POLICY", code, re.M)) == 4
     for name, table, _, _ in POLICIES:
-        assert f"DROP POLICY IF EXISTS {name} ON lab_data.{table};" in code
+        assert f"DROP POLICY IF EXISTS {name} ON {S}.{table};" in code
         assert f"'{name}'" in code[code.index("these policies are missing") - 1200:], name
 
 
@@ -162,20 +164,20 @@ def test_the_read_list_is_the_estimates_and_names_the_module_that_reads_each():
     read -= {"exp_estimation.estimated_demand"}                       # the trial table: a trial is the research role's, by hand
     assert read == set(declared)
     assert not [r for r in declared if r.startswith(("validation.", "metadata.", "proprietary.", "grid."))]
-    assert _values("m080_declared_usage") == ["canonical", "lab_data", "public_data"]
+    assert _values("m080_declared_usage") == ["canonical", S, "public_data"]
     assert sorted({r.split(".")[0] for r in declared}) == _values("m080_declared_usage")
-    assert re.search(r"^GRANT USAGE ON SCHEMA canonical, lab_data, public_data TO pgdt_engine;$", SQL, re.M)
+    assert re.search(rf"^GRANT USAGE ON SCHEMA canonical, {S}, public_data TO pgdt_engine;$", SQL, re.M)
 
 
 def test_the_closing_assertions_are_there():
     code = _code(SQL)
     for message in ("cannot write what the estimate writes", "can write more than the estimate writes",
-                    "cannot use lab_data.run_registration_reg_id_seq", "can use or set sequences beyond",
+                    f"cannot use {S}.run_registration_reg_id_seq", "can use or set sequences beyond",
                     "cannot read relations the estimate reads", "can read relations the estimate does not read",
                     "cannot use schemas the estimate reads", "can use schemas the estimate does not read",
                     "holds a privilege on the schema proprietary", "holds a privilege on relations in proprietary",
                     "policies are missing or not all-rows",
-                    "as pgdt_engine lab_data.substation_master has", "as pgdt_engine lab_data.estimation_run has"):
+                    f"as pgdt_engine {S}.substation_master has", f"as pgdt_engine {S}.estimation_run has"):
         assert message in code, message
     writable = code[code.index("CREATE TEMP VIEW m080_writable"):]
     writable = writable[: writable.index(";")]
@@ -190,7 +192,7 @@ def test_the_header_carries_the_reversal_and_the_lock_note():
     header = SQL[: SQL.index("-- 0. the refusal")]
     assert "Reversal" in header and "DROP OWNED BY pgdt_engine;  DROP ROLE pgdt_engine;" in header
     for name, table, _, _ in POLICIES:
-        assert f"DROP POLICY {name} ON lab_data.{table};" in header, name
+        assert f"DROP POLICY {name} ON {S}.{table};" in header, name
     assert "no lock longer than 10 s" in header and "Flyway runs it in one transaction" in header
 
 

@@ -140,7 +140,7 @@ def test_without_the_role_the_routes_are_as_before(session, monkeypatch):
 
 # ---- pgdt_engine, the estimate's writer (db/migrate_080_engine_role.sql): the same route, its own file, and it may write
 
-ENGINE_DSN = "host=127.0.0.1 port=15432 dbname=lab_database user=pgdt_engine"
+ENGINE_DSN = "host=127.0.0.1 port=15432 dbname=warehouse user=pgdt_engine"
 
 
 @pytest.fixture
@@ -165,7 +165,7 @@ def test_the_engine_connects_over_its_own_file_and_never_dt_dsn_or_the_read_only
     monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
     assert client.dsn() == ENGINE_DSN
     assert client.text("SELECT 1") == "1" and engine == [ENGINE_DSN]
-    assert client.describe() == {"route": "dsn", "container": None, "role": "pgdt_engine", "database": "lab_database"}
+    assert client.describe() == {"route": "dsn", "container": None, "role": "pgdt_engine", "database": client.DEFAULT_DB}
 
 
 def test_the_engine_with_its_file_unset_stops_naming_the_setting_and_never_falls_back(engine, monkeypatch, tmp_path):
@@ -178,7 +178,7 @@ def test_the_engine_with_its_file_unset_stops_naming_the_setting_and_never_falls
 
 @pytest.mark.parametrize("content, why", [
     (ENGINE_DSN + " password=stand-in", "carries a password"),
-    ("postgresql://pgdt_engine:stand-in@127.0.0.1:15432/lab_database", "carries a password"),
+    ("postgresql://pgdt_engine:stand-in@127.0.0.1:15432/warehouse", "carries a password"),
     (RO_DSN, "not pgdt_engine"),
     (SUPER_DSN, "not pgdt_engine"),
 ])

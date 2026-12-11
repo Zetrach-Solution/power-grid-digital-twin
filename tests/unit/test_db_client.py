@@ -606,12 +606,12 @@ def test_the_dsn_route_ignores_the_role_settings(monkeypatch):
 def test_the_engine_role_runs_the_local_psql_on_its_own_dsn_and_never_docker_exec(recorded, monkeypatch, tmp_path):
     # the estimate (pipelines/persist_stage2_fy2024.py) loads through psql's \copy: as pgdt_engine that is the host's client on the DSN in
     # PGDT_ENGINE_DSN_FILE, with the write opt-in the estimate task sets beside it, whatever DT_DSN says
-    engine_dsn = "host=127.0.0.1 port=15432 dbname=lab_database user=pgdt_engine"
+    engine_dsn = "host=127.0.0.1 port=15432 dbname=warehouse user=pgdt_engine"
     f = tmp_path / "pgdt_engine.dsn"
     f.write_text(engine_dsn + "\n", encoding="utf-8")
     monkeypatch.setenv("DT_DB_ROLE", "pgdt_engine")
     monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
-    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:5432/lab_database")
+    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:5432/warehouse")
     monkeypatch.setenv("ALLOW_DB_WRITE", "1")
     monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
     client.psql(["-q", "-1", "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1"], capture_output=True)

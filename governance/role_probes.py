@@ -27,6 +27,17 @@ role exists, and are skipped, loudly, until then.
 import re
 import uuid
 
+from psycopg import sql as _sql
+
+# The estimates schema by the one constant that writes its physical name (dt/db/client.py): the engine's probes below name it through this.
+from dt.db.client import ESTIMATES_SCHEMA as ESTIMATES
+
+
+def _on_estimates(template):
+    """One probe on the estimates schema: each `{s}` in `template` is ESTIMATES, composed as a quoted identifier by psycopg.sql."""
+    return _sql.SQL(template).format(s=_sql.Identifier(ESTIMATES)).as_string(None)
+
+
 EST, PLAT = "pgdt_estimation", "pgdt_platform"
 CI_RO = "pgdt_ci_ro"
 # The published estimate's login (db/migrate_080): reads what the estimate reads, writes the estimate, its run records and the run registry,
@@ -62,8 +73,8 @@ READS = {
     EST: ("canonical", "grid", "lab_data", "public_data", "validation"),
     PLAT: ("canonical", "grid", "lab_data", "metadata", "public_data", "raw_data", "release",
            "staging", "validation"),
-    # the row-secured tables it reads (estimation_run, substation_master) are in lab_data; it reads relations of canonical and public_data too
-    ENGINE: ("lab_data",),
+    # the row-secured tables it reads (estimation_run, substation_master) are in the estimates schema; it reads canonical and public_data too
+    ENGINE: (ESTIMATES,),
 }
 
 # The only writes outside exp_estimation a role may hold: INSERT, and nothing else,
@@ -216,26 +227,26 @@ PROBES = {
         ("reads an input of the estimate", "ok",
          "SELECT count(*) FROM (SELECT 1 FROM canonical.substation_pv LIMIT 1) s;"),
         ("reads the register through its row policy", "ok",
-         "SELECT count(*) FROM (SELECT 1 FROM lab_data.substation_master LIMIT 1) s;"),
+         _on_estimates("SELECT count(*) FROM (SELECT 1 FROM {s}.substation_master LIMIT 1) s;")),
         ("deletes from the estimate", "ok",
-         "DELETE FROM lab_data.estimated_demand WHERE false;"),
+         _on_estimates("DELETE FROM {s}.estimated_demand WHERE false;")),
         ("inserts into the estimate", "ok",
-         "INSERT INTO lab_data.estimated_demand SELECT * FROM lab_data.estimated_demand WHERE false;"),
+         _on_estimates("INSERT INTO {s}.estimated_demand SELECT * FROM {s}.estimated_demand WHERE false;")),
         ("appends a run registration", "ok",
-         "INSERT INTO lab_data.run_registration SELECT * FROM lab_data.run_registration WHERE false;"),
+         _on_estimates("INSERT INTO {s}.run_registration SELECT * FROM {s}.run_registration WHERE false;")),
         ("writes a run record", "ok",
-         "UPDATE lab_data.estimation_run SET notes = notes WHERE false;"),
+         _on_estimates("UPDATE {s}.estimation_run SET notes = notes WHERE false;")),
         # tables, not views: an insert into a view that cannot be updated fails for that reason before any privilege is checked
         ("cannot write canonical", "denied",
          "INSERT INTO canonical.correction_log SELECT * FROM canonical.correction_log WHERE false;"),
         ("cannot write public_data", "denied",
          "INSERT INTO public_data.area_demand_by_voltage SELECT * FROM public_data.area_demand_by_voltage WHERE false;"),
-        ("cannot create a table in lab_data", "denied",
-         "CREATE TABLE lab_data._probe(x int);"),
+        ("cannot create a table in the estimates schema", "denied",
+         _on_estimates("CREATE TABLE {s}._probe(x int);")),
         ("cannot comment on the estimate (only its owner can)", "denied",
-         "COMMENT ON TABLE lab_data.estimated_demand IS 'probe';"),
+         _on_estimates("COMMENT ON TABLE {s}.estimated_demand IS 'probe';")),
         ("cannot promote a champion", "denied",
-         "INSERT INTO lab_data.champion SELECT * FROM lab_data.champion WHERE false;"),
+         _on_estimates("INSERT INTO {s}.champion SELECT * FROM {s}.champion WHERE false;")),
     ],
 }
 
