@@ -21,9 +21,14 @@ Usage:
   python dt/calib/p0_phantom_lf.py           rebuild; writes station_levels_v6.csv,
                                              national_verdict_v6.csv and the derived-constant
                                              record (dt.registry.derived)
-  python dt/calib/p0_phantom_lf.py --check   rebuild into a scratch directory, compare with the
-                                             files committed at HEAD, write nothing; exit 1 on any
-                                             difference
+  python dt/calib/p0_phantom_lf.py --check   rebuild into a scratch directory, compare
+                                             national_verdict_v6.csv and the constants with HEAD
+                                             and station_levels_v6.csv (untracked) with its pin in
+                                             artifacts/golden/fy2024.json; write nothing; exit 1 on
+                                             any difference
+
+The Airflow DAG pgdt_pipeline runs the rebuild as its task station_levels, before the estimate, so a host builds
+the estimate's level file itself (#846).
 """
 
 import pathlib
@@ -352,10 +357,21 @@ print(
 )
 print(f"[output] national_verdict_v6.csv -> {OUT[NATIONAL_VERDICT]}")
 if CHECK:
-    problems = _check.compare_files(OUT, _check.at_head(ROOT))
+    # national_verdict_v6.csv is tracked: compared with HEAD. station_levels_v6.csv is not (DATA_CONTRACT §5.4):
+    # compared with its pin in the golden reference, so the check runs where the file of record is absent (#846).
+    problems = _check.compare_files({NATIONAL_VERDICT: OUT[NATIONAL_VERDICT]}, _check.at_head(ROOT))
+    problems += _check.compare_pinned(
+        {STATION_LEVELS: OUT[STATION_LEVELS]}, _check.golden_pins(ROOT), ROOT
+    )
     problems += _check.compare_derived(
         _record.rebuilt,
         _check.head_json(ROOT, _derived.path("v6_5")),
         expected=["LF_REAL", "PLOAD_SCALE"],
     )
-    sys.exit(_check.report(problems, "p0_phantom_lf"))
+    sys.exit(
+        _check.report(
+            problems,
+            "p0_phantom_lf",
+            against="the files committed at HEAD and the golden reference's pin of station_levels_v6.csv",
+        )
+    )

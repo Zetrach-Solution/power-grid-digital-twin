@@ -179,6 +179,72 @@ def test_p0_is_wired_to_the_check_and_names_every_output_in_full():
     for m in re.finditer(r'"artifacts" / "out"', txt):
         assert txt[m.end():m.end() + 4] == ' / "', txt[m.start():m.end() + 30]
     assert not re.search(r"\.(glob|rglob|iterdir)\(|rmtree", txt)
-    # The baseline is HEAD, and both constants p0 derives must be rebuilt.
-    assert "_check.compare_files(OUT, _check.at_head(ROOT))" in txt and "head_json(ROOT" in txt
+    # The baseline is HEAD for the tracked report and the constants, the golden reference's pin for the untracked
+    # level file (#846), and both constants p0 derives must be rebuilt.
+    assert re.search(r"compare_files\(\s*\{NATIONAL_VERDICT: OUT\[NATIONAL_VERDICT\]\},\s*_check\.at_head\(ROOT\)", txt)
+    assert re.search(r"compare_pinned\(\s*\{STATION_LEVELS: OUT\[STATION_LEVELS\]\},\s*_check\.golden_pins\(ROOT\),\s*ROOT", txt)
+    assert "head_json(ROOT" in txt
     assert 'expected=["LF_REAL", "PLOAD_SCALE"]' in txt
+
+
+def test_the_level_file_is_untracked_and_pinned_by_the_golden_reference():
+    """#846: the check compares station_levels_v6.csv with its pin because no commit holds the file."""
+    assert rc.head_bytes(ROOT, "artifacts/out/station_levels_v6.csv") is None
+    assert re.fullmatch(r"[0-9a-f]{64}", rc.golden_pins(ROOT)["artifacts/out/station_levels_v6.csv"])
+
+
+def test_a_pinned_output_is_compared_with_its_pin_under_the_lf_rule(tmp_path):
+    from dt.registry.fingerprint import file_sha256
+
+    root = tmp_path / "repo"
+    record = root / "artifacts" / "out"
+    record.mkdir(parents=True)
+    rebuilt = _files(tmp_path / "scratch", **{"a.csv": "x,1\r\ny,2\r\n", "b.csv": "z\n", "d.csv": "w\n"})
+    pins = {"artifacts/out/a.csv": file_sha256(_files(tmp_path / "lf", **{"a.csv": "x,1\ny,2\n"}) / "a.csv", "lf"),
+            "artifacts/out/b.csv": "0" * 64, "artifacts/out/c.csv": "0" * 64}
+    assert rc.compare_pinned({record / "a.csv": rebuilt / "a.csv"}, pins, root) == []        # CRLF reads as LF, as the pin was taken
+    (record / "e.csv").write_bytes(b"e\n")
+    problems = dict(rc.compare_pinned({record / "b.csv": rebuilt / "b.csv", record / "c.csv": rebuilt / "c.csv",
+                                       record / "d.csv": rebuilt / "d.csv", record / "e.csv": record / "e.csv"}, pins, root))
+    assert problems["b.csv"].startswith("sha256 differs")
+    assert problems["c.csv"] == "not rebuilt"
+    assert problems["d.csv"] == "no pin to compare with"
+    assert problems["e.csv"] == "written over the file of record, not into scratch"
+
+
+def test_the_golden_pins_are_read_at_head_and_only_under_the_lf_rule(tmp_path):
+    repo = tmp_path / "repo"
+    golden = repo / "artifacts" / "golden"
+    golden.mkdir(parents=True)
+    (golden / "fy2024.json").write_text('{"_meta": {"inputs_hash_rule": "bytes"}, "inputs_sha256": {"a": "1"}}\n', encoding="utf-8")
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "c")
+    try:
+        rc.golden_pins(repo)
+    except ValueError as e:
+        assert "'lf'" in str(e)
+    else:
+        raise AssertionError("a reference under another rule must not be read as 'lf' pins")
+    (golden / "fy2024.json").write_text('{"_meta": {"inputs_hash_rule": "lf"}, "inputs_sha256": {"a": "1"}}\n', encoding="utf-8")
+    _git(repo, "commit", "-q", "-am", "lf")
+    assert rc.golden_pins(repo) == {"a": "1"}
+
+
+def test_a_path_of_record_linked_out_of_the_root_keeps_its_pin_key(tmp_path):
+    """The private data root may be mounted by a link under artifacts/out: the pin key is the path as named, not where the link points."""
+    import pytest
+
+    from dt.registry.fingerprint import file_sha256
+
+    root = tmp_path / "repo"
+    (root / "artifacts").mkdir(parents=True)
+    private = tmp_path / "private"
+    private.mkdir()
+    try:
+        (root / "artifacts" / "out").symlink_to(private, target_is_directory=True)
+    except OSError:
+        pytest.skip("this host cannot make a symbolic link")
+    rebuilt = _files(tmp_path / "scratch", **{"a.csv": "x,1\n"})
+    pins = {"artifacts/out/a.csv": file_sha256(rebuilt / "a.csv", "lf")}
+    assert rc.compare_pinned({root / "artifacts" / "out" / "a.csv": rebuilt / "a.csv"}, pins, root) == []

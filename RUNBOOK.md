@@ -6,14 +6,22 @@ What to run, in what order, and what to do when it goes wrong.
 
 The Airflow DAG `pgdt_pipeline` runs it every day at 07:00 Tokyo time; trigger it by hand for a run that replaces the estimate
 (docs/runbook/airflow_wsl.md, "Run `pgdt_pipeline`"). It runs the steps below as tasks, in
-this order and with these commands, from the Linux clone: the estimate (step 1) only when the run's param `estimate` is true, which
-is not the default, then the projection, the capture, a manual run of `pgdt_dbt`, the blind validation, the published figures, the
+this order and with these commands, from the Linux clone: the level file and the estimate (steps 0 and 1) only when the run's param
+`estimate` is true, which is not the default, then the projection, the capture, a manual run of `pgdt_dbt`, the blind validation, the published figures, the
 claims accounts and the contracts. Take and verify a restore point before a run with `estimate` true ("Taking a restore point"). Its
 last task saves the files the run changed in the clone (`docs/key_numbers.json`, the claims accounts in `docs/product/claims/`, the
 records in `artifacts/out/`) as one patch in the state folder and
 restores the clone; those changes reach main in a pull request, from a worktree of main with `git apply` and the patch. A run
 whose only change is the generation stamp of `docs/key_numbers.json` writes no patch. A kept patch shows as the check
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
+
+**The level file is built where the estimate runs (#846).** The estimate's level file, `artifacts/out/station_levels_v6.csv`,
+is per-station data and is not tracked. Its task `station_levels` rebuilds it with `python -m dt.calib.p0_phantom_lf` before
+the estimate, in this host's private data root, only when `estimate` is true. The same run writes `national_verdict_v6.csv` and the
+derived constants (`artifacts/calibration/v6_5.json`, whose `_meta.run_id` names the Airflow run); both reach main with the hand-back patch.
+Before the first run on a new host whose estimate depends on the rebuild, `python -m dt.calib.p0_phantom_lf --check` there compares a
+rebuild with the file's pin in `artifacts/golden/fy2024.json` and writes nothing. Explain a difference in the issue before you run the
+estimate.
 
 A run with `estimate` true whose inputs moved since the last registration is refused by the run registry until the param
 `accept_input_change` holds the reason, which is recorded with the run's registration (the registry's `run_registration.input_change`).
@@ -46,6 +54,7 @@ The commands are the fallback, run by hand in a checkout when Airflow is not ava
 over the same DSN file:
 
 ```bash
+DT_DB_CONTAINER=pgdt-db python -m dt.calib.p0_phantom_lf   # 0. the level file station_levels_v6.csv, before the estimate
 DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>" ALLOW_DB_WRITE=1 \
   python pipelines/persist_stage2_fy2024.py     # 1. estimate -> single source of truth
 DT_DB_CONTAINER=pgdt-db python pipelines/sync_canonical.py   # 2. project to canonical

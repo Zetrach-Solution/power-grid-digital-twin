@@ -8,8 +8,10 @@ it still reproduces the object of record. The proof is the same each time:
   exception; a hard kill leaves it behind in the temp directory;
 - compare with the files committed at HEAD, not with the working tree, so an edited but
   uncommitted file cannot pass. CSVs are compared byte for byte, as checked out on this
-  host (see `head_bytes`). Derived constants are compared field by field, and every
-  constant the generator derives must be there;
+  host (see `head_bytes`). A file that left Git for the private data root is compared with
+  its pin in the golden reference as committed at HEAD (`compare_pinned`). Derived
+  constants are compared field by field, and every constant the generator derives must be
+  there;
 - report every difference, write nothing to the repository, and exit non-zero if there
   is one.
 
@@ -24,6 +26,7 @@ Some objects of record are database tables, not committed files. For those,
 import atexit
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -129,6 +132,45 @@ def compare_files(outputs, committed):
                 problems.append(
                     (name, f"bytes differ: rebuilt sha256 {_sha(a)}…, committed {_sha(old)}…")
                 )
+    return problems
+
+
+GOLDEN = "artifacts/golden/fy2024.json"  # the golden reference: inputs_sha256 pins the files that left Git
+
+
+def golden_pins(root, golden=GOLDEN):
+    """{path relative to `root`: sha256} of the golden reference as committed at HEAD. Its pins are taken under
+    the "lf" rule (dt/registry/fingerprint.py); a reference under another rule raises."""
+    ref = head_json(root, golden)
+    if ref.get("_meta", {}).get("inputs_hash_rule") != "lf":
+        raise ValueError(f"{golden} at HEAD does not pin its inputs under the 'lf' rule")
+    return dict(ref.get("inputs_sha256", {}))
+
+
+def compare_pinned(outputs, pins, root):
+    """[(file name, what differs)] for outputs that git does not track: each rebuilt file is compared with its pin
+    (sha256 under the "lf" rule), the form the private data root holds it in (governance/data_files.py, PRIVATE).
+    Like compare_files, a rebuild written over the file of record, a missing rebuild and a missing pin are
+    reported. `outputs` is {path of record: rebuilt path}; `pins` maps a path relative to `root` to its sha256."""
+    from dt.registry.fingerprint import file_sha256
+
+    problems = []
+    for old_path, new_path in outputs.items():
+        old_path, new_path = pathlib.Path(old_path), pathlib.Path(new_path)
+        name = old_path.name
+        if new_path.resolve() == old_path.resolve():
+            problems.append((name, "written over the file of record, not into scratch"))
+            continue
+        # the key is the path as named, never resolved: the private data root may be reached through a link out of `root`
+        rel = pathlib.Path(os.path.relpath(old_path, root)).as_posix()
+        pin = pins.get(rel)
+        got = file_sha256(new_path, "lf")
+        if got is None:
+            problems.append((name, "not rebuilt"))
+        elif pin is None:
+            problems.append((name, "no pin to compare with"))
+        elif got != pin:
+            problems.append((name, f"sha256 differs: rebuilt {got[:16]}…, pinned {pin[:16]}…"))
     return problems
 
 
