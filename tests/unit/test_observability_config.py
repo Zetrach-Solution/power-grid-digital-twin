@@ -46,8 +46,9 @@ def _exec_start(unit):
     return next(v for k, v in _service(unit) if k == "ExecStart")
 
 
-def test_the_folder_holds_the_three_files_and_the_template_and_no_secret():
-    assert sorted(p.name for p in OBS.iterdir()) == ["otelcol-gateway.yaml", "prometheus.yml", "rules.yaml", "web-config.template.yml"]
+def test_the_folder_holds_the_four_files_and_the_two_templates_and_no_secret():
+    assert sorted(p.name for p in OBS.iterdir()) == ["alertmanager.yml", "healthchecks.scrape.template.yml", "otelcol-gateway.yaml",
+                                                     "prometheus.yml", "rules.yaml", "web-config.template.yml"]
     template = yaml.safe_load((OBS / "web-config.template.yml").read_text(encoding="utf-8"))
     assert list(template) == ["basic_auth_users"] and list(template["basic_auth_users"]) == ["pgdt"]
     assert template["basic_auth_users"]["pgdt"].startswith("$2y$10$REPLACE")                       # a placeholder, never a real hash
@@ -65,6 +66,28 @@ def test_prometheus_scrapes_only_the_loopback_and_reads_the_rules():
     own = next(job for job in PROMETHEUS["scrape_configs"] if job["job_name"] == "prometheus")
     assert own["basic_auth"] == {"username": "pgdt", "password_file": "client.password"}           # the store asks its own login
     assert set(PROMETHEUS["otlp"]["promote_resource_attributes"]) < SIX                             # the environment and the audience
+    assert PROMETHEUS["scrape_config_files"] == ["healthchecks.scrape.yml"]                          # on the host, never in the repository
+    assert PROMETHEUS["alerting"] == {"alertmanagers": [{"basic_auth": {"username": "pgdt", "password_file": "client.password"},
+                                                         "static_configs": [{"targets": ["127.0.0.1:19093"]}]}]}
+
+
+def test_the_healthchecks_scrape_is_a_template_with_placeholders_over_https():
+    template = yaml.safe_load((OBS / "healthchecks.scrape.template.yml").read_text(encoding="utf-8"))
+    [job] = template["scrape_configs"]
+    assert job["job_name"] == "healthchecks" and job["scheme"] == "https"
+    assert job["static_configs"] == [{"targets": ["healthchecks.io"]}]
+    assert job["metrics_path"] == "/projects/REPLACE-project-uuid/metrics/REPLACE-read-only-key"     # a placeholder, never a real key
+
+
+def test_alertmanager_routes_only_incident_alerts_to_the_github_receiver():
+    am = yaml.safe_load((OBS / "alertmanager.yml").read_text(encoding="utf-8"))
+    assert am["route"]["receiver"] == "none" and am["route"]["group_by"] == ["alertname"]
+    assert am["route"]["routes"] == [{"matchers": ['incident="data-check"'], "receiver": "github-issues"}]
+    receivers = {r["name"]: r for r in am["receivers"]}
+    assert receivers["none"] == {"name": "none"}
+    assert receivers["github-issues"]["webhook_configs"] == [{"url": "http://pgdt-alert-github:9393/v1/receiver", "send_resolved": True}]
+    incidents = {r["alert"]: r for g in RULES["groups"] if g["name"] == "pgdt-incidents" for r in g["rules"]}
+    assert {r["labels"]["incident"] for r in incidents.values()} == {"data-check"}                  # every incident alert has a route
 
 
 def test_the_store_unit_listens_on_the_loopback_with_its_otlp_receiver_retention_and_login():
@@ -116,13 +139,20 @@ def test_the_allowlist_keeps_exactly_the_six_attributes_on_the_pipeline_that_rec
         assert p["processors"][0] == "memory_limiter" and p["processors"][-1] == "batch" and p["exporters"] == ["otlphttp/prometheus"]
 
 
-def test_every_alert_names_its_healthchecks_check_and_the_groups_are_the_issues():
+def test_every_alert_names_its_healthchecks_check_or_its_incident_and_the_groups_are_the_issues():
     groups = {g["name"]: g["rules"] for g in RULES["groups"]}
-    assert list(groups) == ["pgdt-platform-esi", "pgdt-slo-members"]
-    alerts = [r for rules in groups.values() for r in rules if "alert" in r]
+    assert list(groups) == ["pgdt-platform-esi", "pgdt-slo-members", "pgdt-incidents"]
+    alerts = [r for name, rules in groups.items() if name != "pgdt-incidents" for r in rules if "alert" in r]
     assert len(alerts) == 5
     for rule in alerts:
-        assert re.fullmatch(r"[a-z0-9-]+", rule["labels"]["check"]), rule["alert"]
+        assert re.fullmatch(r"[a-z0-9-]+", rule["labels"]["check"]) and "incident" not in rule["labels"], rule["alert"]
+    incidents = {r["alert"]: r for r in groups["pgdt-incidents"]}
+    assert set(incidents) == {"PgdtVerifyDown", "PgdtVerifyUnseen"}
+    for rule in incidents.values():                                       # no `check`: availability_ping.py never pings pgdt-verify too
+        assert rule["labels"] == {"incident": "data-check"}, rule["alert"]
+    assert incidents["PgdtVerifyDown"]["expr"] == 'hc_check_up{job="healthchecks", name="pgdt-verify"} == 0'
+    assert incidents["PgdtVerifyUnseen"]["expr"] == 'absent(hc_check_up{job="healthchecks", name="pgdt-verify"})'
+    assert incidents["PgdtVerifyUnseen"]["for"] == "30m"
     platform = {r["alert"]: r for r in groups["pgdt-platform-esi"]}
     assert all(r["for"] == "10m" for r in platform.values()) and len(platform) == 3
     exprs = " ".join(r["expr"] for r in platform.values())
@@ -161,6 +191,29 @@ def test_the_units_are_written_disabled_with_a_memory_limit_and_no_docker():
     assert run.split("exec ", 1)[1] == ("%h/.local/lib/pgdt/otelcol-contrib/otelcol-contrib "
                                         "--config=%h/pgdt/repo/conf/observability/otelcol-gateway.yaml'")
     assert "export PGDT_PROMETHEUS_PASSWORD XDG_RUNTIME_DIR=%t;" in run
+
+
+def test_the_alert_containers_publish_only_the_routers_loopback_port_and_read_their_secrets_from_files():
+    """Decision 0076: the receiver on the Docker network pgdt-alerts alone, the router on 127.0.0.1:19093 behind the store's login with its
+    gossip listener off; the token and the images are host settings, the token mounted read-only and never on a command line."""
+    services = DECLARED[ht.SVC_HOST_SERVICES]
+    assert list(services["incident issue receiver"]["units"]) == ["pgdt-alert-github.service"]
+    assert list(services["alert router"]["units"]) == ["pgdt-alertmanager.service"]
+    receiver, router = _exec_start("pgdt-alert-github.service"), _exec_start("pgdt-alertmanager.service")
+    for run in (receiver, router):
+        assert "--network pgdt-alerts" in run and "--pull never" in run and "exit 1" in run
+    assert "--publish" not in receiver
+    assert re.findall(r"--publish (\S+)", router) == ["127.0.0.1:19093:9093"]
+    for name in ("PGDT_ALERT_GITHUB_IMAGE", "PGDT_ALERT_GITHUB_TOKEN_FILE", "PGDT_ALERTMANAGER_IMAGE"):
+        assert name in ht.host_setting_names() and f'"$$(pgdt_setting {name})"' in receiver + router, name
+    assert '--volume "$$token":/run/secrets/github-token:ro' in receiver and "-authtoken-file=/run/secrets/github-token" in receiver
+    assert "-alertlabel=incident/data-check" in receiver and "-enable-auto-close" in receiver
+    assert '--volume "$$web":/etc/alertmanager/web-config.yml:ro' in router and "--web.config.file=/etc/alertmanager/web-config.yml" in router
+    assert "%h/pgdt/repo/conf/observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" in router
+    assert router.endswith("--cluster.listen-address='")                                           # empty: no gossip listener
+    for unit in ("pgdt-alert-github.service", "pgdt-alertmanager.service"):
+        assert dict(_service(unit))["MemoryMax"] == "128M" and ("Restart", "on-failure") in _service(unit), unit
+        assert unit not in ht.enabled_host_timers(DECLARED, "svc"), unit                              # enabled by hand
 
 
 @pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="the unit's shell line runs on a POSIX host")

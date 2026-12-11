@@ -1,7 +1,8 @@
-# The rules of the one metrics store (decision 0058 point 1): evaluated by Prometheus (conf/observability/prometheus.yml), with no
-# Alertmanager. A firing alert is read from its ALERTS series; slice 4 of E28 makes orchestration/availability_ping.py the bridge, pinging the
-# Healthchecks check each alert's label `check` names (decision 0058 point 3: Healthchecks.io stays the only alert channel). Those two checks
-# are slice 4's to add to orchestration/healthchecks_sync.py CHECKS; until then a firing alert is seen only in the store.
+# The rules of the one metrics store (decision 0058 point 1): evaluated by Prometheus (conf/observability/prometheus.yml). An alert of the
+# first two groups is read from its ALERTS series; slice 4 of E28 makes orchestration/availability_ping.py the bridge, pinging the
+# Healthchecks check each alert's label `check` names (decision 0058 point 3). Those two checks are slice 4's to add to
+# orchestration/healthchecks_sync.py CHECKS; until then such an alert is seen only in the store. An alert of the group pgdt-incidents has
+# the label `incident` and no `check`: Alertmanager routes it into a GitHub issue (decision 0076, conf/observability/alertmanager.yml).
 # Checked by tests/unit/test_observability_config.py, and by `promtool check rules` where promtool is installed.
 groups:
   # The ESI host, from the gateway collector's hostmetrics receiver, and every scrape target's `up`.
@@ -60,3 +61,21 @@ groups:
         labels: {check: members-slo}
         annotations:
           summary: "{{ $labels.job }} ({{ $labels.deployment_environment_name }}) p95 is {{ $value | humanizeDuration }}, over 250 ms"
+
+  # Incident issues (decision 0076): a production check's state as Healthchecks judges it (hc_check_up, scraped by the job healthchecks of
+  # healthchecks.scrape.yml), so the check keeps its one pinger. Down is a /fail ping or a ping later than the check's grace; unseen is a
+  # store that has read no state of the check for 30 minutes, so a broken scrape opens an issue too. The label `incident` is the issue's
+  # label after `incident/`.
+  - name: pgdt-incidents
+    rules:
+      - alert: PgdtVerifyDown
+        expr: hc_check_up{job="healthchecks", name="pgdt-verify"} == 0
+        labels: {incident: data-check}
+        annotations:
+          summary: "Healthchecks holds pgdt-verify down: the nightly data check failed or did not report in time"
+      - alert: PgdtVerifyUnseen
+        expr: absent(hc_check_up{job="healthchecks", name="pgdt-verify"})
+        for: 30m
+        labels: {incident: data-check}
+        annotations:
+          summary: "the metrics store has read no state of pgdt-verify from Healthchecks for 30 minutes"

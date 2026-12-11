@@ -1185,6 +1185,26 @@ Every push to main builds `pgdt-api` and `pgdt-web` from that commit, once, on t
 
 A run of `gates` or `build images` that a push to main started and that ends red (failure, timed out, or failed to start) opens one GitHub issue labelled `incident/main-red`, titled `Red on main: <workflow name>`, with the run's URL, the head commit, the failed jobs and the last 30 lines of the failed log; while that issue is open, a further red run of the same workflow adds a comment to it instead. The next green push run of that workflow closes it, with a comment naming the green commit. A cancelled or skipped run, and a manual dispatch, change nothing. The workflow is `.github/workflows/incident_main_red.yml` (`workflow_run`, GitHub-hosted, its token limited to `issues: write`, `contents: read` and `actions: read`; issue #747). Apache DevLake reads the label as its DORA incident source (`orchestration/devlake/dora.yml`, `dora.incidents`): change failure rate, and time to restore as the issue's closed time minus its created time. Decision 0066, item 8, records that an earlier RUNBOOK named this workflow before it was committed; it is committed from issue #747.
 
+### A red production check (decision 0076)
+
+A production check that Healthchecks holds down (a `/fail` ping, or no ping within its grace) opens one GitHub issue labelled `incident/<kind>`; the first is `pgdt-verify`, the nightly data check, as `incident/data-check`. The metrics store of pgdt-svc reads every check's state from Healthchecks' Prometheus endpoint (`hc_check_up`; Healthchecks stays the check's one pinger), the group `pgdt-incidents` of `conf/observability/rules.yaml` fires `PgdtVerifyDown`, or `PgdtVerifyUnseen` when the store has read no state of the check for 30 minutes, and Alertmanager (`conf/observability/alertmanager.yml`) routes only alerts labelled `incident` to m-lab's `alertmanager-github-receiver`. While the issue is open a repeat makes no second issue; when the check is up again the issue is closed. Healthchecks' own e-mail stays.
+
+| unit | listens on | runs | memory |
+|---|---|---|---|
+| `pgdt-alert-github.service` | nothing published: port 9393 on the Docker network `pgdt-alerts` only | the image `PGDT_ALERT_GITHUB_IMAGE`, the token file `PGDT_ALERT_GITHUB_TOKEN_FILE` mounted read-only | `MemoryMax=128M` |
+| `pgdt-alertmanager.service` | `127.0.0.1:19093`, behind the metrics store's login; no cluster listener | the image `PGDT_ALERTMANAGER_IMAGE`, `conf/observability/alertmanager.yml`, state in the volume `pgdt-alertmanager-data` | `MemoryMax=128M` |
+
+**Setup**, as `pgdt-svc`, once the metrics store runs ("Observability on ESI (decision 0058)"). The Lead places the credentials:
+
+1. A fine-grained GitHub token, this repository alone, `Issues: read and write` and nothing else, into a file outside every git repository (`install -m 600 /dev/null ~/.config/pgdt/secrets/alert_github_token`, then the token, one line). Create the label `incident/data-check` on the repository.
+2. Healthchecks' read-only API key of the project: `install -m 600 ~/pgdt/repo/conf/observability/healthchecks.scrape.template.yml ~/.config/pgdt/prometheus/healthchecks.scrape.yml`, then the project's id and that key in place of the two placeholders.
+3. Pull both images and pin them by digest in the host env file: `PGDT_ALERTMANAGER_IMAGE=quay.io/prometheus/alertmanager@sha256:...`, `PGDT_ALERT_GITHUB_IMAGE=<the receiver's image>@sha256:...`, and `PGDT_ALERT_GITHUB_TOKEN_FILE=<the token file>`.
+4. `bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc` (the units written), then `systemctl --user enable --now pgdt-alert-github.service pgdt-alertmanager.service` and `systemctl --user reload pgdt-prometheus.service`.
+
+**Accept it** on the development host first, as a dry run: `ss -ltn` shows only `127.0.0.1:19093` new; `hc_check_up{job="healthchecks"}` has a series per check; a forced red of `pgdt-verify` (a `/fail` ping by hand) opens one `incident/data-check` issue within the hour; a second `/fail` before it is up again opens no second issue; a success ping closes it. Record the result in the pull request's thread.
+
+**Retire** with decision 0076: the two units, `alertmanager.yml`, the scrape template, the group `pgdt-incidents` and Prometheus's `alerting` and `scrape_config_files` blocks leave in one pull request; then `systemctl --user disable --now` both units and revoke the token.
+
 ## Promoting to the members' site (2026-11-24)
 
 A promotion is a record first: the release tag, a production deployment record in the GitHub environment `production`, its status and, for `grid`, the `pgdt-api` and `pgdt-web` digests it deploys (`.github/workflows/promote.yml`, `conf/deploy/promote.py`, [#343](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/343); decision 0051, slice 5). Actions > promote > Run workflow, from `main` (a dispatch from any other branch runs no job). The job that writes records runs on the `deploy-staging` runner, which writes the image records and so has `PGDT_IMAGE_RECORDS`; `status` runs on the runner pool on ESI.
@@ -2897,6 +2917,7 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-airflow.service` | `orchestration/wsl/start_airflow.sh`; the UI on 127.0.0.1 at `PGDT_AIRFLOW_API_PORT` | written; enabled below |
 | `pgdt-mlflow.service` | `orchestration/wsl/start_mlflow.sh` | written, never enabled |
 | `pgdt-prometheus.service`, `pgdt-otelcol.service` | the metrics store and its gateway collector, native binaries ("Observability on ESI (decision 0058)") | written; enabled by hand in that section |
+| `pgdt-alert-github.service`, `pgdt-alertmanager.service` | the incident issue receiver and the alert router, containers ("Incident issues", decision 0076) | written; enabled by hand in that section |
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
 | `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
 | `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly restore to the end of the archive into `pgdt_wh_drill` | written disabled until the Lead has run it once |
@@ -3066,8 +3087,9 @@ Clearing the slot).
 The one metrics store (decision 0058, to-do E28): Prometheus 3 of `pgdt-svc` keeps the host's metrics and the members' API's request
 metrics for 35 days or 10 GB, whichever comes first, and evaluates the rules of `conf/observability/rules.yaml`. A gateway collector
 (OpenTelemetry Collector Contrib) in the same account takes OTLP on a Unix socket and the host's own metrics, and writes them to the
-store's OTLP receiver. There is no Alertmanager: Healthchecks.io stays the only alert channel, and a firing alert is read from the
-store's `ALERTS` series (slice 4 of E28 bridges it to Healthchecks through `orchestration/availability_ping.py`).
+store's OTLP receiver. A firing alert is read from the store's `ALERTS` series (slice 4 of E28 bridges it to Healthchecks through
+`orchestration/availability_ping.py`); only an alert labelled `incident` goes through Alertmanager into a GitHub issue ("Incident
+issues", decision 0076).
 
 | unit | listens on | runs | memory |
 |---|---|---|---|
@@ -3110,7 +3132,8 @@ fires `PgdtTargetDown` (`up == 0`) within about 10 minutes. Record the result in
 and any scrape target down, each for 10 minutes; group `pgdt-slo-members`, the members' API's 5xx ratio and p95 from
 `http_server_request_duration_seconds` without `/healthz` and `/v1/export/*`, the fast burn of objective 1 of "Service levels"
 (14.4 times the budget over 1 hour and 5 minutes, at least 20 requests in the hour) and a p95 over 250 ms for 15 minutes (objective 2).
-Every alert's label `check` names the Healthchecks check slice 4 pings. After a change to the rules, `systemctl --user reload
+Every alert of those two groups has a label `check` that names the Healthchecks check slice 4 pings; the group `pgdt-incidents` is
+"Incident issues". After a change to the rules, `systemctl --user reload
 pgdt-prometheus.service` once the clone is at the change.
 
 **Not yet**: the agent collectors of `pgdt-prd`, `pgdt-stg` and the personal account, the ACL that opens the socket's folder to them, and

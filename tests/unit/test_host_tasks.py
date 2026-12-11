@@ -1293,7 +1293,8 @@ def test_the_metrics_store_and_its_gateway_collector_are_the_role_svcs_last_serv
     configuration is conf/observability/, read from the clone; tests/unit/test_observability_config.py holds its content."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[-3:] == ["pgdt-prometheus.service", "pgdt-otelcol.service", "pgdt-svc-runner.service"]   # then the deploy runner (decision 0073)
+    assert list(svc)[-5:] == ["pgdt-prometheus.service", "pgdt-otelcol.service",                   # then the alert containers (decision 0076)
+                              "pgdt-alert-github.service", "pgdt-alertmanager.service", "pgdt-svc-runner.service"]   # and the deploy runner (0073)
     for role in ("user", "prd"):
         assert not {"pgdt-prometheus.service", "pgdt-otelcol.service"} & set(ht.user_host_units(d, role)), role
     for name, unit in (("metrics store", "pgdt-prometheus.service"), ("gateway collector", "pgdt-otelcol.service")):
