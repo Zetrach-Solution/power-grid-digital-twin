@@ -3,9 +3,11 @@
 # One line per version: version|old_sha16|new_sha16|reason. old is the digest metadata.schema_migrations records (sha256 of the file with
 # CRLF read as LF, first 16 hex digits), new the digest of the file as committed now. An edit may land here only when it changes no statement:
 # a comment, or the text of a message the file raises. The pull request that edits the file adds its line, and its review checks both.
-# One other edit may land: a statement of a version that no database records as applied (neither metadata.schema_migrations nor Flyway's
-# history), changed only where the old file raised an error, so any database the old file could have run on gets the same effect from the new one.
-# --repair skips such a line as not applied; the line is the record of the edit. Its reason says which case it is.
+# One exception admits a changed statement, and only this one: the version is above Flyway's baseline (072, db/flyway/warehouse.toml), no
+# database records it as applied (neither metadata.schema_migrations nor Flyway's history), and the old statement raised where the new one
+# does not, so any database the old file could have run on gets the same effect from the new one. Its reason starts "statement of a version
+# applied nowhere"; --repair skips the line as not applied, and the line is the record of the edit.
+# Lead approval 2026-12-11 for #552 (PR #818); recorded in decision 0064's log.
 #
 # python db/apply_migrations.py --repair moves a version's recorded digest from old to new only where the database records old and the file
 # hashes to new, every version in one transaction or none. Until it has run, --verify and --status show

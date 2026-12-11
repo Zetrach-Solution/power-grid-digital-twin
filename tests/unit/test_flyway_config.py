@@ -341,7 +341,7 @@ def test_every_migration_above_the_warehouse_baseline_guards_a_schema_that_may_n
 @pytest.mark.parametrize("sql, expected", [
     # migrate_073 as #552's rehearsal ran it: proprietary reaches has_schema_privilege
     ("SELECT string_agg(s, ', ') INTO bad FROM (VALUES ('validation'), ('proprietary')) v(s)\n"
-     " WHERE s NOT IN ('lab_data') AND (has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE'));", 3),
+     " WHERE (has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE'));", 3),
     # migrate_079 before #552: to_regnamespace in an AND, which the planner may evaluate after the call
     ("SELECT 1 FROM (VALUES ('validation'), ('proprietary')) s(nsp)\n"
      " WHERE to_regnamespace(s.nsp) IS NOT NULL AND (has_schema_privilege('r', s.nsp, 'USAGE'));", 1),
@@ -351,7 +351,7 @@ def test_every_migration_above_the_warehouse_baseline_guards_a_schema_that_may_n
     ("REVOKE ALL ON ALL TABLES IN SCHEMA proprietary FROM r;", 1),
     # the guarded forms
     ("SELECT string_agg(s, ', ') INTO bad FROM (VALUES ('validation'), ('proprietary')) v(s)\n"
-     " WHERE s NOT IN ('lab_data')\n   AND CASE WHEN to_regnamespace(s) IS NULL THEN false\n"
+     " WHERE CASE WHEN to_regnamespace(s) IS NULL THEN false\n"
      "            ELSE has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE') END;", 0),
     ("SELECT 1 FROM pg_namespace n WHERE n.nspname IN ('validation', 'proprietary') AND has_schema_privilege('r', n.oid, 'USAGE');", 0),
     ("DO $$\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary') THEN\n"
