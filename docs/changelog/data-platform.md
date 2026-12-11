@@ -6,6 +6,10 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Fixed
+- **`restore_drill.py --rehearse-handover` pins the Flyway image by digest** (#552). The pin shipped empty in 0.6.1, so the
+  rehearsal refused before restoring anything; a unit test now refuses an unpinned image in CI.
+
 ## [data-platform-0.6.1] - 2026-12-11
 
 The warehouse's restore drill can rehearse the Flyway handover on its throwaway copy, so the handover reaches the warehouse of

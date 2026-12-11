@@ -1006,6 +1006,12 @@ def test_the_handover_rehearsal_is_refused_without_pgbackrest(monkeypatch):
         assert e.value.code == 2
 
 
+def test_the_repository_pins_the_flyway_image_by_digest():
+    # 2026-12-11: the pin shipped empty and #552's first rehearsal on ESI stopped at it; CI now refuses an unpinned image instead.
+    assert d.flyway_pinned(), "FLYWAY_DIGEST must be the sha256 of flyway/flyway:<FLYWAY_VERSION>'s image index"
+    assert d.FLYWAY_IMAGE.endswith("@sha256:" + d.FLYWAY_DIGEST)
+
+
 def test_the_handover_rehearsal_refuses_an_unpinned_flyway_image_before_anything_runs(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(d, "FLYWAY_DIGEST", "")
     docker = HandoverDocker()

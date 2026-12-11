@@ -804,9 +804,10 @@ def wh_sql_pair(container, sql, key):
 
 HANDOVER = HERE.parent / "flyway" / "handover_warehouse.sql"
 FLYWAY_VERSION = "13.13.0"                       # orchestration/host/install_user_env.sh's FLYWAY_VERSION (a test holds them equal)
-# The digest of the official image flyway/flyway:<FLYWAY_VERSION> on Docker Hub (`docker buildx imagetools inspect flyway/flyway:13.13.0`). Until it is
-# written here, --rehearse-handover refuses before anything is restored: the rehearsal never runs an image by its tag alone.
-FLYWAY_DIGEST = ""
+# The digest of the official image flyway/flyway:<FLYWAY_VERSION> on Docker Hub: its OCI image index (amd64 and arm64), as
+# `docker buildx imagetools inspect flyway/flyway:13.13.0` prints it (read 2026-12-11). A version bump changes both lines together; an
+# empty or malformed digest makes --rehearse-handover refuse before anything is restored, and a unit test refuses it first.
+FLYWAY_DIGEST = "53b3979ee3928ffab3019aadac89704dc939d54489e02dc3a600d86a4afb110c"
 FLYWAY_IMAGE = f"flyway/flyway:{FLYWAY_VERSION}@sha256:{FLYWAY_DIGEST}"
 FLYWAY_PASSWORD_ENV = "FLYWAY_PASSWORD"          # Flyway reads its password from this environment name; only the name is on the command line
 FLYWAY_SQL, FLYWAY_CONF = "/flyway/sql", "/flyway/conf/warehouse.toml"
