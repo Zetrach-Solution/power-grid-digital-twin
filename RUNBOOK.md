@@ -1957,6 +1957,14 @@ the deploy log names as the one before: its pins and its two volumes (database a
 loads, restores and builds nothing; a target whose image or volume is gone is refused (deploy its bundle again). `show` prints what is
 served (or that nothing is, after a failed first deploy), what a rollback would serve, and the staging volumes neither uses.
 
+**Deploy the API and web images by digest (used once slice 2 of #497 publishes images).** `uv run ... staging_deploy.py images --api
+ghcr.io/<owner>/pgdt-api@sha256:<digest> --web ghcr.io/<owner>/pgdt-web@sha256:<digest>` refuses a reference without `@sha256:`,
+verifies each digest's build provenance with `gh attestation verify oci://<ref> --repo Zetrach-Solution/power-grid-digital-twin`
+and refuses on a failure before anything is pulled, pulls both by digest, and serves them in place of the served release's API and
+web pins: the database, its pin and its two volumes stay as served. The probe asks `/healthz` on https://localhost:18443 for 200 with a body
+that is not empty, and `/api/v1/copy` for 200; a failed probe serves the previous pins again. The deploy log line is action `images`,
+with the tag `img-<hash of the two digests>`, so `rollback` goes back to the pins served before it.
+
 **Reach it.** From the Lead's PC, on the VPN, with the PC's own free port on the left (18443 is the Windows staging there):
 
 ```bash
