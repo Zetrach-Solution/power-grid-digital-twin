@@ -18,8 +18,9 @@ gives; a red task skips the ones after it.
 7. **key_numbers**: `dt/publish/gen_key_numbers.py`, the published figures. It reads the publication database (`pgdt_pub`) with the role
    `pub_api_ro`, from the DSN in PGDT_PUB_DSN_RO (see "The publication database's DSN").
 8. **claims_accounts**: `dt/publish/claims_check.py --render`, the claims accounts (`docs/product/claims/*.md`) rewritten from their templates
-   and the key_numbers.json task 7 wrote. They are views of that file, and a stale one makes contract C19 red (its unit test compares them).
-9. **check_contracts**: `governance/check_contracts.py`, the gates.
+   and the key_numbers.json task 7 wrote. They are views of that file, so this step keeps them from going stale; the claims unit test, which compares them, runs in the
+   hand-back pull request's unit job.
+9. **check_contracts**: `governance/check_contracts.py`, the gates (data checks; the unit suite is not run here).
 10. **hand_back**: Airflow's teardown of the run, with sync_clone as its setup (`as_teardown(setups=sync)`, trigger rule all_done_setup_success):
    once every task before it has ended, it runs whatever they did, as long as sync_clone succeeded; after a red sync_clone it does not run and
    leaves the clone as it is. Tasks 2, 6, 7 and 8 rewrite tracked files of the clone (`artifacts/out/persist_stage2_summary.csv`,

@@ -63,8 +63,8 @@ Full national run: roughly 25–40 minutes, ~55 million rows.
 
 Step 4b rewrites the claims accounts from their templates (`docs/product/claims/*.tpl.md`, the product manager's) and the
 `docs/key_numbers.json` step 4 wrote; they reach main in the same pull request. Only the pipeline renders: `governance/verify.py` runs
-`python dt/publish/claims_check.py --check`, which names the first line of an account that differs from its rendering, and contract
-C19's unit tests make the same comparison.
+`python dt/publish/claims_check.py --check`, which names the first line of an account that differs from its rendering, and the unit
+tests make the same comparison.
 
 ## Changing the map
 
@@ -777,9 +777,9 @@ archive has been tried ("The Keycloak backup").
 
 In CI, for a pull request (`GITHUB_EVENT_NAME=pull_request`), `check_contracts.py` cuts C1, C2, C30, C33 and C34 (`contract_scope.STATE_CONTRACTS`); `--skip-state` does the same by hand.
 They check what the database holds and read nothing from the repository's code except the judgement modules `flow_year.py` and `hold_rows.py`, which have their own unit tests
-(`test_flow_year.py`, `test_hold_rows.py`, run by C19 on every pull request). A code pull request does not write the database, so it cannot change their answer.
+(`test_flow_year.py`, `test_hold_rows.py`, run by the unit job on every pull request). A code pull request does not write the database, so it cannot change their answer.
 They run in full wherever the database can have changed: `verify.py` (after a write, in the slots, and in the daily 05:00 run on the main checkout) and the daily 05:00 run of `pgdt_verify`. The database job of `gates.yml` also runs on a push to main, and since 2026-11-27 gives `--skip-state` there: the same rule, applied to what the merge brought (`contract_scope.change_base`, the push's previous head), so a merge that touches none of their inputs does not run them (55 of the last 60 merges; 1,269 s of a 1,669 s push run). A push with no previous head lists nothing and runs them. `verify.py` sets `PGDT_CONTRACTS_FULL=1`, which wins over a `GITHUB_EVENT_NAME` inherited from a shell.
-A pull request that changes a state contract itself (the runner, the cut, `dt/db/`, or a module a state section imports, found in its source: `state_inputs()`) runs them, and so does one whose change cannot be listed. C15 and the unit tests (C19) run on every pull request. A cut contract is still counted, so C27 holds, and its line says "database state, not run on a pull request".
+A pull request that changes a state contract itself (the runner, the cut, `dt/db/`, or a module a state section imports, found in its source: `state_inputs()`) runs them, and so does one whose change cannot be listed. C15 runs on every pull request, and the unit job runs the unit tests. A cut contract is still counted, so C27 holds, and its line says "database state, not run on a pull request".
 Measured on 2026-11-04 on this host: the contracts step of a pull request took 293 s in one process (it was 1,132 s in CI, 1,579 s here under load).
 Their own reads, measured on 2026-12-03 on this host against the development warehouse: 361 s for the five (C1 203 s, C30 65 s, C33 87 s, C34 6 s, C2 none of its own), against 1,409 s for the reads they made before, with equal results. What is left is three scans of every row: the estimation input read once for C1, C2, C33 and C34 (`docs/DATA_CONTRACT.md` §5.2), C30's rows with a secondary voltage, and C33's flagged rows.
 

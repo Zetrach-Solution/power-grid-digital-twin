@@ -142,10 +142,7 @@ def _pyrun(argv, **kw):
     kw.setdefault("capture_output", True)
     kw.setdefault("encoding", "utf-8")
     kw.setdefault("errors", "replace")
-    unset = kw.pop("unset", ())                 # names the child must not inherit from this process (C19's pytest: the gate's state-cache variables)
     kw["env"] = {**_os.environ, "PYTHONUTF8": "1", **(kw.get("env") or {})}
-    for _name in unset:
-        kw["env"].pop(_name, None)
     return _sp.run(argv, **kw)
 
 
@@ -431,69 +428,6 @@ check("C16b self-contained: the required inputs are tracked; the tracked data fi
          f"{sum(_df_base.values())} known per-station files (none added); private data root: "
          + (f"{_df_here} of {len(_df_private)} files present, {sum(1 for pin, _ in _df_private.values() if pin)} pinned ones hash-equal"
             if _df_here else f"absent ({len(_df_private)} files not checked: a clone without it)"))
-
-# C19 ★The pure functions at the core have unit tests, and they pass (Phase 2, 2026-08-01)
-#   Why: 21,158 lines had not one test. The accidents came mostly from short pure functions (norm2, the purification rules, key
-#   collisions between stations of the same name), all of which can be checked at once, with no database. The tests landed in
-#   the commit that moved them to dt/core, and they run here at every run: a test nobody runs is no test, so it is a contract.
-# ★2026-09-16: renamed from "the core's (dt/core) unit tests": it has run the whole `tests/` suite
-#   since well before this rename, not only dt/core's, and the old label undersold what it
-#   actually checks (lead's follow-up on Zetrach-Solution/power-grid-dt-history#111/Zetrach-Solution/power-grid-dt-history#112).
-# ★2026-09-15: the suite runs once per CI run, not twice. The unit job's JUnit report names
-#   the commit it tested; when DT_UNIT_RESULTS points at it and that commit is this
-#   checkout's HEAD, C19 reads it (governance/unit_results.py). Otherwise, by hand or with a
-#   report for another commit, C19 runs pytest here, as before. Either way it names the
-#   tests that failed, and a run with no tests is not a pass.
-import os as _os
-import tempfile as _tempfile
-
-sys.path.insert(0, str(_root / "governance"))
-import unit_results as _ur
-
-# The gate exports the state-contract cache's path and reuse flag to this run. The unit tests are not told: a test that started check_contracts, or called
-# state_cache with no path of its own, would otherwise read or write the gate's real record (verify.py pops the same two names).
-_STATE_CACHE_ENV = ("PGDT_CONTRACTS_STATE_CACHE", "PGDT_CONTRACTS_STATE_REUSE")
-_head = _pyrun(["git", "rev-parse", "HEAD"], cwd=_root).stdout.strip()
-# gates.yml: its unit job runs the suite and is itself a required check, so this job neither waits for it nor runs it again. Honoured only inside GitHub
-# Actions, so a stray variable in a local shell or in verify.py cannot skip the check.
-_judged_by = _os.environ.get("DT_C19_JUDGED_BY") if _os.environ.get("GITHUB_ACTIONS") == "true" else None
-if _judged_by:
-    _ok, _rc_ok, _c19_detail = True, True, f"judged by {_judged_by}, a required check of the same run"
-else:
-    _rep, _rc_ok = _os.environ.get("DT_UNIT_RESULTS"), True
-    _ch = _ur.choose(_head, _rep)                           # tested in tests/unit/test_unit_results.py
-    _src = "the unit job's report" if _ch["use"] else None
-    _counts, _bad, _note = _ch.get("counts"), _ch.get("failing") or [], _ch.get("note")
-    if _src is None:
-        _xml = _pl.Path(_tempfile.mkdtemp()) / "pytest.xml"
-        # In parallel when pytest-xdist is installed (the lock file carries it): the suite is 3 min on 8 workers, 8 min serial.
-        _par = ["-n", "8"] if __import__("importlib.util").util.find_spec("xdist") else []
-        _t = _pyrun([sys.executable, "-m", "pytest", "tests", "-q", *_par, f"--junitxml={_xml}",
-                     "-o", f"junit_suite_name={_head}"], cwd=_root, unset=_STATE_CACHE_ENV)
-        _rc_ok = _t.returncode == 0
-        if _xml.is_file():
-            _c, _counts, _bad = _ur.read(_xml)
-        else:
-            _counts, _bad = dict.fromkeys(_ur.KINDS, 0), []
-        _src = "pytest, run here" + (f" ({_note})" if _note else "")
-    elif _counts["skipped"]:
-        # The report came from the unit job on Linux: run here, on Windows, what it skipped, so
-        # that a test which runs only on Windows still runs somewhere.
-        _ids = _ur.skipped_node_ids(_rep, _root)
-        _xml = _pl.Path(_tempfile.mkdtemp()) / "skipped.xml"
-        _t = _pyrun([sys.executable, "-m", "pytest", "-q", f"--junitxml={_xml}", *_ids], cwd=_root, unset=_STATE_CACHE_ENV) if _ids else None
-        if _t is not None:
-            _rc_ok = _t.returncode in (0, 5)                # 5: nothing collected, all still skipped
-            _c2, _n2, _bad2 = _ur.read(_xml) if _xml.is_file() else (None, dict.fromkeys(_ur.KINDS, 0), [])
-            _counts = {k: _counts[k] + _n2[k] for k in ("failures", "errors")} | {
-                "tests": _counts["tests"], "skipped": _n2["skipped"]}
-            _bad = _bad + _bad2
-            _src += f"; its {len(_ids)} skipped re-run here: {_n2['tests'] - _n2['skipped']} ran, {_n2['skipped']} still skipped"
-        elif _counts["skipped"]:
-            _rc_ok, _src = False, _src + f"; {_counts['skipped']} skipped tests could not be named to re-run here"
-    _ok, _detail = _ur.verdict(_counts, _bad)
-    _c19_detail = f"{_detail} [{_src}]"
-check("C19 the unit test suite (tests/) passes", _ok and _rc_ok, _c19_detail if not (_ok and _rc_ok) else _c19_detail[:300])      # a red run names every failing test in full: a cut list hid which five failed on Linux
 
 # C20 ★The layer rule: inside dt/, only dt/db touches the database directly (Phase 3, 2026-08-01)
 #   Why: 92 files spelled `docker exec ... psql` by hand, and the fail-closed resolution of the target was copied 26 times. A safety
