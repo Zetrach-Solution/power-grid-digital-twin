@@ -2,11 +2,11 @@
 # ruff-pre-commit repository: they run the ruff and mypy pinned in requirements_lock.txt, so the commit and the pull request cannot disagree about the
 # version, and they need no network. ruff gets the staged files (--force-exclude keeps pyproject.toml's exclude lists in force for named files);
 # mypy checks the `files` of [tool.mypy], not the staged files, so a type error surfaces at the commit.
-#   .venv/Scripts/python.exe -m pre-commit install
+#   .venv/Scripts/python.exe -m pre_commit install
 # The manual stage is the fast checks of a change: the agent job's end-of-run check (.github/onloop/agent_job.prompt.md, rule 7) and anyone's
 # pre-push check. It runs ruff, mypy, the tests the change reaches (CI's own selection, `--changed-from`), the contracts that read no database and,
 # when web/ changed, the web checks, on the committed change against origin/main:
-#   .venv/bin/python -m pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD
+#   .venv/bin/python -m pre_commit run --hook-stage manual --from-ref origin/main --to-ref HEAD
 # Every hook runs the `python` on PATH: run it with the venv's bin (Scripts on Windows) first on PATH. pytest and the contracts run as the gate
 # `unit tests (no database)` runs them, without the DT_DB*, DT_DSN* and PG* variables (PGDT_CPUS, the worker count, stays); the caller's shell keeps them.
 repos:

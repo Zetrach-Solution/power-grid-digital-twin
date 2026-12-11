@@ -11,7 +11,7 @@ Decision 0066 kept the Stop hook's checks as ours and named `governance/fast_che
 
 ## Decision
 
-1. **The fast checks of a change are declared once, in `.pre-commit-config.yaml`, and run as its manual stage**: `python -m pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD`. It runs ruff, mypy, the tests the change reaches (`pytest --changed-from`, CI's selection), the contracts that read no database and, when `web/` changed, the web checks.
+1. **The fast checks of a change are declared once, in `.pre-commit-config.yaml`, and run as its manual stage**: `python -m pre_commit run --hook-stage manual --from-ref origin/main --to-ref HEAD`. It runs ruff, mypy, the tests the change reaches (`pytest --changed-from`, CI's selection), the contracts that read no database and, when `web/` changed, the web checks.
 2. **pytest and the contracts run without the database variables** (`DT_DB*`, `DT_DSN*`, `PG*`, except `PGDT_CPUS`), as the gate `unit tests (no database)` runs them; the hook's own entry removes them, so the caller's shell keeps them.
 3. **Rule 7 of the agent prompt calls that command** on committed work. `governance/fast_checks.py` and its test are deleted.
 
