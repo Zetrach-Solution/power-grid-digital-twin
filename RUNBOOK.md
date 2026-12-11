@@ -2509,7 +2509,7 @@ by the tool, and a monthly restore drill that measures the recovery time (RTO) a
 named volume `pgdt-db-pgbackrest` on the same server, encrypted with the backups' key (`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host
 setting `PGDT_BACKUP_ENV_FILE` names, handed to the container by environment name only). It is **not** an off-site copy: a lost server
 loses it. The 7-Zip dump and its off-site copy ("Off-site copy (OneDrive)") stay as the off-site feed and the logical copy until E24;
-they are no longer the backup of record. Restic for the small stores is next; the glossary has the terms.
+they are no longer the backup of record. The small stores move to restic ("restic for the small stores", decision 0071); the glossary has the terms.
 
 **This change is written, not applied.** The merge changes no host. The Lead applies it on the development account first ("The
 rehearsal"), and only a clean rehearsal leads to the record.
@@ -2715,6 +2715,8 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
 | `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
 | `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly restore to the end of the archive into `pgdt_wh_drill` | written disabled until the Lead has run it once |
+| `pgdt-airflow-db-restic.timer` 03:45 | `db/archive_warehouse.py restic airflow`: `pgdt_airflow_db`'s dump streamed into the restic repository `~/pgdt/backups/restic`, then `forget --keep-daily 7 --keep-monthly 12 --prune`; log `~/pgdt/logs/restic_airflow.log`; no Healthchecks ping | written disabled until the Lead's first run by hand ("restic for the small stores", below) |
+| `pgdt-restic-check.timer`, Sunday 05:00 | `db/archive_warehouse.py restic check`: `restic check --read-data-subset=10%`; log `~/pgdt/logs/restic_check.log`; no Healthchecks ping | written disabled, enabled with the backup above |
 
 **What an administrator does, once**: the account, then the lines `install_user_env.sh --role svc --check` prints (subordinate ids,
 linger).
@@ -2740,18 +2742,73 @@ the DAG `pgdt_dbt` then connects to 15432, the port the warehouse of record publ
 
 The installer puts 7-Zip 26.06 (`7zz`, from 7-Zip's own GitHub release `ip7z/7zip`, sha256 as GitHub publishes it for the asset
 `7z2606-linux-x64.tar.xz`) and rclone 1.75.2 (the `.deb` the WSL root installer pins, unpacked with `dpkg-deb -x`) into `~/.local/bin`,
-where the backup units find them on PATH.
+where the backup units find them on PATH, and restic (its release's `restic_<version>_linux_amd64.bz2`, sha256 from the release's
+`SHA256SUMS`) as `~/.local/bin/restic`, once its pin is filled in: while `RESTIC_VERSION` or `RESTIC_SHA256` is empty, the summary's
+`not done` names restic and nothing of it is installed.
 
 **Not done by these steps**: the warehouse itself ("Warehouse of record on ESI": `record restore`, then
 `systemctl --user enable --now pgdt-db.service`); the rclone configuration, which is the project lead's ("Off-site copy
 (OneDrive)"); the pgBackRest upgrade of the warehouse, its first full backup and the enabling of its timers and of the restore drill ("Point-in-time
-recovery of the warehouse (pgBackRest)").
+recovery of the warehouse (pgBackRest)"); the first restic run and the enabling of its two timers ("restic for the small stores", below).
 
 **Check it.** `systemctl --user list-timers 'pgdt-*'`, `systemctl --user --failed`, `journalctl --user -u pgdt-airflow.service -n 50`.
 
 **Undo.** `systemctl --user disable --now pgdt-airflow.service pgdt-airflow-db.service`; the unit files go with the next run's
 `.before_<stamp>` copies, or by `rm ~/.config/systemd/user/pgdt-*` and `systemctl --user daemon-reload`. The volumes are kept:
 `docker volume rm` of one is one-way.
+
+### restic for the small stores (decision 0071)
+
+restic backs up the small stores into one local repository per account, `~/pgdt/backups/restic`, with the backups' key
+(`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host setting `PGDT_BACKUP_ENV_FILE` names, handed to restic as `RESTIC_PASSWORD` in its
+environment only). Each store is a kind; its snapshots hold one file, `<kind>.dump`, tagged `<kind>` (the glossary has restic
+repository, restic snapshot and forget policy). The pilot is Airflow's metadata database on `pgdt-svc`; the 7-Zip run of 03:15 stays the
+backup of record until two clean monthly drills, and the follow-up that retires its timer comes after them. Like the pgBackRest
+repository, this one is on the same server as the data: it is **not** an off-site copy.
+
+**The first run**, as `pgdt-svc`, the clone at a commit with this change and `install_user_env.sh --role svc` run (restic in
+`~/.local/bin`):
+
+```bash
+cd ~/pgdt/repo
+.venv/bin/python db/archive_warehouse.py restic airflow       # the first run makes the repository (restic init), then backs up and forgets
+.venv/bin/python db/archive_warehouse.py restic snapshots airflow             # time, id and bytes read of each snapshot, newest last
+.venv/bin/python governance/check_backup_fresh.py --restic airflow            # exit 0: the newest snapshot is under 26 h old
+.venv/bin/python db/pub/restore_drill.py --restic airflow                     # the drill, below; its last line says `clean`
+systemctl --user enable --now pgdt-airflow-db-restic.timer pgdt-restic-check.timer   # after the drill ended clean
+```
+
+Each run ends with one line, `ok: ...` or `FAILED: ...`, in its log under `~/pgdt/logs`. A failed run leaves its unit failed
+(`systemctl --user --failed`); the two units ping no Healthchecks check (the free plan's 20 are in use).
+
+**The drill.** `restore_drill.py --restic airflow` reads the newest snapshot, starts `pgdt_airflow_drill` from the running
+`pgdt_airflow_db`'s own image (labelled `pgdt.throwaway=true`, `--network none`, no published port, only its anonymous volume), streams
+`restic dump latest airflow.dump --tag airflow` into `pg_restore` there, counts the rows of every table on both sides (the running side
+in read-only sessions), prints the recovery time and the recovery point, and removes only its own labelled container with its volume.
+A missing table or more rows in the copy fails; fewer rows is a note, since Airflow writes all the time. Run it by hand once a month;
+record two clean runs in the follow-up issue that retires the Airflow store's 7-Zip timer.
+
+**A restore by hand**, never over the running database. Into a new throwaway, then look at it with the Lead before anything replaces
+anything:
+
+```bash
+. ~/pgdt/repo/conf/deploy/host_env.sh; env_file="$(pgdt_setting PGDT_BACKUP_ENV_FILE)"
+export RESTIC_PASSWORD="$(sed -n 's/^BACKUP_ENCRYPT_PASSWORD=//p' "$env_file")"      # never printed
+IMAGE="$(docker inspect --format '{{.Config.Image}}' pgdt_airflow_db)"
+docker run -d --name pgdt_airflow_restore --label pgdt.throwaway=true --network none -e POSTGRES_USER=airflow -e POSTGRES_DB=airflow \
+  -e POSTGRES_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(16))')" "$IMAGE"
+~/.local/bin/restic --repo ~/pgdt/backups/restic snapshots --tag airflow                 # pick a snapshot id, or take `latest`
+~/.local/bin/restic --repo ~/pgdt/backups/restic dump <id> airflow.dump --tag airflow \
+  | docker exec -i pgdt_airflow_restore pg_restore -U airflow -d airflow --exit-on-error
+unset RESTIC_PASSWORD
+```
+
+**Integrity.** `pgdt-restic-check` runs `restic check --read-data-subset=10%` each Sunday: the repository's structure, and a tenth of
+its data read back. A failure there is a stop: run `restic check --read-data` by hand (all of it), and do not forget or prune until it
+passes.
+
+**Not here**: the publication database and Keycloak on `pgdt-prd` (slice 2), removing any 7-Zip writer, the off-site copy (E24) and
+key escrow (E19).
 
 ### The cut-over (to-do E13)
 

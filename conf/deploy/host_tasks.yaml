@@ -941,6 +941,71 @@ svc_host_timers:
 
         [Install]
         WantedBy=timers.target
+  Airflow database restic backup:
+    schedule: daily 03:45 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py restic airflow (db/restic_store.py, decision 0071), the clone ~/pgdt/repo's copy; pg_dump of pgdt_airflow_db streamed into the account's restic repository ~/pgdt/backups/restic, then forget --keep-daily 7 --keep-monthly 12 --prune; the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
+    healthchecks: []
+    enabled: false
+    # The pilot of restic for the small stores, beside the 7-Zip run of 03:15 (whose 30-minute limit ends it before 03:45), which stays the
+    # backup of record until two clean monthly drills (RUNBOOK, "restic for the small stores"). Written disabled: the Lead enables it after the
+    # first run by hand, which makes the repository. No Healthchecks check of its own: the free plan's 20 are all in use, and a failed run
+    # ends the unit failed, which `systemctl --user --failed` and the next `check_backup_fresh.py --restic airflow` show.
+    units:
+      pgdt-airflow-db-restic.service: |
+        [Unit]
+        Description=PGDT Airflow metadata database into the restic repository (writes only ~/pgdt/backups/restic)
+        After=docker.service pgdt-airflow-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py restic airflow --log %h/pgdt/logs/restic_airflow.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=30min
+      pgdt-airflow-db-restic.timer: |
+        [Unit]
+        Description=PGDT Airflow metadata database into the restic repository, daily 03:45 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 03:45:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  restic check:
+    schedule: weekly, Sunday 05:00 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py restic check (db/restic_store.py, decision 0071), the clone ~/pgdt/repo's copy; restic check --read-data-subset=10% of the account's restic repository
+    healthchecks: []
+    enabled: false
+    # The repository's own integrity check: its structure, and a tenth of its data read back and verified each week. Written disabled with
+    # the backup above, and with no Healthchecks check for the same reason; a failed check ends the unit failed.
+    units:
+      pgdt-restic-check.service: |
+        [Unit]
+        Description=PGDT restic repository check, a tenth of the data read back (reads only ~/pgdt/backups/restic)
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py restic check --log %h/pgdt/logs/restic_check.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=6h
+      pgdt-restic-check.timer: |
+        [Unit]
+        Description=PGDT restic repository check, Sunday 05:00 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun *-*-* 05:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
+
+        [Install]
+        WantedBy=timers.target
 
 # Long-running services of the data platform account pgdt-svc: each unit's text whole, with no placeholder, as user_host_services. The installer
 # writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "The data platform on ESI", has the step for each).
