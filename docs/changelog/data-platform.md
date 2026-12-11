@@ -10,6 +10,18 @@ Pending changes are fragments in changelog.d/data-platform/; see them with townc
 
 <!-- towncrier release notes start -->
 
+## [data-platform-0.6.7] - 2026-12-11
+
+The last check of the Flyway handover (#552): the migration ledger is the release tool's own bookkeeping, out of C43's scope by a named rule, so the contracts can pass on the warehouse of record.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Fixed
+- **C43 passes on the warehouse of record after the Flyway handover** (#552). The contracts run on `pgdt-db` after step 8 passed 24 of 25: C43 named
+  Flyway's history table and the pre-Flyway ledger as undeclared in dbt. The migration ledger (`metadata.flyway_schema_history`,
+  `metadata.schema_migrations_before_flyway` and the view `metadata.schema_migrations` over both) is the release tool's own bookkeeping, written
+  only by `governance/host_tasks.py migrate`, not data: it is out of C43's scope by a named rule, `MIGRATION_LEDGER` in
+  `governance/declared_tables.py`, by exact name, like PostGIS's `spatial_ref_sys`. dbt gets no grant on it. The baseline list loses its
+  `metadata.schema_migrations` line.
 ## [data-platform-0.6.6] - 2026-12-11
 
 The fifth finding of the Flyway handover rehearsal is fixed: the release step's validate admits the pending migrations it is about to apply, and the rehearsal now runs the release's own validate, migrate and info. Each merge publishes pgdt-api and pgdt-web to GHCR, attested; pgdt-prd's backups ping their own dead-man checks.
