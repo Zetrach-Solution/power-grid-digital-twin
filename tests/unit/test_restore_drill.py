@@ -959,11 +959,11 @@ class HandoverDocker(WhDocker):
         super().__init__(**kw)
         self.applies, self.again, self.kind = NEW if applies is None else applies, list(again), kind
         self.history, self.ledger, self.order, self.flyway_env = [], {"000", "071", "072"}, [], []
-        self.hba = "\n".join(HBA_BEFORE) + "\n"        # the record's pg_hba.conf as the restore brings it: no line for pgdt_migrator
+        self.hba = "\n".join(HBA_BEFORE) + "\n"        # the record's pg_hba.conf as the restore brings it: no line for pgdt_migrator or pgdt_engine
 
     def psql(self, cmd, data):
         sql = (data or b"").decode("utf-8")
-        if sql in ("SHOW hba_file;", "SELECT pg_reload_conf();", d.dd.hba_rule_sql()):           # dev_database.migrator_hba, in the copy
+        if sql in ("SHOW hba_file;", "SELECT pg_reload_conf();", d.dd.hba_rule_sql()):           # dev_database.admit_tcp_roles, in the copy
             assert container_of(cmd) == d.WH_DRILL and apply_pub.READ_ONLY_OPTIONS in cmd and "postgres" in cmd
         if sql == "SHOW hba_file;":
             return ok((HBA_PATH + "\n").encode())
@@ -972,7 +972,7 @@ class HandoverDocker(WhDocker):
             return ok(b"t\n")
         if sql == d.dd.hba_rule_sql():
             lines = self.hba.splitlines()
-            good = d.dd.MIGRATOR_HBA in lines and lines.index(d.dd.MIGRATOR_HBA) < lines.index(d.dd.HBA_REJECT)
+            good = all(line in lines and lines.index(line) < lines.index(d.dd.HBA_REJECT) for line in d.dd.TCP_ROLE_LINES)
             return ok(b"\n" if good else b"pg_hba.conf has no scram-sha-256 line for pgdt_migrator before the reject\n")
         if container_of(cmd) == d.WH_DRILL and apply_pub.READ_ONLY_OPTIONS not in cmd:          # the one writing session, in the copy only
             assert "-1" in cmd and cmd[:3] == ["docker", "exec", "-i"]
@@ -1058,21 +1058,21 @@ def test_the_handover_rehearsal_runs_its_steps_in_order_and_reports_the_versions
     assert re.search(r"\d+\. Flyway baseline at 072: \d+ s", out)
 
 
-def test_the_rehearsal_admits_pgdt_migrator_in_pg_hba_with_productions_step_after_the_handover_and_before_flyway(monkeypatch, tmp_path, capsys):
+def test_the_rehearsal_admits_the_tcp_roles_in_pg_hba_with_productions_step_after_the_handover_and_before_flyway(monkeypatch, tmp_path, capsys):
     # #552's rehearsal of 2026-12-11: Flyway stopped at `pg_hba.conf rejects connection for host "127.0.0.1", user "pgdt_migrator"`, since the
-    # restored data folder carries the record's pg_hba.conf. The drill now runs production's own step (`archive_warehouse.py record migrator-hba`).
+    # restored data folder carries the record's pg_hba.conf. The drill runs production's own step (`archive_warehouse.py record admit-tcp-roles`).
     ran = []
-    real = d.dd.migrator_hba
-    monkeypatch.setattr(d.dd, "migrator_hba", lambda docker, container, log, sql: ran.append(container) or real(docker, container, log, sql))
+    real = d.dd.admit_tcp_roles
+    monkeypatch.setattr(d.dd, "admit_tcp_roles", lambda docker, container, log, sql: ran.append(container) or real(docker, container, log, sql))
     docker = HandoverDocker()
     assert handover_drill(monkeypatch, tmp_path, docker) == 0
     assert ran == [d.WH_DRILL]
     assert docker.order.index("handover") < docker.order.index("hba") < docker.order.index("reload") < docker.order.index("password")
     assert docker.order.index("reload") < docker.order.index("info"), "before Flyway's first command"
-    assert docker.hba == "\n".join([*HBA_BEFORE[:2], d.dd.MIGRATOR_HBA, HBA_BEFORE[2]]) + "\n"
+    assert docker.hba == "\n".join([*HBA_BEFORE[:2], *d.dd.TCP_ROLE_LINES[1:], HBA_BEFORE[2]]) + "\n"
     out = capsys.readouterr().out
-    assert "pg_hba.conf admits pgdt_migrator over TCP" in out and "read back through pg_hba_file_rules in pgdt_wh_drill" in out
-    assert d.dd.MIGRATOR_HBA.split()[2] == d.flyway_migrate.MIGRATOR_ROLE, "the line names the role Flyway runs as"
+    assert "pg_hba.conf admits pgdt_migrator and pgdt_engine over TCP" in out and "read back through pg_hba_file_rules in pgdt_wh_drill" in out
+    assert d.dd.TCP_ROLE_LINES[1].split()[2] == d.flyway_migrate.MIGRATOR_ROLE, "the line names the role Flyway runs as"
     hba_calls = [c for c, _ in docker.calls if "cat" in c or d.dd.HBA_WRITE in c]
     assert len(hba_calls) == 2 and all(d.WH_DRILL in c and WH_LIVE not in c for c in hba_calls), "only the copy's pg_hba.conf is read or written"
 
@@ -1082,7 +1082,7 @@ def test_a_pg_hba_that_does_not_read_back_stops_the_rehearsal_before_flyway(monk
     docker.hba = "local all all trust\nhost all dbt_runner all scram-sha-256\n"        # no reject line: not the file record_hba.sh wrote
     assert handover_drill(monkeypatch, tmp_path, docker) == 1
     out = capsys.readouterr().out
-    assert f"pgdt_migrator's pg_hba.conf line failed on {d.WH_DRILL}" in out and "no line `host all all all reject`" in out
+    assert f"the TCP roles' pg_hba.conf lines failed on {d.WH_DRILL}" in out and "no line `host all all all reject`" in out
     assert "password" not in docker.order and "info" not in docker.order and docker.containers == {}
 
 

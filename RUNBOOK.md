@@ -15,6 +15,26 @@ restores the clone; those changes reach main in a pull request, from a worktree 
 whose only change is the generation stamp of `docs/key_numbers.json` writes no patch. A kept patch shows as the check
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
+**The estimate's login (migrate_080, decision 0075).** The `estimate` task runs `persist_stage2_fy2024.py` as `pgdt_engine`, a login
+role that reads what the estimate reads, writes the estimate, its run records and the two run-registry logs, creates nothing and joins
+no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
+ALLOW_DB_WRITE=1`; every task's environment pins the first two empty. The path is the host setting `PGDT_ENGINE_DSN_FILE` of
+`pgdt-svc`'s host env file: a file outside the repository, mode 600, whose first line is the role's DSN with no password
+(`host=127.0.0.1 port=15432 dbname=<warehouse> user=pgdt_engine`); the password is in the account's `~/.pgpass`. `dt/db` reads the
+file and refuses docker exec for the role, a DSN with a password, or a DSN of another user. With the setting unset, a run with
+`estimate` true fails at that task, naming it. The run logs `as pgdt_engine (dsn)`. To set it up, once, in this order:
+
+1. `[Lead]` In the Airflow worker's environment on `pgdt-svc`, `command -v psql` names a client: persist loads through psql's `\copy`,
+   and `dt/db`'s DSN route runs the local client. Without one, stop here.
+2. `[Lead]` Write the DSN file and the pgpass line, and set `PGDT_ENGINE_DSN_FILE=` to the file's path in `pgdt-svc`'s host env file.
+3. `[Lead]` As `pgdt-svc`, `~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles`: the one step
+   that admits `pgdt_migrator` and `pgdt_engine` over TCP together ("Migrations through Flyway"). Run there already, it changes nothing;
+   a record restored from now on has both lines from `db/dev_database_init/record_hba.sh`.
+4. `[Lead]` Apply migration 080 by the release step ("Migrations through Flyway"), with no estimate or load running, then
+   `ALTER ROLE pgdt_engine PASSWORD ...` from the secret.
+5. `[Lead]` `python governance/check_role_grants.py --container pgdt-db`: the `engine` probes pass (they are skipped until 080 is applied).
+6. `[Lead]` The next run with `estimate` true, after a restore point, logs `as pgdt_engine (dsn)` and ends green.
+
 The commands are the fallback, run by hand in a checkout when Airflow is not available:
 
 ```bash
@@ -2413,8 +2433,9 @@ docker exec pgdt-db psql -h 127.0.0.1 -U postgres -d postgres -c 'select 1'   # 
 
 The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; the extensions; <n>
 rows in <the register>` and `pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; TCP admits
-dbt_runner and pgdt_migrator alone, by scram-sha-256`. A record restored before #552 printed `TCP admits dbt_runner alone`; its
-`pgdt_migrator` line comes from `record migrator-hba` ("Migrations through Flyway").
+dbt_runner, pgdt_migrator and pgdt_engine alone, by scram-sha-256`. The 14 are the restored warehouse's; migrate_078's and migrate_080's
+policies come later, through Flyway. A record restored earlier printed `TCP admits dbt_runner alone` or `dbt_runner and pgdt_migrator
+alone`; the lines it lacks come from `record admit-tcp-roles` ("Migrations through Flyway").
 
 **Exact row counts of the five largest tables, equal on both sides.** On the Windows host (Git Bash, the warehouse's container in
 `DT_DB_CONTAINER`), the five largest tables of the allowed schemas become five count queries, `top5.sql` (table names only), which run there
@@ -3321,25 +3342,28 @@ A migration above the baseline has no psql meta-command, no superuser statement,
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
 checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
 
-**Admit `pgdt_migrator` in `pg_hba.conf` (#552).** `record_hba.sh` wrote `pgdt-db`'s `pg_hba.conf` at the record's first start, when
-it admitted only `dbt_runner` over TCP, so Flyway's connection as `pgdt_migrator` is rejected. After `handover_warehouse.sql` and
-before the first Flyway command, as `pgdt-svc`:
+**Admit `pgdt_migrator` and `pgdt_engine` in `pg_hba.conf` (#552, #807).** `record_hba.sh` wrote `pgdt-db`'s `pg_hba.conf` at the
+record's first start, when it admitted only `dbt_runner` over TCP, so Flyway's connection as `pgdt_migrator` and the estimate's as
+`pgdt_engine` are rejected. Both roles are admitted together, in one step. After `handover_warehouse.sql` and before the first Flyway
+command, as `pgdt-svc`:
 
 ```bash
-~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record migrator-hba
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles
 ```
 
-It inserts `host all pgdt_migrator all scram-sha-256` (the scope of `dbt_runner`'s line) just before `host all all all reject`, runs
-`SELECT pg_reload_conf()`, and reads the file back through `pg_hba_file_rules` with `record_check.sql`'s own rule; its statements take
-dt/db's logged superuser route (`~/pgdt/logs/db_superuser.jsonl` unless `DT_AUDIT_LOG_DIR` or `PGDT_STATE_DIR` names another folder). A second run changes
-nothing; a read-back that fails puts the old file back. A record restored from now on has the line from `record_hba.sh`. Undo: the one
-line in the docstring of `migrator_hba` (`db/dev_database.py`). The rehearsal below runs the same function on its copy, at the same point.
+It inserts each of `record_hba.sh`'s lines the file lacks, `host all pgdt_migrator all scram-sha-256` and `host all pgdt_engine all
+scram-sha-256` (the scope of `dbt_runner`'s line), before `host all all all reject` in that order, runs `SELECT pg_reload_conf()`, and
+reads the file back through `pg_hba_file_rules` with `record_check.sql`'s own rule; its statements take dt/db's logged superuser route
+(`~/pgdt/logs/db_superuser.jsonl` unless `DT_AUDIT_LOG_DIR` or `PGDT_STATE_DIR` names another folder). A line for `pgdt_engine` before
+migration 080 makes the role is valid and admits nothing. A second run changes nothing; a read-back that fails puts the old file back.
+A record restored from now on has the lines from `record_hba.sh`. Undo: the docstring of `admit_tcp_roles` (`db/dev_database.py`). The
+rehearsal below runs the same function on its copy, at the same point.
 
 **Rehearse the handover.** Before #552 runs on the warehouse of record, rehearse it by hand on a pgBackRest restore, as `pgdt-svc`:
 `python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db --rehearse-handover`. A physical restore keeps the
 warehouse's `system_identifier`, so `handover_warehouse.sql` and the migrations' pins accept the copy; a pg_dump copy cannot rehearse
 it. After the monthly drill's checks come back clean, the same run applies `handover_warehouse.sql` to the throwaway `pgdt_wh_drill`
-in one transaction, admits `pgdt_migrator` in the copy's `pg_hba.conf` with `record migrator-hba`'s own function, gives
+in one transaction, admits `pgdt_migrator` and `pgdt_engine` in the copy's `pg_hba.conf` with `record admit-tcp-roles`'s own function, gives
 `pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
 official Flyway image, pinned by digest in `restore_drill.py` (`FLYWAY_DIGEST`, the version of `install_user_env.sh`), inside the
 copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, `migrate`
