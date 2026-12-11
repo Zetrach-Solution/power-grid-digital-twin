@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Apply the publication database's migrations (db/pub/migrate_pub_*.sql) to the container named by DT_PUB_CONTAINER (default pgdt_pub).
+"""The pgdt_pub library: the container, the administrative role, psql and the seal check the loaders under db/pub/ share, and a read-only report.
 
-    python db/pub/apply_pub.py --status     # one line per migration: applied or not (the default; reads only)
-    ALLOW_DB_WRITE=1 python db/pub/apply_pub.py --apply   # apply the missing ones, in order, each recorded with its sha256 (refused without the opt-in)
-    python db/pub/apply_pub.py --verify     # exit 1 if an applied file differs from what was recorded
+Flyway applies the publication database's migrations (db/pub/migrate_pub_*.sql), as pgdt_migrator (decision 0064, db/flyway/migrate.py --target pub);
+nothing here applies one or records a version.
 
-Each migration runs with psql -1 (one transaction) and its schema_migrations record is in the same input, so a failure partway leaves neither the
-tables nor the record, and the re-run starts clean.
-It never touches the development database: it refuses the warehouse container by either of its names (dt/db/retired_names.py), and each
-migration also refuses to run in a database that is not called pgdt_pub. The administrative role is DT_PUB_ADMIN_USER (default: the container's own superuser).
+    python db/pub/apply_pub.py --status     # one line per migration: recorded in metadata.schema_migrations or not (the default; reads only)
+    python db/pub/apply_pub.py --verify     # exit 1 if a recorded sha256 differs from the file
+
+It never touches the development database: it refuses the warehouse container by either of its names (dt/db/retired_names.py). The container is
+DT_PUB_CONTAINER (default pgdt_pub); the administrative role is DT_PUB_ADMIN_USER (default: the container's own superuser).
 """
 import argparse
 import hashlib
@@ -44,7 +44,8 @@ def sha256(path):
 
 def line_end_hashes(data):
     """{"LF": sha256, "CRLF": sha256} of the same content with LF and with CRLF line ends. One file read in a Windows checkout (core.autocrlf) and in an LF one
-    has the same content and these two hashes; `apply_pub` records the hash of the bytes on disk, so a database built from either can be read from the other."""
+    has the same content and these two hashes; the migrations up to Flyway's baseline were recorded with the hash of the bytes on disk, so a database built
+    from either can be read from the other."""
     lf = data.replace(b"\r\n", b"\n")
     return {"LF": hashlib.sha256(lf).hexdigest(), "CRLF": hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
 
@@ -104,13 +105,6 @@ def psql(name, sql=None, data=None, single_transaction=False, read_only=None, pa
     return r.stdout.decode("utf-8")
 
 
-def migration_input(path):
-    """The migration followed by its own record: run together in one transaction, so the record exists exactly when the migration took effect."""
-    v = version_of(path)
-    record = f"\nINSERT INTO metadata.schema_migrations(version, filename, sha256) VALUES ('{v}', '{path.name}', '{sha256(path)}');\n"
-    return path.read_bytes() + record.encode("utf-8")
-
-
 def applied(name):
     if psql(name, "SELECT to_regclass('metadata.schema_migrations') IS NOT NULL").strip() != "t":
         return {}
@@ -122,12 +116,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--status", action="store_true")
-    mode.add_argument("--apply", action="store_true")
     mode.add_argument("--verify", action="store_true")
     args = ap.parse_args(argv)
     name = container()
-    if args.apply and os.environ.get("ALLOW_DB_WRITE") != "1":
-        sys.exit("refusing --apply: it writes to the publication database. Set ALLOW_DB_WRITE=1 to opt in.")
     done = applied(name)
     bad = 0
     for p in files():
@@ -139,9 +130,6 @@ def main(argv=None):
             bad += 0 if form else 1
         else:
             print(f"{v}: not applied")
-            if args.apply:
-                psql(name, data=migration_input(p), single_transaction=True)
-                print(f"{v}: applied now")
     if args.verify and bad:
         return 1
     return 0

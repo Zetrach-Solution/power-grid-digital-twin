@@ -34,8 +34,8 @@ CODE_NAMES = {"Dockerfile", "Makefile", "Caddyfile", ".gitignore", ".gitattribut
 
 # path -> why it may keep a host path literal. Every entry is a debt or a rule of history, and the list only shrinks.
 ALLOW = {
-    "db/migrate_010_smartmeter_proprietary.sql": "an applied migration: db/apply_migrations.py --verify compares its recorded sha256, so its comments cannot change",
-    "db/migrate_022_drop_staging_leftovers.sql": "an applied migration: db/apply_migrations.py --verify compares its recorded sha256, so its comments cannot change",
+    "db/migrate_010_smartmeter_proprietary.sql": "an applied migration: a record of what ran, and a record is not edited",
+    "db/migrate_022_drop_staging_leftovers.sql": "an applied migration: a record of what ran, and a record is not edited",
     "orchestration/research_candidates.yaml": "the frozen Paper A baseline's files; frozen-baseline paths stay as they are (#1841, not in scope)",
     "data/flow_sources.yaml": "provenance comments that name where the 2026-10-29 collection was kept; data/MANIFEST.yaml fingerprints the file, "
                               "so its owner (the Data Engineer) rewrites them with a new fingerprint (#1841 follow-up)",
