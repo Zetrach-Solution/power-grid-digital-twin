@@ -58,8 +58,20 @@ concern registry (`concerns` in `docs/architecture/model.yaml`, held by contract
    - golden and engine equivalence;
    - the seal;
    - `docs/key_numbers.json` and its generator.
-6. **Excluded unless a workload needs it:** Kubernetes, Spark, Trino, Kafka, Flink, and a separate graph database. A workload that needs
-   one brings its measurement and a record of its own (test 3 of point 1).
+6. **Deliberate deviations.** Each row is a mainstream choice we know and do not adopt now: a *hold* in the radar's terms, not a gap.
+   The project runs on one host (ESI) with Docker Compose, spends nothing beyond it (decision 0051), and keeps its data private
+   (decision 0056). A row is reopened when its "Revisit when" condition is measured true; the change that reopens it brings the
+   measurement and a record of its own (test 3 of point 1), and edits the row in the same pull request.
+
+   | Mainstream | What we use instead | Why not now | Revisit when |
+   |---|---|---|---|
+   | Kubernetes | Docker Compose on one host; Ansible for the host, Terraform for API-driven settings (point 8) | One host runs every service; an orchestrator for one node adds a control plane to run and defend and no capacity. Decision 0007 already requires a recorded need | the services need more than one host, or a member contract requires a zero-downtime deploy that Compose cannot give |
+   | HA PostgreSQL (Patroni, streaming replicas) | one PostgreSQL with pgBackRest PITR (decision 0062), the encrypted off-site copy (decision 0054, #486) and a monthly restore drill that measures the RTO and RPO | A replica needs a second host; no member contract states an availability target or an RTO, and the drill measures the RTO we have | a member contract requires an RTO under 1 h, or availability above what one host gives, or the drill's measured RTO exceeds an agreed target |
+   | Cloud warehouse (Snowflake, BigQuery, Databricks) | PostgreSQL with PostGIS and H3; Iceberg in the lake for long history (decisions 0045, 0060; ring `trial`) | Every one is paid, and the private data would leave the host; the warehouse fits one host's disk | a funded budget line exists and the data owners clear a cloud copy, or a query workload measured on the warehouse misses its target on the largest host available |
+   | Full data catalogue (DataHub, OpenMetadata) | dbt's generated docs, model contracts and source freshness; OpenLineage into Marquez for lineage (decision 0049) | One team and one warehouse; dbt and Marquez already answer "what is this table" and "where did it come from", and a catalogue is another service with its own store to run | a second team or organisation consumes the data, or the declared datasets span more stores than dbt and Marquez cover |
+   | Kafka, Flink, Spark | Airflow 3 batches; dbt in PostgreSQL; DuckDB for lake compute | Updates follow the data's own calendar, so nothing streams (`docs/REJECTED.md`, "Real-time processing"); every batch runs on the one host today | a source delivers more often than hourly and a member needs it within the hour, or a batch no longer fits the largest host available |
+   | Trino | PostgreSQL for the warehouse; DuckDB and PyIceberg over the lake | Two engines on one host already reach every table; a federated query engine adds a cluster to run | a recurring query must join stores that neither engine reads, or concurrent analysts exceed what one DuckDB process serves |
+   | Separate graph database | PostgreSQL tables | Nothing queries the network as a graph at a scale relational tables cannot serve | a measured topology query misses its target in PostgreSQL |
 7. **Open items to verify in E33** (listed here, not decided here):
    - DuckDB's Iceberg write support for append, partition overwrite and branches;
    - dbt's path to Iceberg tables;
