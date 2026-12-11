@@ -4,7 +4,7 @@
 The engine is dt/engine/estimate/v6_5, imported and never copied. For the areas
 asked for, this script:
 
-  1. prepares the target table;
+  1. prepares the target table (a trial's; the published table is the migrations', and is never created here);
   2. registers each area's run through dt.registry.runs, recording its code, model
      and data versions (IWA-75, IWA-79). Every area is registered before any
      estimate is computed or any row written. If a registration is refused, the
@@ -19,8 +19,9 @@ Two targets, chosen by the run-id prefix:
   published   the default prefix (conf/run/fy2024.yaml run_id_prefix). Rows go to
               lab_data.estimated_demand, and the run record goes to
               lab_data.estimation_run. Replacing the published baseline needs
-              ALLOW_DB_WRITE=1, a dump first (db/BOOTSTRAP.md section 2), a database
-              role that may write lab_data, and db/migrate_019.
+              ALLOW_DB_WRITE=1, a dump first (db/BOOTSTRAP.md section 2), and the
+              database role that writes it, pgdt_engine (db/migrate_080; pgdt_pipeline's
+              estimate task sets DT_DB_ROLE=pgdt_engine and its DSN file).
   trial       any other prefix, e.g. DT_RUN_PREFIX=trial_0911_. Rows go to
               exp_estimation.estimated_demand; lab_data.estimated_demand and
               lab_data.estimation_run are not touched. The registration is appended
@@ -341,12 +342,7 @@ def _main(argv, db, compute, register, scratch):
         # replacing the published baseline excludes the gate and other writers (IWA-150)
         from dt.db import lock as _dblock
         _dblock.acquire_for_process("persist_stage2_fy2024")
-        ddl = (pathlib.Path(ROOT) / "db" / "migrate_008_year_agnostic_demand.sql").read_text(encoding="utf-8")
-        # Strict: a DDL script that fails stops the run before any row is deleted (review of Zetrach-Solution/power-grid-dt-history#27).
-        p = db.psql(["-q", "-v", "ON_ERROR_STOP=1"], input=ddl.encode("utf-8"), capture_output=True,
-                    strict=True)
-        print("[DDL]", (p.stdout.decode("utf-8", "replace").strip().replace("\n", " ")[:200]
-                        or p.stderr.decode("utf-8", "replace")[:200]))
+        # No DDL here: the table and its partitions are Flyway's (decision 0064), and pgdt_engine, which this runs as, creates nothing (migrate_080).
     else:
         prepare_trial_table(db)
 

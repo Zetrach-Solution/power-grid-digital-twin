@@ -196,6 +196,8 @@ def test_published_run_writes_only_the_published_tables_and_the_record_last(pers
     register = next(i for i, (k, _) in enumerate(db.log) if k == "REGISTER")
     assert register < copy < record
     assert (tmp_path / "summary.csv").exists()
+    # no DDL (#807): the published table is Flyway's, and pgdt_engine creates nothing; migrate_008 used to be run here as a script on stdin
+    assert not [s for k, s in db.log if k == "SQL" and (s == "<script on stdin>" or re.search(r"\b(CREATE|ALTER|COMMENT)\b", s))]
 
 
 def test_the_replace_is_one_transaction(persist, monkeypatch):
