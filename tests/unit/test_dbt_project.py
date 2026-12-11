@@ -1581,20 +1581,30 @@ def test_the_contract_runner_no_longer_defines_c35():
     assert '"C35"' not in scope.split("DB_CONTRACTS = frozenset(", 1)[1].split(")", 1)[0]       # not a database contract either
 
 
-@pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
-                    reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
-def test_the_ci_selector_selects_c35s_tests_and_they_read_the_grid_and_the_pv_allocation_alone(tmp_path):
-    """The selector the gates workflow runs, `path:tests/contracts`, through dbt itself (`dbt ls` reads no database), with C43's parse settings."""
+NEEDS_DBT = pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
+                               reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
+
+
+def _ci_selected(tmp_path):
+    """The nodes of `path:tests/contracts`, the selector the gates workflow runs, through dbt itself (`dbt ls` reads no database), with C43's parse
+    settings. The locked packages are installed first and stay in place while it runs: a `dbt deps` beside it (C43's parse in another pytest
+    worker) removes dbt_utils for a moment, which failed this `ls` in pgdt_verify (declared_tables.packages_installed)."""
     import json
     import os
     import subprocess
     sys.path.insert(0, str(REPO / "governance"))
     import declared_tables as dtb
-    p = subprocess.run([str(dtb.dbt_executable(REPO)), "ls", "--no-partial-parse", "--select", "path:tests/contracts", "--output", "json",
-                        "--output-keys", "name resource_type depends_on", "--target-path", str(tmp_path), "--log-path", str(tmp_path), "--quiet"],
-                       cwd=str(DBT), env={**os.environ, **dtb.PARSE_ENV}, capture_output=True, text=True, encoding="utf-8", timeout=600)
+    with dtb.packages_installed(REPO) as exe:
+        p = subprocess.run([str(exe), "ls", "--no-partial-parse", "--select", "path:tests/contracts", "--output", "json",
+                            "--output-keys", "name resource_type depends_on", "--target-path", str(tmp_path), "--log-path", str(tmp_path), "--quiet"],
+                           cwd=str(DBT), env={**os.environ, **dtb.PARSE_ENV}, capture_output=True, text=True, encoding="utf-8", timeout=600)
     assert p.returncode == 0, (p.stdout + p.stderr)[-800:]
-    nodes = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    return [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+
+
+@NEEDS_DBT
+def test_the_ci_selector_selects_c35s_tests_and_they_read_the_grid_and_the_pv_allocation_alone(tmp_path):
+    nodes = _ci_selected(tmp_path)
     c35 = {n["name"]: n for n in nodes if n["name"].startswith("c35_")}
     assert set(c35) == set(C35_TESTS) and all(n["resource_type"] == "test" for n in c35.values())
     grid = {f"source.pgdt.grid.{r}" for r in GRID_031}
@@ -1681,20 +1691,9 @@ def test_the_contract_runner_no_longer_defines_c36():
     assert "C36" not in scope.split('"""', 2)[1]                                                  # nor in the docstring that lists them
 
 
-@pytest.mark.skipif(not ((DBT / ".venv" / "Scripts" / "dbt.exe").is_file() or (DBT / ".venv" / "bin" / "dbt").is_file()),
-                    reason="dbt/.venv holds no dbt here (uv sync --frozen --project dbt)")
+@NEEDS_DBT
 def test_the_ci_selector_selects_c36s_tests_and_they_read_the_feature_tables_and_their_parents_alone(tmp_path):
-    """The selector the gates workflow runs, `path:tests/contracts`, through dbt itself (`dbt ls` reads no database), with C43's parse settings."""
-    import json
-    import os
-    import subprocess
-    sys.path.insert(0, str(REPO / "governance"))
-    import declared_tables as dtb
-    p = subprocess.run([str(dtb.dbt_executable(REPO)), "ls", "--no-partial-parse", "--select", "path:tests/contracts", "--output", "json",
-                        "--output-keys", "name resource_type depends_on", "--target-path", str(tmp_path), "--log-path", str(tmp_path), "--quiet"],
-                       cwd=str(DBT), env={**os.environ, **dtb.PARSE_ENV}, capture_output=True, text=True, encoding="utf-8", timeout=600)
-    assert p.returncode == 0, (p.stdout + p.stderr)[-800:]
-    nodes = [json.loads(line) for line in p.stdout.splitlines() if line.startswith("{")]
+    nodes = _ci_selected(tmp_path)
     c36 = {n["name"]: n for n in nodes if n["name"].startswith("c36_")}
     assert set(c36) == set(C36_TESTS) and all(n["resource_type"] == "test" for n in c36.values())
     assert {n["name"] for n in nodes if n["name"].startswith("c35_")} == set(C35_TESTS)             # beside C35's
