@@ -13,6 +13,8 @@ A finding is **blocking** when the diff itself shows one of these, and each entr
 3. **A one-way door** with no recorded approval: a destructive delete or overwrite of data of record, data sent outside the project, a
    change that widens what an agent may do.
 4. **The language rule.** A file in a language other than English, or a version in a name (`_v2`, `_new`, `_final`).
+5. **Build before buy.** A new homegrown mechanism (script, wrapper, guard, scheduler, lock, check runner) where a mainstream product or
+   platform feature does the job, with no `Product:` line in the pull request text naming what was adopted or what was searched.
 
 Everything else (style, naming, a missing test of a small thing) is a `note`, never blocking. When unsure whether something blocks, it
 blocks: say why. If the diff was cut at a line cap, the notice says so; list what you could not see under `not_checked`.

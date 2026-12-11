@@ -1227,6 +1227,14 @@ for ruleset reasons is not a bug in a check: read the message the ruleset gives.
 
 **The database job runs on request only (the project lead, 2026-12-09).** `contracts, golden, imports (needs the database)` runs only on `workflow_dispatch`, never on a pull request, a merge group or a push: ESI's disk is rotational and the job held every database runner. It is no required check. Run it by hand with `workflow_dispatch` on `gates.yml`. Where the paragraph below says the database job runs in the queue or on a push, this paragraph wins.
 
+**Homegrown platform code only shrinks (the project lead, 2026-12-11).** The required check `unit tests (no database)` sums `git diff
+--numstat` over the Python and shell files of `governance/`, `conf/deploy/`, `orchestration/host/`, `orchestration/runners/` and `db/pub/`,
+and refuses a pull request whose added lines exceed its deleted lines there. Adopt a product or a platform feature instead, or delete
+as many lines in the same pull request. The rule exists because a written buy-before-build rule was broken repeatedly (about 24,800
+homegrown lines on 2026-12-11); the project lead's principle is that a rule broken repeatedly becomes a technical control. Moving code
+out of these folders to escape the sum is a review finding. The agent brief, the issue form (`Mainstream practice`) and the reviewer
+(blocking category 5) ask for the `Product:` line.
+
 **Tiered gates (2026-12-08, decision 0067; the queue tier removed 2026-12-09).** A pull request's checks stay fast; the heavier checks run after the merge.
 
 | Tier | Runs on | Content |
