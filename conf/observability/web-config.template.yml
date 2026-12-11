@@ -1,0 +1,9 @@
+# The template of Prometheus's web config file (--web.config.file) on the data platform account pgdt-svc: the store's login. The loopback of
+# the ESI server is shared by every account of the host, so 127.0.0.1:19090 asks every caller for this login: a person through
+# `ssh -L 19090:127.0.0.1:19090`, the store's own scrape of itself, and the gateway collector writing OTLP.
+#
+# Copied once by the operator, never into a git repository, to the path the host setting PGDT_PROMETHEUS_WEB_CONFIG names (mode 0600), with
+# the placeholder replaced by the bcrypt hash of the account's password for the store, made off the server; the password itself goes to
+# client.password beside it (mode 0600). RUNBOOK, "Observability on ESI (decision 0058)". This file holds no secret.
+basic_auth_users:
+  pgdt: "$2y$10$REPLACE.WITH.THE.BCRYPT.HASH.MADE.OFF.THE.SERVER.xxxxxxx"

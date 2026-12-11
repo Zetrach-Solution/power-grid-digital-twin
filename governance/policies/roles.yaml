@@ -147,6 +147,7 @@ paths:
   conf/deploy/:      {owner: platform, decide: "deployment settings"}
   conf/run/:         {owner: platform, decide: "run settings"}
   conf/lake/:        {owner: platform, decide: "the lake services of decision 0060 on development"}
+  conf/observability/: {owner: platform, decide: "the metrics store and its collectors of decision 0058 (concern telemetry)"}
   artifacts/flow_fy2024_manifest.csv: {owner: platform, decide: "flow data manifest"}
   requirements_lock.txt: {owner: platform, tier: full}      # the only source of dependency truth
   pyproject.toml:    {owner: platform}

@@ -1261,6 +1261,24 @@ def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_dis
     assert "TimeoutStartSec=8h\n" in drill["pgdt-restore-drill.service"]
 
 
+def test_the_metrics_store_and_its_gateway_collector_are_the_role_svcs_last_services_and_render_as_declared(monkeypatch, capsys):
+    """Decision 0058 (E28 slice 1): the units pgdt-prometheus and pgdt-otelcol, of pgdt-svc alone, written and never enabled by the installer
+    (a service of a services section has no `enabled`: RUNBOOK, "Observability on ESI (decision 0058)", enables them by hand). Their
+    configuration is conf/observability/, read from the clone; tests/unit/test_observability_config.py holds its content."""
+    d = ht.load(DECLARED)
+    svc = ht.user_host_units(d, "svc")
+    assert list(svc)[-2:] == ["pgdt-prometheus.service", "pgdt-otelcol.service"]
+    for role in ("user", "prd"):
+        assert not {"pgdt-prometheus.service", "pgdt-otelcol.service"} & set(ht.user_host_units(d, role)), role
+    for name, unit in (("metrics store", "pgdt-prometheus.service"), ("gateway collector", "pgdt-otelcol.service")):
+        assert set(d[ht.SVC_HOST_SERVICES][name]) == ht.SERVICE_FIELDS, name
+        rc, out = _run(monkeypatch, capsys, ["render", unit])
+        assert rc == 0 and out == d[ht.SVC_HOST_SERVICES][name]["units"][unit], unit
+        for path in re.findall(r"%h/pgdt/repo/(conf/observability/[\w.-]+)", out):
+            assert (ROOT / path).is_file(), path
+    assert "--config=%h/pgdt/repo/conf/observability/otelcol-gateway.yaml" in svc["pgdt-otelcol.service"][1]
+
+
 @pytest.mark.parametrize("change, message", [
     (lambda d: d[ht.SVC_HOST_SECTION]["warehouse backup"]["units"].update(
         {"pgdt-warehouse-backup.service": "[Service]\nExecStart=${DT_BACKUP_DIR}/x\n"}), "names a placeholder"),

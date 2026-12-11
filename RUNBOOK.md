@@ -2703,7 +2703,7 @@ twice over plus a week's change. `expire` runs with each backup and removes what
 The data platform of record (the warehouse, Airflow and its metadata database, their nightly backups and the
 off-site copy) runs on the **data platform account `pgdt-svc`** of the ESI server (to-do E13; "The cut-over", below): no sudo,
 linger on, its own rootless Docker, its clone `~/pgdt/repo`. Its units are `conf/deploy/host_tasks.yaml` `svc_host_timers` and `svc_host_services`, written by
-`install_user_env.sh --role svc` with the two housekeeping timers of "A user-space host (no sudo)". Each unit sets `DOCKER_HOST` to the
+`install_user_env.sh --role svc` with the two housekeeping timers of "A user-space host (no sudo)". Each unit that runs Docker sets `DOCKER_HOST` to the
 account's own socket; a host setting comes from the account's host env file (`~/.config/pgdt/host.env`), never from a unit's text.
 
 | unit | what | state after the installer |
@@ -2712,6 +2712,7 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-airflow-db.service` | `docker run` of `pgdt_airflow_db` on `pgdt_airflow_data`; 127.0.0.1 at `PGDT_AIRFLOW_DB_PORT` (55434 unset); the password file `PGDT_AIRFLOW_DB_PASSWORD_FILE`, read only to make a new cluster | written; enabled below |
 | `pgdt-airflow.service` | `orchestration/wsl/start_airflow.sh`; the UI on 127.0.0.1 at `PGDT_AIRFLOW_API_PORT` | written; enabled below |
 | `pgdt-mlflow.service` | `orchestration/wsl/start_mlflow.sh` | written, never enabled |
+| `pgdt-prometheus.service`, `pgdt-otelcol.service` | the metrics store and its gateway collector, native binaries ("Observability on ESI (decision 0058)") | written; enabled by hand in that section |
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
 | `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
 | `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly restore to the end of the archive into `pgdt_wh_drill` | written disabled until the Lead has run it once |
@@ -2873,6 +2874,65 @@ off-site copy's 3-hour limit):
 timers, then enable the WSL Airflow database timer), `PGDT_OFFSITE_KINDS` emptied on WSL, `airflow-db-backup-wsl` back in `CHECKS` and created by `--apply`, and this
 pull request reverted, pins included. After writes on the record, the undo is a one-way door ("Warehouse of record on ESI",
 Clearing the slot).
+
+## Observability on ESI (decision 0058)
+
+The one metrics store (decision 0058, to-do E28): Prometheus 3 of `pgdt-svc` keeps the host's metrics and the members' API's request
+metrics for 35 days or 10 GB, whichever comes first, and evaluates the rules of `conf/observability/rules.yaml`. A gateway collector
+(OpenTelemetry Collector Contrib) in the same account takes OTLP on a Unix socket and the host's own metrics, and writes them to the
+store's OTLP receiver. There is no Alertmanager: Healthchecks.io stays the only alert channel, and a firing alert is read from the
+store's `ALERTS` series (slice 4 of E28 bridges it to Healthchecks through `orchestration/availability_ping.py`).
+
+| unit | listens on | runs | memory |
+|---|---|---|---|
+| `pgdt-prometheus.service` | `127.0.0.1:19090`, behind a login | `~/.local/lib/pgdt/prometheus/prometheus`, `conf/observability/prometheus.yml`, data in `~/pgdt/prometheus` | `MemoryMax=1G` |
+| `pgdt-otelcol.service` | the socket `$XDG_RUNTIME_DIR/pgdt-otel/otlp.sock` (folder mode 0700); its own telemetry on `127.0.0.1:18888` | `~/.local/lib/pgdt/otelcol-contrib/otelcol-contrib`, `conf/observability/otelcol-gateway.yaml` | `MemoryMax=256M` |
+
+Both are written by `install_user_env.sh --role svc` and never enabled by it. The installer unpacks both binaries only from pinned
+releases whose sha256 it checks, and a release with no pinned version and checksum in its table is a `not done` line: nothing is installed.
+
+**The login.** The loopback is shared by every account of the server, so the store asks every caller for one login: a person, the
+store's scrape of itself, and the collector. Make the password and its bcrypt hash **off the server**, for example
+`htpasswd -nbBC 10 "" '<password>' | tr -d ':\n'` or Python's `bcrypt.hashpw`. Then, as `pgdt-svc`, put the web config file and
+the password beside each other, outside every git repository, and name the web config file in the host env file:
+
+```bash
+install -d -m 700 ~/.config/pgdt/prometheus
+install -m 600 ~/pgdt/repo/conf/observability/web-config.template.yml ~/.config/pgdt/prometheus/web-config.yml   # then the hash in place of the placeholder
+install -m 600 /dev/null ~/.config/pgdt/prometheus/client.password                                             # then the password, one line
+echo "PGDT_PROMETHEUS_WEB_CONFIG=$HOME/.config/pgdt/prometheus/web-config.yml" >> ~/.config/pgdt/host.env
+```
+
+The store's unit links `prometheus.yml` and `rules.yaml` of the clone into that folder at each start, so the relative
+`client.password` of `prometheus.yml` is read there. The collector's unit reads `client.password` into the collector's environment,
+never onto its command line. Neither unit starts without its file.
+
+**Setup**, as `pgdt-svc`, with the clone at a release that holds this section:
+
+```bash
+bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # Prometheus and otelcol-contrib into ~/.local/lib/pgdt, the units written
+systemctl --user enable --now pgdt-prometheus.service pgdt-otelcol.service
+```
+
+**Accept it** when `ss -ltn` shows no new listener beyond `127.0.0.1`, `curl -u pgdt -s -o /dev/null -w '%{http_code}\n'
+http://127.0.0.1:19090/-/ready` answers 200, every `up` is 1, and a stopped collector (`systemctl --user stop pgdt-otelcol.service`)
+fires `PgdtTargetDown` (`up == 0`) within about 10 minutes. Record the result in the pull request's thread.
+
+**Read it** from a workstation: `ssh -L 19090:127.0.0.1:19090 <pgdt-svc on ESI>`, then `http://localhost:19090` with the login.
+
+**The rules** (`conf/observability/rules.yaml`): group `pgdt-platform-esi`, a filesystem 90 % full or more, available memory under 10 %,
+and any scrape target down, each for 10 minutes; group `pgdt-slo-members`, the members' API's 5xx ratio and p95 from
+`http_server_request_duration_seconds` without `/healthz` and `/v1/export/*`, the fast burn of objective 1 of "Service levels"
+(14.4 times the budget over 1 hour and 5 minutes, at least 20 requests in the hour) and a p95 over 250 ms for 15 minutes (objective 2).
+Every alert's label `check` names the Healthchecks check slice 4 pings. After a change to the rules, `systemctl --user reload
+pgdt-prometheus.service` once the clone is at the change.
+
+**Not yet**: the agent collectors of `pgdt-prd`, `pgdt-stg` and the personal account, the ACL that opens the socket's folder to them, and
+the API's `OTEL_EXPORTER_OTLP_ENDPOINT` (slice 3); Grafana (slice 2); the bridge to Healthchecks, after which the hand-run latency sample
+of "Service levels" leaves this file (slice 4).
+
+**Retire** with decision 0058: the two units and `conf/observability/` leave in one pull request, then `systemctl --user disable --now`
+both and remove `~/pgdt/prometheus` (one-way: the series are gone).
 
 ## The service account pgdt (2026-12-01)
 
