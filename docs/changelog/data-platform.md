@@ -10,6 +10,31 @@ Pending changes are fragments in changelog.d/data-platform/; see them with townc
 
 <!-- towncrier release notes start -->
 
+## [data-platform-0.6.5] - 2026-12-11
+
+The fourth finding of the Flyway handover rehearsal is fixed: migrations 073 and 079 no longer stop on a warehouse without a schema they only check is out of reach. One step admits the TCP roles, now including the estimate task's own role `pgdt_engine`; every tool the host installer downloads is pinned by sha256; the fast checks run as pre-commit's manual stage.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Added
+- **The estimate runs as its own login role, `pgdt_engine`** (#807, V9 slice 2; decision 0075, amending 0065). Migration 080 makes the
+  role: it reads the relations the estimate's code reads, writes `lab_data.estimated_demand`, `lab_data.estimation_run` and the two
+  run-registry logs, creates nothing and joins no layer role, with all-rows policies on the two row-secured tables it reads. `dt/db`'s
+  DSN-file route serves it (`DT_DB_ROLE=pgdt_engine`, `PGDT_ENGINE_DSN_FILE`), and `pgdt_pipeline`'s estimate task alone sets it; the
+  estimate no longer runs migration 008 on every published run. No estimate value changes. The warehouse of record admits it over TCP by
+  scram-sha-256 beside `pgdt_migrator`, in one step: `archive_warehouse.py record admit-tcp-roles` (formerly `record migrator-hba`)
+  inserts both roles' `pg_hba.conf` lines a record lacks. RUNBOOK, "The pipeline", lists the Lead's steps; until they are done a run
+  with `estimate` true fails at the estimate task, naming the setting (a scheduled run skips it).
+
+### Removed
+- **The homegrown runner of the fast checks in `governance/`, and its test** (#784; decision 0074 names the file). The fast checks of a change run as pre-commit's manual stage,
+  declared once in `.pre-commit-config.yaml`: `python -m pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD`
+  runs ruff, mypy, the tests the change reaches (`--changed-from`), the contracts that read no database and the web checks.
+
+### Fixed
+- **Every tool `install_user_env.sh` downloads is pinned by version and sha256: restic 0.20.0, Prometheus 3.16.0, otelcol-contrib 0.166.0** (#491, #482).
+  Each sha256 is the line for the asset in that release's own checksum file, whose URL is written next to the pin. The empty pins made every
+  release move on `pgdt-svc` end with exit 1; a unit test now refuses an empty `*_VERSION` or `*_SHA256` and any sha256 that is not 64 hex. The pins are the Lead's, taken on 2026-12-11 as #530 reserves them and recorded there: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/530#issuecomment-7610185687.
+- **Migrations 073 and 079 no longer stop on a warehouse without the schema `proprietary`** (#552). Their checks that `dbt_runner` and `pgdt_transform` hold nothing on a forbidden schema asked `has_schema_privilege` of `proprietary`, which left the warehouse of record with the NDA data (#728), and the function raises on a missing schema. The check now asks only of a schema that exists (`CASE WHEN to_regnamespace(...) IS NULL THEN false ...`); where the schema exists nothing changes. The restore drill's handover rehearsal prints Flyway's `Message`, `SQL State` and `Caused by` lines before the tail of a failed command.
 ## [data-platform-0.6.4] - 2026-12-11
 
 The Flyway handover can now run on the warehouse of record: `pgdt_migrator` may log in over TCP, and the rehearsal runs the same step as production before Flyway. The metrics store's configuration and towncrier fragments arrive with it.
