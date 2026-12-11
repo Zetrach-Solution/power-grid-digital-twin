@@ -7,8 +7,11 @@ One run, in order:
   1. dangling images (no tag and no digest name) older than GRACE_S: `docker image prune --force --filter until=24h`, never `--all`;
   2. named images that nothing keeps, each older than GRACE_S: `docker image rm` of its names, never `--force`, so Docker itself also refuses an
      image a container still uses;
-  3. the build cache down to BUILD_CACHE_CAP: `docker buildx prune --force --max-used-space`.
-It never names a volume, a container or `system prune`: the development database's data is a volume of this account, and no step here may reach it.
+  3. the build cache down to BUILD_CACHE_CAP: `docker buildx prune --force --max-used-space`;
+  4. dangling anonymous volumes older than GRACE_S, the backstop for a throwaway removed without its volume (`docker run --rm`, `docker rm -v` are the
+     fix): `docker volume ls --filter dangling=true`, then `docker volume rm` of each one decide_volumes selects, never `--force`, never `volume prune`.
+It never names a named volume, a container or `system prune`: the development database's data is a named volume of this account, and no step here may
+reach it. An anonymous volume is one whose name is Docker's 64-hex id and that has no label but Docker's own anonymous marker, so a labelled one (`keep` among them) stays.
 
 The keep list (keep_list) is derived on every run, never typed here, and an image is kept when any of these names it:
   - a container of this account, running or stopped, uses it;
@@ -79,7 +82,10 @@ RECORDS_ENV = "PGDT_IMAGE_RECORDS"        # conf/deploy/image_digests.py ENV_NAM
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 IMAGE_LINE = re.compile(r"^\s*image:\s*([^\s#]+)", re.M)
 TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)?$")
-NEVER = ("volume", "--volumes", "system")  # no docker call of this module names one of these words (a test holds it)
+NEVER = ("--volumes", "system")           # no docker call of this module names one of these words (a test holds it)
+VOLUME_VERBS = ("ls", "inspect", "rm")    # the only `docker volume` subcommands it runs; `rm` only of anonymous names, never with a flag
+ANONYMOUS = re.compile(r"[0-9a-f]{64}")   # the name Docker gives an anonymous volume
+ANONYMOUS_LABEL = "com.docker.volume.anonymous"  # the label Docker 23 and later sets on one; any other label (`keep` among them) keeps a volume
 
 
 class HygieneError(Exception):
@@ -210,6 +216,21 @@ def decide(images, in_use, refs, digests, now, grace=GRACE_S) -> list[tuple[str,
     return out
 
 
+def decide_volumes(volumes, now, grace=GRACE_S) -> list[tuple[str, dict, str]]:
+    """[(verdict, volume, why)] for each dangling volume `docker volume inspect` gave: `keep` or `remove`. Pure."""
+    out = []
+    for v in volumes:
+        labels = v.get("Labels") or {}
+        born = seconds(v.get("CreatedAt"))
+        if not ANONYMOUS.fullmatch(v.get("Name", "")) or set(labels) - {ANONYMOUS_LABEL}:
+            out.append(("keep", v, "a named or labelled volume"))
+        elif born is None or now - born < grace:
+            out.append(("keep", v, f"younger than {grace // 3600} h"))
+        else:
+            out.append(("remove", v, f"anonymous, no container, older than {grace // 3600} h"))
+    return out
+
+
 # ---- docker --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 class Docker:
@@ -220,7 +241,9 @@ class Docker:
         self._environ = dict(os.environ if environ is None else environ)
 
     def _run(self, args, timeout=600):
-        if any(word in NEVER for word in args):
+        named_volume = args[:1] == ["volume"] and (args[1:2] not in [[v] for v in VOLUME_VERBS] or (
+            args[1] == "rm" and not (args[2:] and all(ANONYMOUS.fullmatch(a) for a in args[2:]))))
+        if named_volume or any(word in NEVER for word in args):
             raise HygieneError(f"refused: docker {' '.join(args)} names a volume or the system prune")
         return self._run_fn([self.exe, *args], capture_output=True, text=True, env=self._environ, timeout=timeout)
 
@@ -260,6 +283,13 @@ class Docker:
     def prune_build_cache(self) -> str:
         out = self._ok(["buildx", "prune", "--force", "--max-used-space", BUILD_CACHE_CAP], "docker buildx prune", timeout=3600)
         return (out.strip().splitlines() or ["nothing"])[-1]
+
+    def dangling_volumes(self) -> list[dict]:
+        names = sorted(set(self._ok(["volume", "ls", "--quiet", "--filter", "dangling=true"], "docker volume ls").split()))
+        return json.loads(self._ok(["volume", "inspect", *names], "docker volume inspect")) if names else []
+
+    def remove_volume(self, name):
+        self._ok(["volume", "rm", name], f"docker volume rm {name[:19]}")
 
 
 # ---- the run ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -312,6 +342,19 @@ def run(docker, environ, home, now, dry_run=False, root=ROOT) -> int:
     except HygieneError as e:
         failures += 1
         log(f"error: {e}")
+    try:
+        volumes = decide_volumes(docker.dangling_volumes(), now)
+    except HygieneError as e:
+        failures, volumes = failures + 1, []
+        log(f"error: {e}")
+    for verdict, volume, why in volumes:
+        log(f"{would if verdict == 'remove' else 'keep'} volume {volume['Name'][:19]}: {why}")
+        if verdict == "remove" and not dry_run:
+            try:
+                docker.remove_volume(volume["Name"])
+            except HygieneError as e:
+                failures += 1
+                log(f"error: {e}")
     return 1 if failures else 0
 
 

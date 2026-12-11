@@ -18,7 +18,7 @@ $env:PGDT_SS_FUNCTIONS_ONLY = '1'
 $img = 'python:3.12-slim'
 $docker = $DockerExe
 function Start-Probe($name, $code) {
-  & $docker rm -f $name *> $null
+  & $docker rm -f -v $name *> $null
   & $docker run -d --name $name --entrypoint python $img -c $code *> $null
   if ((& $docker inspect -f '{{.State.Running}}' $name) -ne 'true') { throw "probe container $name did not start" }
 }
@@ -52,7 +52,7 @@ try {
   Expect 'F unreadable state' $false (Stop-DatabasesCleanly @('pgdt-db') (Join-Path $env:SystemRoot 'System32\cmd.exe') 5 30) 'could not be read'
 }
 finally {
-  foreach ($n in 'pgdt_ss_a', 'pgdt_ss_b', 'pgdt_ss_d', 'pgdt_ss_e1', 'pgdt_ss_e2') { & $docker rm -f $n *> $null }
+  foreach ($n in 'pgdt_ss_a', 'pgdt_ss_b', 'pgdt_ss_d', 'pgdt_ss_e1', 'pgdt_ss_e2') { & $docker rm -f -v $n *> $null }
 }
 if ($failures.Count) { Write-Output ("SELF-TEST FAILED: " + ($failures -join ', ')); exit 1 }
 Write-Output 'self-test passed: the stop result gates the kill in all six cases'
