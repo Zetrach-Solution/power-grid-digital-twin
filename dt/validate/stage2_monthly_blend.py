@@ -39,7 +39,6 @@ from scipy.optimize import nnls
 # The database through dt/db: its target, route and role (pgdt_platform reads every schema this module reads, db/migrate_018).
 from dt import db
 
-
 ROOT = str(
     __import__("pathlib").Path(__file__).resolve().parents[2]
 )  # clean room: paths relative to the repository
