@@ -354,6 +354,10 @@ def test_a_session_in_the_running_database_is_read_only_and_one_in_the_drill_is_
     assert seen[0][:6] == ["docker", "exec", "-i", "-e", apply_pub.READ_ONLY_OPTIONS, LIVE]
     assert seen[1][:4] == ["docker", "exec", "-i", d.DRILL] and "-e" not in seen[1]
     assert seen[2][-4:] == ["-q", "-1", "-f", "-"]
+    for container in (LIVE, d.DRILL, WH_LIVE):                 # a writing warehouse session is the drill copy's only
+        with pytest.raises(ValueError):
+            d.psql_run(container, b"SELECT 1;", write=True)
+    assert len(seen) == 3
 
 
 def test_the_hashes_are_of_the_bytes_on_disk_and_of_the_lf_bytes_git_holds(tmp_path):
@@ -1047,6 +1051,9 @@ def test_the_throwaway_password_is_in_no_argv_and_no_output(monkeypatch, tmp_pat
     assert not any(PASSWORD in " ".join(c) for c, _ in docker.calls)
     assert docker.flyway_env and all(env[d.FLYWAY_PASSWORD_ENV] == PASSWORD for env in docker.flyway_env)
     assert all(c[c.index(d.FLYWAY_PASSWORD_ENV) - 1] == "-e" for c, _ in docker.calls if d.FLYWAY_IMAGE in c)
+    psql_env = [(c, env) for c, env in docker.calls if "psql" in c and d.FLYWAY_PASSWORD_ENV in c]   # the session that sets it reads it by name too
+    assert len(psql_env) == 1 and container_of(psql_env[0][0]) == d.WH_DRILL and psql_env[0][1][d.FLYWAY_PASSWORD_ENV] == PASSWORD
+    assert PASSWORD not in d.PASSWORD_SQL and f"\\getenv migrator_password {d.FLYWAY_PASSWORD_ENV}\n" in d.PASSWORD_SQL
     monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: ok(stderr=b"ERROR: x\nLINE 1: ALTER ROLE pgdt_migrator PASSWORD 'pw-123'", code=3))
     with pytest.raises(SystemExit) as e:                      # a refused ALTER ROLE echoes its line: the password is blanked
         d.wh_write("ALTER ROLE pgdt_migrator PASSWORD 'pw-123';", "the password", secret="pw-123")
@@ -1075,3 +1082,8 @@ def test_the_flyway_image_is_the_version_the_hosts_install():
     text = (REPO / "orchestration" / "host" / "install_user_env.sh").read_text(encoding="utf-8")
     assert re.search(r"^FLYWAY_VERSION=(\S+)", text, re.M).group(1) == d.FLYWAY_VERSION
     assert d.FLYWAY_IMAGE.startswith(f"flyway/flyway:{d.FLYWAY_VERSION}@sha256:")
+
+
+def test_the_rehearsals_statements_name_the_migrator_role_of_migrate_py():
+    role = d.flyway_migrate.MIGRATOR_ROLE
+    assert d.OWNED_SQL.count(f"'{role}'::regrole") == 3 and f"ALTER ROLE {role} PASSWORD " in d.PASSWORD_SQL

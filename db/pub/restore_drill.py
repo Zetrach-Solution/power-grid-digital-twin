@@ -130,14 +130,18 @@ SELECT 'contents ' || schemaname || '.' || tablename || ' '
 """
 
 
-def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE, timeout=1800):
+def psql_run(container, data, quiet=False, single_transaction=False, user=None, database=DATABASE, timeout=1800, write=False, env=None):
     """(exit code, stdout, stderr) of a script sent on stdin. A session in any container but the publication database's drill copy is read-only: the server
     refuses a write in it. `user` defaults to apply_pub's administrative role; the Keycloak drill names its stack's user and database, the warehouse drill the
-    server's role and its database, and a longer `timeout` for its counts."""
-    guard = [] if container == DRILL else ["-e", apply_pub.READ_ONLY_OPTIONS]
-    cmd = ["docker", "exec", "-i"] + guard + [container, "psql", "-U", user or apply_pub.ADMIN, "-d", database, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
+    server's role and its database, and a longer `timeout` for its counts. `write` lifts the read-only option in the warehouse drill copy, and only there (the
+    handover rehearsal); `env` reaches psql by name only (`docker exec -e NAME`), never with its value on the command line."""
+    if write and container != WH_DRILL:
+        raise ValueError(f"a writing warehouse session runs only in {WH_DRILL}, not in {container}")
+    guard = [] if container == DRILL or write else ["-e", apply_pub.READ_ONLY_OPTIONS]
+    names = [a for name in (env or {}) for a in ("-e", name)]
+    cmd = ["docker", "exec", "-i"] + guard + names + [container, "psql", "-U", user or apply_pub.ADMIN, "-d", database, "-X", "-At", "-v", "ON_ERROR_STOP=1"]
     cmd += (["-q"] if quiet else []) + (["-1"] if single_transaction else []) + ["-f", "-"]
-    r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout)
+    r = subprocess.run(cmd, input=data, capture_output=True, timeout=timeout, env=dict(os.environ, **env) if env else None)
     return r.returncode, r.stdout.decode("utf-8", "replace"), r.stderr.decode("utf-8", "replace")
 
 
@@ -810,13 +814,23 @@ WH_PORT = 5432
 HISTORY_SQL = "SELECT type || '|' || coalesce(version, '') FROM metadata.flyway_schema_history WHERE success ORDER BY installed_rank;"
 LEDGER_SQL = "SELECT 'version|' || version FROM metadata.schema_migrations ORDER BY 1;"
 LEDGER_KIND_SQL = "SELECT 'kind|' || relkind::text FROM pg_class WHERE oid = 'metadata.schema_migrations'::regclass;"
+# The statements below name db/flyway/migrate.py's MIGRATOR_ROLE as written, pgdt_migrator, so that none is built by string formatting (lint_ratchet's
+# database ratchet); a test holds the name equal to MIGRATOR_ROLE.
 # What pgdt_migrator owns per schema after the handover (it owned nothing before: the handover creates it): relations, functions and schemas.
-OWNED_SQL = f"""
+OWNED_SQL = """
 SELECT n.nspname || '|' || count(*) FROM (
-  SELECT relnamespace AS ns FROM pg_class WHERE relowner = '{flyway_migrate.MIGRATOR_ROLE}'::regrole
-  UNION ALL SELECT pronamespace FROM pg_proc WHERE proowner = '{flyway_migrate.MIGRATOR_ROLE}'::regrole
-  UNION ALL SELECT oid FROM pg_namespace WHERE nspowner = '{flyway_migrate.MIGRATOR_ROLE}'::regrole) o
+  SELECT relnamespace AS ns FROM pg_class WHERE relowner = 'pgdt_migrator'::regrole
+  UNION ALL SELECT pronamespace FROM pg_proc WHERE proowner = 'pgdt_migrator'::regrole
+  UNION ALL SELECT oid FROM pg_namespace WHERE nspowner = 'pgdt_migrator'::regrole) o
   JOIN pg_namespace n ON n.oid = o.ns GROUP BY n.nspname ORDER BY 1;
+"""
+# The throwaway password, set without its value in the statement text: psql reads it from the environment name FLYWAY_PASSWORD_ENV (\getenv, psql 15 and
+# later; the copy runs 16), and the session turns statement logging off first, so the copy's server log never records it.
+PASSWORD_SQL = r"""
+SET log_statement = 'none';
+SET log_min_duration_statement = -1;
+\getenv migrator_password FLYWAY_PASSWORD
+ALTER ROLE pgdt_migrator PASSWORD :'migrator_password';
 """
 
 
@@ -824,15 +838,14 @@ def flyway_pinned():
     return re.fullmatch(r"[0-9a-f]{64}", FLYWAY_DIGEST) is not None
 
 
-def wh_write(sql, what, secret=None):
-    """Run `sql` in the drill copy, and only there, as the server's role in one transaction (psql -1, ON_ERROR_STOP): the one session of this drill that
-    may write, so it never takes psql_run's read-only option. A failure stops the drill naming `what`; `secret` is blanked from what is printed."""
-    r = subprocess.run(["docker", "exec", "-i", WH_DRILL, "psql", "-U", dd.SUPERUSER, "-d", dd.DEFAULT_DB, "-X", "-At", "-v", "ON_ERROR_STOP=1", "-1", "-f", "-"],
-                       input=sql.encode("utf-8"), capture_output=True, timeout=WH_TIMEOUT["sql"])
-    if r.returncode != 0:
-        err = r.stderr.decode("utf-8", "replace")
-        sys.exit(f"{what} failed on {WH_DRILL} (exit {r.returncode}): " + (err.replace(secret, "***") if secret else err)[-600:])
-    return r.stdout.decode("utf-8", "replace")
+def wh_write(sql, what, secret=None, env=None):
+    """Run `sql` in the drill copy, and only there, as the server's role in one transaction (psql_run with write, -1, ON_ERROR_STOP): the one session of this
+    drill that may write. `env` reaches psql by name only. A failure stops the drill naming `what`; `secret` is blanked from what is printed."""
+    code, out, err = psql_run(WH_DRILL, sql.encode("utf-8"), single_transaction=True, user=dd.SUPERUSER, database=dd.DEFAULT_DB, timeout=WH_TIMEOUT["sql"],
+                              write=True, env=env)
+    if code != 0:
+        sys.exit(f"{what} failed on {WH_DRILL} (exit {code}): " + (err.replace(secret, "***") if secret else err)[-600:])
+    return out
 
 
 def flyway_argv(command, location):
@@ -868,8 +881,7 @@ def rehearse_handover(step):
     owned = wh_pairs(wh_sql(WH_DRILL, OWNED_SQL))
     t = step(f"{HANDOVER.name} as {dd.SUPERUSER}, one transaction: pgdt_migrator owns " + (", ".join(f"{s} {n}" for s, n in sorted(owned.items())) or "nothing"), t)
     password = secrets.token_urlsafe(32)
-    wh_write(f"SET log_statement = 'none';\nSET log_min_duration_statement = -1;\nALTER ROLE {flyway_migrate.MIGRATOR_ROLE} PASSWORD '{password}';\n",
-             "the throwaway password of pgdt_migrator", secret=password)
+    wh_write(PASSWORD_SQL, "the throwaway password of pgdt_migrator", secret=password, env={FLYWAY_PASSWORD_ENV: password})
     t = step(f"a throwaway password for {flyway_migrate.MIGRATOR_ROLE}, on the copy only", t)
     env = dict(os.environ, **{FLYWAY_PASSWORD_ENV: password})
     with tempfile.TemporaryDirectory(prefix="pgdt_wh_flyway_") as tmp:
