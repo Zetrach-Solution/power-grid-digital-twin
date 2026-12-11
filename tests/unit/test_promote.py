@@ -771,7 +771,7 @@ def test_the_workflow_runs_only_by_hand_one_at_a_time_and_never_cancels():
 
 def test_a_dispatch_from_any_branch_but_main_runs_no_job():
     jobs = workflow()["jobs"]
-    assert set(jobs) == {"status", "record"}
+    assert set(jobs) == {"status", "record", "deploy-svc"}
     for name, job in jobs.items():
         cond = job["if"].replace("${{", "").replace("}}", "").strip()
         assert cond.lstrip("(").startswith("github.ref == 'refs/heads/main' && "), name
@@ -782,6 +782,11 @@ def test_only_the_record_job_writes_and_it_runs_in_the_production_environment():
     assert jobs["record"]["environment"] == "production"
     assert jobs["record"]["permissions"] == {"contents": "write", "deployments": "write"}           # the staging record is a deployment (slice 3): no actions scope
     assert "environment" not in jobs["status"] and set(jobs["status"]["permissions"].values()) == {"read"}
+    # The deploy job (decision 0073) reads the code and writes only its deployment status, after the gate, on the account's own runner.
+    deploy = jobs["deploy-svc"]
+    assert deploy["environment"] == "production" and deploy["needs"] == "record"
+    assert deploy["permissions"] == {"contents": "read", "deployments": "write"}
+    assert deploy["runs-on"] == ["self-hosted", "linux", "pgdt-svc"]
 
 
 def test_the_inputs_reach_the_script_through_the_environment_only():
