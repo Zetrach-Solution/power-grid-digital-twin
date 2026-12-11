@@ -287,7 +287,7 @@ with DAG(
             "",
             type="string",
             description="Why the estimate is registered although its inputs moved since the last registration. Recorded with the run's "
-            "registration (lab_data.run_registration.input_change) and used only when the inputs moved. Empty (the default): such a run is refused.",
+            "registration (the registry's run_registration.input_change) and used only when the inputs moved. Empty (the default): such a run is refused.",
         ),
     },
     tags=["pgdt", "data-platform", "pipeline"],
