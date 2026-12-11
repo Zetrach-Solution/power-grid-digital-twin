@@ -96,7 +96,7 @@ checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the c
             to, tag, outcome); `--back` and `--show` read it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of
             the newest successful line is pinned and that script moves nothing. The fetch is the account's own timer pgdt-clone-fetch.
 migrate     The release's migration step (decision 0064), run by pgdt-svc after `checkout --target clone` and install_user_env.sh: db/flyway/migrate.py
-            --target warehouse runs `validate`, then `migrate`, then `info`, as pgdt_migrator over the DSN file the host setting
+            --target warehouse --release runs `validate` (pending migrations admitted), then `migrate`, then `info`, as pgdt_migrator over the DSN file the host setting
             PGDT_MIGRATOR_DSN_FILE names, which must connect to 127.0.0.1 (the database this account owns). It holds dt/db/lock.py's write
             lock over that DSN throughout, in PGDT_STATE_DIR or else the host setting PGDT_DAG_STATE_DIR (where the account's Airflow tasks take
             it). It refuses (exit 2) without the setting or a state folder; any failed step exits 1 at once, and nothing retries.
@@ -1392,10 +1392,11 @@ MIGRATE_LAUNCHER = "import sys; sys.path.insert(0, sys.argv.pop(1)); import migr
 
 
 def migrate_argv(step, python=None, root=ROOT):
-    """The command line of one Flyway step through db/flyway/migrate.py, the one entry point to Flyway, for the warehouse."""
+    """The command line of one Flyway step through db/flyway/migrate.py, the one entry point to Flyway, for the warehouse. `--release` makes
+    migrate.py add its release_flags: `validate` admits the pending migrations the release is about to apply (#552), nothing else changes."""
     if step not in MIGRATE_STEPS:
         raise ValueError(f"{step!r} is not one of {MIGRATE_STEPS}")
-    return [str(python or sys.executable), "-I", "-c", MIGRATE_LAUNCHER, str(pathlib.Path(root, "db", "flyway")), "--target", "warehouse", step]
+    return [str(python or sys.executable), "-I", "-c", MIGRATE_LAUNCHER, str(pathlib.Path(root, "db", "flyway")), "--target", "warehouse", "--release", step]
 
 
 def migrate_env(dsn_file, environ=None, home=None):

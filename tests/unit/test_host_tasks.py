@@ -2197,7 +2197,7 @@ def test_migrate_runs_each_flyway_step_through_migrate_py_and_its_launcher_reach
     for step in ("validate", "migrate", "info"):
         argv = ht.migrate_argv(step, python="py", root=pathlib.Path("/r"))
         assert argv[:3] == ["py", "-I", "-c"] and argv[4] == str(pathlib.Path("/r", "db", "flyway"))
-        assert argv[5:] == ["--target", "warehouse", step]
+        assert argv[5:] == ["--target", "warehouse", "--release", step]        # migrate.py's release_flags: validate admits pending (#552)
     assert ht.MIGRATE_STEPS == ("validate", "migrate", "info")
     for other in ("repair", "clean", "baseline"):
         with pytest.raises(ValueError):
@@ -2208,8 +2208,24 @@ def test_migrate_runs_each_flyway_step_through_migrate_py_and_its_launcher_reach
     (stub / "migrate.py").write_text("def main(argv):\n    print(' '.join(argv))\n    return 3\n", encoding="utf-8")
     argv = ht.migrate_argv("info", python=sys.executable, root=tmp_path)
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    assert argv[4] == str(stub) and r.returncode == 3 and r.stdout.strip() == "--target warehouse info", r.stderr
+    assert argv[4] == str(stub) and r.returncode == 3 and r.stdout.strip() == "--target warehouse --release info", r.stderr
     assert "def main(" in (ROOT / "db" / "flyway" / "migrate.py").read_text(encoding="utf-8")
+
+
+def test_the_releases_steps_reach_flyway_with_migrate_pys_release_flags(monkeypatch):
+    # #552's production run of 2026-12-11 stopped at the release's validate on the pending 073 to 080; the release admits pending, nothing else.
+    spec = importlib.util.spec_from_file_location("flyway_migrate_for_release", ROOT / "db" / "flyway" / "migrate.py")
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+    ran = []
+    monkeypatch.setattr(migrate, "connection", lambda target: ("jdbc:postgresql://127.0.0.1:5432/w", "pgdt_migrator"))
+    monkeypatch.setattr(migrate.shutil, "which", lambda name: "/usr/bin/flyway")
+    monkeypatch.setattr(migrate.subprocess, "run", lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0))
+    for step in ht.MIGRATE_STEPS:
+        assert migrate.main(ht.migrate_argv(step)[5:]) == 0
+    flags = {argv[-1]: [a for a in argv if a.startswith("-ignoreMigrationPatterns")] for argv in ran}
+    assert flags == {"validate": list(migrate.release_flags("validate")), "migrate": [], "info": []}
+    assert flags["validate"] == ["-ignoreMigrationPatterns=*:pending"]
 
 
 def test_migrate_env_names_the_dsn_file_drops_every_other_route_and_finds_the_accounts_flyway(tmp_path):

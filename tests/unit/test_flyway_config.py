@@ -117,6 +117,36 @@ def test_flyway_runs_without_a_shell_and_with_no_secret():
     assert any(a.startswith("-configFiles=") and a.endswith("pub.toml") for a in argv) and "-locations=filesystem:/tmp/x" in argv
 
 
+def test_the_releases_validate_admits_pending_migrations_and_nothing_else():
+    # #552's production run of 2026-12-11: the release's validate failed on 073 to 080, `Detected resolved migration not applied to database`.
+    assert migrate.RELEASE_FLAGS == {"validate": ("-ignoreMigrationPatterns=*:pending",)}
+    assert migrate.release_flags("validate") == ("-ignoreMigrationPatterns=*:pending",)
+    assert [migrate.release_flags(c) for c in ("info", "migrate", "baseline")] == [(), (), ()], "validateOnMigrate and the rest stay Flyway's"
+    url, loc = "jdbc:postgresql://127.0.0.1:5432/w", pathlib.Path("/tmp/x")
+    release = migrate.flyway_argv("warehouse", "validate", loc, url, "pgdt_migrator", release=True)
+    assert release[-2:] == ["-ignoreMigrationPatterns=*:pending", "validate"]
+    assert not [a for a in migrate.flyway_argv("warehouse", "validate", loc, url, "pgdt_migrator") if "ignoreMigrationPatterns" in a], \
+        "an operator's own validate still reports pending migrations"
+    for command in ("info", "migrate", "baseline"):
+        assert migrate.flyway_argv("warehouse", command, loc, url, "pgdt_migrator", release=True) == \
+            migrate.flyway_argv("warehouse", command, loc, url, "pgdt_migrator")
+
+
+@pytest.mark.parametrize("name", ["warehouse", "pub"])
+def test_no_toml_admits_pending_migrations_for_every_validate(name):
+    assert not [k for k in _config(name) if k.lower().startswith("ignoremigrationpatterns")]
+
+
+@pytest.mark.parametrize("argv, flag", [(["--target", "warehouse", "--release", "validate"], True), (["--target", "warehouse", "validate"], False)])
+def test_main_passes_the_release_flag_to_flyway_only_when_asked(monkeypatch, argv, flag):
+    ran = []
+    monkeypatch.setattr(migrate, "connection", lambda target: ("jdbc:postgresql://127.0.0.1:5432/w", "pgdt_migrator"))
+    monkeypatch.setattr(migrate.shutil, "which", lambda name: "/usr/bin/flyway")
+    monkeypatch.setattr(migrate.subprocess, "run", lambda a, **k: ran.append(a) or type("R", (), {"returncode": 0})())
+    assert migrate.main(argv) == 0
+    assert len(ran) == 1 and ran[0][-1] == "validate" and ("-ignoreMigrationPatterns=*:pending" in ran[0]) is flag
+
+
 def test_a_pub_dsn_for_another_database_is_refused(monkeypatch, tmp_path):
     f = tmp_path / "dsn"
     f.write_text("host=h port=5432 dbname=some_database user=pgdt_migrator\n", encoding="utf-8")

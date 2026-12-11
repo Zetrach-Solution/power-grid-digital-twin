@@ -1,6 +1,7 @@
 """db/pub/restore_drill.py: the comparisons it makes after a restore, on fixed data, and the rehearsal of a pending migration (--rehearse-pending) against a
 faked Docker. The drill itself needs Docker and the backup key; nothing here starts a container or reaches a database."""
 import hashlib
+import importlib.util
 import json
 import pathlib
 import re
@@ -997,6 +998,11 @@ class HandoverDocker(WhDocker):
             self.flyway_env.append(env)
             if command == "baseline":
                 self.history.append(("BASELINE", 72))
+            elif command == "validate" and self.history and "-ignoreMigrationPatterns=*:pending" not in cmd:
+                pending = [v for v in NEW if ("SQL", v) not in self.history]          # Flyway's validate: a pending file is an error by default
+                if pending:
+                    return ok(stderr="".join(f"ERROR: Validate failed: Migrations have failed validation\nDetected resolved migration not "
+                                             f"applied to database: {v:03d}.\n" for v in pending).encode(), code=1)
             elif command == "migrate":
                 new = self.applies if not [k for k, _ in self.history if k == "SQL"] else self.again
                 self.history += [("SQL", v) for v in new]
@@ -1045,7 +1051,7 @@ def test_the_handover_rehearsal_runs_its_steps_in_order_and_reports_the_versions
     docker = HandoverDocker()
     assert handover_drill(monkeypatch, tmp_path, docker) == 0
     out = capsys.readouterr().out
-    assert docker.order == ["handover", "hba", "reload", "password", "info", "baseline", "migrate", "info", "migrate"]
+    assert docker.order == ["handover", "hba", "reload", "password", "info", "baseline", "validate", "migrate", "info", "migrate"]
     calls = [c for c, _ in docker.calls]
     assert next(i for i, c in enumerate(calls) if "pg_ctl" in c) < next(i for i, c in enumerate(calls) if d.FLYWAY_IMAGE in c)
     assert calls[-1] == ["docker", "rm", "-f", "-v", d.WH_DRILL] and docker.containers == {}
@@ -1056,6 +1062,36 @@ def test_the_handover_rehearsal_runs_its_steps_in_order_and_reports_the_versions
     assert "pgdt_migrator owns canonical 40, metadata 9" in out and "Flyway migrate a second time: nothing applied" in out
     assert out.splitlines()[-1].startswith("warehouse restore drill and handover rehearsal of pgdt-warehouse clean")
     assert re.search(r"\d+\. Flyway baseline at 072: \d+ s", out)
+
+
+def test_the_rehearsal_runs_the_releases_sequence_with_the_releases_flags_after_the_baseline(monkeypatch, tmp_path, capsys):
+    # #552's production run of 2026-12-11 stopped at the release's validate, which the rehearsal never ran: it now runs the release's
+    # MIGRATE_STEPS after the baseline, each with db/flyway/migrate.py's release_flags, the flags host_tasks.py's `--release` adds.
+    spec = importlib.util.spec_from_file_location("host_tasks_for_rehearsal", REPO / "governance" / "host_tasks.py")
+    ht = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ht)
+    assert all("--release" in ht.migrate_argv(s) for s in ht.MIGRATE_STEPS), "the release passes the flags the rehearsal uses"
+    docker = HandoverDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 0
+    runs = [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in c]
+    commands = [c[-1] for c in runs]
+    after = commands[commands.index("baseline") + 1:]
+    assert after[:len(ht.MIGRATE_STEPS)] == list(ht.MIGRATE_STEPS) == ["validate", "migrate", "info"]
+    for argv in runs:
+        assert argv[-1 - len(d.flyway_migrate.release_flags(argv[-1])):-1] == list(d.flyway_migrate.release_flags(argv[-1]))
+    validate = runs[commands.index("validate")]
+    assert [a for a in validate if a.startswith("-ignoreMigrationPatterns")] == ["-ignoreMigrationPatterns=*:pending"]
+    assert not [a for c in runs if c[-1] != "validate" for a in c if "ignoreMigrationPatterns" in a]
+    assert re.search(r"\d+\. Flyway validate with the release's flags \(-ignoreMigrationPatterns=\*:pending\): \d+ s", capsys.readouterr().out)
+
+
+def test_the_rehearsal_fails_where_the_release_would_when_its_validate_does_not_admit_pending(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(d.flyway_migrate, "RELEASE_FLAGS", {})
+    docker = HandoverDocker()
+    assert handover_drill(monkeypatch, tmp_path, docker) == 1
+    out = capsys.readouterr().out
+    assert "Flyway validate (the release's, pending admitted) failed (exit 1)" in out and "Detected resolved migration not applied to database" in out
+    assert "migrate" not in docker.order and docker.containers == {}
 
 
 def test_the_rehearsal_admits_the_tcp_roles_in_pg_hba_with_productions_step_after_the_handover_and_before_flyway(monkeypatch, tmp_path, capsys):
@@ -1090,7 +1126,7 @@ def test_flyway_joins_the_copys_network_namespace_and_publishes_no_port(monkeypa
     docker = HandoverDocker()
     assert handover_drill(monkeypatch, tmp_path, docker) == 0
     runs = [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in c]
-    assert len(runs) == 5
+    assert len(runs) == 6
     for argv in runs:
         assert argv[argv.index("--network") + 1] == "container:pgdt_wh_drill" and argv.count("--network") == 1
         assert not {"-p", "--publish", "-P", "--publish-all"} & set(argv) and not [a for a in argv if a.startswith("--publish")]

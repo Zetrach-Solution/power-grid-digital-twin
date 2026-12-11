@@ -56,8 +56,9 @@ rehearsed on the copy, which keeps the warehouse of record's system_identifier, 
      a reload, a read-back);
   8. give pgdt_migrator a random throwaway password, on the copy only (made here, never printed, never on a command line, not logged by the copy's server);
   9. run the official Flyway image, pinned by digest (FLYWAY_IMAGE), in the copy's own network namespace (--network container:pgdt_wh_drill: no network, no
-     port) against 127.0.0.1, with db/flyway/warehouse.toml and the files above its baseline: info, baseline (the toml's), migrate (every file above it),
-     info, and a second migrate that must apply nothing; the password reaches Flyway by environment name;
+     port) against 127.0.0.1, with db/flyway/warehouse.toml and the files above its baseline: info, baseline (the toml's), then the release's own
+     sequence with its own flags (db/flyway/migrate.py's release_flags): validate, migrate (every file above it) and info; then a second migrate that
+     must apply nothing; the password reaches Flyway by environment name;
  10. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
 A small store's restic repository (--restic KIND, decision 0071; Airflow's metadata database, `airflow`, by hand as pgdt-svc):
   1. read the newest snapshot of the kind (db/restic_store.py snapshots, the backups' key as RESTIC_PASSWORD in restic's environment only): its age at
@@ -884,12 +885,14 @@ def wh_write(sql, what, secret=None, env=None):
 
 def flyway_argv(command, location):
     """`docker run` of the pinned Flyway image in the drill copy's network namespace: it reaches the copy on 127.0.0.1 and nothing else, publishes no port,
-    reads the staged files and warehouse.toml read-only, and gets the password by environment name."""
+    reads the staged files and warehouse.toml read-only, and gets the password by environment name. Each command carries the flags the release step
+    gives it (db/flyway/migrate.py's release_flags; #552: the release's validate admits pending migrations), so the rehearsal fails where the release would."""
     return ["docker", "run", "--rm", "--label", "=".join(THROWAWAY), "--network", f"container:{WH_DRILL}",
             "-e", FLYWAY_PASSWORD_ENV, "-e", "REDGATE_DISABLE_TELEMETRY=true",
             "--volume", f"{location}:{FLYWAY_SQL}:ro", "--volume", f"{flyway_migrate.TARGETS['warehouse']['config']}:{FLYWAY_CONF}:ro",
             FLYWAY_IMAGE, f"-configFiles={FLYWAY_CONF}", f"-locations=filesystem:{FLYWAY_SQL}",
-            f"-url=jdbc:postgresql://127.0.0.1:{WH_PORT}/{dd.DEFAULT_DB}", f"-user={flyway_migrate.MIGRATOR_ROLE}", command]
+            f"-url=jdbc:postgresql://127.0.0.1:{WH_PORT}/{dd.DEFAULT_DB}", f"-user={flyway_migrate.MIGRATOR_ROLE}",
+            *flyway_migrate.release_flags(command), command]
 
 
 def admit_tcp_roles():
@@ -950,6 +953,9 @@ def rehearse_handover(step):
         if got != [("BASELINE", base)]:
             sys.exit(f"Flyway baseline: the history holds {got}, expected the one baseline row {base:03d}")
         t = step(f"Flyway baseline at {base:03d}", t)
+        # From here the release's own sequence (governance/host_tasks.py MIGRATE_STEPS), each command with the release's flags (flyway_argv).
+        flyway("validate", "validate (the release's, pending admitted)")
+        t = step(f"Flyway validate with the release's flags ({' '.join(flyway_migrate.release_flags('validate'))})", t)
         flyway("migrate", "migrate")
         applied = [v for k, v in history() if k == "SQL"]
         if applied != expected:
