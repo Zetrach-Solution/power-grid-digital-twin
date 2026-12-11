@@ -323,11 +323,13 @@ BEGIN
     RAISE EXCEPTION 'migrate_079: can use schemas that grants.yml does not declare: %', bad;
   END IF;
 
-  -- nothing on validation or proprietary, for either role: no USAGE or CREATE on the schema, no privilege on a relation in it
+  -- nothing on validation or proprietary, for either role: no USAGE or CREATE on the schema, no privilege on a relation in it. A schema that does not
+  -- exist (proprietary, since #728) grants nothing; the CASE asks has_schema_privilege, which raises on a missing name, only of one that exists, as the
+  -- planner may evaluate the operands of an AND in any order (#552)
   SELECT string_agg(r.role || ':' || s.nsp, ', ') INTO bad
     FROM (VALUES ('dbt_runner'), ('pgdt_transform')) r(role), (VALUES ('validation'), ('proprietary')) s(nsp)
-   WHERE to_regnamespace(s.nsp) IS NOT NULL
-     AND (has_schema_privilege(r.role, s.nsp, 'USAGE') OR has_schema_privilege(r.role, s.nsp, 'CREATE'));
+   WHERE CASE WHEN to_regnamespace(s.nsp) IS NULL THEN false
+              ELSE has_schema_privilege(r.role, s.nsp, 'USAGE') OR has_schema_privilege(r.role, s.nsp, 'CREATE') END;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'migrate_079: a privilege on a schema it must not touch: %', bad;
   END IF;
