@@ -84,6 +84,7 @@ Not verified, to check before slice 7: the owner account's plan and whether a pa
 ## Decision log
 
 - 2026-12-11, project lead (via the Lead session): the GHCR packages pgdt-api and pgdt-web are public; images carry code and metadata only, never data assets (the project lead's GO, recorded on #497: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/497#issuecomment-7610186494).
+- 2026-12-11, project lead: GO by hash for slice 7 at `91c7bb2bdae9363ab484ad76d6e4a266b3345fa5` (the publish job, public packages, and CLAUDE.md's publication rule), recorded on #497: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/497#issuecomment-7610902288 . The commit after that hash records this line and changes nothing else.
 
 ## Evidence
 
