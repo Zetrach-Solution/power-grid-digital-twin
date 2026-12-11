@@ -2187,3 +2187,112 @@ def test_every_oncalendar_weekday_range_runs_forwards():
     assert ranges, "the yaml has weekday ranges in its OnCalendar lines"
     reversed_ = [f"{a}..{b}" for a, b in ranges if order.index(a) > order.index(b)]
     assert not reversed_, f"reversed weekday ranges systemd refuses: {reversed_}"
+
+
+# ---- migrate: the release's Flyway step (decision 0064; issue #551)
+
+
+def test_migrate_runs_each_flyway_step_through_migrate_py_and_its_launcher_reaches_main(tmp_path):
+    for step in ("validate", "migrate", "info"):
+        argv = ht.migrate_argv(step, python="py", root=pathlib.Path("/r"))
+        assert argv[:3] == ["py", "-I", "-c"] and argv[4] == str(pathlib.Path("/r", "db", "flyway"))
+        assert argv[5:] == ["--target", "warehouse", step]
+    assert ht.MIGRATE_STEPS == ("validate", "migrate", "info")
+    for other in ("repair", "clean", "baseline"):
+        with pytest.raises(ValueError):
+            ht.migrate_argv(other)
+    # the launcher, run as a step runs it, reaches main() of the folder's migrate module with the step's arguments
+    stub = tmp_path / "db" / "flyway"
+    stub.mkdir(parents=True)
+    (stub / "migrate.py").write_text("def main(argv):\n    print(' '.join(argv))\n    return 3\n", encoding="utf-8")
+    argv = ht.migrate_argv("info", python=sys.executable, root=tmp_path)
+    r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+    assert argv[4] == str(stub) and r.returncode == 3 and r.stdout.strip() == "--target warehouse info", r.stderr
+    assert "def main(" in (ROOT / "db" / "flyway" / "migrate.py").read_text(encoding="utf-8")
+
+
+def test_migrate_env_names_the_dsn_file_drops_every_other_route_and_finds_the_accounts_flyway(tmp_path):
+    env = ht.migrate_env("/k/dsn", environ={"PATH": "/usr/bin", "DT_DSN": "x", "DT_DB_ROLE": "pgdt_ci_ro", "DT_DB_CONTAINER": "c", "KEEP": "1"},
+                         home=tmp_path)
+    assert env["PGDT_MIGRATOR_DSN_FILE"] == "/k/dsn" and env["KEEP"] == "1" and env["REDGATE_DISABLE_TELEMETRY"] == "true"
+    assert not {"DT_DSN", "DT_DB_ROLE", "DT_DB_CONTAINER"} & set(env)
+    assert env["PATH"].split(ht.os.pathsep) == [str(tmp_path / ".local" / "bin"), "/usr/bin"]
+    assert ht.migrate_env("/k/dsn", environ=env, home=tmp_path)["PATH"] == env["PATH"]          # added once
+
+
+class _Lock:
+    """A stand-in for dt/db/lock.py: records each call and what the process's database route was at acquire."""
+
+    class LockError(Exception):
+        pass
+
+    def __init__(self, refuse=False):
+        self.refuse, self.calls = refuse, []
+
+    def acquire(self, tool, **kw):
+        self.calls.append(("acquire", ht.os.environ.get("DT_DSN"), ht.os.environ.get("DT_DB_ROLE")))
+        if self.refuse:
+            raise self.LockError("held by the gate")
+        return "token"
+
+    def release(self, token):
+        self.calls.append(("release", token))
+
+
+@pytest.mark.parametrize("fail_at", [None, "validate", "migrate", "info"])
+def test_migrate_runs_validate_migrate_info_under_the_lock_and_stops_at_the_first_failure(monkeypatch, fail_at):
+    monkeypatch.setenv("DT_DB_ROLE", "pgdt_ci_ro")
+    monkeypatch.delenv("DT_DSN", raising=False)
+    dsn = "host=127.0.0.1 port=5432 dbname=w user=pgdt_migrator"
+    lock, ran, said = _Lock(), [], []
+
+    def run(argv, env):
+        ran.append(argv[-1])
+        assert env["PGDT_MIGRATOR_DSN_FILE"] == "/k/dsn" and "DT_DSN" not in env
+        assert [c[0] for c in lock.calls] == ["acquire"]                               # every step inside the lock
+        return 1 if argv[-1] == fail_at else 0
+
+    rc = ht.run_migration(dsn, "/k/dsn", lock, run=run, say=said.append)
+    steps = ["validate", "migrate", "info"]
+    assert ran == (steps if fail_at is None else steps[:steps.index(fail_at) + 1])
+    assert rc == (0 if fail_at is None else 1)
+    assert lock.calls[0] == ("acquire", dsn, None) and lock.calls[-1] == ("release", "token")   # the advisory lock on that database
+    assert ht.os.environ["DT_DB_ROLE"] == "pgdt_ci_ro" and "DT_DSN" not in ht.os.environ        # the process's own route is back
+    if fail_at:
+        assert said[-1].startswith(f"failed: flyway {fail_at} exited 1") and "nothing retries" in said[-1]
+
+
+def test_migrate_runs_nothing_when_the_lock_is_held():
+    lock, ran, said = _Lock(refuse=True), [], []
+    rc = ht.run_migration("host=127.0.0.1 user=pgdt_migrator", "/k/dsn", lock, run=lambda argv, env: ran.append(argv) or 0, say=said.append)
+    assert rc == 1 and ran == [] and said == ["failed: the database write lock: held by the gate"]
+
+
+def test_migrate_refuses_without_the_dsn_setting_or_a_state_folder(monkeypatch, capsys, tmp_path):
+    _no_settings(monkeypatch, tmp_path)
+    for name in ("PGDT_MIGRATOR_DSN_FILE", "PGDT_STATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    called = []
+    monkeypatch.setattr(ht, "run_migration", lambda *a, **k: called.append(a) or 0)
+    rc, out = _run(monkeypatch, capsys, ["migrate"])
+    assert rc == 2 and out.startswith("refused: the host setting PGDT_MIGRATOR_DSN_FILE is not set") and not called
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", str(tmp_path / "dsn"))
+    rc, out = _run(monkeypatch, capsys, ["migrate"])
+    assert rc == 2 and out.startswith("refused:") and "PGDT_DAG_STATE_DIR" in out and not called
+
+
+@pytest.mark.parametrize("host, ok", [("127.0.0.1", True), ("10.1.2.3", False), ("localhost", False), ("/run/postgresql", False)])
+def test_migrate_refuses_a_dsn_that_is_not_this_hosts_loopback(monkeypatch, tmp_path, host, ok):
+    pytest.importorskip("psycopg")
+    monkeypatch.delenv("PGDT_MIGRATOR_DSN_FILE", raising=False)
+    f = tmp_path / "dsn"
+    f.write_text(f"host={host} port=5432 dbname=w user=pgdt_migrator\n", encoding="utf-8")
+    if ok:
+        assert ht.migrator_dsn(f).startswith("host=127.0.0.1")
+    else:
+        with pytest.raises(ht.Refused, match="127.0.0.1"):
+            ht.migrator_dsn(f)
+    assert "PGDT_MIGRATOR_DSN_FILE" not in ht.os.environ                               # the setting is not left in this process
+    f.write_text("host=127.0.0.1 port=5432 dbname=w user=postgres\n", encoding="utf-8")
+    with pytest.raises(SystemExit):                                                    # dt/db's reader: not the migration role
+        ht.migrator_dsn(f)

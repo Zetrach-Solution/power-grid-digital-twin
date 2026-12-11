@@ -29,7 +29,9 @@
 #      for the role user, the devcontainer CLI, unpacked into ~/.local/lib/pgdt/devcontainers-cli and started by ~/.local/bin/devcontainer
 #      with nvm's Node, which a non-interactive shell does not have on PATH; sops and age (age, age-keygen) into ~/.local/bin, for the
 #      units' secrets; for the roles svc and prd, 7zz (7-Zip's own Linux build: the backups' encryption) and rclone (unpacked from its release's
-#      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH.
+#      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH; for the role svc, Flyway's command-line
+#      tool (Community, Linux x64 with its own Java), unpacked into ~/.local/opt/flyway-<version> and started by ~/.local/bin/flyway, for
+#      the release's migration step (governance/host_tasks.py migrate).
 #      Once the account has an age key (~/.config/sops/age/keys.txt, mode 0600, made by the Lead on the host, never by this script),
 #      the sops creation rule ~/.config/pgdt/.sops.yaml: a file named *.sops.env is encrypted to that key's public recipient.
 #   3. PATH for non-interactive shells: ~/bin and ~/.local/bin, in ~/.config/environment.d/50-pgdt-path.conf (the account's systemd and
@@ -85,6 +87,9 @@ RCLONE_SHA256=efbfe852181f7191eb3c9043ed1ab49c9b2d0ba045c61c926a5da111c939ec5c  
 SEVEN_ZIP_VERSION=26.06                                                            # ip7z/7zip, 7-Zip's own releases; `7zz` prints "7-Zip (z) 26.06 (x64)"
 SEVEN_ZIP_URL=https://github.com/ip7z/7zip/releases/download/$SEVEN_ZIP_VERSION/7z${SEVEN_ZIP_VERSION//./}-linux-x64.tar.xz
 SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e  # the digest GitHub publishes for the release asset 7z2606-linux-x64.tar.xz (1,575,552 bytes)
+FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
+FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
+FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
 
 BUDGET_GB=500                     # the disk budget's default; the unit pgdt-disk-budget.service sets the same (a test holds them equal)
 SETUP_AGE=14d                     # ~/pgdt/setup, a scratch area
@@ -118,6 +123,8 @@ SOPS_BIN="$LOCAL_BIN/sops"
 AGE_BIN="$LOCAL_BIN/age"
 SEVEN_ZIP_BIN="$LOCAL_BIN/7zz"                    # db/archive_warehouse.py finds 7zz on PATH (the roles svc and prd)
 RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs the rclone on PATH (the roles svc and prd)
+FLYWAY_DIR="$HOME/.local/opt/flyway-$FLYWAY_VERSION"   # the unpacked archive (the role svc): one folder per version, this script's own
+FLYWAY_BIN="$LOCAL_BIN/flyway"                    # its wrapper: db/flyway/migrate.py runs the flyway on PATH (host_tasks.py migrate)
 AGE_KEY="$HOME/.config/sops/age/keys.txt"         # the account's age key: made by the Lead on the host (RUNBOOK, "Staging on ESI"), never here
 SOPS_CONFIG="$HOME/.config/pgdt/.sops.yaml"       # the creation rule of ~/.config/pgdt/*.sops.env: this account's own recipient
 UNIT_DIR="$HOME/.config/systemd/user"
@@ -286,6 +293,7 @@ install_tools() {
   fi
   summary+=("age:      $AGE_VERSION, sha256 of the release asset, $AGE_BIN and age-keygen")
 
+  if [ "$role" = svc ]; then flyway_tool; fi                       # the account whose release migrates the warehouse it owns
   case "$role" in svc|prd) backup_tools; return 0 ;; esac         # the accounts that take backups; the devcontainer CLI is the role user's
 
   # the devcontainer CLI: the npm package unpacked (it has no dependencies), started by a wrapper that names nvm's Node
@@ -344,6 +352,31 @@ backup_tools() {  # the roles svc and prd: 7zz and rclone into ~/.local/bin, eac
     fi
   fi
   summary+=("rclone:   $RCLONE_VERSION, sha256 from the release's SHA256SUMS, $RCLONE_BIN")
+}
+
+flyway_tool() {   # the role svc: Flyway's archive, checked against its pin, unpacked into ~/.local/opt, started by a wrapper in ~/.local/bin
+  local wrapper
+  if [ -x "$FLYWAY_DIR/flyway" ] && [ "$(cat "$FLYWAY_DIR/.pgdt-sha256" 2> /dev/null)" = "$FLYWAY_SHA256" ]; then
+    echo "ok: flyway $FLYWAY_VERSION ($FLYWAY_DIR)"
+  else
+    fetch "$FLYWAY_URL" "$work/flyway.tar.gz" sha256 "$FLYWAY_SHA256"
+    if [ "$mode" = install ]; then
+      mkdir -p "$work/flyway" && tar -xzf "$work/flyway.tar.gz" -C "$work/flyway" --strip-components=1 --no-same-owner
+      printf '%s\n' "$FLYWAY_SHA256" > "$work/flyway/.pgdt-sha256"       # the pin it was unpacked from: a second run with it changes nothing
+    fi
+    if [ -e "$FLYWAY_DIR" ]; then run rm -rf "$FLYWAY_DIR"; fi           # this script's own unpacked copy, left unfinished: fetched again
+    run mkdir -p "$(dirname "$FLYWAY_DIR")"
+    run mv "$work/flyway" "$FLYWAY_DIR"
+  fi
+  wrapper="#!/bin/sh
+# Written by $MARK: Flyway $FLYWAY_VERSION Community, with Redgate's telemetry off.
+REDGATE_DISABLE_TELEMETRY=true exec '$FLYWAY_DIR/flyway' \"\$@\""
+  if [ -e "$FLYWAY_BIN" ] && ! grep -qF "$MARK" "$FLYWAY_BIN"; then
+    failed+=("flyway: $FLYWAY_BIN is not this script's; move it aside, then run this again")
+  else
+    put_file "$FLYWAY_BIN" 755 "$wrapper"
+  fi
+  summary+=("flyway:   $FLYWAY_VERSION, sha256 of the release asset, $FLYWAY_DIR, started by $FLYWAY_BIN")
 }
 
 sops_rule() {     # the sops creation rule of ~/.config/pgdt/*.sops.env, to this account's own age recipient, once the account has a key

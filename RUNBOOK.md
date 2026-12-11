@@ -3062,8 +3062,31 @@ migrate_072, run by the Lead.
 
 ## Migrations through Flyway
 
-`db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064). The normal route is the CI
-job of slice 4; the operator calls the same file:
+`db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064).
+
+**The normal route is the release step.** Each account migrates only the database it owns, as a step of its release, over
+127.0.0.1; no CI runner reaches a database to migrate it. For the warehouse, as `pgdt-svc`, after the merge and the release tag:
+
+```bash
+~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role svc --to <tag>
+bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # installs the pinned Flyway (~/.local/bin/flyway) among the rest
+~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py migrate
+```
+
+`migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator` over the DSN file the host setting `PGDT_MIGRATOR_DSN_FILE`
+names (the operator's part, #552, makes the role and the file). It refuses a DSN that does not connect to 127.0.0.1, and holds the
+database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting `PGDT_DAG_STATE_DIR`, and the advisory
+lock on the warehouse) from the first step to the last. A failed step stops the release with exit 1; nothing retries it. pgdt_pub's
+release step, in `pgdt-prd`, is a later slice: until then `--target pub` is run by hand.
+
+- **Reading `info`**: one row per version. `Success` is applied (the release log shows each with its date), `Pending` is a file above
+  the newest applied version that `migrate` has not applied, and `Baseline` is the baseline row. On PostgreSQL a file that fails is
+  rolled back with its history row in one transaction, so after a failed `migrate` it is still `Pending`.
+- **A failed `validate`** means an applied file and its recorded checksum or name no longer agree, or an applied version is missing
+  from `db/`. `migrate` was not run. Do not run `repair` from the release: find the commit that changed or removed the applied file
+  (`git log -- db/<file>`) and revert it in a pull request (a change to the schema is a new migration), then release again.
+
+The operator calls the same file by hand:
 
 ```bash
 PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub info|validate|migrate|baseline
