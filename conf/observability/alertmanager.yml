@@ -1,6 +1,6 @@
 # The alert router of decision 0076: Prometheus Alertmanager of the data platform account pgdt-svc, the container of the unit
 # pgdt-alertmanager.service (conf/deploy/host_tasks.yaml svc_host_services), published on 127.0.0.1:19093 behind the metrics store's login.
-# Only an alert with the label `incident` is routed, to m-lab's alertmanager-github-receiver (the container pgdt-alert-github on the Docker
+# Only an alert with the label `incident` is routed, to the incident issue receiver alertmanager-github-receiver (the container pgdt-alert-github on the Docker
 # network pgdt-alerts, no published port), which opens one GitHub issue per alert, reuses it while it is open and closes it on resolve.
 # Every other alert of conf/observability/rules.yaml goes nowhere from here: it keeps decision 0058's path to Healthchecks.
 # Checked by tests/unit/test_observability_config.py, and by `amtool check-config` where amtool is installed.

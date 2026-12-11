@@ -1143,7 +1143,7 @@ svc_host_services:
         [Install]
         WantedBy=default.target
   incident issue receiver:
-    command: docker run of m-lab's alertmanager-github-receiver, the image the host setting PGDT_ALERT_GITHUB_IMAGE pins, on the Docker network pgdt-alerts with no published port; it opens, reuses and closes the GitHub issues labelled incident/data-check with the token of the file PGDT_ALERT_GITHUB_TOKEN_FILE names (decision 0076); written, enabled by hand
+    command: docker run of alertmanager-github-receiver, the image the host setting PGDT_ALERT_GITHUB_IMAGE pins, on the Docker network pgdt-alerts with no published port; it opens, reuses and closes the GitHub issues labelled incident/data-check with the token of the file PGDT_ALERT_GITHUB_TOKEN_FILE names (decision 0076); written, enabled by hand
     # Reached only by the alert router on the same network. The token file (a fine-grained token, issues: write on this repository alone,
     # mode 0600, placed by the Lead) is mounted read-only and read by the receiver from the file, never from its command line. --user 0:0 is
     # the account itself under rootless Docker, the one user that can read a 0600 file of the account. A missing file or image stops the
