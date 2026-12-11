@@ -65,6 +65,10 @@ were green at its merged head (charter §9); if any did not, hold and ask the le
    `retention.py` (in the private repository `pgdt-ops`) does.
 8. **Ceremony is for one-way doors**: deleting or overwriting data, publishing, money,
    credentials. A reversible internal choice is made by its owner and logged in one line.
+9. **Buy before build, by the latest enterprise mainstream practice.** Every issue, brief and pull
+   request names the product it adopts (`Product: ...`), or what was searched and why none fits.
+   Homegrown platform code (`governance/`, `conf/deploy/`, `orchestration/host/`,
+   `orchestration/runners/`, `db/pub/`) only shrinks: the required check refuses growth.
 
 ## The station-count ladder
 

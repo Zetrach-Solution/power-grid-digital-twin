@@ -2,6 +2,7 @@
 # ruleset in infra/terraform/github/main.tf): a pull request merges once its required check passes, and main is checked after the merge.
 #   T1, a pull request (`pull_request`): `changes`, the front end (`web`: types, lint, formatting, unit tests) and `unit` (one job: ruff and mypy, the imports check,
 #       the contracts that read no database, the unit tests the change reaches).
+#       `unit` also refuses a pull request that grows the homegrown platform code (the step's comment; the project lead, 2026-12-11).
 #   T3, a push to main: full_suite.yml, build_images.yml and the scans are their own workflows.
 #   The database job `gates` (every contract, the golden reference, the imports check) runs on request only (workflow_dispatch; the project lead, 2026-12-09).
 # The ruleset requires `unit tests (no database)` only (issue #678): it runs the contracts that read no database. The database job and
@@ -184,6 +185,22 @@ jobs:
           # Full history, not the default shallow clone: contract C21 asks whether each published run's provenance commit exists in this repository, and it answers
           # with git cat-file, which finds nothing in a clone one commit deep; a test may read the history too.
           fetch-depth: 0
+
+      # Homegrown platform code only shrinks (the project lead, 2026-12-11; RUNBOOK, "Homegrown platform code only shrinks"). The Python and shell lines
+      # in the folders below may not grow in a pull request: adopt a product or a platform feature, or delete as many lines in the same pull request.
+      # Product: git's own diff --numstat, in the required job (searched: Danger JS, scc, reviewdog; each adds a dependency to sum two columns).
+      - name: homegrown platform code does not grow
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          read -r added deleted < <(git diff --numstat "$BASE_SHA...HEAD" -- governance conf/deploy orchestration/host orchestration/runners db/pub \
+            | awk '$1 != "-" && $3 ~ /[.](py|sh)$/ { a += $1; d += $2 } END { printf "%d %d\n", a, d }')
+          echo "homegrown platform code (governance conf/deploy orchestration/host orchestration/runners db/pub; .py and .sh): +$added -$deleted"
+          if [ "$added" -gt "$deleted" ]; then
+            echo "::error::homegrown platform code grows by $((added - deleted)) lines: adopt a product or a platform feature, or delete as many lines in this pull request (RUNBOOK, \"Homegrown platform code only shrinks\")"
+            exit 1
+          fi
 
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt

@@ -16,6 +16,13 @@ body:
     validations:
       required: true
   - type: textarea
+    id: mainstream
+    attributes:
+      label: Mainstream practice
+      description: "Constraint: follow the latest enterprise mainstream practice (2026). Name the industry pattern and the product or platform feature adopted (`Product: ...`); build only when none fits, and list what was searched and why each does not fit."
+    validations:
+      required: true
+  - type: textarea
     id: why
     attributes:
       label: Why

@@ -6,23 +6,27 @@ request. No person answers questions during the run. You hold no write credentia
 later job checks your commits, pushes them and opens the pull request. Its gates and the reviewer judge the change at the merge.
 
 1. Read `CLAUDE.md` first and follow it. Read `docs/REJECTED.md` before proposing an approach, and do not take one it records.
-2. Work on the branch you are given, never on `main`. Change only what the task asks for; keep the change as small as the task allows.
-3. Never change `.github/actions/`, `.github/workflows/`, any `.gitattributes` or a compiled file (`.pyc`, `.so`, `.dll`, `.exe` and the
+2. Follow the latest enterprise mainstream practice (2026). Before you write a mechanism (a script, wrapper, guard, scheduler, lock or
+   check runner), name the product or platform feature that does the job and adopt it. Write one line `Product: <what you adopted>` in the
+   pull request text, or `Product: none fits (searched <X, Y>: <why not>)`. Homegrown code in `governance`, `conf/deploy`, `orchestration/host`, `orchestration/runners`, `db/pub` may not
+   grow in a pull request (gates.yml refuses it): delete as many lines as you add there.
+3. Work on the branch you are given, never on `main`. Change only what the task asks for; keep the change as small as the task allows.
+4. Never change `.github/actions/`, `.github/workflows/`, any `.gitattributes` or a compiled file (`.pyc`, `.so`, `.dll`, `.exe` and the
    like): the publishing job refuses commits that touch one, and nothing of the run is pushed. If the task needs such a change, stop and
    say so in the pull request text.
-4. Never put a secret, a token or a key in a file.
-5. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
-6. English in every file you write (CLAUDE.md, "Language").
-7. Run the unit tests that cover what you changed, `.venv/bin/python -m pytest -q <files>`, then `.venv/bin/python -m ruff check .`,
+5. Never put a secret, a token or a key in a file.
+6. Published figures come only from `docs/key_numbers.json`; never type a number into a document.
+7. English in every file you write (CLAUDE.md, "Language").
+8. Run the unit tests that cover what you changed, `.venv/bin/python -m pytest -q <files>`, then `.venv/bin/python -m ruff check .`,
    `.venv/bin/python -m ruff format --check .` and `.venv/bin/python -m mypy`. One command runs the pull request gate's fast checks for
    your change: `.venv/bin/python -m pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD`. It checks committed work
-   only, which rule 8 already asks for: commit first, then run it. For a data-layer change also run `.venv/bin/python governance/check_contracts.py --no-db`. Fix what fails before you finish.
-8. Commit early and as you go with `git commit` (the author is set for you; do not change it): work that is not committed when the run
+   only, which rule 9 already asks for: commit first, then run it. For a data-layer change also run `.venv/bin/python governance/check_contracts.py --no-db`. Fix what fails before you finish.
+9. Commit early and as you go with `git commit` (the author is set for you; do not change it): work that is not committed when the run
    ends is lost. The subject starts with the owning role of the main path changed, in brackets, as `governance/policies/roles.yaml`
    names it, for example `[platform] ...`. End every message with a blank line and then
    `Co-Authored-By: Claude <noreply@anthropic.com>`. Do not rewrite history and do not merge: the branch stays linear.
-9. The database, only when this shell has `DT_DB_ROLE=pgdt_ci_ro`: read it only through `dt/db`, as that read-only role. Row values go
+10. The database, only when this shell has `DT_DB_ROLE=pgdt_ci_ro`: read it only through `dt/db`, as that read-only role. Row values go
     into no commit, no pull request text and no comment; say what you found in words and counts, and cite the query, not its rows.
-10. When you are done, write the pull request text to the file the task names: its title on the first line, then a blank line, then
+11. When you are done, write the pull request text to the file the task names: its title on the first line, then a blank line, then
     a short description in plain English (what you changed, which tests you ran and their result, anything left open). The job adds
     `Closes #<n>`.
