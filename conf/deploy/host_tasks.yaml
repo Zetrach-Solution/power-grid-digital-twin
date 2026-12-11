@@ -199,12 +199,12 @@ pending_checks:
 wsl_timers:
   publication backup:
     schedule: daily 02:50, Persistent=true (a missed run starts when the account's systemd next runs)
-    command: db/pub/archive_pub.py, the WSL clone's copy, with the start and end pings in the unit naming a retired check
+    command: db/pub/archive_pub.py, the WSL clone's copy, with the Healthchecks start and end pings in the unit (ExecStartPre, ExecStopPost)
     healthchecks: []
     enabled: true
-    # Its check pub-backup-wsl is retired from orchestration/healthchecks_sync.py CHECKS (decision 0070: the WSL timers retire with #744);
-    # its slot went to prd_host_timers' pub-backup-prd. The unit is left as it is: its pings name a check liveness_ping no longer knows, so
-    # each answers `failed` without a call, and the backup's exit code is its own.
+    # Its check pub-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until this
+    # timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. Its slot then goes
+    # to prd_host_timers' pub-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     units:
       pgdt-pub-backup-wsl.service: |
         [Unit]
@@ -269,12 +269,12 @@ wsl_timers:
         WantedBy=timers.target
   Keycloak backup:
     schedule: daily 01:45, Persistent=true (a missed run starts when the account's systemd next runs)
-    command: db/archive_keycloak.py lan, the WSL clone's copy, with --healthcheck naming a retired check
+    command: db/archive_keycloak.py lan, the WSL clone's copy, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check keycloak-backup-wsl is retired from orchestration/healthchecks_sync.py CHECKS (decision 0070: the WSL timers retire with
-    # #744); its slot went to prd_host_timers' keycloak-backup-prd. The unit is left as it is: its --healthcheck names a check liveness_ping
-    # no longer knows, so each run logs `failed` for the ping without a call, and the backup's exit code is its own.
+    # Its check keycloak-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until
+    # this timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. Its slot then
+    # goes to prd_host_timers' keycloak-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # The WSL account's DT_KEYCLOAK_BACKUP_DIR is a folder of its own, never the Windows account's (which holds the backups taken by hand
     # before a gateway change). The helper container is named by each run's own start second. A run signs in to the admin API of the one
     # Keycloak container and removes its cached session when it ends; 01:45 and its 15-minute limit end it before the warehouse backup's 02:00.
@@ -350,12 +350,12 @@ wsl_timers:
         WantedBy=timers.target
   off-site copy:
     schedule: daily 04:00, Persistent=true (a missed run starts when the account's systemd next runs)
-    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, with --healthcheck naming a retired check
+    command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check offsite-backup-wsl is retired from orchestration/healthchecks_sync.py CHECKS (decision 0070: the WSL timers retire with
-    # #744); its slot went to prd_host_timers' offsite-backup-prd. The unit is left as it is: its --healthcheck names a check liveness_ping
-    # no longer knows, so each run logs `failed` for the ping without a call, and the copy's exit code is its own.
+    # Its check offsite-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until
+    # this timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live copy's failure must still alarm. Its slot then
+    # goes to prd_host_timers' offsite-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # Since to-do E13's cut-over the kinds are split by host, each kind with one writer on the remote: this account's host env file sets
     # PGDT_OFFSITE_KINDS=pub,keycloak, and svc_host_timers' off-site copy copies warehouse and airflow.
     # The newest encrypted archive of each backup above goes to the project lead's OneDrive (the ruling of 2026-12-01, gap S4, decision 0054;

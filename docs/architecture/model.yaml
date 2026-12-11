@@ -545,8 +545,9 @@ host_jobs:
   # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, so they are listed in
   # `tasks` and add nothing to the drawn line. The check unit, the restore drill and pgdt-svc's three backups each ping their own -svc check;
   # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). pgdt-prd's Keycloak and
-  # publication backups and its off-site copy ping their own -prd checks. The WSL timers' checks are retired (the free plan's check limit;
-  # the WSL timers retire with #744).
+  # publication backups and its off-site copy ping their own -prd checks, created once the WSL timers retire with #744. Until then the
+  # WSL Keycloak, publication and off-site timers ping their -wsl checks, kept outside CHECKS; the WSL warehouse and Airflow database
+  # backups' checks are retired (the free plan's check limit).
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,

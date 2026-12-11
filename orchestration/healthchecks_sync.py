@@ -35,9 +35,11 @@ The four availability checks, `members-site`, `members-api`, `docker-engine` and
 probes each service and sends a success or a `/fail` ping. The two `watchdog-*` checks are pinged the same way by `governance/watchdog.py`, one per check it runs.
 The engine has one check, `docker-engine`, and the warehouse of record's backup one, `warehouse-backup-svc`: the watchdog pings neither.
 Retired from the table, its check deleted by hand (this program never deletes one): `warehouse-backup-wsl`, the frozen Windows warehouse's
-backup (frozen and read-only since T0, 2026-12-04), `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
-watches, and `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl`, whose WSL timers retire with the Windows exit (decision 0070, #744)
-and whose slots went to the production account's own jobs. The four `-prd` checks are pinged by the production account pgdt-prd's units
+backup (frozen and read-only since T0, 2026-12-04), and `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
+watches. Outside the table but still on the account: `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl`, pinged by live WSL
+timers until the Windows exit (decision 0070, #744; liveness_ping.WSL_UNTIL_EXIT). Their slots are promised to `pub-backup-prd`,
+`keycloak-backup-prd` and `offsite-backup-prd`: until the Lead deletes them after #744, `--apply` answers 403 for those three, and the line
+names RUNBOOK_LIMIT_STEP. The four `-prd` checks are pinged by the production account pgdt-prd's units
 (prd_host_timers) the same way: `keycloak-backup-prd` by pgdt-prd-keycloak-backup, `pub-backup-prd` by pgdt-prd-pub-backup,
 `offsite-backup-prd` by pgdt-prd-offsite-backup and `check-results-prd` by pgdt-prd-check-results; their URL files go into that account's
 PGDT_HEALTHCHECKS_DIR. The table holds at most ACCOUNT_CHECK_LIMIT checks: with it, every slot of the free plan is used.
@@ -58,6 +60,8 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # (Management API v3, POST /checks/). The API has no call that reports the limit, so it is declared here; when a 403 body states one, the message
 # uses that. Change this number only if the account's plan changes.
 ACCOUNT_CHECK_LIMIT = 20
+# Where the hand step that frees a slot is written: the checks this program never deletes, and when the Lead deletes each.
+RUNBOOK_LIMIT_STEP = 'RUNBOOK, "The outside dead-man switch (Healthchecks.io)", "The free plan\'s limit"'
 DETAIL_CHARS = 300  # an error body is cut to this many characters in a result line
 TOKEN_CHARS = 8  # a ping URL path segment this long or longer is taken out of an error body by value; a shorter one is too common a string
 
@@ -267,7 +271,7 @@ def limit_refused(name, detail, declared):
     source = "the free plan's, declared in ACCOUNT_CHECK_LIMIT" if stated is None else "as the API's answer states"
     over = declared - limit
     head = (f"HTTP 403: {name} not created, the account's check limit is reached; limit {limit} ({source}), CHECKS declares {declared}"
-            + (f", {over} more than the limit holds" if over > 0 else "") + "; free a check or change the plan")
+            + (f", {over} more than the limit holds" if over > 0 else "") + f"; free a check ({RUNBOOK_LIMIT_STEP}) or change the plan")
     return f"failed ({head}; the answer's body: {detail})" if detail else f"failed ({head})"
 
 
@@ -345,7 +349,7 @@ def sync(state, apply=False, opener=urllib.request.urlopen, checks=None):
     would_create = sum(1 for v in out.values() if v == "would create")
     if would_create and len(existing) + would_create > ACCOUNT_CHECK_LIMIT:
         out["*"] = (f"would create {would_create} and the account already holds {len(existing)}: {len(existing) + would_create} exceeds "
-                    f"the account's limit of {ACCOUNT_CHECK_LIMIT}; free a check or change the plan first")
+                    f"the account's limit of {ACCOUNT_CHECK_LIMIT}; free a check ({RUNBOOK_LIMIT_STEP}) or change the plan first")
     return out
 
 

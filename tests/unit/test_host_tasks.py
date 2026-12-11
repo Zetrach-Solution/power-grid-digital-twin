@@ -98,7 +98,7 @@ def test_every_healthchecks_check_is_pinged_by_a_declared_task_or_timer_or_is_pe
     d = ht.load(DECLARED)
     checks = ht.check_names()
     assert {"warehouse-backup-svc", "pub-backup-prd", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
-    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl", "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} & checks  # retired: the free plan's limit
+    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl", "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} & checks  # out of CHECKS: the free plan's limit
     pinged = ({k for t in d["tasks"].values() for k in t.get("healthchecks", [])} | {k for t in d["wsl_timers"].values() for k in t["healthchecks"]}
               | {k for s in ht.HOST_TIMER_SECTIONS for t in d[s].values() for k in t["healthchecks"]})
     assert pinged <= checks, sorted(pinged - checks)
@@ -235,7 +235,7 @@ def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accoun
 
 def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_free_time():
     """The members' site Keycloak backup is the WSL timer pgdt-keycloak-backup-wsl (lane G, step 4; its Windows task retired on 2026-12-01):
-    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is retired, #809: the unit is left as it is), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
+    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is outside CHECKS, #809, and still pinged until #744), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
     a Windows placeholder), and a window of its own: a run signs in to the one Keycloak container's admin API and removes the cached session
     when it ends, and its time limit ends it before the warehouse backup's 02:00."""
     sys.path.insert(0, str(ROOT / "db"))
@@ -302,8 +302,8 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal():
     """The off-site copy is the WSL timer pgdt-offsite-backup-wsl (gap S4, the ruling of 2026-12-01; since to-do E13's cut-over for the kinds
     pub and keycloak, the ESI timer pgdt-offsite-backup of svc_host_timers copying warehouse and airflow): db/archive_warehouse.py offsite
     (db/archive_offsite.py) from the clone, at 04:00, after the seal (02:30) and after the last backup's start and time limit
-    (the Airflow database's, 03:15 and 30 minutes). Its check offsite-backup-wsl is retired (#809): the unit is left as it is and still passes
-    it. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
+    (the Airflow database's, 03:15 and 30 minutes). Its check offsite-backup-wsl is outside CHECKS (#809) and the unit still pings
+    it until #744. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
     (check_backup_fresh.TWINS lists the writers of those); and it renders in the system form, as the service account's."""
     import check_backup_fresh as fresh
     d = ht.load(DECLARED)

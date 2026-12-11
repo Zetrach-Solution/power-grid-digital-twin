@@ -25,9 +25,11 @@ own words (a status code, an exit code); it never carries a URL or a command's o
 The checks `members-site`, `members-api`, `docker-engine` and `pub-database` are pinged by `orchestration/availability_ping.py`, which probes the service
 first, and the two `watchdog-*` checks by `governance/watchdog.py`, which runs its checks first. `db/archive_warehouse.py --healthcheck <name>` calls
 `ping` itself: start, then success or fail by its exit code, and so do `db/archive_keycloak.py --healthcheck <name>` and
-`db/archive_warehouse.py offsite --healthcheck <name>`. The WSL timers still pass `--healthcheck` with checks of RETIRED (warehouse-backup-wsl,
-airflow-db-backup-wsl, keycloak-backup-wsl, offsite-backup-wsl), and the WSL publication backup's unit pings `pub-backup-wsl`: none is in
-NAMES, so `ping` answers `failed` without a call, the job logs that line and its exit code is its own.
+`db/archive_warehouse.py offsite --healthcheck <name>`. The live WSL timers of the publication backup, the Keycloak backup and the off-site
+copy keep pinging their checks until the Windows exit (WSL_UNTIL_EXIT, #744): those checks stay on the account by hand, outside
+healthchecks_sync.py's CHECKS, so a failed backup still alarms. The disabled or frozen WSL timers still pass `--healthcheck` with a check
+of RETIRED (warehouse-backup-wsl, airflow-db-backup-wsl): neither is in NAMES, so `ping` answers `failed` without a call, the job logs that
+line and its exit code is its own.
 
 The host check `t0` also judges the disks (`disk_report`): the filesystem under each folder the runtime writes on the host that sends it, each
 filesystem once (by its device), named by its mount point. The folders are this checkout, the state folder ($PGDT_STATE_DIR) and each host
@@ -54,9 +56,14 @@ NAMES = ("t0", "verify", "pub-backup-prd", "seal-backups",
          "check-results", "offsite-backup-prd",
          "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",
          "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")
-# Checks retired from orchestration/healthchecks_sync.py CHECKS whose keys a WSL unit still passes (wsl_timers, left as they are until #744):
-# never in NAMES, so `ping` answers `failed` without a call and the job keeps its own exit code.
-RETIRED = ("warehouse-backup-wsl", "airflow-db-backup-wsl", "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl")
+# Checks of live WSL timers (wsl_timers, enabled until the Windows exit, #744, decision 0070), outside orchestration/healthchecks_sync.py
+# CHECKS: the free plan's 20 slots are CHECKS', so these stay on the account by hand and are still pinged, and the -prd checks waiting
+# for their slots are answered 403 by the sync until the Lead deletes these after #744 (RUNBOOK, "The outside dead-man switch").
+WSL_UNTIL_EXIT = ("pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl")
+NAMES += WSL_UNTIL_EXIT
+# Checks retired from orchestration/healthchecks_sync.py CHECKS whose keys a disabled or frozen WSL unit still passes: never in NAMES, so
+# `ping` answers `failed` without a call and the job keeps its own exit code.
+RETIRED = ("warehouse-backup-wsl", "airflow-db-backup-wsl")
 SIGNALS = ("start", "fail")
 ACCOUNT_SETTING = "PGDT_HEALTHCHECKS_DIR"     # the host setting naming the URL folder of an account with no state folder
 BODY_MAX = 200

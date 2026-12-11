@@ -74,9 +74,9 @@ SVC_PERIOD_GRACE = {"warehouse-backup-svc": (86400, 3600), "airflow-db-backup-sv
                     "warehouse-pitr-check-svc": (3600, 2 * 3600), "restore-drill-svc": (35 * 86400, 10 * 3600)}
 # pgdt-prd's backups and off-site copy (#809): (period, grace), the publication backup and the off-site copy past their units' 3-hour limit.
 PRD_PERIOD_GRACE = {"keycloak-backup-prd": (86400, 3600), "pub-backup-prd": (86400, 12600), "offsite-backup-prd": (86400, 12600)}
-# Retired from the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup, the disabled WSL
-# Airflow database backup and the three WSL backup and off-site checks whose timers retire with #744 (decision 0070). healthchecks_sync never
-# deletes a check; the Lead deletes these by hand.
+# Out of the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup and the disabled WSL Airflow
+# database backup, retired; and the three WSL backup and off-site checks, still pinged by their live timers until #744 (decision 0070) and
+# kept on the account by hand until then. healthchecks_sync never deletes a check; the Lead deletes each by hand.
 RETIRED = {"warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-backup-wsl", "airflow-db-backup-wsl",
            "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"}
 
@@ -245,6 +245,7 @@ def test_a_plan_past_the_account_limit_says_so_and_one_within_it_does_not(tmp_pa
     assert api.calls == [("GET", "/checks/")]                          # the count comes from the listing the plan already fetches
     note = out["*"]
     assert f"would create {NEW}" in note and f"holds {len(held)}" in note and f"{len(held) + NEW} exceeds" in note
+    assert hs.RUNBOOK_LIMIT_STEP in note                               # the plan names the hand step that frees a slot
     assert KEY not in note and "uuid" not in note and "hc-ping" not in note
     few = {k: PLAN[k] for k in ("t0", "retention")}
     assert "*" not in hs.sync(state(tmp_path), apply=False, opener=FakeApi(preset=[T0_OLD]), checks=few)
@@ -256,10 +257,13 @@ def test_a_create_refused_at_the_limit_names_the_check_the_limit_and_the_declare
     line = out["keycloak-backup-prd"]
     declared = len(hs.CHECKS)
     assert line == ("failed (HTTP 403: pgdt-keycloak-backup-prd not created, the account's check limit is reached; limit 20 (the free plan's, "
-                    f"declared in ACCOUNT_CHECK_LIMIT), CHECKS declares {declared}; free a check or change the plan)")
+                    f"declared in ACCOUNT_CHECK_LIMIT), CHECKS declares {declared}; free a check (RUNBOOK, \"The outside dead-man switch "
+                    "(Healthchecks.io)\", \"The free plan's limit\") or change the plan)")
     # a body that states the limit wins over the declared constant, and the body itself stays in the line
     stated = hs.sync(state(tmp_path), apply=True, opener=FakeApi(preset=held, fail_post=403, fail_body=b'{"error": "checks limit exceeded", "limit": 50}'))
     line = stated["keycloak-backup-prd"]
+    runbook = (ROOT / "RUNBOOK.md").read_text(encoding="utf-8")       # the step the line names is there
+    assert "## The outside dead-man switch (Healthchecks.io)" in runbook and "**The free plan's limit.**" in runbook
     assert "limit 50 (as the API's answer states)" in line and f"CHECKS declares {declared};" in line and "more than the limit" not in line
     assert line.endswith("; the answer's body: {\"error\": \"checks limit exceeded\", \"limit\": 50})")
 

@@ -154,13 +154,25 @@ def test_every_check_the_sync_script_makes_can_be_pinged_and_every_name_pinged_h
     """The other way round is the night's dead-man ping: `verify` was a name here with no check in CHECKS, so no URL file was ever written
     and every run of pgdt_verify's last task said `no url file`."""
     import healthchecks_sync as hs
-    assert set(hs.CHECKS) == set(lp.NAMES), sorted(set(hs.CHECKS) ^ set(lp.NAMES))
+    assert set(hs.CHECKS) | set(lp.WSL_UNTIL_EXIT) == set(lp.NAMES), sorted((set(hs.CHECKS) | set(lp.WSL_UNTIL_EXIT)) ^ set(lp.NAMES))
+
+
+def test_the_live_wsl_backups_keep_pinging_their_checks_until_the_windows_exit(tmp_path):
+    """#809: the WSL timers of the publication backup, the Keycloak backup and the off-site copy stay enabled until #744, so their checks are
+    still pinged (a failed backup must still alarm), outside CHECKS, whose 20 slots the -prd checks wait to take."""
+    import healthchecks_sync as hs
+    assert set(lp.WSL_UNTIL_EXIT) == {"pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"}
+    assert not set(lp.WSL_UNTIL_EXIT) & (set(hs.CHECKS) | set(lp.RETIRED))
+    for name in lp.WSL_UNTIL_EXIT:
+        o = opener_with()
+        assert lp.ping(name, state_with(tmp_path, name, URL), opener=o, signal="start") == "ok" and len(o.reqs) == 1
 
 
 def test_a_retired_check_is_answered_failed_without_a_call(tmp_path):
-    """A WSL unit still passes a retired key (#740, #809): it is in no table, and its ping never reaches the network, even with a URL file."""
+    """A disabled or frozen WSL unit still passes a retired key (#740): it is in no table, and its ping never reaches the network, even with a
+    URL file."""
     import healthchecks_sync as hs
-    assert {"pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} <= set(lp.RETIRED)
+    assert set(lp.RETIRED) == {"warehouse-backup-wsl", "airflow-db-backup-wsl"}
     assert not set(lp.RETIRED) & (set(lp.NAMES) | set(hs.CHECKS))
     for name in lp.RETIRED:
         o = opener_with()
