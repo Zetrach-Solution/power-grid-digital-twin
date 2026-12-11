@@ -754,9 +754,10 @@ def handover_drill(monkeypatch, tmp_path, docker):
     return wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--rehearse-handover")
 
 
-def test_the_handover_rehearsal_is_refused_without_pgbackrest(monkeypatch):
+def test_the_handover_rehearsal_is_refused_on_a_drill_without_flyway(monkeypatch):
+    # the warehouse's pgBackRest drill and the publication database's drill rehearse a handover (#832); Keycloak and the restic stores have none
     monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: pytest.fail("nothing should run"))
-    for argv in (["--rehearse-handover"], ["--keycloak", "prd", "--rehearse-handover"]):
+    for argv in (["--keycloak", "prd", "--rehearse-handover"], ["--restic", "airflow", "--rehearse-handover"]):
         with pytest.raises(SystemExit) as e:
             d.main(argv)
         assert e.value.code == 2
@@ -1056,3 +1057,118 @@ def test_the_handover_never_concatenates_a_char_column_uncast():
     import re as _re
     assert not _re.search(r"\|\|\s*\w+\.defaclobjtype(?!::text)", sql)
     assert not _re.search(r"\w+\.defaclobjtype\s*\|\|", sql)
+
+
+# ---- the rehearsal of pgdt_pub's Flyway handover on the publication database's drill copy (--rehearse-handover, #832) ---------------------------
+
+PUB_BASE = d.flyway_migrate.baseline_of(d.flyway_migrate.TARGETS["pub"]["config"])
+NEW_PUB = [int(d.flyway_migrate.TARGETS["pub"]["pattern"].match(f.name).group(1)) for f in d.flyway_migrate.files_above_baseline("pub")]
+
+
+class PubHandoverDocker(Docker):
+    """Docker, and the pub rehearsal's writing sessions in the copy, Flyway's history table, the ledger and the Flyway containers. `records` is what
+    the restored copy's ledger records (the archive's migrations by default)."""
+
+    def __init__(self, records=None, applies=None, kind="v"):
+        super().__init__(archived() if records is None else records, live=archived())
+        self.applies, self.kind = NEW_PUB if applies is None else applies, kind
+        self.history, self.ledger, self.order, self.flyway_env = [], {f"pub_{v:03d}" for v in range(1, PUB_BASE + 1)}, [], []
+
+    def psql(self, cmd, data):
+        sql = (data or b"").decode("utf-8")
+        if container_of(cmd) == d.DRILL and "-1" in cmd:                                  # the rehearsal's writing sessions, in the copy only
+            self.order.append("handover" if sql == d.HANDOVER_PUB.read_text(encoding="utf-8") else "password" if "PASSWORD" in sql else sql)
+            return ok()
+        if sql in (d.HISTORY_SQL, d.LEDGER_SQL, d.LEDGER_KIND_SQL, d.OWNED_SQL):
+            assert container_of(cmd) == d.DRILL and "pgdt_pub" in cmd, cmd
+            if sql == d.HISTORY_SQL:
+                return ok("".join(f"{k}|{v:03d}\n" for k, v in self.history).encode())
+            if sql == d.LEDGER_SQL:
+                return ok("".join(f"version|{v}\n" for v in sorted(self.ledger)).encode())
+            return ok(f"kind|{self.kind}\n".encode() if sql == d.LEDGER_KIND_SQL else b"")
+        return super().psql(cmd, data)
+
+    def __call__(self, cmd, input=None, env=None, **kw):
+        cmd = list(cmd)
+        if cmd[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in cmd:
+            self.calls.append((cmd, env))
+            command = cmd[-1]
+            self.order.append(command)
+            self.flyway_env.append(env)
+            if command == "baseline":
+                self.history.append(("BASELINE", PUB_BASE))
+            elif command == "validate" and "-ignoreMigrationPatterns=*:pending" not in cmd and [v for v in NEW_PUB if ("SQL", v) not in self.history]:
+                return ok(stderr=b"ERROR: Validate failed: Migrations have failed validation\nDetected resolved migration not applied to database\n", code=1)
+            elif command == "migrate" and not [k for k, _ in self.history if k == "SQL"]:
+                self.history += [("SQL", v) for v in self.applies]
+                self.ledger |= {f"pub_{v:03d}" for v in self.applies}
+            return ok(b"Flyway Community Edition " + d.FLYWAY_VERSION.encode() + b"\n")
+        return super().__call__(cmd, input, env, **kw)
+
+
+def pub_handover_drill(monkeypatch, tmp_path, docker):
+    monkeypatch.setattr(d, "FLYWAY_DIGEST", DIGEST)
+    monkeypatch.setattr(d, "FLYWAY_IMAGE", f"flyway/flyway:{d.FLYWAY_VERSION}@sha256:{DIGEST}")
+    monkeypatch.setattr(d.secrets, "token_urlsafe", lambda n: PASSWORD)
+    return drill(monkeypatch, tmp_path, docker, "--rehearse-handover")
+
+
+def test_the_pub_rehearsal_runs_handover_pub_then_the_releases_sequence_with_pub_toml(monkeypatch, tmp_path, capsys):
+    assert NEW_PUB, "a pub migration is above pub.toml's baseline"
+    docker = PubHandoverDocker()
+    assert pub_handover_drill(monkeypatch, tmp_path, docker) == 0
+    out = capsys.readouterr().out
+    assert docker.order == ["handover", "password", "info", "baseline", "validate", "migrate", "info", "migrate"]   # no pg_hba.conf step
+    runs = [c for c, _ in docker.calls if c[:2] == ["docker", "run"] and d.FLYWAY_IMAGE in c]
+    config = d.flyway_migrate.TARGETS["pub"]["config"]
+    for argv in runs:
+        assert argv[argv.index("--network") + 1] == f"container:{d.DRILL}" and not [a for a in argv if a.startswith(("-p", "--publish"))]
+        assert "-configFiles=/flyway/conf/pub.toml" in argv and f"{config}:/flyway/conf/pub.toml:ro" in argv and config.name == "pub.toml"
+        assert "-url=jdbc:postgresql://127.0.0.1:5432/pgdt_pub" in argv and "-user=pgdt_migrator" in argv
+        assert argv[-1 - len(d.flyway_migrate.release_flags(argv[-1])):-1] == list(d.flyway_migrate.release_flags(argv[-1]))
+    assert [a for a in runs[2] if a.startswith("-ignoreMigrationPatterns")] == ["-ignoreMigrationPatterns=*:pending"] and runs[2][-1] == "validate"
+    versions = ", ".join(f"pub_{v:03d}" for v in NEW_PUB)
+    assert f"Flyway baseline at pub_{PUB_BASE:03d}" in out and f"handover rehearsal: {versions} applied by Flyway on {d.DRILL}" in out
+    assert "handover_pub.sql as " in out and "pg_hba.conf" not in out
+    assert out.splitlines()[-1].startswith("restore drill and handover rehearsal clean")
+    assert docker.containers == {} and [c for c, _ in docker.calls][-1] == ["docker", "rm", "-f", "-v", d.DRILL]
+
+
+def test_the_pub_rehearsal_keeps_the_throwaway_password_out_of_every_argv_and_the_output(monkeypatch, tmp_path, capsys):
+    docker = PubHandoverDocker()
+    assert pub_handover_drill(monkeypatch, tmp_path, docker) == 0
+    assert PASSWORD not in capsys.readouterr().out and not any(PASSWORD in " ".join(c) for c, _ in docker.calls)
+    assert docker.flyway_env and all(env[d.FLYWAY_PASSWORD_ENV] == PASSWORD for env in docker.flyway_env)
+    psql_env = [(c, env) for c, env in docker.calls if "psql" in c and d.FLYWAY_PASSWORD_ENV in c]
+    assert len(psql_env) == 1 and container_of(psql_env[0][0]) == d.DRILL and psql_env[0][1][d.FLYWAY_PASSWORD_ENV] == PASSWORD
+
+
+def test_the_pub_rehearsal_fails_where_the_release_would_and_removes_the_copy(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(d.flyway_migrate, "RELEASE_FLAGS", {})
+    docker = PubHandoverDocker()
+    assert pub_handover_drill(monkeypatch, tmp_path, docker) == 1
+    assert "Flyway validate (the release's, pending admitted) failed (exit 1)" in capsys.readouterr().out
+    assert "migrate" not in docker.order and docker.containers == {}
+
+
+@pytest.mark.parametrize("kw, expected", [(dict(applies=[]), "FAIL: Flyway migrate: applied []"),
+                                          (dict(kind="r"), "FAIL: metadata.schema_migrations after the rehearsal: relkind 'r'")])
+def test_a_pub_rehearsal_that_goes_wrong_fails_naming_its_step(monkeypatch, tmp_path, capsys, kw, expected):
+    docker = PubHandoverDocker(**kw)
+    assert pub_handover_drill(monkeypatch, tmp_path, docker) == 1
+    assert expected in capsys.readouterr().out and docker.containers == {}
+
+
+def test_a_pub_copy_that_is_not_whole_is_not_rehearsed(monkeypatch, tmp_path, capsys):
+    records = archived()
+    records.pop(min(records))                                                         # the copy lacks a migration manifest.json lists
+    docker = PubHandoverDocker(records=records)
+    assert pub_handover_drill(monkeypatch, tmp_path, docker) == 1
+    assert "handover rehearsal: not run, the restore did not come back whole" in capsys.readouterr().out and docker.order == []
+
+
+def test_the_pub_rehearsal_refuses_an_unpinned_flyway_image_before_anything_runs(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(d, "FLYWAY_DIGEST", "")
+    docker = PubHandoverDocker()
+    assert drill(monkeypatch, tmp_path, docker, "--rehearse-handover") == 1
+    assert "is not the sha256 digest of flyway/flyway:" in capsys.readouterr().out and docker.calls == []

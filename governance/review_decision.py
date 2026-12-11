@@ -4,6 +4,7 @@
     python3 -I -S -c "import sys; sys.path.insert(0, 'governance'); import review_decision as r; sys.exit(r.main())" \
         --pr N --head SHA --files files.json --findings findings.json \
         --out decision.json --comment comment.md --review review.md [--truncated-at LINES]
+    python3 -I -S -c "...; sys.exit(r.reviewed_main())" --reviews reviews.json --head SHA     # one review per head: reviewed=true|false
 
 The workflow `reviewer.yml` reads the diff once, the model reviews it once, and this file turns the model's findings and the changed paths into
 one action. It reads no network and runs nothing; it uses the standard library alone, because the runner image's `python3 -I -S` runs it.
@@ -24,6 +25,7 @@ import re
 
 MARKER = "pgdt-auto-approval"           # in the approval's body: the audit finds the week's approvals by it
 CONDITIONS = ("blocking",)
+REVIEWER = "pgdt-reviewer[bot]"         # the reviewer App's login: its reviews are the ones counted per head
 
 
 def blocking_of(findings):
@@ -54,6 +56,27 @@ def decide(*, head, findings, changed_paths):
     approve = all(conditions.values()) and not unread and bool(changed_paths)
     action = "approve" if approve else ("revise" if blocking and not unread else "none")
     return {"approve": approve, "action": action, "head": head, "conditions": conditions, "reasons": reasons}
+
+
+def reviewed_at(reviews, head, login=REVIEWER):
+    """True when `login` has a review that still stands at `head`: one review per head (issue #834).
+
+    Only a review whose `commit_id` is the head counts, and only one not DISMISSED: an approval dismissed as stale when the branch was
+    updated from main does not stand, so the new head is reviewed. Anything not in the expected shape counts as no review."""
+    if not isinstance(reviews, list) or not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        return False
+    return any(isinstance(r, dict) and r.get("commit_id") == head and r.get("state") != "DISMISSED"
+               and isinstance(r.get("user"), dict) and r["user"].get("login") == login for r in reviews)
+
+
+def reviewed_main(argv=None):
+    """`--reviews FILE --head SHA`: prints `reviewed=true` or `reviewed=false` (a line for $GITHUB_OUTPUT). An unreadable file is not reviewed."""
+    ap = argparse.ArgumentParser(description=reviewed_at.__doc__.split("\n")[0])
+    ap.add_argument("--reviews", required=True, help="JSON: the pull request's reviews, as GET pulls/N/reviews lists them")
+    ap.add_argument("--head", required=True)
+    a = ap.parse_args(argv)
+    print(f"reviewed={'true' if reviewed_at(_load_or_none(a.reviews), a.head) else 'false'}")
+    return 0
 
 
 def summary_line(pr, decision):
