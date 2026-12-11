@@ -18,7 +18,7 @@ whose only change is the generation stamp of `docs/key_numbers.json` writes no p
 **The level file is built where the estimate runs (#846).** The estimate's level file, `artifacts/out/station_levels_v6.csv`,
 is per-station data and is not tracked. Its task `station_levels` rebuilds it with `python -m dt.calib.p0_phantom_lf` before
 the estimate, in this host's private data root, only when `estimate` is true. The same run writes `national_verdict_v6.csv` and the
-derived constants (`artifacts/calibration/v6_5.json`, whose `_meta.run_id` names the Airflow run); both reach main with the hand-back patch.
+derived constants (`artifacts/calibration/v6_5.json`, rewritten only when a constant changes); both reach main with the hand-back patch.
 Before the first run on a new host whose estimate depends on the rebuild, `python -m dt.calib.p0_phantom_lf --check` there compares a
 rebuild with the file's pin in `artifacts/golden/fy2024.json` and writes nothing. Explain a difference in the issue before you run the
 estimate.
