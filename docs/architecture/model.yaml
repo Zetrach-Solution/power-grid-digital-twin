@@ -574,11 +574,13 @@ host_jobs:
     scheduler: Airflow
     tasks: [pgdt_verify (its last task ping_alive)]
     checks: [verify]
+  # The rows the DAG leaves in the landing folder are loaded by pgdt-prd's own timer, which also runs the restore check of its database (#494);
+  # it runs on the ESI account pgdt-prd, not under Airflow, so it is listed in `tasks` and adds nothing to the drawn line.
   check_results:
     line: "pgdt_check_results 04:00: check results"
     scheduler: Airflow
-    tasks: [pgdt_check_results (its last task ping_alive)]
-    checks: [check-results]
+    tasks: [pgdt_check_results (its last task ping_alive), pgdt-prd-check-results (ESI)]
+    checks: [check-results, check-results-prd]
 
 # The views, in the order of diagrams/README.md. version and date are the title block's; decisions are the ids it cites.
 views:

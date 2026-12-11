@@ -29,6 +29,13 @@ carries a version in its name.
   11 models, in place of 11 hand-written `dbt/tests/<model>_not_empty.sql` files; `scaffold_model` prints the test in the schema entry
   and no test file. `station_features_not_empty.sql` stays singular, since it checks each product. No model, estimate or published
   figure changes.
+### Fixed
+- **Check results reach the publication database through the account that owns it** (#494, slice 1 of 4). `pgdt_check_results` on
+  `pgdt-svc` was red every night: its `docker exec pgdt_pub` found no such container, since each account's rootless Docker sees its own.
+  No `pgdt-svc` task writes `pgdt_pub` now: `freshness` and `pgdt_pipeline`'s `hand_back` leave their rows in the landing folder
+  (`PGDT_CHECK_LANDING_DIR`, kept 35 days), and the new timer `pgdt-prd-check-results` of `pgdt-prd` (04:30) runs the restore check of
+  `pgdt_pub_prd` (`restore_check.py --key-numbers source`), loads its rows, then the landing folder, and pings the new Healthchecks
+  check `pgdt-check-results-prd` (20 of the free plan's 20). The restore check's throwaway has no network and publishes no port.
 
 ## [data-platform-0.5.0] - 2026-12-11
 

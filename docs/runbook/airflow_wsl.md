@@ -294,18 +294,19 @@ shows the script's own output. The fix is in the script or the data, never in th
 
 ## Run `pgdt_check_results`
 
-`pgdt_check_results` runs the two check-result producers every day at 04:00 Tokyo time and appends their rows to the
-check-result table, `metadata.check_result` in `pgdt_pub` (decision 0049), which `GET /v1/checks` serves. Four tasks:
+`pgdt_check_results` runs the freshness check-result producer every day at 04:00 Tokyo time and leaves its rows in the
+landing folder (the host setting `PGDT_CHECK_LANDING_DIR`). Nothing in this account writes the publication database: the production
+account `pgdt-prd`, which owns it, loads the folder into `metadata.check_result` (decision 0049), which `GET /v1/checks` serves
+(RUNBOOK, "Production on ESI", "Check results"). Three tasks:
 
 1. `sync_clone`, as in `pgdt_verify` and under the same lock;
 2. `freshness`: `dt/publish/freshness_rows.py --results-jsonl`, one row per utility, reading `pgdt-db` as the default read-only role;
-3. `restore_check`: `db/pub/restore_check.py --results-jsonl`, one row per step; it restores a dump of `pgdt_pub` into its own throwaway
-   container (`pgdt_pub_restore_check`, 127.0.0.1:55498) and only reads `pgdt_pub`;
-4. `ping_alive`: `orchestration/liveness_ping.py check-results`, the Healthchecks check `pgdt-check-results`, sent only when the three before it passed.
+3. `ping_alive`: `orchestration/liveness_ping.py check-results`, the Healthchecks check `pgdt-check-results`, sent only when the two before it passed.
 
-Each producer task writes its rows to a temporary file and loads it with `db/pub/load_check_results.py --apply`, which is the only
-command given `ALLOW_DB_WRITE=1`; the table is append-only. The rows are loaded whatever the producer's exit code, so a failed
-restore step is in the table and the task is still red. `GET /v1/checks` derives `expectedEvery` (P1D) from this DAG's `schedule`.
+The producer writes its rows to a temporary name in the landing folder and renames the file to `freshness_<UTC stamp>_<run id>.jsonl`,
+so the intake never reads half a file; the task's exit code is the producer's, and an unset landing folder makes it refuse, naming
+the setting. The restore check runs in `pgdt-prd`, against its own database (`pgdt-prd-check-results`, 04:30). `GET /v1/checks`
+derives `expectedEvery` (P1D) from this DAG's `schedule` for freshness, and from that timer for the restore steps.
 
 A new DAG starts paused. Once the clone holds it (the next `sync_clone`), unpause it in the UI, or:
 
@@ -492,9 +493,9 @@ typing the commands. It runs one run at a time. Ten tasks, in order; a red task 
    `pipeline.hand_back` on the subject `pipeline` (source `probe`, internal). It is `warn` when a patch is kept, with the patch's
    name in `detail` (`pgdt_pipeline/<time>_<commit>.patch`, relative to the state folder) and the count of changed files in
    `measured`; a success when the clone had no tracked change or the stamp alone; `fail` when no patch could be written or the
-   clone could not be restored. The row is written by `dt.publish.check_result:write_hand_back` and loaded with
-   `db/pub/load_check_results.py --apply`, as `pgdt_check_results` loads its rows; `ALLOW_DB_WRITE=1` is on the loader's command
-   alone. Its `expectedEvery` is P1D, from this DAG's schedule, so a day with no hand-back shows the check as stale. To see the
+   clone could not be restored. The row is written by `dt.publish.check_result:write_hand_back` into the landing folder
+   (`hand_back_<UTC stamp>_<run id>.jsonl`), as `pgdt_check_results` leaves its rows, and `pgdt-prd` loads it; an unset landing
+   folder makes `hand_back` red after it has restored the clone. Its `expectedEvery` is P1D, from this DAG's schedule, so a day with no hand-back shows the check as stale. To see the
    newest one: `GET /v1/checks?check_id=pipeline.hand_back` as an internal caller. A `warn` is cleared by the next run after main
    has taken the patch's changes.
 
@@ -504,9 +505,8 @@ its own does not make the run red; it leaves tracked changes in the clone, and t
 so. To retry a task, clear it: Airflow clears its setup and teardown with it, so `sync_clone` runs first again.
 
 Tasks 2, 3 and 4 write the development database, and each reads its lock first (`dt.db.lock --status`): one held by a gate, a
-loader or a migration makes the task red, and the run does not wait. Every task's environment is the one `pgdt_verify` pins,
-with `DT_PUB_CONTAINER` pinned to `pgdt_pub`; `ALLOW_DB_WRITE=1` is on the estimate's command line and on the check-result
-loader's in `hand_back`, and nowhere else.
+loader or a migration makes the task red, and the run does not wait. Every task's environment is the one `pgdt_verify` pins;
+`ALLOW_DB_WRITE=1` is on the estimate's command line and nowhere else.
 
 **The publication database's DSN.** `key_numbers` needs `pub_api_ro`'s DSN, and reads it at run time from the file that the host
 setting `PGDT_PUB_DSN_RO_FILE` names in `~/.config/pgdt/host.env`: one line, the DSN, in a file outside every git repository with
