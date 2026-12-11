@@ -224,8 +224,9 @@ PROBES = {
          "INSERT INTO lab_data.champion SELECT * FROM lab_data.champion WHERE false;"),
     ],
     ENGINE: [
+        # the roster, not canonical.substation_pv: migrate_070's header lists every code reader of that name, and a probe is not one
         ("reads an input of the estimate", "ok",
-         "SELECT count(*) FROM (SELECT 1 FROM canonical.substation_pv LIMIT 1) s;"),
+         "SELECT count(*) FROM (SELECT 1 FROM canonical.haihen_roster LIMIT 1) s;"),
         ("reads the register through its row policy", "ok",
          _on_estimates("SELECT count(*) FROM (SELECT 1 FROM {s}.substation_master LIMIT 1) s;")),
         ("deletes from the estimate", "ok",
