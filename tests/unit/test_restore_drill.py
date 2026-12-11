@@ -628,7 +628,7 @@ def test_more_rows_in_the_copy_a_missing_table_or_a_wrong_policy_count_fail_and_
     assert wh_drill(monkeypatch, tmp_path, WhDocker(counts_copy=fewer)) == 0
     assert "note: public_data.flow_measured: 10 more rows in the running database" in capsys.readouterr().out
     assert wh_drill(monkeypatch, tmp_path, WhDocker(copy=dict(WH_COPY, policies="13"))) == 1
-    assert "13 row-security policies on substation_master and estimation_run in the copy, not 14" in capsys.readouterr().out
+    assert "13 row-security policies on substation_master and estimation_run in the copy, 14 in the running warehouse" in capsys.readouterr().out
 
 
 def test_the_judge_fails_on_a_register_that_differs_and_a_replay_later_than_the_drills_start():
@@ -1403,3 +1403,15 @@ def test_a_build_that_fails_or_a_new_image_tag_it_cannot_build_stops_the_drill_b
     assert wh_drill(monkeypatch, tmp_path, docker, 500 * GIB, "--upgrade-to", "18", "--upgrade-image", UP_IMAGE, "--new-image", "pgdt-postgis-h3:16-3.4",
                     "--build") == 1
     assert "is not <name>:18-<versions>-pgbackrest<v>" in capsys.readouterr().out and docker.calls == [], "refused before Docker is asked"
+
+
+def test_the_policies_are_judged_against_the_running_warehouse_not_a_count_of_the_drill():
+    """Migrations add policies (078, 080): the copy holds what the warehouse it was restored from holds, by count and by name."""
+    names = "estimation_run.p_a,substation_master.p_b"
+    same = dict(WH_COPY, policies="18", policy_names=names)
+    live = dict(WH_RUNNING, policies="18", policy_names=names)
+    failures, _ = d.judge_warehouse(same, live, 0.0, 2000.0, {}, {})
+    assert failures == []
+    failures, _ = d.judge_warehouse(dict(same, policy_names="estimation_run.p_a,substation_master.p_c"), live, 0.0, 2000.0, {}, {})
+    assert failures == ["the row-security policies on substation_master and estimation_run are not the running warehouse's, by name"]
+    assert not hasattr(d, "WH_POLICIES")
