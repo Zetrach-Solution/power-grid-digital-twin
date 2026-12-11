@@ -172,10 +172,11 @@ def test_the_statement_edits_of_552_are_recorded_and_only_for_versions_applied_n
     baseline = int(re.search(r'^baselineVersion\s*=\s*"(\d+)"', (REPO / "db" / "flyway" / "warehouse.toml").read_text(encoding="utf-8"), re.M).group(1))
     statement_edits = [v for v, (_, _, reason) in repairs.items() if not reason.startswith("comment and message text only")]
     assert statement_edits and all(int(v) > baseline for v in statement_edits), statement_edits
-    # the exception has its recorded approval, in the ledger's header and in decision 0064
-    assert "Lead approval 2026-12-11 for #552 (PR #818); recorded in decision 0064's log." in LEDGER.read_text(encoding="utf-8")
+    # the exception cites its approval, recorded by the Lead on #552 outside the pull request, in the ledger's header and in decision 0064
+    approval = "Lead approval 2026-12-11, recorded on #552: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/552#issuecomment-7610185038"
+    assert approval in LEDGER.read_text(encoding="utf-8")
     decision = next((REPO / "docs" / "decisions").glob("0064-*.md")).read_text(encoding="utf-8")
-    assert "- 2026-12-11, Lead: a statement edit to an unapplied version above the baseline is admitted" in decision
+    assert "- 2026-12-11, Lead: a statement edit to an unapplied version above the baseline is admitted" in decision and approval in decision
 
 
 def test_apply_migrations_wires_repair_behind_the_lock_and_verify_fails_on_pending():

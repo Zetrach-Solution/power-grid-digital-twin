@@ -7,7 +7,7 @@
 # database records it as applied (neither metadata.schema_migrations nor Flyway's history), and the old statement raised where the new one
 # does not, so any database the old file could have run on gets the same effect from the new one. Its reason starts "statement of a version
 # applied nowhere"; --repair skips the line as not applied, and the line is the record of the edit.
-# Lead approval 2026-12-11 for #552 (PR #818); recorded in decision 0064's log.
+# Lead approval 2026-12-11, recorded on #552: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/552#issuecomment-7610185038
 #
 # python db/apply_migrations.py --repair moves a version's recorded digest from old to new only where the database records old and the file
 # hashes to new, every version in one transaction or none. Until it has run, --verify and --status show
