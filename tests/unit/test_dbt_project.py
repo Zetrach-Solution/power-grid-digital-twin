@@ -216,7 +216,7 @@ def _load_dag(monkeypatch=None):
     return {t.task_id: t for t in _Task.made}
 
 
-DBT_TASKS = ("dbt_build",)
+DBT_TASKS = ("dbt_build", "source_freshness")
 ENGINE_TASKS = ("confirm_fresh",)
 # What a run a load started builds (orchestration/pgdt_loaders.py DBT_FEEDS): what reads each dbt source a loader feeds.
 AFTER_LOAD = ("source:public_data.flow_estimation_input+ source:public_data_fit_census.census_mesh_1km+ "
@@ -232,8 +232,10 @@ def test_the_dag_runs_by_hand_and_on_the_loaders_assets_and_is_ordered():
     assert all(a.uri == f"postgres://pgdt-db:5432/pgdt_db/{a.name.replace('.', '/')}" for a in schedule.assets)
     assert _Dag.last["max_active_runs"] == 1
     assert set(tasks) == set(DBT_TASKS + ENGINE_TASKS)
-    assert _Task.edges == [("dbt_build", "confirm_fresh")]
-    assert tasks["dbt_build"].kw["pool"] == "pgdt_warehouse_write" and "pool" not in tasks["confirm_fresh"].kw   # one at a time with the loaders
+    assert _Task.edges == [("dbt_build", "confirm_fresh"), ("dbt_build", "source_freshness")]     # both after the build, neither after the other
+    for name in DBT_TASKS:
+        assert tasks[name].kw["pool"] == "pgdt_warehouse_write", name                                 # one at a time with the loaders
+    assert "pool" not in tasks["confirm_fresh"].kw
     assert '/dbt/.venv/bin/dbt" deps && ' in tasks["dbt_build"].kw["bash_command"]                    # the locked packages before the build needs them
     assert "manual" not in _Dag.last["tags"]
 
@@ -275,7 +277,7 @@ def test_the_password_is_pinned_empty_and_only_the_dbt_task_reads_the_file():
     for t in tasks.values():
         assert t.kw["env"]["DBT_ENV_SECRET_PASSWORD"] == "" and "DBT_ENV_SECRET_PASSWORD" in t.kw["env"]["WSLENV"]    # an inherited value is not used
     mod = _load_dag.module
-    for name in ("dbt_build",):
+    for name in DBT_TASKS:
         cmd = tasks[name].kw["bash_command"]
         assert mod.PASSWORD_FILE in cmd and "set +x" in cmd and "exit 1" in cmd
         assert cmd.index("PWF=") < cmd.index("/dbt/.venv/bin/dbt\" deps")          # read before dbt is started
@@ -901,7 +903,7 @@ def test_a_dbt_task_that_connects_refuses_unless_the_database_lock_is_free(tmp_p
     monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
     monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
     tasks = _load_dag()
-    for name in ("dbt_build",):
+    for name in DBT_TASKS:
         r = _run(tasks[name], tmp_path, bash)
         assert r.returncode != 0 and "lock is not FREE" in r.stderr
         assert not (tmp_path / "seen").exists()                                    # dbt never started
@@ -963,6 +965,53 @@ def test_the_run_ends_red_unless_the_coverage_is_fresh_after_the_build(tmp_path,
     monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
     r = _run(_load_dag()["confirm_fresh"], tmp_path, bash)
     assert (r.returncode == 0) is (code == 0), (r.stdout, r.stderr)
+
+
+# --- source freshness (#493, slice 3) -------------------------------------------------------------------------------
+
+# The rule of dbt/models/sources_inputs.yml: warn after two periods of the catalogue's cadence and error after three, in days; irregular takes yearly's.
+PERIOD_DAYS = {"daily": 1, "monthly": 31, "quarterly": 92, "yearly": 366, "irregular": 366}
+# Each source with a load time, and the table whose cadence it follows (the table its loader writes).
+FRESHNESS_FEEDS = {"public_data_coverage.input_coverage": "public_data.flow_measured"}
+
+
+def _cadence(table):
+    """The cadence migrate_076 writes for `table`, `yearly in <Month>` read as yearly."""
+    sql = (REPO / "db" / "migrate_076_loader_cadence.sql").read_text(encoding="utf-8")
+    schema, name = table.split(".")
+    m = re.search(rf"\('{schema}',\s*'{name}',\s*'([a-z]+)", sql)
+    assert m, table
+    return m.group(1)
+
+
+def test_every_source_with_a_load_time_has_both_thresholds_by_the_cadence_rule():
+    stamped = {}
+    for src in _all_sources():
+        for t in src["tables"]:
+            if "loaded_at_field" in t or "freshness" in t or "loaded_at_field" in t.get("config", {}) or "freshness" in t.get("config", {}):
+                stamped[f"{src['name']}.{t['name']}"] = t
+    assert set(stamped) == set(FRESHNESS_FEEDS)                                        # a new block names its feed here, and follows the rule
+    for name, t in stamped.items():
+        assert t["loaded_at_field"] == "loaded_at" and "loaded_at" in {c["name"] for c in t["columns"]}, name
+        days = PERIOD_DAYS[_cadence(FRESHNESS_FEEDS[name])]
+        assert t["freshness"] == {"warn_after": {"count": 2 * days, "period": "day"}, "error_after": {"count": 3 * days, "period": "day"}}, name
+    assert "Source freshness (#493, slice 3), the one rule" in _text("models/sources_inputs.yml")
+
+
+@pytest.mark.parametrize("dbt_exit", [0, 1])
+def test_source_freshness_runs_the_prod_target_and_only_an_error_makes_it_red(tmp_path, monkeypatch, dbt_exit):
+    """dbt source freshness exits 0 on pass or warn and 1 on error; the task is judged by that exit code alone."""
+    bash = _bash_for(tmp_path)
+    _fake_repo(tmp_path)
+    dbt = tmp_path / "dbt" / ".venv" / "bin" / "dbt"
+    dbt.write_bytes(f'#!/bin/bash\necho "fake dbt $*"\ncase "$*" in "source freshness"*) exit {dbt_exit} ;; esac\n'.encode())
+    pw = tmp_path / "pw.txt"
+    pw.write_bytes(b"a-password\n")
+    monkeypatch.setenv("PGDT_REPO", tmp_path.as_posix())
+    monkeypatch.setenv("PGDT_DBT_PASSWORD_FILE", pw.as_posix())
+    r = _run(_load_dag()["source_freshness"], tmp_path, bash)
+    assert r.stdout.strip().splitlines()[-1] == "fake dbt source freshness --target prod"
+    assert r.returncode == dbt_exit, r.stderr
 
 
 def test_the_gate_and_the_check_refuse_without_their_host_setting_and_never_run_through_interop(tmp_path, monkeypatch):

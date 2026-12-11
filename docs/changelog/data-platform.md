@@ -11,6 +11,9 @@ carries a version in its name.
   `python conf/deploy/image_digests.py prepare --glyphs DIR [--github-output FILE]` makes dbt's environment when missing, the dataset
   definitions and the glyph folder, and prints their `datasets=` and `glyphs=` lines; it needs no Docker and no `PGDT_IMAGE_RECORDS`.
   `build` makes the same inputs with the same function. No build changes yet; the hosted build that calls it follows.
+- **dbt source freshness, run by `pgdt_dbt`** (#768, slice 3 of #493). `public_data_coverage.input_coverage` declares `loaded_at` as its
+  load time, with warn and error thresholds from its feed's cadence in the catalogue, by the one rule in `dbt/models/sources_inputs.yml`.
+  The new task `source_freshness`, after `dbt_build`, runs `dbt source freshness --target prod`: a warn stays green, an error is red.
 
 ### Changed
 - **import-linter runs on every pull request, and contract C16c leaves the runner** (#492, data-platform plan P4, slice 1; decision 0059).

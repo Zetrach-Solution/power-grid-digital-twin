@@ -5,7 +5,7 @@ objects read (`public_data.input_coverage` is a view over `dbt_prod.input_covera
 `dbt/macros/guards.sql` refuses prod unless AIRFLOW_CTX_DAG_ID, which Airflow sets for each task, is this DAG's id. An agent's manual
 run takes the profile's default target, dev, and builds `dbt_dev` (dbt/profiles.yml).
 
-Two tasks, in order; a red task skips the one after it:
+Three tasks. The two after dbt_build both depend on it and not on each other, and a red dbt_build skips both:
 
 1. **dbt_build**: `dbt deps` (the locked packages, `dbt/package-lock.yml`, which the build needs), then
    `dbt build` in `dbt/`: the models, then their tests, only while the development database lock is FREE
@@ -18,6 +18,10 @@ Two tasks, in order; a red task skips the one after it:
    migrate_070). It runs in the Airflow pool of the loaders (pgdt_loaders.POOL), so it never starts while a
    loader writes.
 2. **confirm_fresh**: `dt/ingest/coverage_refresh.py --check`: red unless the coverage is fresh now.
+3. **source_freshness**: `dbt source freshness`, through the same helper and in the same pool as dbt_build, over every source
+   with a `freshness` block (the rule is in dbt/models/sources_inputs.yml; #493, slice 3). It reports pass, warn or error for each source:
+   a warn leaves the task green, and an error makes it red (dbt's own exit code). It is a sibling of confirm_fresh, so a late
+   source never hides the coverage check.
 
 **Scheduled on the loaders' assets, not a clock** (decision 0049, slice 7; issue #743). The public-data
 loaders run as Airflow DAGs, `pgdt_load_<family>` (orchestration/pgdt_loaders.py), and each loader task
@@ -224,7 +228,7 @@ def engine_step(task_id, body, minutes):
 
 with DAG(
     dag_id="pgdt_dbt",
-    description="dbt build into dbt_prod (the prod target), models and their tests: the whole project by hand, and what reads the loaded sources after each load Airflow runs (IWA-123, #743)",
+    description="dbt build into dbt_prod (the prod target), models and their tests, then source freshness: the whole project by hand, and what reads the loaded sources after each load Airflow runs (IWA-123, #743)",
     schedule=AssetAny(*FEEDS),
     start_date=pendulum.datetime(2026, 11, 28, tz="Asia/Tokyo"),
     catchup=False,
@@ -235,4 +239,6 @@ with DAG(
 ):
     build = dbt_step("dbt_build", "build", 20, scheduled=f"build --select {AFTER_LOAD}")
     confirm = engine_step("confirm_fresh", f'"{PYTHON}" {COVERAGE_CHECK}', 5)
+    freshness = dbt_step("source_freshness", "source freshness", 10)
     build >> confirm
+    build >> freshness

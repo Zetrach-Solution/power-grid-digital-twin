@@ -7,6 +7,14 @@ version: 2
 #
 # Every check that reads sources.yml reads this file too (C43, the grants test, the catalogue tests' scan): a check that read only one
 # of the two files would be blind to the other. A relation named here is bound by the same grants (dbt/grants.yml).
+#
+# Source freshness (#493, slice 3), the one rule. A source table that carries a load time names it as `loaded_at_field` and has a `freshness` block
+# with both thresholds; pgdt_dbt's task source_freshness runs `dbt source freshness` after each build. The load time is the declared coverage
+# relation's `loaded_at` (public_data_coverage.input_coverage: the newest load of the flow input, max of ingested_at), never a column of public_data
+# that means something else. The thresholds follow the cadence, in metadata.table_catalog.update_freq (migrate_076), of the table the loader writes:
+# warn after two periods of the cadence and error after three, counted in days (daily 2 and 3, monthly 62 and 93, quarterly 184 and 276, yearly
+# 732 and 1098). `irregular` has no period, and its publishers issue one fiscal year a year, so it takes yearly's. `once` is one edition, never
+# stale: no block. A warn leaves the task green; an error makes it red.
 sources:
   - name: canonical_inputs
     schema: canonical
@@ -279,6 +287,10 @@ sources:
     tables:
       - name: input_coverage
         description: "The coverage of the estimation input, one row per utility and fiscal year of public_data.flow_estimation_input, under the name its readers use: a view over dbt_prod.input_coverage, the model of the same name as the prod target builds it, owned by Platform with the readers' grants (migrate_058, migrate_062). dbt builds the rows; it neither owns nor writes this view. Declared so the declared-table contract (C43) sees it; no model reads it."
+        loaded_at_field: loaded_at
+        freshness:                                         # public_data.flow_measured is irregular: yearly's thresholds (the rule above)
+          warn_after: {count: 732, period: day}
+          error_after: {count: 1098, period: day}
         columns:
           - name: utility
             description: "The utility area the records were published by."
