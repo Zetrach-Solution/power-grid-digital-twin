@@ -112,9 +112,13 @@ jobs:
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/out"; f="$RUNNER_TEMP/agent/pr.md"
-          if [ "$(git rev-list --count "${BASE_SHA}..HEAD")" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
+          count="$(git rev-list --count "${BASE_SHA}..HEAD")"
+          if [ "$count" -gt 0 ]; then git -c core.hooksPath=/dev/null bundle create "$out/work.bundle" HEAD "^${BASE_SHA}"; fi
           title="$(head -n 1 "$f" 2>/dev/null || true)"; body="$(tail -n +3 "$f" 2>/dev/null || true)"
-          jq -n --argjson n "$ISSUE" --arg t "$title" --arg b "$body" '{number: $n, title: $t, body: $b}' > "$out/result.json"
+          # No commit (issue #756): a boolean marker for the publish workflow, which comments on the issue as the agents App (fixed text, nothing
+          # the model wrote), removes `agent:work` and fails. This job holds no token that writes to issues, by design.
+          nc=false; [ "$count" -gt 0 ] || nc=true
+          jq -n --argjson n "$ISSUE" --arg t "$title" --arg b "$body" --argjson nc "$nc" '{number: $n, title: $t, body: $b, no_commit: $nc}' > "$out/result.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         if: ${{ !cancelled() }}
         with:
