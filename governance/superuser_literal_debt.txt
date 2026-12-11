@@ -23,7 +23,3 @@ governance/safe_start_docker.ps1
 # database as the superuser (reh_from_live) became pgdt_platform in Zetrach-Solution/power-grid-dt-history#205; what stays is the throwaway's own superuser.
 db/rehearsal/lib.sh
 db/rehearsal/restore_rehearsal.sh
-#
-# Reads, to move onto dt/db (one dt/validate script; examiner_wedge was deleted as a dead script in P12). It is a
-# script a person runs, not on the gate's path.
-dt/validate/stage2_monthly_blend.py
