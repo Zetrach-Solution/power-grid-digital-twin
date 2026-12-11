@@ -132,8 +132,23 @@ def test_each_download_is_checked_before_anything_is_put_in_place():
         assert tools.index(f'"${sum_name}"') < tools.index(placed), sum_name
     backups = SCRIPT.split("backup_tools() {", 1)[1].split("\n}\n", 1)[0]                # the role svc's two
     for sum_name, placed in (("SEVEN_ZIP_SHA256", 'run install -D -m 755 "$work/7z/7zz" "$SEVEN_ZIP_BIN"'),
-                             ("RCLONE_SHA256", 'run install -D -m 755 "$work/rclone/usr/bin/rclone" "$RCLONE_BIN"')):
+                             ("RCLONE_SHA256", 'run install -D -m 755 "$work/rclone/usr/bin/rclone" "$RCLONE_BIN"'),
+                             ("RESTIC_SHA256", 'run install -D -m 755 "$work/restic" "$RESTIC_BIN"')):
         assert backups.index(f'"${sum_name}"') < backups.index(placed), sum_name
+
+
+def test_restics_row_is_the_releases_bz2_and_its_pin_is_whole_or_open():
+    """Decision 0071: restic's GitHub release binary, checked against the release's SHA256SUMS. The pin is the Lead's to fill in (#530, Pins):
+    until it is, both values are empty and backup_tools installs nothing of restic; a half-filled pin is refused here."""
+    table = SCRIPT[SCRIPT.index("# ---- the pinned tools"):SCRIPT.index("\nBUDGET_GB=")]
+    assert _setting("RESTIC_URL") == "https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2"
+    version = re.search(r"^RESTIC_VERSION=(\S*)", table, re.M).group(1)
+    m = re.search(r"^RESTIC_SHA256=(\S*)\s+# (.*)$", table, re.M)
+    assert m and "SHA256SUMS" in m.group(2)
+    assert (version, m.group(1)) == ("", "") or (re.fullmatch(r"\d+\.\d+\.\d+", version) and re.fullmatch(r"[0-9a-f]{64}", m.group(1)))
+    assert 'RESTIC_BIN="$LOCAL_BIN/restic"' in SCRIPT
+    store = (REPO / "db" / "restic_store.py").read_text(encoding="utf-8")
+    assert 'RESTIC = pathlib.Path.home() / ".local" / "bin" / "restic"' in store                 # the binary the wrapper runs is the one put there
 
 
 def test_flyway_is_pinned_checked_before_it_is_unpacked_and_installed_for_the_role_svc_only():
@@ -650,8 +665,11 @@ def _svc_exec(unit):
 
 
 PITR = ("pgdt-warehouse-pitr-full", "pgdt-warehouse-pitr-diff", "pgdt-warehouse-pitr-incr", "pgdt-warehouse-pitr-check")
-WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill")
-PER_RUN = WRITTEN_DISABLED[:3]   # the pgBackRest backups: no check of their own; warehouse-pitr-check-svc's freshness judge carries their outcome
+RESTIC = ("pgdt-airflow-db-restic", "pgdt-restic-check")   # decision 0071's pilot: written disabled, no Healthchecks check (the free plan's 20 are in use)
+WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill",
+                    "Airflow database restic backup", "restic check")
+# No check of their own: the pgBackRest backups (warehouse-pitr-check-svc's freshness judge carries their outcome) and the two restic units
+PER_RUN = (*WRITTEN_DISABLED[:3], *WRITTEN_DISABLED[5:])
 
 
 def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers_and_the_drill_are_written_disabled():
@@ -676,7 +694,8 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
                         "pgdt-warehouse-pitr-full.timer": ["Sat *-*-* 20:00:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-diff.timer": ["Sun,Mon..Fri *-*-* 00:30:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-incr.timer": ["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun,Mon..Fri *-*-* 20:30:00 Asia/Tokyo"],
-                        "pgdt-warehouse-pitr-check.timer": ["*-*-* *:20:00 Asia/Tokyo"]}
+                        "pgdt-warehouse-pitr-check.timer": ["*-*-* *:20:00 Asia/Tokyo"],
+                        "pgdt-airflow-db-restic.timer": ["*-*-* 03:45:00 Asia/Tokyo"], "pgdt-restic-check.timer": ["Sun *-*-* 05:00:00 Asia/Tokyo"]}
     wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
     for svc, twin in BACKUPS.items():                                                        # each at its WSL twin's time
         twin_timer = dict(_sections(wsl[twin.replace(".service", ".timer")])["Timer"])["OnCalendar"]
@@ -731,7 +750,7 @@ def test_each_svc_unit_pings_exactly_its_own_check_and_no_two_units_share_one():
     ping = re.compile(r"orchestration/liveness_ping\.py\s+([\w-]+)")
     for unit, check in SVC_PINGS.items():
         assert set(ping.findall(SVC_UNITS[unit])) == {check}, unit                                # every ping line of the unit names its check
-    for stem in PITR[:3]:                                                                         # the per-run backups ping nothing
+    for stem in (*PITR[:3], *RESTIC):                                                             # the per-run backups and the restic units ping nothing
         text = SVC_UNITS[stem + ".service"]
         assert "liveness_ping" not in text and "ExecStartPre" not in text and "ExecStopPost" not in text, stem
 
@@ -778,7 +797,7 @@ def test_the_pitr_check_unit_runs_pgbackrest_check_when_the_full_backup_is_not_r
 
 def test_each_svc_backup_unit_pings_start_then_success_or_fail_by_its_result_and_never_fails_on_the_ping():
     entries = {u: entry for entry in DECLARED[ht.SVC_HOST_SECTION].values() for u in entry["units"]}
-    per_run = {f"{stem}.service" for stem in PITR[:3]}
+    per_run = {f"{stem}.service" for stem in (*PITR[:3], *RESTIC)}
     assert set(SVC_PINGS) == {u for u in SVC_UNITS if u.endswith(".service") and u in entries} - per_run   # every other timer's service
     py, script = "%h/pgdt/repo/.venv/bin/python", "orchestration/liveness_ping.py"
     for unit, check in SVC_PINGS.items():
@@ -943,16 +962,23 @@ def test_airflow_task_logs_have_an_age_retention_for_the_role_svc_only_and_a_sec
     assert line.split()[-1] == "30d" and "AIRFLOW_LOGS_AGE=30d" in SCRIPT_PATH.read_text(encoding="utf-8")
 
 
-def _backup_tools(home, payloads, seven_pin, rclone_pin):
+RESTIC_TEST_VERSION = "0.17.3"     # a version for the stand-in only; the script's own pin is the Lead's
+
+
+def _backup_tools(home, payloads, seven_pin, rclone_pin, restic_pin="", restic_version=RESTIC_TEST_VERSION):
     """backup_tools, sourced with the role svc, in a temporary HOME. curl, a function, copies the payload of the file -o names (7z.tar.xz,
-    rclone.deb) there and records it; tar and dpkg-deb, functions, unpack a stand-in 7zz and rclone that print the pinned versions (the
-    host's xz is not needed). SEVEN_ZIP_SHA256 and RCLONE_SHA256 are the pins given; the URLs and versions are the script's."""
+    rclone.deb, restic.bz2) there and records it; tar, dpkg-deb and bzip2, functions, unpack a stand-in 7zz, rclone and restic that print the
+    pinned versions (the host's xz and bzip2 are not needed). SEVEN_ZIP_SHA256, RCLONE_SHA256 and RESTIC_SHA256 are the pins given, and
+    RESTIC_VERSION the version given (an empty pin: restic is not installed); the URLs are the script's."""
     script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nrole=svc\nwork="$(mktemp -d)"\n'
-              f'SEVEN_ZIP_SHA256={seven_pin}\nRCLONE_SHA256={rclone_pin}\n'
+              f'SEVEN_ZIP_SHA256={seven_pin}\nRCLONE_SHA256={rclone_pin}\nRESTIC_SHA256={restic_pin}\n'
+              f'RESTIC_VERSION={restic_version}\nRESTIC_URL={_setting("RESTIC_URL")}\n'
               f'curl() {{ while [ "$1" != -o ]; do shift; done; case "$2" in *7z.tar.xz) cp "{payloads["7z"].as_posix()}" "$2" ;; '
+              f'*restic.bz2) cp "{payloads["restic"].as_posix()}" "$2" ;; '
               f'*) cp "{payloads["rclone"].as_posix()}" "$2" ;; esac; echo "$2" >> "$HOME/fetched"; }}\n'
               'tar() { mkdir -p "$4"; printf \'#!/bin/sh\\necho "7-Zip (z) 26.06 (x64) : Copyright (c) 1999-2026 Igor Pavlov"\\n\' > "$4/7zz"; }\n'
               'dpkg-deb() { mkdir -p "$3/usr/bin"; printf \'#!/bin/sh\\necho "rclone v1.75.2"\\n\' > "$3/usr/bin/rclone"; }\n'
+              f'bzip2() {{ printf \'#!/bin/sh\\necho "restic {restic_version} compiled with go1.23.3 on linux/amd64"\\n\'; }}\n'
               'backup_tools\nprintf "failed: %s\\n" "${failed[@]}"\n')
     return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
 
@@ -961,24 +987,49 @@ def _backup_tools(home, payloads, seven_pin, rclone_pin):
 def test_7zz_and_rclone_are_put_in_place_only_with_their_pinned_checksums_and_then_left_alone(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    payloads = {"7z": tmp_path / "7z.tar.xz", "rclone": tmp_path / "rclone.deb"}
+    payloads = {"7z": tmp_path / "7z.tar.xz", "rclone": tmp_path / "rclone.deb", "restic": tmp_path / "restic.bz2"}
     payloads["7z"].write_bytes(b"a stand-in for 7-Zip's archive\n")
     payloads["rclone"].write_bytes(b"a stand-in for the rclone package\n")
+    payloads["restic"].write_bytes(b"a stand-in for restic's compressed binary\n")
     pins = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in payloads.items()}
     seven, rclone = home / ".local" / "bin" / "7zz", home / ".local" / "bin" / "rclone"
-    r = _backup_tools(home, payloads, "0" * 64, pins["rclone"])
+    r = _backup_tools(home, payloads, "0" * 64, pins["rclone"], pins["restic"])
     assert r.returncode == 1 and "7z.tar.xz: its sha256 is not the pinned one; nothing was installed" in r.stderr
     assert not seven.exists() and not rclone.exists()
-    r = _backup_tools(home, payloads, pins["7z"], "0" * 64)
+    r = _backup_tools(home, payloads, pins["7z"], "0" * 64, pins["restic"])
     assert r.returncode == 1 and "rclone.deb: its sha256 is not the pinned one" in r.stderr and seven.is_file() and not rclone.exists()
-    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"])
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"], pins["restic"])
     assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
     assert seven.is_file() and rclone.is_file() and "ok: 7zz 26.06" in r.stdout and "+ install -D -m 755 " in r.stdout
     fetched = [pathlib.PurePosixPath(f).name for f in (home / "fetched").read_text(encoding="utf-8").splitlines()]
-    assert fetched == ["7z.tar.xz", "7z.tar.xz", "rclone.deb", "rclone.deb"]
-    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"])
+    assert fetched == ["7z.tar.xz", "7z.tar.xz", "rclone.deb", "rclone.deb", "restic.bz2"]
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"], pins["restic"])
     assert r.returncode == 0 and "ok: 7zz 26.06" in r.stdout and "ok: rclone 1.75.2" in r.stdout and "+ download" not in r.stdout
-    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 4                 # in place: nothing fetched again
+    assert f"ok: restic {RESTIC_TEST_VERSION}" in r.stdout
+    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 5                 # in place: nothing fetched again
+
+
+@needs_bash
+def test_restic_is_installed_only_with_a_whole_pin_and_its_pinned_checksum(tmp_path):
+    """Decision 0071: with no pin, nothing of restic is fetched or installed and `not done` names it; with a wrong checksum the download is
+    refused; with the pin it is decompressed into ~/.local/bin/restic, the binary db/restic_store.py runs."""
+    home = tmp_path / "home"
+    home.mkdir()
+    payloads = {"7z": tmp_path / "7z.tar.xz", "rclone": tmp_path / "rclone.deb", "restic": tmp_path / "restic.bz2"}
+    for p in payloads.values():
+        p.write_bytes(b"a stand-in for " + p.name.encode() + b"\n")
+    pins = {k: hashlib.sha256(p.read_bytes()).hexdigest() for k, p in payloads.items()}
+    restic = home / ".local" / "bin" / "restic"
+    for version, pin in (("", ""), (RESTIC_TEST_VERSION, ""), ("", pins["restic"])):           # open or half-filled: nothing of restic
+        r = _backup_tools(home, payloads, pins["7z"], pins["rclone"], pin, version)
+        assert r.returncode == 0 and "failed: restic: no pin" in r.stdout and not restic.exists(), (version, pin)
+        assert "restic.bz2" not in (home / "fetched").read_text(encoding="utf-8")
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"], "0" * 64)
+    assert r.returncode == 1 and "restic.bz2: its sha256 is not the pinned one; nothing was installed" in r.stderr and not restic.exists()
+    r = _backup_tools(home, payloads, pins["7z"], pins["rclone"], pins["restic"])
+    assert r.returncode == 0 and "failed: \n" in r.stdout and restic.is_file(), r.stdout + r.stderr
+    assert f"/v{RESTIC_TEST_VERSION}/restic_{RESTIC_TEST_VERSION}_linux_amd64.bz2, then check its sha256" in r.stdout
+    assert re.search(r"^\+ install -D -m 755 \S+/restic \S+/home/\.local/bin/restic$", r.stdout, re.M)
 
 
 # ---- the production account pgdt-prd (to-do E21b, RUNBOOK "Production on ESI"): prd_host_timers and prd_host_services, installed by --role prd

@@ -5,6 +5,7 @@ dumps up to 9/8, encrypted archives after, the last from 9/9 02:04. Since 2026-1
 files alone; no scheduled task is read.
 """
 import datetime as dt
+import json
 import os
 import pathlib
 import sys
@@ -560,3 +561,61 @@ def test_the_mode_is_chosen_by_the_flag_or_the_host_setting_on_linux_and_windows
     capsys.readouterr()
     monkeypatch.setenv("PGDT_PITR_CONTAINER", "from-setting")
     assert c.main(is_windows=True) == 1 and len(seen) == 3, "Windows judges the WSL folders and the sealed copy, never the repository"
+
+
+# ---- a small store's restic repository (--restic KIND, decision 0071), judged on recorded `restic snapshots --json`
+
+RESTIC_SNAPSHOTS = [
+    {"time": "2026-12-10T03:45:07.123456789+09:00", "id": "a1" * 32, "short_id": "a1a1a1a1", "tags": ["airflow"],
+     "summary": {"total_bytes_processed": 5_242_880}},
+    {"time": "2026-12-11T03:45:09.5+09:00", "id": "b2" * 32, "short_id": "b2b2b2b2", "tags": ["airflow"],
+     "summary": {"total_bytes_processed": 5_300_000}},
+]
+TOKYO = dt.timezone(dt.timedelta(hours=9))
+
+
+class RecordedStore:
+    """A db/restic_store.py Store whose `restic snapshots --json` is the recorded text, or that cannot read its repository."""
+
+    repository = pathlib.Path("/home/pgdt-svc/pgdt/backups/restic")
+
+    def __init__(self, text=None, error=None):
+        self.text, self.error, self.asked = text, error, []
+
+    def snapshots(self, kind):
+        import restic_store
+        self.asked.append(kind)
+        if self.error:
+            raise self.error
+        return restic_store.parse_snapshots(self.text)
+
+
+@pytest.mark.parametrize("now, passes", [(dt.datetime(2026, 12, 11, 12, 0, tzinfo=TOKYO), True),
+                                         (dt.datetime(2026, 12, 12, 5, 45, tzinfo=TOKYO), True),       # just under 26 h
+                                         (dt.datetime(2026, 12, 12, 6, 0, tzinfo=TOKYO), False)])
+def test_restic_freshness_is_the_newest_snapshots_age_against_max_age(now, passes, capsys):
+    s = RecordedStore(json.dumps(RESTIC_SNAPSHOTS))
+    assert c.main_restic("airflow", now=now, store=s) == (0 if passes else 1) and s.asked == ["airflow"]
+    out = capsys.readouterr().out
+    assert "2 snapshot(s) of airflow; newest b2b2b2b2" in out and "5,300,000 bytes read" in out
+    assert ("PASS" in out) is passes and ("the newest snapshot of airflow, b2b2b2b2" in out) is not passes
+
+
+def test_restic_freshness_fails_on_no_snapshot_or_a_repository_it_cannot_read(capsys):
+    now = dt.datetime(2026, 12, 11, 12, 0, tzinfo=TOKYO)
+    assert c.main_restic("airflow", now=now, store=RecordedStore("[]")) == 1
+    assert "FAIL  the restic repository holds no snapshot of airflow" in capsys.readouterr().out
+    refused = archive_warehouse.Failure("restic snapshots of airflow failed (exit 1): Fatal: unable to open repository")
+    assert c.main_restic("airflow", now=now, store=RecordedStore(error=refused)) == 1
+    assert "FAIL  the restic repository cannot be read: restic snapshots of airflow failed" in capsys.readouterr().out
+    assert c.main_restic("airflow", now=now, store=RecordedStore("not json")) == 1
+
+
+def test_the_restic_option_takes_over_and_without_it_nothing_changes(monkeypatch, capsys):
+    seen = []
+    monkeypatch.setattr(c, "main_restic", lambda kind: seen.append(kind) or 0)
+    assert c.main(is_windows=False, argv=["--restic", "airflow"]) == 0 and seen == ["airflow"]
+    assert c.main(is_windows=True, argv=["--restic=airflow"]) == 0 and seen == ["airflow", "airflow"]
+    assert c.main(is_windows=False, argv=["--restic"]) == 1 and len(seen) == 2
+    assert c.main(is_windows=False, argv=[]) == 2 and len(seen) == 2                              # as before: not applicable on Linux
+    capsys.readouterr()

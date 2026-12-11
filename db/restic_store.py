@@ -88,22 +88,26 @@ def environment(key, base=None):
 
 
 class Store:
-    """The repository `repository` opened with `key` by the restic binary `restic`. `runner` is archive_warehouse.run's signature (the tests'
-    to give); `base` is the environment the child's is made from."""
+    """The repository `repository` (default REPOSITORY) opened with `key` by the restic binary `restic` (default RESTIC). `runner` is
+    archive_warehouse.run's signature (the tests' to give); `base` is the environment the child's is made from."""
 
-    def __init__(self, key, repository=REPOSITORY, restic=RESTIC, runner=None, base=None):
+    def __init__(self, key, repository=None, restic=None, runner=None, base=None):
         if not key:
             aw.stop(f"no key: {aw.KEY_NAME} is empty")
-        self.key, self.repository, self.restic = key, pathlib.Path(repository), pathlib.Path(restic)
+        self.key = key
+        self.repository, self.restic = pathlib.Path(repository or REPOSITORY), pathlib.Path(restic or RESTIC)
         self.runner = runner or aw.run
         self.base = base
 
     def argv(self, *args):
         return [str(self.restic), "--repo", str(self.repository), *args]
 
-    def run(self, args, step, what):
-        if self.runner is aw.run and not self.restic.is_file():
+    def found(self):
+        if not self.restic.is_file():
             aw.stop(f"restic was not found at {self.restic} (install_user_env.sh --role svc puts it there from its pin)")
+
+    def run(self, args, step, what):
+        self.found()
         return self.runner(self.argv(*args), TIMEOUT[step], what, secret=self.key, env=environment(self.key, self.base))
 
     def initialised(self):
@@ -149,8 +153,7 @@ class Store:
     def dump_into(self, kind, consumer, timeout=TIMEOUT["dump"]):
         """Stream the newest snapshot of `kind` into the standard input of the command `consumer`: (restic's exit code, the consumer's exit code,
         restic's error text with the key cut out, the consumer's error text). No file is written."""
-        if not self.restic.is_file():
-            aw.stop(f"restic was not found at {self.restic} (install_user_env.sh --role svc puts it there from its pin)")
+        self.found()
         source = subprocess.Popen(self.dump_argv(kind), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                   env=environment(self.key, self.base))
         try:
