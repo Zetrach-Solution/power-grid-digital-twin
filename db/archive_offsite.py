@@ -31,7 +31,12 @@ project lead's OneDrive (about 1 TB), **encrypted archives only**: no plain file
     newest has verified, and a file outside its kind's name pattern is never touched. A deletion skips the remote's recycle bin or trash
     where its backend allows (DELETE_FLAGS: OneDrive's hard delete), which would still count against the quota; on another backend the run
     says so, and the free-space refusal still holds. The local folders keep their own archives (the newest 7 and one a month for 12
-    months; 14 for the publication database).
+    months; 14 for the publication database);
+  - PGDT_OFFSITE_RETENTION names who deletes on the remote: `client` (the default) is the pruning above; `storage` is the append-only copy
+    (RUNBOOK, "Append-only mode"; #486): the remote's own retention policy deletes, never this run. In `storage` mode no rclone command
+    that deletes is built: no pruning, no removal of a copy that does not verify (the run fails and names it; the policy expires it), and
+    neither DELETE_FLAGS nor UPLOAD_FLAGS is passed (--onedrive-no-versions removes an overwritten version). The remote may be a SharePoint
+    document library (rclone's onedrive backend, drive_type documentLibrary): probe() reads the backend's type, never the drive type.
 
 The remote layout is <PGDT_OFFSITE_REMOTE>:<PGDT_OFFSITE_FOLDER>/<kind>/<archive name>, with kind one of KIND_FOLDERS. The rclone
 configuration (the remote and its OAuth token, made once by the project lead with `rclone config`) is the file PGDT_RCLONE_CONFIG_FILE names,
@@ -77,7 +82,9 @@ FOLDER_SETTING = "PGDT_OFFSITE_FOLDER"                 # the folder on that remo
 CONFIG_SETTING = "PGDT_RCLONE_CONFIG_FILE"             # the rclone configuration file, in the account's secrets folder
 KEEP_SETTING = "PGDT_OFFSITE_KEEP"                     # archives of each kind kept on the remote
 KINDS_SETTING = "PGDT_OFFSITE_KINDS"                   # the kinds this host copies, a comma list of KIND_FOLDERS' values; unset or empty, all
-KEEP_DEFAULT = 3                                       # the ruling left the count to the pull request; the remote must hold this many of each
+RETENTION_SETTING = "PGDT_OFFSITE_RETENTION"           # who deletes on the remote: client (this run prunes) or storage (the remote's policy)
+RETENTION_MODES = ("client", "storage")                # the first is the default while any host writes the personal OneDrive
+KEEP_DEFAULT = 3                                      # the ruling left the count to the pull request; the remote must hold this many of each
                                                        # kind and one archive more during an upload (RUNBOOK, Off-site copy), or a night pages
 FREE_MARGIN = 1 << 30                                  # bytes an upload must leave free on the remote: 1 GiB, so a full remote is refused, not hit
 MIN_RCLONE = (1, 67)                                   # the first rclone with --onedrive-hard-delete (its changelog, v1.67.0); Ubuntu 24.04 ships 1.60.1
@@ -115,7 +122,7 @@ def refuse(step, message):
 
 
 def settings(environ=None):
-    """{remote, folder, config, keep, kinds}, kinds a list of (kind folder, entry, setting, pattern, local folder) in TWINS' order, of the
+    """{remote, folder, config, keep, retention, kinds}, kinds a list of (kind folder, entry, setting, pattern, local folder) in TWINS' order, of the
     kinds PGDT_OFFSITE_KINDS names (all when it is unset or empty). Every setting that is missing or malformed is named in one failure,
     raised before rclone is called; the folder setting of a kind not named is not needed."""
     def get(name):
@@ -143,6 +150,9 @@ def settings(environ=None):
             keep = 0
         if keep < 1:
             problems.append(f"{KEEP_SETTING} must be a whole number of 1 or more (empty for {KEEP_DEFAULT})")
+    retention = (get(RETENTION_SETTING) or "").strip().lower() or RETENTION_MODES[0]
+    if retention not in RETENTION_MODES:
+        problems.append(f"{RETENTION_SETTING} must be {' or '.join(RETENTION_MODES)} (empty for {RETENTION_MODES[0]})")
     wanted = [k.strip() for k in (get(KINDS_SETTING) or "").split(",") if k.strip()] or list(KIND_FOLDERS.values())
     unknown = [k for k in wanted if k not in KIND_FOLDERS.values()]
     if unknown:
@@ -161,7 +171,7 @@ def settings(environ=None):
         kinds.append((KIND_FOLDERS[entry], entry, setting, pattern, pathlib.Path(local)))
     if problems:
         stop("; ".join(problems) + " (conf/deploy/host.env.template; RUNBOOK, Off-site copy (OneDrive)); nothing was copied")
-    return {"remote": remote, "folder": folder, "config": pathlib.Path(config), "keep": keep, "kinds": kinds}
+    return {"remote": remote, "folder": folder, "config": pathlib.Path(config), "keep": keep, "retention": retention, "kinds": kinds}
 
 
 def config_problem(path, stat_of=os.stat, uid=None, posix=None):
@@ -319,8 +329,10 @@ def listing(rc, where, kind):
 
 
 def copy_kind(rc, s, kind, dry_run=False):
-    """Copies, verifies and prunes one kind; raises Refused naming the step that failed. Returns a line for the log."""
+    """Copies, verifies and (in client retention) prunes one kind; raises Refused naming the step that failed. Returns a line for the log.
+    In storage retention no deleting command is built: the remote's retention policy is the only deleter."""
     name, entry, setting, pattern, local = kind
+    client = s.get("retention", RETENTION_MODES[0]) == "client"
     try:
         files = [a for a in fresh.archives(local, pattern) if a.name.endswith(".7z")]
     except OSError as e:
@@ -354,16 +366,22 @@ def copy_kind(rc, s, kind, dry_run=False):
             have = {**have, archive.name: (size, digest)}
             done = f"would copy {archive.name} ({size:,} bytes; {free:,} bytes free)"
         else:
-            rc(["copyto", str(path), target, "--checksum", *s["upload"]], f"the upload of {archive.name}", TIMEOUT["copyto"], "upload")
+            rc(["copyto", str(path), target, "--checksum", *(s["upload"] if client else ())], f"the upload of {archive.name}",
+               TIMEOUT["copyto"], "upload")
             have = listing(rc, where, kind_hash)
             if have.get(archive.name) != (size, digest):
+                if not client:
+                    refuse("verification", f"{archive.name} on the remote does not match its size and {kind_hash} hash ({size:,} bytes); "
+                                           "it is left for the storage's retention policy to expire, and nothing was deleted")
                 if archive.name in have:
                     rc(["deletefile", *s["delete"], target], f"the removal of the unverified {archive.name}", TIMEOUT["deletefile"],
                        "verification")
                 refuse("verification", f"{archive.name} on the remote does not match its size and {kind_hash} hash ({size:,} bytes); "
                                        "the copy was removed and no older copy was deleted")
             done = f"copied {archive.name} ({size:,} bytes), verified by size and {kind_hash}"
-    ours = sorted(n for n in have if pattern.match(n) and n.endswith(".7z"))
+    if not client:
+        return f"{name}: {done}; retention: by the storage's policy"
+    ours =sorted(n for n in have if pattern.match(n) and n.endswith(".7z"))
     drop = [n for n in ours[:-s["keep"]] if n != archive.name]
     for n in drop:
         if not dry_run:
@@ -402,7 +420,8 @@ def main(argv=None, environ=None):
         rc = Rclone(exe, s["config"], secrets, env=dict(environ))
         s.update(probe(rc, s["remote"]))
         log(f"the remote {s['remote']} ({s['type']}): copies verified by size and {s['hash']}; "
-            + ("deletions skip its recycle bin" if s["delete"] else
+            + ("retention: by the storage's policy; this run deletes nothing" if s["retention"] == "storage" else
+               "deletions skip its recycle bin" if s["delete"] else
                "its deletions may land in its trash, which can count against the quota (RUNBOOK, Off-site copy)"))
     except Exception as e:                                          # anything unforeseen is a failure too, never a silent 0
         reason = str(e) if isinstance(e, Failure) else f"unexpected {type(e).__name__}"
