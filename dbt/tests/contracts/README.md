@@ -60,3 +60,51 @@ most 4 cells of 250 m per 500 m cell. C36 is not in `governance/check_contracts.
   `feature_landuse_500m`, `feature_census_500m`, `feature_climate_500m`, `feature_report`) are looked for through `adapter.get_relation`. The migration makes
   them empty, so the gate also runs a readiness query at execute time, `select 1 from grid.feature_report where item = 'loaded' having count(*) = 1`: the loader
   (`dt/grid/features.py --apply`) writes that row last.
+
+## C2: the FY2024 fill rate
+
+The FY2024 power flows of the estimation input are complete enough to estimate from. Per area, the fill rate is the rows over the devices times the
+hours, as a percentage rounded to one decimal. It is at least 99.5 in all ten areas. The test reads `public_data.flow_estimation_input` once, into one
+hash aggregate, as the runner's C2 does (`_input_read` in `governance/check_contracts.py`). Its counts are therefore the runner's: the rows, the
+distinct non-null devices and the distinct non-null hours of fiscal year 2024.
+
+| what holds | test file | fails (returns a row) when |
+|---|---|---|
+| every area is at or above the floor, and the areas are ten | `c02_fy2024_fill_rate_is_at_least_99_5_in_ten_areas.sql` | an area has `round(100.0 * rows / (devices * hours), 1) < 99.5`, or a rate that cannot be computed (no device or no hour), or the areas with FY2024 rows are not 10 |
+
+## C4: T1 stations against the station features
+
+C4 holds that the T1 stations of the decision layer are no more than the rows of `canonical.station_features` with `product = 'v5_blind'`. The T1
+stations are the distinct `node_id` of `canonical.demand` with `valid_tier = 'T1_measured'`. **C4 has no test here.** The test would need the tier,
+and dbt's role does not read it. `canonical.v_demand_values` (migrate_065) leaves `valid_tier` and `confidence` out on purpose, because they say which
+stations have a station-level answer key. Every source declared here is granted to dbt's role (`dbt/grants.yml`, kept equal by
+`tests/unit/test_dbt_project.py`). Holding C4 in dbt needs a ruling and a migration that exposes a count, not the column. Until then C4 stays in the
+runner.
+
+## C10: the estimate table does not depend on the fiscal year
+
+The estimate table, `estimated_demand`, is the year-agnostic table behind the declared view `estimated_demand_fy2024` (migrate_008). It is partitioned
+by utility, and its hour is a `timestamptz`, so no year is baked into a table's name again. The tests read the system catalogue, which needs no grant on
+the table. dbt's role is granted the declared view, not the table, so the table is not a declared source. The tests take its schema from the view, as
+the source `estimates` declares it, and write the table's name.
+
+| what holds | test file | fails (returns a row) when |
+|---|---|---|
+| the table is partitioned by utility | `c10_estimate_table_is_partitioned_by_utility.sql` | the table is missing, its `relkind` is not `'p'`, or `pg_get_partkeydef` does not name `utility` |
+| its hour is a timestamp with time zone | `c10_estimate_ts_is_timestamptz.sql` | the table or its column `ts` is missing, or the column's type is not `timestamptz` |
+
+## C14: the station-count ladder
+
+The station-count ladder of `docs/DATA_CONTRACT.md` §2 keeps its order. The register's distribution substations are at least the stations the
+estimate holds, and those are at least the stations of the decision layer.
+
+| what holds | test file | fails (returns a row) when |
+|---|---|---|
+| register ≥ estimate ≥ decision layer | `c14_register_holds_the_estimate_holds_the_decision_layer.sql` | not `register >= estimate >= decision_layer`, with `register` the rows of `source('estimates', 'substation_master')` with `node_type = 'haihen'`, `estimate` the distinct `utility \|\| ':' \|\| station_id` of `source('estimates', 'estimated_demand_fy2024')`, and `decision_layer` the distinct `node_id` of `canonical.v_demand_values` |
+
+Two parts of C14 have no test here, so C14 stays in the runner until each has a home:
+
+- **The decision layer equals the T1, T2 and T3 stations together.** It needs `valid_tier`, which dbt's role does not read (C4 above).
+- **No station is dropped for an empty name key.** The runner normalises the names in Python (`governance/empty_keys.py`). It compares the empty keys
+  with the ratchet ledger `governance/empty_key_ledger.txt`, after a self-test that plants a fault. Neither the normalisation nor the ledger is a
+  source.
