@@ -104,6 +104,32 @@ def test_cli_posts_nothing_on_a_missing_or_broken_findings_file(tmp_path):
     assert not (tmp_path / "summary.md").exists() and not (tmp_path / "comment.md").exists() and not (tmp_path / "review.md").exists()
 
 
+def _review(sha, state, login=rd.REVIEWER):
+    return {"commit_id": sha, "state": state, "user": {"login": login}}
+
+
+# PR #811 (issue #834): approved at an earlier head, the approval dismissed as stale by an update from main; the new head was skipped.
+@pytest.mark.parametrize("reviews,reviewed", [
+    ([_review(OTHER, "CHANGES_REQUESTED"), _review(OTHER, "DISMISSED"), _review(OTHER, "APPROVED")], False),   # approved earlier, branch updated
+    ([_review(OTHER, "APPROVED"), _review(HEAD, "APPROVED")], True),                                          # reviewed at this head
+    ([_review(HEAD, "CHANGES_REQUESTED")], True),
+    ([_review(OTHER, "APPROVED"), _review(HEAD, "DISMISSED")], False),                                        # dismissed at this head
+    ([_review(HEAD, "APPROVED", login="someone")], False),                                                    # a person's review is not the App's
+    ([], False), (None, False), ([None, "x"], False),
+])
+def test_one_review_per_head_counts_only_a_standing_review_at_the_head(reviews, reviewed):
+    assert rd.reviewed_at(reviews, HEAD) is reviewed
+
+
+def test_reviewed_cli_prints_a_github_output_line(tmp_path, capsys):
+    assert rd.reviewed_main(["--reviews", _write(tmp_path, "rv.json", [_review(HEAD, "APPROVED")]), "--head", HEAD]) == 0
+    assert capsys.readouterr().out.strip() == "reviewed=true"
+    assert rd.reviewed_main(["--reviews", _write(tmp_path, "rv.json", [_review(HEAD, "DISMISSED")]), "--head", HEAD]) == 0
+    assert capsys.readouterr().out.strip() == "reviewed=false"
+    assert rd.reviewed_main(["--reviews", str(tmp_path / "missing.json"), "--head", HEAD]) == 0
+    assert capsys.readouterr().out.strip() == "reviewed=false"
+
+
 def test_the_workflow_is_one_fast_pass_with_the_model_pinned():
     doc = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))
     text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
