@@ -67,6 +67,8 @@ def test_the_declared_runners_cover_every_selected_label_set_and_no_deploy_runne
 # the Windows host stay on its runners (to-do row E8).
 DATABASE_POOL = ["self-hosted", "linux", "x64", "esi-db"]
 DATABASE_JOBS = {("gates.yml", "gates"), ("claude_db.yml", "work")}      # the database agent job (decision 0066)
+# The deploy jobs of an ESI account, each on that account's own runner (decision 0073): neither the database pool nor the Windows host.
+ESI_DEPLOY_JOBS = {("promote.yml", "deploy-svc"): ["self-hosted", "linux", "pgdt-svc"]}
 WINDOWS_HOST_JOBS = {
     ("promote.yml", "record"): "reads the host's image records (PGDT_IMAGE_RECORDS) and probes the members' site on the LAN",
     ("build_images.yml", "build"): "builds into the host's Docker image store and writes the image records",
@@ -90,7 +92,11 @@ def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_data
             shell = ((job.get("defaults") or {}).get("run") or {}).get("shell", default_shell)
             runs = [s for s in job.get("steps", []) if "run" in s]
             text = yaml.safe_dump(job.get("steps", []))
-            if labels == DATABASE_POOL:
+            if (f.name, name) in ESI_DEPLOY_JOBS:
+                seen.add((f.name, name))
+                if labels != ESI_DEPLOY_JOBS[(f.name, name)]:
+                    bad.append(f"{f.name}:{name} is an ESI deploy job but runs on {labels}")
+            elif labels == DATABASE_POOL:
                 on_database.add((f.name, name))
             else:
                 bad.append(f"{f.name}:{name} runs on {labels}: a job that needs neither the database nor the Windows host runs on ubuntu-latest")
@@ -99,7 +105,7 @@ def test_every_self_hosted_job_needs_the_database_or_the_windows_host_and_a_data
             if ".venv/Scripts" in text or "$env:" in text or "$LASTEXITCODE" in text:
                 bad.append(f"{f.name}:{name} still holds Windows paths or PowerShell")
     assert not bad, bad
-    assert seen == set(WINDOWS_HOST_JOBS), set(WINDOWS_HOST_JOBS) - seen                              # a job that moved or went leaves this list in the same change
+    assert seen == set(WINDOWS_HOST_JOBS) | set(ESI_DEPLOY_JOBS), (set(WINDOWS_HOST_JOBS) | set(ESI_DEPLOY_JOBS)) - seen                              # a job that moved or went leaves this list in the same change
     assert on_database == DATABASE_JOBS, on_database                                                 # the database's runners take the database job alone
 
 

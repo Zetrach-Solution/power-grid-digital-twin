@@ -12,7 +12,7 @@
 #   status    lists the recorded deployments (read-only).
 #
 # This job does not change the members' site (8443). That stack is started on this host by conf/gateway/release_up.sh with the operator's secrets file, which pins
-# the images by digest; the job holds no secrets file, and the deploy is the Lead's step until the gated job of slice 4 (SO-10 B). The summary prints the exact steps.
+# the images by digest; the job holds no secrets file, and for grid the deploy is the Lead's step until the gated job of slice 4 (SO-10 B); a data-platform release is deployed by the job deploy-svc below (decision 0073). The summary prints the exact steps.
 # promote reads the digests from the image record of the commit (conf/deploy/image_digests.py), in the host folder PGDT_IMAGE_RECORDS names, and refuses a commit
 # with no record; so the record job runs on the runner that writes those records.
 # The environment `production` is where its reviewer is set (repository settings, the project lead's click). Actions also records its own deployment of
@@ -105,6 +105,11 @@ jobs:
       group: production-promotion
       cancel-in-progress: false
     environment: production
+    outputs:
+      # promote.py record writes them to GITHUB_OUTPUT: the deploy job's target (decision 0073).
+      deployment_id: ${{ steps.record.outputs.deployment_id }}
+      product: ${{ steps.record.outputs.product }}
+      tag: ${{ steps.record.outputs.tag }}
     permissions:
       contents: write          # the annotated release tag
       deployments: write       # the deployment and its statuses; also reads the staging deployment record of the sha
@@ -113,6 +118,7 @@ jobs:
       - name: the Python environment from the lock file, the repository installed
         uses: ./.github/actions/setup-pgdt
       - name: record
+        id: record
         # The inputs reach the script through the environment, not through the script text: a value with a quote or a dollar sign is only a value.
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -139,3 +145,81 @@ jobs:
           }
           .venv/Scripts/python.exe @a
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  deploy-svc:
+    name: deploy ${{ needs.record.outputs.tag }} on pgdt-svc
+    needs: record
+    # Decision 0073 (RUNBOOK, "Deploying to an ESI account"): the account that runs the data platform deploys it on its own runner, after the gate. The steps are
+    # the existing commands; the fallback is the runner's own outbound long poll and GitHub's 24-hour queue. No timer deploys.
+    # Product: GitHub Actions self-hosted runner and environments, Flyway (host_tasks.py migrate), systemd; searched: Komodo, Portainer CE, Doco-CD (#795).
+    if: ${{ (github.ref == 'refs/heads/main' && (inputs.action == 'promote' || inputs.action == 'rollback') && needs.record.outputs.product == 'data-platform') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, pgdt-svc]
+    timeout-minutes: 420          # the first step waits up to 6 h for the window (outside 01:45-07:00 Tokyo, no DAG run running or queued)
+    concurrency:
+      group: deploy-pgdt-svc
+      cancel-in-progress: false
+    environment: production
+    permissions:
+      contents: read
+      deployments: write          # promote.py finish
+    defaults:
+      run:
+        shell: bash
+        working-directory: /home/pgdt-svc/pgdt/repo
+    env:
+      TAG: ${{ needs.record.outputs.tag }}
+      PYTHONIOENCODING: utf-8
+    steps:
+      # No checkout: the account's clone is the code that deploys, and the move below moves it.
+      - name: wait for the window and for no DAG run
+        # Fails closed: a CLI call that fails, or prints no JSON, counts as busy, never as "no run".
+        run: |
+          count() {   # stdin: Airflow CLI output whose last line is a JSON list; prints its length, or exits 1
+            tail -n 1 | .venv/bin/python -c 'import json, sys; v = json.loads(sys.stdin.read()); assert isinstance(v, list); print(len(v))'
+          }
+          for i in $(seq 1 72); do
+            hm=$(TZ=Asia/Tokyo date +%H%M)
+            busy=0
+            if [ "$hm" -ge 0145 ] && [ "$hm" -lt 0700 ]; then busy=1; echo "waiting: $hm Tokyo time is inside 01:45-07:00"; fi
+            if [ "$busy" = 0 ]; then
+              if ! dags=$(bash ~/pgdt/setup/svc_airflow.sh dags list -o json 2>/dev/null | tail -n 1 | .venv/bin/python -c 'import json, sys; v = json.loads(sys.stdin.read()); assert v; print(" ".join(x["dag_id"] for x in v))'); then
+                busy=1; echo "waiting: the DAG list could not be read"
+              fi
+              for d in $dags; do
+                for st in running queued; do
+                  if ! n=$(bash ~/pgdt/setup/svc_airflow.sh dags list-runs "$d" --state "$st" -o json 2>/dev/null | count); then
+                    busy=1; echo "waiting: the runs of $d could not be read"
+                  elif [ "$n" -gt 0 ]; then
+                    busy=1; echo "waiting: $d has a run $st"
+                  fi
+                done
+              done
+            fi
+            if [ "$busy" = 0 ]; then echo "window open at $hm Tokyo time, no DAG run"; exit 0; fi
+            sleep 300
+          done
+          echo "::error::no window within 6 hours"; exit 1
+      - name: fetch the tag
+        run: git fetch --prune --tags origin
+      - name: move the clone to the tag
+        run: .venv/bin/python -I governance/host_tasks.py checkout --target clone --role svc --to "$TAG"
+      - name: install the account's environment and units, from the moved clone
+        run: bash orchestration/host/install_user_env.sh --role svc
+      - name: Flyway migrate
+        run: .venv/bin/python -I governance/host_tasks.py migrate
+      - name: restart Airflow and wait for its health
+        run: |
+          systemctl --user restart pgdt-airflow.service
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18080/api/v2/monitor/health | grep -q '"scheduler":{"status":"healthy"'; then echo "Airflow healthy"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::Airflow is not healthy after 5 minutes"; exit 1
+      - name: finish
+        if: ${{ !cancelled() }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DEPLOYMENT_ID: ${{ needs.record.outputs.deployment_id }}
+          OUTCOME: ${{ job.status == 'success' && 'success' || 'failure' }}
+        run: .venv/bin/python -I conf/deploy/promote.py finish --deployment-id "$DEPLOYMENT_ID" --outcome "$OUTCOME"
