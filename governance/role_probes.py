@@ -101,6 +101,17 @@ def needs_grid(sql):
     return bool(_GRID_REF.search(sql))
 
 
+# The research schema exp_estimation is not created on the ESI warehouse of record; it lives on the frozen copy (RUNBOOK, "Freezing the
+# Windows warehouse"). A probe that names it is skipped, loudly, where the schema is absent, as the grid's are (#842). The catalogue again,
+# so that no role needs USAGE to ask.
+EXP_PRESENT_SQL = "SELECT count(*) = 1 FROM pg_catalog.pg_namespace n WHERE n.nspname = 'exp_estimation'"
+_EXP_REF = re.compile(r"\bexp_estimation\.")
+
+
+def needs_exp(sql):
+    return bool(_EXP_REF.search(sql))
+
+
 GRID_PROBES = [
     ("reads the grid registry (migrate_026)", "ok",
      "SELECT count(*) FROM (SELECT mesh_code FROM grid.cell_500m LIMIT 1) s;"),

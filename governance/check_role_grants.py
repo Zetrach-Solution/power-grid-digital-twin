@@ -3,7 +3,9 @@
 
 The roles are pgdt_estimation and pgdt_platform (db/migrate_018_agent_roles.sql), and
 pgdt_engine, the published estimate's login (db/migrate_080_engine_role.sql), whose
-probes are skipped, loudly, while the role does not exist.
+probes are skipped, loudly, while the role does not exist. A probe that names the grid schema or
+exp_estimation is skipped, loudly, on a database without that schema (the ESI warehouse of
+record has no exp_estimation, #842); a skip is never counted as a pass.
 One checker, two sides, one list of probes (governance/role_probes.py), so the two
 sides cannot come to assert different things:
 
@@ -70,11 +72,13 @@ from role_probes import (  # noqa: E402
     ENGINE,
     ENGINE_PRESENT_SQL,
     EST,
+    EXP_PRESENT_SQL,
     GRID_PRESENT_SQL,
     LAYERS,
     PLAT,
     PROBE,
     READS,
+    needs_exp,
     needs_grid,
     stray_writes_sql,
 )
@@ -248,6 +252,17 @@ def engine_absent(sql, present):
     return not present and f"SET ROLE {ENGINE};" in sql
 
 
+def skip_reason(sql, grid_present, exp_present, engine_present=True):
+    """Why a probe cannot run on this database, or None when it runs. Both sides print it as SKIP; a skipped probe is never a pass."""
+    if needs_grid(sql) and not grid_present:
+        return "the grid schema is not applied yet: migrate_026/027"
+    if needs_exp(sql) and not exp_present:
+        return "the schema exp_estimation does not exist on this database"
+    if engine_absent(sql, engine_present):
+        return f"the role {ENGINE} does not exist yet: migrate_080"
+    return None
+
+
 def summary(fails):
     print(f"\n{'all passed' if not fails else f'{len(fails)} FAILED'}")
     return 1 if fails else 0
@@ -278,9 +293,11 @@ def agent_main():
         stray = _db.text(stray_writes_sql(role))         # the same query the superuser side runs
         report(stray == "", "writes nothing outside exp_estimation but appending run registrations", stray[:300])
     grid_present = _db.text(GRID_PRESENT_SQL).strip() == "t"
+    exp_present = _db.text(EXP_PRESENT_SQL).strip() == "t"
     for what, expect, sql in ROLE_PROBES[role]:
-        if needs_grid(sql) and not grid_present:
-            print(f"  SKIP  {what} (the grid schema is not applied yet: migrate_026/027)")
+        why = skip_reason(sql, grid_present, exp_present)
+        if why:
+            print(f"  SKIP  {what} ({why})")
             continue
         rc, out = run(sql)
         judge(report, what, expect, rc, out)
@@ -346,12 +363,12 @@ def superuser_main(container):
     print("=== behaviour (each probe inside BEGIN ... ROLLBACK)")
     rcg, outg = run(GRID_PRESENT_SQL)
     grid_present = rcg == 0 and outg.strip() == "t"
+    rcx, outx = run(EXP_PRESENT_SQL)
+    exp_present = rcx == 0 and outx.strip() == "t"
     for what, expect, sql in PROBES:
-        if needs_grid(sql) and not grid_present:
-            print(f"  SKIP  {what} (the grid schema is not applied yet: migrate_026/027)")
-            continue
-        if engine_absent(sql, engine_present):
-            print(f"  SKIP  {what} (the role {ENGINE} does not exist yet: migrate_080)")
+        why = skip_reason(sql, grid_present, exp_present, engine_present)
+        if why:
+            print(f"  SKIP  {what} ({why})")
             continue
         rc, out = run(sql)
         judge(report, what, expect, rc, out)
