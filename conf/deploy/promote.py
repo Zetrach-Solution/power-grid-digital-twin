@@ -13,7 +13,9 @@ records of decision 0051, slice 2 (`conf/deploy/image_digests.py`, the folder PG
 What it records and what it does not do. The members' site (8443) is the stack `pgdt_gateway_lan` on this host, started from a checkout of the release tag by
 `conf/gateway/release_up.sh lan up` (compose.lan.yaml and env/lan.env; decision 0051, slice 1) with the operator's secrets file, which pins pgdt-api and pgdt-web by
 digest. A GitHub job holds no secrets file, and the deploy is the Lead's step until the gated job of slice 4 (SO-10 B), so this script never changes the site: it
-records the promotion, prints the exact host steps for the deploy, and records the result when `finish` is run. A recorded grid success needs the members' site to
+records the promotion, prints the exact host steps for the deploy, and records the result when `finish` is run. A data-platform record is deployed by the
+account that owns it (decision 0073): the job deploy-svc on the runner of pgdt-svc, or that account's reconcile timer, runs governance/host_tasks.py deploy,
+whose target is current_target() of these records, and the job runs `finish`. A recorded grid success needs the members' site to
 answer the RUNBOOK's availability probe; any other finish says "not probed" in its status.
 
 The digests (decision 0051, slice 5). A grid production record carries the pgdt-api and pgdt-web digests it deployed, in its payload (`images`). `promote` reads them
@@ -229,6 +231,12 @@ def recorded(deployments):
     return sorted(mine, key=lambda d: (d.get("created_at") or "", d.get("id") or 0), reverse=True)
 
 
+def current_target(deployments, product):
+    """What an account that serves `product` runs (decision 0073): the newest record of that product (task promote or rollback), whatever its outcome,
+    or None when there is none. A rollback is a newer record naming the earlier tag, so it is the target too. governance/host_tasks.py deploy reads it."""
+    return next((d for d in recorded(deployments) if product_of(d.get("ref")) == product), None)
+
+
 def plan_rollback(deployments, read_record=None, by_tag=False):
     """The rollback target and what to redeploy, or Refused. The target is the previous successful record (the module's text); a grid target's digests are copied
     from its record. read_record(sha) gives the image record of a commit (None when it has none); read_record is None when PGDT_IMAGE_RECORDS is unset, and then
@@ -324,8 +332,9 @@ def deploy_steps(plan, deployment_id):
         return steps + ["Probe it (RUNBOOK.md, Service levels): both availability URLs answer 200.",
                         finish + " (success is recorded only when the probe answers)."]
     return [
-        f"Serve {tag} of the data console the way its changelog entry says (docs/changelog/data-platform.md, `## [{tag}]`).",
-        finish + ".",
+        f"Nothing by hand: the job deploy-svc of this run puts pgdt-svc's clone at {tag} (`governance/host_tasks.py deploy --role svc`, decision 0073) and "
+        "records the outcome; if the job cannot run, the account's reconcile timer pgdt-svc-reconcile applies the same target within the hour.",
+        f"Only when neither has recorded an outcome: {finish}.",
     ]
 
 

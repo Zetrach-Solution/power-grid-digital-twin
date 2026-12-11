@@ -1138,7 +1138,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     svc_host_services. Airflow and MLflow run there alone: the WSL host declares no unit of theirs (decision 0070)."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[:6] == list(ht.user_host_units(d, "user"))[:6]
+    assert list(svc)[:4] == list(ht.user_host_units(d, "user"))[:4]
     assert {"pgdt-db.service", "pgdt-airflow-db.service", "pgdt-airflow.service", "pgdt-mlflow.service"} <= set(svc)
     for unit, (_, text) in svc.items():
         rc, out = _run(monkeypatch, capsys, ["render", unit])
@@ -1150,7 +1150,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     assert {name: t["enabled"] for name, t in d[ht.SVC_HOST_SECTION].items()} == {
         "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "warehouse PITR full": False,
         "warehouse PITR differential": False, "warehouse PITR incremental": False, "warehouse PITR check": False, "restore drill": False,
-        "Airflow database restic backup": False, "restic check": False}
+        "Airflow database restic backup": False, "restic check": False, "deploy reconcile": False}
     assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc) | set(ht.user_host_units(d, "prd"))
 
 
@@ -1161,10 +1161,9 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
     Every one of its own units is named pgdt-prd-*, so no unit of another account's role is installed or replaced by it."""
     d = ht.load(DECLARED)
     prd = ht.user_host_units(d, "prd")
-    housekeeping = list(d[ht.USER_HOST_SECTION]["Docker hygiene"]["units"]) + list(d[ht.USER_HOST_SECTION]["disk budget"]["units"]) \
-        + list(d[ht.USER_HOST_SECTION]["clone fetch"]["units"])
-    assert list(prd)[:6] == housekeeping
-    own = list(prd)[6:]
+    housekeeping = list(d[ht.USER_HOST_SECTION]["Docker hygiene"]["units"]) + list(d[ht.USER_HOST_SECTION]["disk budget"]["units"])
+    assert list(prd)[:4] == housekeeping
+    own = list(prd)[4:]
     assert own and all(u.startswith("pgdt-prd-") for u in own)
     assert not set(own) & (set(ht.user_host_units(d, "user")) | set(ht.user_host_units(d, "svc")))
     assert {"pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service", "pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"} <= set(prd)
@@ -1294,7 +1293,7 @@ def test_the_metrics_store_and_its_gateway_collector_are_the_role_svcs_last_serv
     configuration is conf/observability/, read from the clone; tests/unit/test_observability_config.py holds its content."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[-2:] == ["pgdt-prometheus.service", "pgdt-otelcol.service"]
+    assert list(svc)[-3:] == ["pgdt-prometheus.service", "pgdt-otelcol.service", "pgdt-svc-runner.service"]   # then the deploy runner (decision 0073)
     for role in ("user", "prd"):
         assert not {"pgdt-prometheus.service", "pgdt-otelcol.service"} & set(ht.user_host_units(d, role)), role
     for name, unit in (("metrics store", "pgdt-prometheus.service"), ("gateway collector", "pgdt-otelcol.service")):
@@ -2156,7 +2155,7 @@ def test_every_script_each_roles_units_run_in_this_repository_is_found_for_the_i
         assert all((ht.ROOT / s).is_file() for s in scripts), role
 
 
-def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(clone, tmp_path, monkeypatch, capsys):
+def test_the_command_line_moves_and_shows_the_clone_with_its_own_record_and_has_no_back(clone, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: [f"prepared for {role}"])
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
@@ -2166,7 +2165,9 @@ def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(cl
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
     assert rc == 0 and "prepared for svc" in out and f"from {clone['c2']} to {clone['c1']} (tag data-platform-0.1.0)" in out, out
     assert clone["record"].is_file() and _head(clone["path"]) == clone["c1"]
-    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])   # a rollback is a redeploy (decision 0073)
+    assert rc == 2 and "redeploy of the previous recorded target" in out and _head(clone["path"]) == clone["c1"], out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.2.0"])
     assert rc == 0 and _head(clone["path"]) == clone["c2"], out
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
     assert rc == 0 and "2 recorded moves" in out and f"{clone['c1'][:10]} -> {clone['c2'][:10]}  moved" in out
@@ -2175,6 +2176,167 @@ def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(cl
     monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: (_ for _ in ()).throw(ht.MoveFailed("import failed")))
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
     assert rc == 1 and out.startswith("failed:") and _head(clone["path"]) == clone["c2"]
+
+
+# ---- deploy: an ESI account at its recorded production target (decision 0073)
+
+
+def _record(i, tag, sha, task="promote", created=None, outcome=None):
+    return {"id": i, "ref": tag, "sha": sha, "task": task, "environment": "production", "created_at": created or f"2026-12-{10 + i:02d}T00:00:00Z",
+            "statuses": [{"state": outcome, "created_at": "2026-12-31T00:00:00Z", "id": i}] if outcome else []}
+
+
+class _Host:
+    """The account around the clone: git runs for real except the fetch; every other program is recorded and answers `fails` or 0."""
+
+    def __init__(self, fails=None):
+        self.calls, self.fails = [], dict(fails or {})
+
+    def run(self, argv, cwd=None):
+        argv = [str(a) for a in argv]
+        if argv[0] == "git" and "fetch" in argv:
+            self.calls.append("fetch")
+            return 0, ""
+        if argv[0] == "git":
+            return ht._run(argv, cwd=cwd)
+        step = ("units" if "install_user_env.sh" in " ".join(argv) else "migrate" if argv[-1] == "migrate"
+                else "restart" if argv[0] == "systemctl" else " ".join(argv))
+        self.calls.append(step)
+        rc = self.fails.pop(step, 0) if step in self.fails else 0
+        return rc, f"{step} exit {rc}"
+
+
+def _deploy(c, deployments, trigger="job", host=None, health=((True, "healthy"),)):
+    """`health`: the health endpoint's answers in turn, the last one repeated."""
+    host = host or _Host()
+    waited, said, answers = [], [], list(health)
+    rc = ht.deploy(c["path"], "svc", trigger, deployments, c["record"], run=host.run, say=said.append, wait=lambda: waited.append(1),
+                   health=lambda: answers.pop(0) if len(answers) > 1 else answers[0], move=lambda *a, **k: ht.move_clone(*a, prepare=_smoke_standin(), **k))
+    return rc, "\n".join(said), host.calls, waited
+
+
+def test_the_target_is_the_newest_record_of_the_roles_product_and_a_rollback_is_one():
+    ds = [_record(1, "data-platform-0.1.0", "a" * 40, outcome="success"), _record(2, "grid-0.7.0", "b" * 40),
+          _record(3, "data-platform-0.2.0", "c" * 40, outcome="failure")]
+    assert ht.deploy_target(ds, "svc") == ("data-platform-0.2.0", "c" * 40)            # newest, whatever its outcome; grid is another account's
+    ds.append(_record(4, "data-platform-0.1.0", "a" * 40, task="rollback"))
+    assert ht.deploy_target(ds, "svc") == ("data-platform-0.1.0", "a" * 40)
+    ds.append({**_record(5, "data-platform-0.3.0", "d" * 40), "environment": "staging"})  # not a production record
+    assert ht.deploy_target(ds, "svc") == ("data-platform-0.1.0", "a" * 40)
+    with pytest.raises(ht.Refused, match="no production record of data-platform"):
+        ht.deploy_target([_record(1, "grid-0.7.0", "b" * 40)], "svc")
+
+
+def test_a_clone_at_its_target_is_in_sync_and_nothing_runs(clone):
+    rc, out, calls, waited = _deploy(clone, [_record(1, "data-platform-0.2.0", clone["c2"])], trigger="timer")
+    assert rc == 0 and out.startswith("in sync") and calls == [] and waited == [] and not clone["record"].exists()
+
+
+@pytest.mark.parametrize("trigger, code", [("job", 0), ("timer", ht.FALLBACK_EXIT)])
+def test_a_new_target_waits_fetches_moves_writes_the_units_migrates_and_restarts_airflow(clone, trigger, code):
+    rc, out, calls, waited = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], trigger=trigger)
+    assert rc == code and waited == [1] and calls == ["fetch", "units", "migrate", "restart"], (out, calls)
+    assert _head(clone["path"]) == clone["c1"]
+    last = ht.read_records(clone["record"])[-1]
+    assert (last["tag"], last["outcome"], last["trigger"]) == ("data-platform-0.1.0", "moved", trigger)
+    assert ("applied by the fallback" in out) is (trigger == "timer")
+    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], trigger="timer")
+    assert rc == 0 and "in sync" in out and calls == []                                # the timer's next run
+
+
+@pytest.mark.parametrize("fails, health", [({"migrate": 1}, ((True, ""),)), ({"units": 2}, ((True, ""),)),
+                                           ({}, ((False, "scheduler unhealthy"), (True, "")))])
+def test_a_failure_after_the_checkout_puts_the_previous_commit_back_and_exits_1(clone, fails, health):
+    host = _Host(fails)
+    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.1.0", clone["c1"])], host=host, health=health)
+    assert rc == 1 and _head(clone["path"]) == clone["c2"] and "back at" in out, out
+    assert calls[-2:] == ["units", "restart"]                                          # the way back writes the old units, migrates nothing
+    records = ht.read_records(clone["record"])
+    assert [r["outcome"] for r in records] == ["moved", "moved", "deploy failed, restored"]
+    assert records[1]["to"] == clone["c2"] and records[-1]["tag"] == "data-platform-0.1.0"
+
+
+def test_a_target_that_cannot_be_moved_to_is_refused_and_nothing_changes(clone):
+    rc, out, calls, _ = _deploy(clone, [_record(1, "data-platform-0.3.0", clone["c3"])])   # its commit is not on origin/main
+    assert rc == 2 and "not on origin/main" in out and calls == ["fetch"] and _head(clone["path"]) == clone["c2"]
+    rc, out, _, _ = _deploy(clone, [])
+    assert rc == 2 and "nothing to deploy" in out
+
+
+def test_the_window_is_outside_the_night_and_without_dag_runs_and_holds_nothing():
+    import datetime as dt
+    tokyo = dt.timezone(dt.timedelta(hours=9))
+    assert ht.in_quiet_hours(dt.datetime(2026, 12, 11, 1, 45, tzinfo=tokyo)) and ht.in_quiet_hours(dt.datetime(2026, 12, 11, 6, 59, tzinfo=tokyo))
+    assert not ht.in_quiet_hours(dt.datetime(2026, 12, 11, 7, 0, tzinfo=tokyo)) and not ht.in_quiet_hours(dt.datetime(2026, 12, 11, 1, 44, tzinfo=tokyo))
+    clock = iter([dt.datetime(2026, 12, 11, 6, 58, tzinfo=tokyo)] + [dt.datetime(2026, 12, 11, 9, 0, tzinfo=tokyo)] * 5)
+    runs = iter([(0, "2"), (0, "warning\n0")])
+    slept, said = [], []
+    ht.wait_for_window("/c", run=lambda argv, cwd=None: next(runs), now=lambda: next(clock), sleep=slept.append, say=said.append)
+    assert slept == [ht.DEPLOY_POLL_SECONDS] * 2 and said == ["waiting: 01:45-07:00 Tokyo time"]
+    with pytest.raises(ht.Refused, match="no window in 2 minutes"):
+        ht.wait_for_window("/c", run=lambda argv, cwd=None: (0, "1"), now=lambda: dt.datetime(2026, 12, 11, 9, tzinfo=tokyo), sleep=lambda s: None,
+                           say=lambda s: None, max_wait=120)
+    with pytest.raises(ht.Refused, match="DAG runs cannot be read"):
+        ht.dag_runs("/c", run=lambda argv, cwd=None: (1, "no airflow"))
+
+
+def test_airflow_is_healthy_when_its_metadatabase_and_scheduler_are():
+    class Answer(io.BytesIO):
+        def __exit__(self, *a):
+            return False
+    answers = iter([OSError("refused"), {"metadatabase": {"status": "healthy"}, "scheduler": {"status": "unhealthy"}},
+                    {"metadatabase": {"status": "healthy"}, "scheduler": {"status": "healthy"}}])
+
+    def opener(url):
+        assert url == "http://127.0.0.1:18080/api/v2/monitor/health"
+        a = next(answers)
+        if isinstance(a, Exception):
+            raise a
+        return Answer(json.dumps(a).encode())
+    assert ht.airflow_health("18080", opener=opener, sleep=lambda s: None) == (True, "metadatabase and scheduler healthy")
+    assert ht.airflow_health("18080", opener=lambda url: Answer(b"{}"), tries=2, sleep=lambda s: None) == (False, "metadatabase None, scheduler None")
+
+
+def test_the_token_is_the_jobs_own_or_the_timers_file_and_is_never_guessed(tmp_path, monkeypatch):
+    assert ht.deploy_token("job", environ={"GITHUB_TOKEN": "t"}) == "t"
+    with pytest.raises(ht.Refused, match="GITHUB_TOKEN is not set"):
+        ht.deploy_token("job", environ={})
+    monkeypatch.setenv("PGDT_HOST_ENV", str(tmp_path / "none.env"))
+    with pytest.raises(ht.Refused, match="PGDT_DEPLOY_READ_TOKEN_FILE is not set"):
+        ht.deploy_token("timer", environ={"PGDT_HOST_ENV": str(tmp_path / "none.env")})
+    f = tmp_path / "token"
+    f.write_text("secret\n", encoding="utf-8")
+    assert ht.deploy_token("timer", environ={"PGDT_DEPLOY_READ_TOKEN_FILE": str(f), "PGDT_HOST_ENV": str(tmp_path / "none.env")}) == "secret"
+
+
+HOOK = ROOT / "orchestration" / "host" / "deploy_runner_hook.sh"
+PROMOTE_ON_MAIN = {"GITHUB_REPOSITORY": ht.CLONE_ORIGIN_NAME, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/promote.yml@refs/heads/main"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the hook runs on the ESI account's Linux")
+@pytest.mark.parametrize("change, said", [
+    ({}, None),
+    ({"GITHUB_EVENT_NAME": "workflow_run"}, None),
+    ({"GITHUB_EVENT_NAME": "pull_request"}, "the event is 'pull_request'"),
+    ({"GITHUB_EVENT_NAME": "push"}, "the event"),
+    ({"GITHUB_REPOSITORY": "someone/power-grid-digital-twin"}, "the repository"),
+    ({"GITHUB_REF": "refs/heads/feature"}, "the ref"),
+    ({"GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/gates.yml@refs/heads/main"}, "the workflow"),
+    ({"GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/promote.yml@refs/heads/feature"}, "the workflow"),
+    ({"GITHUB_WORKFLOW_REF": None}, "the workflow"),
+])
+def test_the_runners_hook_accepts_promote_on_main_alone(change, said):
+    env = {k: v for k, v in {**PROMOTE_ON_MAIN, **change, "PATH": "/usr/bin:/bin"}.items() if v is not None}
+    r = subprocess.run(["bash", str(HOOK)], env=env, capture_output=True, text=True, timeout=30)
+    if said is None:
+        assert r.returncode == 0 and "accepted" in r.stdout, r.stderr
+    else:
+        assert r.returncode != 0 and said in r.stderr and "refused" in r.stderr, (r.returncode, r.stderr)
+
+
+def test_the_hooks_repository_is_the_clones_origin():
+    assert re.search(r"^REPOSITORY=" + re.escape(ht.CLONE_ORIGIN_NAME) + "$", HOOK.read_text(encoding="utf-8"), re.M)
 
 
 def test_every_oncalendar_weekday_range_runs_forwards():

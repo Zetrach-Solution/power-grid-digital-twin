@@ -366,8 +366,7 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
         if unit.endswith(".timer"):
             assert unit[:-len(".timer")] + ".service" in HOST_UNITS, unit
             timer = dict(parsed["Timer"])
-            when = r"hourly" if unit == "pgdt-clone-fetch.timer" else r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo"
-            assert timer["Persistent"] == "true" and re.fullmatch(when, timer["OnCalendar"]), unit
+            assert timer["Persistent"] == "true" and re.fullmatch(r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo", timer["OnCalendar"]), unit
             assert parsed["Install"] == [("WantedBy", "timers.target")], unit
         elif unit in SERVICE_UNITS:                                      # a long-running service: restarted on failure, enabled by hand
             service = parsed["Service"]
@@ -379,19 +378,25 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
             assert ("Type", "oneshot") in service and [v for k, v in service if k == "ExecStart"], unit
             assert "Install" not in parsed, unit                        # a service runs from its timer alone
     for name, timer in DECLARED[ht.USER_HOST_SECTION].items():
-        assert timer["enabled"] is (name != "clone fetch") and timer["healthchecks"] == [], name
+        assert timer["enabled"] is True and timer["healthchecks"] == [], name
 
 
-def test_the_clone_fetch_timer_is_written_disabled_and_only_fetches():
-    """pgdt-clone-fetch: hourly `git fetch --prune --tags origin` of ~/pgdt/repo, niced, limited to 300 s; written for every role, enabled by
-    hand (RUNBOOK), so the installer never enables it and the unit never moves the checkout."""
-    service = _sections(HOST_UNITS["pgdt-clone-fetch.service"])["Service"]
-    assert [v for k, v in service if k == "ExecStart"] == ["/usr/bin/git -C %h/pgdt/repo fetch --prune --tags origin"]
-    assert ("Nice", "10") in service and ("TimeoutStartSec", "300") in service and ("Type", "oneshot") in service
-    assert "pgdt-clone-fetch.timer" not in ht.enabled_host_timers(DECLARED, "user")
-    for role in ht.HOST_ROLES:
-        assert {"pgdt-clone-fetch.service", "pgdt-clone-fetch.timer"} <= set(_role_list("ROLE_UNITS", role)), role
-        assert "pgdt-clone-fetch.timer" not in _role_list("ROLE_TIMERS", role), role
+def test_the_svc_deploy_units_run_the_one_entry_point_and_are_written_disabled():
+    """Decision 0073: the reconcile timer runs `host_tasks.py deploy --role svc --trigger timer` from the clone, hourly, written disabled; the
+    runner is a long-running service of runsvc.sh with the account's rootless Docker. No role but svc installs either, and nothing fetches
+    on a timer of its own (the deploy's first step fetches)."""
+    svc = ht.user_host_units(DECLARED, "svc")
+    service = _sections(svc["pgdt-svc-reconcile.service"][1])["Service"]
+    assert [v for k, v in service if k == "ExecStart"] == ["%h/pgdt/repo/.venv/bin/python -I governance/host_tasks.py deploy --role svc --trigger timer"]
+    assert ("Type", "oneshot") in service and ("WorkingDirectory", "%h/pgdt/repo") in service
+    assert dict(_sections(svc["pgdt-svc-reconcile.timer"][1])["Timer"])["OnCalendar"] == "*-*-* *:10:00 Asia/Tokyo"
+    assert "pgdt-svc-reconcile.timer" not in ht.enabled_host_timers(DECLARED, "svc")
+    runner = _sections(svc["pgdt-svc-runner.service"][1])["Service"]
+    assert [v for k, v in runner if k == "ExecStart"] == ["%h/actions-runner/runsvc.sh"]
+    assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in runner and ("Restart", "on-failure") in runner
+    for role in ("user", "prd"):
+        assert not {"pgdt-svc-reconcile.timer", "pgdt-svc-runner.service"} & set(ht.user_host_units(DECLARED, role)), role
+    assert not [u for role in ht.HOST_ROLES for u in _role_list("ROLE_UNITS", role) if "clone-fetch" in u]
 
 
 def test_the_origin_the_installer_accepts_is_the_one_checkout_clone_accepts():
@@ -804,8 +809,9 @@ def _svc_exec(unit):
 PITR = ("pgdt-warehouse-pitr-full", "pgdt-warehouse-pitr-diff", "pgdt-warehouse-pitr-incr", "pgdt-warehouse-pitr-check")
 RESTIC = ("pgdt-airflow-db-restic", "pgdt-restic-check")   # decision 0071's pilot: written disabled, no Healthchecks check (the free plan's 20 are in use)
 WRITTEN_DISABLED = ("warehouse PITR full", "warehouse PITR differential", "warehouse PITR incremental", "warehouse PITR check", "restore drill",
-                    "Airflow database restic backup", "restic check")
-# No check of their own: the pgBackRest backups (warehouse-pitr-check-svc's freshness judge carries their outcome) and the two restic units
+                    "Airflow database restic backup", "restic check", "deploy reconcile")
+# No check of their own: the pgBackRest backups (warehouse-pitr-check-svc's freshness judge carries their outcome), the two restic units and
+# the deploy reconcile of decision 0073 (no free slot; its failed unit shows a missed target)
 PER_RUN = (*WRITTEN_DISABLED[:3], *WRITTEN_DISABLED[5:])
 
 
@@ -832,7 +838,8 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
                         "pgdt-warehouse-pitr-diff.timer": ["Sun,Mon..Fri *-*-* 00:30:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-incr.timer": ["*-*-* 08:30:00 Asia/Tokyo", "*-*-* 14:30:00 Asia/Tokyo", "Sun,Mon..Fri *-*-* 20:30:00 Asia/Tokyo"],
                         "pgdt-warehouse-pitr-check.timer": ["*-*-* *:20:00 Asia/Tokyo"],
-                        "pgdt-airflow-db-restic.timer": ["*-*-* 03:45:00 Asia/Tokyo"], "pgdt-restic-check.timer": ["Sun *-*-* 05:00:00 Asia/Tokyo"]}
+                        "pgdt-airflow-db-restic.timer": ["*-*-* 03:45:00 Asia/Tokyo"], "pgdt-restic-check.timer": ["Sun *-*-* 05:00:00 Asia/Tokyo"],
+                        "pgdt-svc-reconcile.timer": ["*-*-* *:10:00 Asia/Tokyo"]}
     wsl = {u: text for u, (_, text) in ht.units(DECLARED).items()}
     for svc, twin in BACKUPS.items():                                                        # each at its WSL twin's time
         twin_timer = dict(_sections(wsl[twin.replace(".service", ".timer")])["Timer"])["OnCalendar"]
@@ -939,7 +946,7 @@ def test_the_pitr_check_unit_runs_pgbackrest_check_when_the_full_backup_is_not_r
 
 def test_each_svc_backup_unit_pings_start_then_success_or_fail_by_its_result_and_never_fails_on_the_ping():
     entries = {u: entry for entry in DECLARED[ht.SVC_HOST_SECTION].values() for u in entry["units"]}
-    per_run = {f"{stem}.service" for stem in (*PITR[:3], *RESTIC)}
+    per_run = {f"{stem}.service" for stem in (*PITR[:3], *RESTIC, "pgdt-svc-reconcile")}
     assert set(SVC_PINGS) == {u for u in SVC_UNITS if u.endswith(".service") and u in entries} - per_run   # every other timer's service
     py, script = "%h/pgdt/repo/.venv/bin/python", "orchestration/liveness_ping.py"
     for unit, check in SVC_PINGS.items():
