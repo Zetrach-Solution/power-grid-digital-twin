@@ -2698,6 +2698,65 @@ PITR across the gap** until the next full backup, and the check timer is what re
 counts the repository volume in Docker's data root; two fulls and their WAL are about the size of the database, compressed with zstd,
 twice over plus a week's change. `expire` runs with each backup and removes what the retention no longer needs.
 
+### Major upgrade rehearsal (PostgreSQL 16 to 18, #786)
+
+The warehouse runs PostgreSQL 16 on Debian 11, which PGDG no longer updates. The way to 18 is `pg_upgrade --link` in place, rehearsed
+on a restore of the warehouse of record from its pgBackRest repository. As the development account, with the checkout of the merged
+commit; nothing here changes `pgdt-db`, its volumes, its stanza or its timers.
+
+The images first. `db/Dockerfile` has three targets, and `pg16`, the last, is today's image; `db/pgbackrest/Dockerfile` takes its base
+from `BASE`. Before the first build, the 18 stages' placeholders (`sha256:000...`, `FILL-ON-BUILD-DAY`) are replaced in a commit with the
+digest of `postgis/postgis:18-3.7` (`docker buildx imagetools inspect`) and the versions `apt-cache madison` gives for `libh3-1`,
+`postgresql-18-h3`, `postgresql-16`, `postgresql-16-postgis-3`, `postgresql-16-h3` and `pgbackrest` in a trixie PGDG container. A pin that
+does not resolve stops the work, and is recorded in the pull request; a pin is never loosened.
+
+```bash
+export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock
+docker build --no-cache --target pg16    -t pgdt-postgis-h3:16-3.4-h3.4.2.2 -f db/Dockerfile db/
+docker build --no-cache --target pg18    -t pgdt-postgis-h3:18-3.7-h3.4.2.3 -f db/Dockerfile db/
+docker build --no-cache --target upgrade -t pgdt-pg-upgrade:16-to-18       -f db/Dockerfile db/
+docker build --no-cache --build-arg BASE=pgdt-postgis-h3:18-3.7-h3.4.2.3 -t pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v> \
+  -f db/pgbackrest/Dockerfile db/pgbackrest/
+docker run --rm pgdt-postgis-h3:16-3.4-h3.4.2.2 postgres --version                # still 16
+docker run --rm pgdt-postgis-h3:16-3.4-h3.4.2.2 dpkg-query -W postgresql-16-h3      # still h3 4.2.2
+```
+
+Then the drill, against the stanza of the development warehouse (or the rehearsal container of "The rehearsal on ESI development"):
+
+```bash
+python db/pub/restore_drill.py --pgbackrest <stanza> --container <container> [--env-file FILE] \
+  --upgrade-to 18 --upgrade-image pgdt-pg-upgrade:16-to-18 --new-image pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest<v>
+```
+
+It runs the usual drill first, on the labelled named volume `pgdt_wh_drill_data`, mounted at the 16 PGDATA as the record's data volume
+is. Only a copy that comes back whole is upgraded: a throwaway stanza `pgdt-upgrade-drill` in the throwaway repository volume
+`pgdt_wh_drill_repo`, the copy stopped, its files moved into `16/data` on the same volume, `initdb` of `18/data` with the old cluster's
+encoding, locale, WAL segment size and checksum setting (`--no-data-checksums` for ours: 18 turns them on by default), `pg_upgrade --link
+--check` then `--link` in `pgdt_wh_upgrade` with no network, `stanza-upgrade`, the 18 server, the PostGIS, h3 and h3_postgis updates,
+`vacuumdb --analyze-in-stages --missing-stats-only`, the same judge as the drill's plus the 18 checks, and a full backup into the
+throwaway stanza. Both containers and both volumes are removed at the end, by name and label. On top of the 1.2 times the database size
+every drill needs, the run needs the newest full backup's repository size free on Docker's data root, and refuses to start without it.
+
+A clean run's last lines are `downtime: stop ... s, move ... s, pg_upgrade ... s, start ... s, extension updates ... s; total ... s`, the
+ANALYZE and pgBackRest times apart, `columns with an explicit collation other than C or POSIX: none`, and `warehouse restore drill and
+16 to 18 upgrade rehearsal of <stanza> clean`. Paste the last 30 lines into the pull request. Anything but `clean` is a stop.
+
+### Production cut (not yet run)
+
+**A one-way door: it needs the project lead's OK**, after a clean rehearsal, and its own pull request for the container's image,
+volume mount and settings (`db/dev_database.py`, `docker-compose.yml`). The steps the rehearsal proves, in order:
+
+1. A window outside 01:45-07:00 Tokyo time, the DAGs that write the warehouse paused.
+2. A pgBackRest full backup (`pgdt-warehouse-pitr-full.service`): with the pre-cut fulls, the rollback after the new server starts.
+3. Stop `pgdt-db.service`; set the 16 container aside as `record upgrade` does (a rename, never a removal).
+4. Move the 16 cluster into `16/data` on its data volume (the drill's `move_argv`).
+5. In `pgdt-pg-upgrade:16-to-18`, with no network and the volume at `/var/lib/postgresql`: `initdb` as the rehearsal does, `pg_upgrade
+   --link --check`, `pg_upgrade --link`, the old `pg_hba.conf` carried over. Until the 18 server starts, the 16 cluster is still usable.
+6. The 18 container on the volume at `/var/lib/postgresql`, PGDATA `18/data`, `PITR_SETTINGS`; `pgbackrest stanza-upgrade`; start it.
+7. `postgis_extensions_upgrade()`, `ALTER EXTENSION h3 UPDATE`, `ALTER EXTENSION h3_postgis UPDATE`; resume the DAGs.
+8. `vacuumdb --all --analyze-in-stages --missing-stats-only`, with the server answering.
+9. A full backup at once, `check_backup_fresh.py --pgbackrest`, and one restore drill.
+
 ## The data platform on ESI (2026-12-03)
 
 The data platform of record (the warehouse, Airflow and its metadata database, their nightly backups and the
