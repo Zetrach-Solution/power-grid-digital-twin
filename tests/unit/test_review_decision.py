@@ -133,7 +133,7 @@ def test_the_diff_is_built_per_file_without_the_generated_files():
     assert 'rest_list "pulls/${PR}/files?per_page=100"' in step and "rest_diff" not in text
     assert "rest_diff" not in (ROOT / ".github" / "scripts" / "github_rest.sh").read_text(encoding="utf-8")
     assert "git check-attr -z --stdin linguist-generated" in step and ".patch" in step
-    assert "[not shown: the API gives no patch for this file" in step and "+\\(.additions) -\\(.deletions) lines" in step   # never dropped silently
+    assert "[not shown: the API gives no patch for this file and no changed lines" in step and "+\\(.additions) -\\(.deletions) lines" in step
     assert 'cat "$t/skipped.txt"' in step and "generated files left out of the diff" in step                                 # the prompt names them
     # the read that fails still fails loudly; a diff over the budget is still cut and says so (the comment, through --truncated-at)
     assert "::error::the diff of #${PR} could not be read (too large for the API, or a read failed): no review" in step
@@ -225,21 +225,58 @@ def test_the_lock_summary_rule_on_fixtures():
     assert lock_summary({}, HEAD_LOCK, 300)[0] == "5 packages added, removed or changed; 1 flagged"       # an added lock: every package is new
 
 
-def _run_lock_summary_jq(tmp_path, base, head, cap):
-    """The real program: the jq CLI with the workflow's bindings, else libjq through the PyPI jq package (--slurpfile binds each file as a one-item array)."""
-    program = ROOT / ".github" / "scripts" / "lock_summary.jq"
+LOCK_SUMMARY = ROOT / ".github" / "scripts" / "lock_summary.jq"
+
+
+def _jq(tmp_path, program, slurp, argjson=None, data=None):
+    """Run a jq program as the workflow does (jq -r): the jq CLI, else libjq through the PyPI jq package. slurp: {name: value}, bound as --slurpfile
+    binds a file (a one-item array); argjson: {name: value}; data: the input, else -n."""
+    argjson = argjson or {}
     if shutil.which("jq"):
-        (tmp_path / "b.json").write_text(json.dumps(base), encoding="utf-8")
-        (tmp_path / "h.json").write_text(json.dumps(head), encoding="utf-8")
-        r = subprocess.run(["jq", "-r", "-n", "--slurpfile", "b", str(tmp_path / "b.json"), "--slurpfile", "h", str(tmp_path / "h.json"),
-                            "--argjson", "cap", str(cap), "-f", str(program)], capture_output=True, text=True)
+        argv = ["jq", "-r"] + (["-n"] if data is None else [])
+        for name, value in slurp.items():
+            (tmp_path / f"slurp_{name}.json").write_text(json.dumps(value), encoding="utf-8")
+            argv += ["--slurpfile", name, str(tmp_path / f"slurp_{name}.json")]
+        for name, value in argjson.items():
+            argv += ["--argjson", name, json.dumps(value)]
+        (tmp_path / "program.jq").write_text(program, encoding="utf-8")
+        argv += ["-f", str(tmp_path / "program.jq")]
+        if data is not None:
+            (tmp_path / "input.json").write_text(json.dumps(data), encoding="utf-8")
+            argv.append(str(tmp_path / "input.json"))
+        r = subprocess.run(argv, capture_output=True, text=True)
         assert r.returncode == 0, f"jq exited {r.returncode}: {r.stderr}"
         return r.stdout.splitlines()
     libjq = pytest.importorskip("jq", reason="neither the jq CLI (GitHub's ubuntu-latest runners have it) nor the jq package is installed")
-    return libjq.compile(program.read_text(encoding="utf-8"), args={"b": [base], "h": [head], "cap": cap}).input_value(None).all()
+    return libjq.compile(program, args={**{k: [v] for k, v in slurp.items()}, **argjson}).input_value(data).all()
 
 
 @pytest.mark.parametrize("base,head", [(BASE_LOCK, HEAD_LOCK), ({}, HEAD_LOCK), (BASE_LOCK, {}), (BASE_LOCK, BASE_LOCK), ({"lockfileVersion": 1}, HEAD_LOCK)])
 def test_the_lock_summary_jq_program_matches_the_rule(tmp_path, base, head):
     for cap in (300, 1, 0):
-        assert _run_lock_summary_jq(tmp_path, base, head, cap) == lock_summary(base, head, cap)
+        assert _jq(tmp_path, LOCK_SUMMARY.read_text(encoding="utf-8"), {"b": base, "h": head}, {"cap": cap}) == lock_summary(base, head, cap)
+
+
+def test_a_text_file_without_a_patch_stops_the_review_and_the_lock_is_summarised(tmp_path):
+    # The review of PR #811: a file the API gives no patch for (too large) must not pass the review unseen. Only linguist-generated files may be
+    # absent from the diff, and the one there is, web/package-lock.json, is summarised.
+    steps = yaml.safe_load((ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8"))["jobs"]["review"]["steps"]
+    step = next(s for s in steps if s.get("id") == "diff")["run"]
+    m = re.search(r"""jq -r --slurpfile gen "\$t/generated\.json" '(\.\[\] \| select\(\.patch == null[^']*)'""", step)
+    assert m, "the diff step selects the files with changed lines and no patch"
+    assert 'echo "::error::${f} has no patch from the API (too large): no review"' in step and "exit 1" in step[m.end():step.index('> "$t/full.diff"')]
+    assert step.index("no_patch.txt") < step.index('> "$t/full.diff"')                     # it stops before any diff reaches the model
+    files = [
+        {"filename": "dt/big.py", "status": "modified", "additions": 5000, "deletions": 10},                   # too large: no patch
+        {"filename": "web/package-lock.json", "status": "modified", "additions": 9000, "deletions": 8000},     # generated: summarised instead
+        {"filename": "docs/a.png", "status": "added", "additions": 0, "deletions": 0},                          # a binary: not shown
+        {"filename": "dt/small.py", "status": "modified", "additions": 1, "deletions": 0, "patch": "@@ -1 +1,2 @@\n x\n+y"},
+    ]
+    gen = {"gen": ["web/package-lock.json"]}
+    assert _jq(tmp_path, m.group(1), gen, data=files) == ["dt/big.py"]
+    assert _jq(tmp_path, m.group(1), gen, data=files[1:]) == []
+    assert _jq(tmp_path, m.group(1), {"gen": []}, data=files[1:]) == ["web/package-lock.json"]  # unmarked, the lock would stop the review too
+    deps = next(s for s in steps if s.get("id") == "deps")
+    assert deps["env"]["LOCK"] == "web/package-lock.json"
+    summary = _jq(tmp_path, LOCK_SUMMARY.read_text(encoding="utf-8"), {"b": BASE_LOCK, "h": HEAD_LOCK}, {"cap": 300})
+    assert summary[0] == "5 packages added, removed or changed; 2 flagged"

@@ -82,8 +82,10 @@ jobs:
 
       # The diff and the changed paths come from the API, as data. The prompt is main's text, with the diff after it.
       # The diff is built per file from pulls/{n}/files (paged, no size cap; the single .diff call is refused above GitHub's limit, #802). A path that main's
-      # .gitattributes marks linguist-generated (web/package-lock.json) is left out, and a file the API gives no patch for (binary, or too large) is "not shown":
-      # the prompt names both, with their line counts. It is main's .gitattributes, so a pull request cannot mark its own files out of the review.
+      # .gitattributes marks linguist-generated (web/package-lock.json) is left out and named in the prompt with its line counts; it is main's .gitattributes,
+      # so a pull request cannot mark its own files out of the review. Any other file the API gives no patch for although lines changed (a text file too
+      # large for a patch) stops the review, as the single .diff call did: no file is hidden from it. A file with no patch and no changed lines (a binary,
+      # or a rename alone) is "not shown" in the diff.
       - name: the diff (at most DIFF_LINES lines), the changed paths and the prompt
         id: diff
         if: ${{ steps.pr.outputs.pr != '' }}
@@ -98,11 +100,16 @@ jobs:
           jq '[.[] | .filename, (.previous_filename // empty)]' "$t/pr_files.json" > "$t/files.json"
           jq -j '.[] | .filename + "\u0000"' "$t/pr_files.json" | git check-attr -z --stdin linguist-generated | tr '\0' '\n' | paste -d '\t' - - - \
             | awk -F '\t' '$3 == "set" || $3 == "true" { print $1 }' | jq -R . | jq -s . > "$t/generated.json"
+          jq -r --slurpfile gen "$t/generated.json" '.[] | select(.patch == null and .additions + .deletions > 0 and (.filename | IN($gen[0][]) | not)) | .filename' \
+            "$t/pr_files.json" > "$t/no_patch.txt"
+          if [ -s "$t/no_patch.txt" ]; then
+            while IFS= read -r f; do echo "::error::${f} has no patch from the API (too large): no review"; done < "$t/no_patch.txt"; exit 1
+          fi
           jq -r --slurpfile gen "$t/generated.json" '.[] | select(.filename | IN($gen[0][]) | not)
             | (.previous_filename // .filename) as $old
             | "diff --git a/\($old) b/\(.filename)\n" + (if .status == "added" then "--- /dev/null" else "--- a/\($old)" end) + "\n"
               + (if .status == "removed" then "+++ /dev/null" else "+++ b/\(.filename)" end) + "\n"
-              + (if .patch then .patch else "[not shown: the API gives no patch for this file (binary, or too large); +\(.additions) -\(.deletions) lines]" end)' \
+              + (if .patch then .patch else "[not shown: the API gives no patch for this file and no changed lines (a binary, or a rename alone)]" end)' \
             "$t/pr_files.json" > "$t/full.diff"
           jq -r --slurpfile gen "$t/generated.json" '.[] | select(.filename | IN($gen[0][])) | "- \(.filename) (+\(.additions) -\(.deletions) lines)"' \
             "$t/pr_files.json" > "$t/skipped.txt"
