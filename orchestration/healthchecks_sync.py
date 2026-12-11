@@ -38,7 +38,8 @@ probes each service and sends a success or a `/fail` ping. The two `watchdog-*` 
 The engine has one check, `docker-engine`, and the warehouse of record's backup one, `warehouse-backup-svc`: the watchdog pings neither.
 Retired from the table, its check deleted by hand (this program never deletes one): `warehouse-backup-wsl`, the frozen Windows warehouse's
 backup (frozen and read-only since T0, 2026-12-04), and `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
-watches. The table holds at most ACCOUNT_CHECK_LIMIT - 1 checks, so one slot of the free plan stays free.
+watches. `check-results-prd` is pinged by the production account pgdt-prd's unit pgdt-prd-check-results (prd_host_timers), the same way; its URL
+file goes into that account's PGDT_HEALTHCHECKS_DIR. The table holds at most ACCOUNT_CHECK_LIMIT checks: with it, every slot of the free plan is used.
 """
 import json
 import os
@@ -102,10 +103,16 @@ CHECKS = {
     "verify": ("pgdt-verify", "Airflow DAG pgdt_verify (Ubuntu), 05:00 JST daily, about 35 minutes: its last task ping_alive pings only "
                             "when sync_clone, check_contracts, golden_check and verify.py all passed. Silence means a red night, or a night "
                             "the DAG did not run (Airflow or WSL down); the task logs in the Airflow UI say which"),
-    "check-results": ("pgdt-check-results", "Airflow DAG pgdt_check_results (Ubuntu), 04:00 JST daily, task limits 42 minutes at most: its last task "
-                                          "ping_alive pings only when sync_clone, freshness and restore_check all passed, so both producers' rows "
-                                          "are in metadata.check_result of pgdt_pub and the restore check passed. Silence means a red night, or a "
-                                          "night the DAG did not run; the task logs in the Airflow UI say which"),
+    "check-results": ("pgdt-check-results", "Airflow DAG pgdt_check_results of the ESI account pgdt-svc, 04:00 JST daily, task limits 24 minutes "
+                                          "at most: its last task ping_alive pings only when sync_clone and freshness passed, so the freshness "
+                                          "rows are in the landing folder, where pgdt-prd's check results unit loads them. Silence means a red "
+                                          "night, or a night the DAG did not run; the task logs in the Airflow UI say which"),
+    "check-results-prd": ("pgdt-check-results-prd", "the check results of the production account pgdt-prd, the systemd user timer "
+                                                  "pgdt-prd-check-results, 04:30 daily, time limit 1 hour: the restore check of pgdt_pub_prd "
+                                                  "(restore_check.py --key-numbers source), its rows and every file of the landing folder "
+                                                  "loaded into its metadata.check_result; the unit pings start, then success or fail by its "
+                                                  "result (a failed restore check fails it after its rows are loaded); the reason is in the "
+                                                  "unit's journal"),
     "t0": ("pgdt-host-liveness", "the WSL systemd timer pgdt-liveness-ping-wsl every 5 minutes; silence means the host, WSL or the account's systemd is down; "
                                  "a fail ping names the mount point of a disk under a folder the runtime writes at 90% used or more, and a success ping's body one at 80% or more"),
     "members-site": ("pgdt-members-site", "availability_ping.py from PGDT_LivenessPing every 5 minutes: the members' site (8443) answered /healthz with 200; "

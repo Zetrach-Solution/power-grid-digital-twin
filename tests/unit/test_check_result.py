@@ -5,6 +5,7 @@ import pathlib
 import sys
 
 import pytest
+import yaml
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "db" / "pub"))
@@ -319,17 +320,20 @@ def test_the_interval_comes_from_the_dag_whose_code_runs_the_producer_with_the_r
     assert cr.schedule_of("db/pub/restore_check.py", {}, {"c.py": cr.read_dag(plain)}) == (None, None)       # run without the file, it writes no row
 
 
-def test_the_repository_runs_every_producer_daily_in_one_dag():
-    """Backlog row 30: the freshness and restore producers are scheduled in Airflow (orchestration/dags/pgdt_check_results.py), and the hand-back's row
-    in the production pipeline (orchestration/dags/pgdt_pipeline.py, backlog row 60), so every expected check has an interval, and no producer is run by
-    a second DAG."""
+def test_the_repository_runs_every_producer_daily_in_one_place():
+    """Backlog row 30: the freshness producer is scheduled in Airflow (orchestration/dags/pgdt_check_results.py), the hand-back's row in the production
+    pipeline (orchestration/dags/pgdt_pipeline.py, backlog row 60), and the restore check by the production account's own timer (prd_host_timers,
+    "check results", #494: the account that owns the publication database checks it), so every expected check has an interval, and no producer is
+    run by a second DAG."""
     got = cr.expected()
     by = {e["check_id"]: (e["expected_every"], e["scheduled_by"]) for e in got}
     assert by.pop(cr.HAND_BACK_CHECK) == ("P1D", "pgdt_pipeline")
-    assert by and set(by.values()) == {("P1D", "pgdt_check_results")}
+    assert by.pop(cr.FRESHNESS_CHECK) == ("P1D", "pgdt_check_results")
+    assert set(by) == {f"restore.{s}" for s in cr.RESTORE_STEPS} and set(by.values()) == {("P1D", "check results")}
+    assert cr.schedule_of("db/pub/restore_check.py", yaml.safe_load(cr.SCHEDULES.read_text(encoding="utf-8")), cr.read_dags()) == ("P1D", "check results")
     dags = cr.read_dags()
     assert {s: [n for n, d in dags.items() if cr._runs(d["code"], s)] for s in cr.producers()} == {
-        "db/pub/restore_check.py": ["pgdt_check_results.py"],
+        "db/pub/restore_check.py": [],
         "dt/publish/freshness_rows.py": ["pgdt_check_results.py"],
         cr.HAND_BACK_PRODUCER: ["pgdt_pipeline.py"],
     }

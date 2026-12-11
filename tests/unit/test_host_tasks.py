@@ -1147,10 +1147,10 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
         assert rc == 0 and out == text, unit
         assert "127.0.0.1" not in text and "--publish 127." not in text, unit                  # nothing of production listens on the loopback
     assert ht.enabled_host_timers(d, "prd") == ht.enabled_host_timers(d, "user") + ["pgdt-prd-keycloak-backup.timer", "pgdt-prd-pub-backup.timer",
-                                                                                   "pgdt-prd-offsite-backup.timer"]
+                                                                                   "pgdt-prd-offsite-backup.timer", "pgdt-prd-check-results.timer"]
     assert {name: t["enabled"] for name, t in d[ht.PRD_HOST_SECTION].items()} == {
-        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "availability ping": False, "restore drill": False,
-        "quarantine expiry": False}
+        "Keycloak backup": True, "publication backup": True, "off-site copy": True, "check results": True, "availability ping": False,
+        "restore drill": False, "quarantine expiry": False}
     for name, twin in (("Keycloak backup", "Keycloak backup"), ("publication backup", "publication backup"), ("off-site copy", "off-site copy")):
         when = [ln for u, x in d[ht.PRD_HOST_SECTION][name]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
         twin_when = [ln for u, x in d["wsl_timers"][twin]["units"].items() if u.endswith(".timer") for ln in x.splitlines() if ln.startswith("OnCalendar=")]
@@ -1193,6 +1193,34 @@ def test_the_prd_restore_drill_runs_both_drills_against_the_production_container
     assert ht.unit_environment(service) == ["DOCKER_HOST", "DT_PUB_CONTAINER"] and "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in service
     assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service and "Nice=" not in service
     assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
+
+
+def test_the_prd_check_results_restore_check_its_own_database_then_load_its_rows_and_the_landing_folder_in_order():
+    """#494: the account that owns the publication database is its only writer. Daily at 04:30, after the 02:50 backup and pgdt_check_results
+    (04:00, ends by 04:24): the restore check against the source's own key numbers, its rows loaded even when it failed, then every file of the
+    landing folder, then the restore check's exit code judged; the start and end pings of its own check, nothing published."""
+    d = ht.load(DECLARED)
+    entry = d[ht.PRD_HOST_SECTION]["check results"]
+    assert entry["enabled"] is True and entry["healthchecks"] == ["check-results-prd"]
+    assert "db/pub/restore_check.py " in entry["command"] and "--results-jsonl" in entry["command"]    # what check_result.schedule_of() matches
+    units = ht.user_host_units(d, "prd")
+    service, timer = units["pgdt-prd-check-results.service"][1], units["pgdt-prd-check-results.timer"][1]
+    assert "OnCalendar=*-*-* 04:30:00 Asia/Tokyo\n" in timer and "Persistent=true\n" in timer
+    assert ht.unit_environment(service) == ["DOCKER_HOST", "DT_PUB_CONTAINER"] and "Environment=DT_PUB_CONTAINER=pgdt_pub_prd\n" in service
+    assert "Environment=DOCKER_HOST=unix://%t/docker.sock\n" in service and "Type=oneshot\n" in service
+    assert "RuntimeDirectory=pgdt-prd-check-results\n" in service
+    assert ht.unit_scripts(service) == ["orchestration/liveness_ping.py", "db/pub/restore_check.py", "db/pub/load_check_results.py"]
+    assert all((ROOT / s).is_file() for s in ht.unit_scripts(service))
+    pre = [ln for ln in service.splitlines() if ln.startswith("ExecStartPre=")]
+    assert pre == ["ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py check-results-prd start"]
+    check, load, intake, judge = [ln for ln in service.splitlines() if ln.startswith("ExecStart=")]
+    assert "restore_check.py --key-numbers source --results-jsonl %t/pgdt-prd-check-results/restore.jsonl; echo $$? > " in check   # never stops the unit
+    assert "if [ -s %t/pgdt-prd-check-results/restore.jsonl ]; then ALLOW_DB_WRITE=1 " in load and "--apply" in load
+    assert "pgdt_setting PGDT_CHECK_LANDING_DIR" in intake and '"$$d"/*.jsonl' in intake and "PGDT_CHECK_LANDING_DIR" in intake.split("exit 1")[0]
+    assert "load_check_results.py \"$$@\" --apply" in intake
+    assert "restore.rc" in judge and "exit 1" in judge
+    assert "check-results-prd fail" in service and '"$SERVICE_RESULT" = success' in service
+    assert "PGDT_CHECK_LANDING_DIR" in (ROOT / "conf" / "deploy" / "host.env.template").read_text(encoding="utf-8")
 
 
 def test_the_prd_quarantine_expiry_timer_renders_and_is_declared_disabled(monkeypatch, capsys):

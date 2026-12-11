@@ -41,15 +41,16 @@
 #      ~/.config/user-tmpfiles.d/pgdt.conf, which systemd's own user timer systemd-tmpfiles-clean.timer applies daily. repo is the git
 #      clone of this repository (never made here) and has no age; its origin and pinned release tag are printed, and an origin that is
 #      not GitHub's is a `not done` line with the git remote set-url command (governance/host_tasks.py checkout --target clone); Docker's data root has the hygiene timer. The role svc, whose
-#      pgdt-airflow.service starts start_airflow.sh, adds ~/airflow-pgdt/logs (AIRFLOW_LOGS_AGE): files by age, the folder kept.
+#      pgdt-airflow.service starts start_airflow.sh, adds ~/airflow-pgdt/logs (AIRFLOW_LOGS_AGE): files by age, the folder kept; and the landing
+#      folder ~/pgdt/landing/check_results (LANDING_AGE), where its DAGs leave check-result rows for pgdt-prd, the same way.
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
 #      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill) and the services of
 #      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow); for prd, the same two timers,
-#      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the availability ping, the restore drill) and the services of
+#      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the check results, the availability ping, the restore drill) and the services of
 #      prd_host_services (the three production units and the two Keycloak units). Each unit's text from
 #      governance/host_tasks.py render, written into ~/.config/systemd/user, then each timer the file declares enabled is enabled
-#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled; of prd_host_timers the three backups;
+#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled; of prd_host_timers the three backups and the check results;
 #      the availability ping and the restore drill are written disabled). A service is written and never enabled here: RUNBOOK does it,
 #      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI", "The data platform on
 #      ESI" and "Production on ESI".
@@ -95,17 +96,18 @@ BUDGET_GB=500                     # the disk budget's default; the unit pgdt-dis
 SETUP_AGE=14d                     # ~/pgdt/setup, a scratch area
 LOGS_AGE=30d                      # ~/pgdt/logs
 AIRFLOW_LOGS_AGE=30d              # ~/airflow-pgdt/logs, the role svc's: Airflow's task logs
+LANDING_AGE=35d                   # ~/pgdt/landing/check_results, the role svc's: the check-result rows pgdt-prd loads (PGDT_CHECK_LANDING_DIR)
 # Each role's units in host_tasks.yaml's order (host_tasks.py user_host_units), and the timers of them it enables (enabled_host_timers);
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
   [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
-  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
+  [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-check-results.service pgdt-prd-check-results.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
   [user]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer"
   [svc]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-warehouse-backup.timer pgdt-airflow-db-backup.timer pgdt-offsite-backup.timer"
-  [prd]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.timer"
+  [prd]="pgdt-docker-hygiene.timer pgdt-disk-budget.timer pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.timer pgdt-prd-check-results.timer"
 )
 CLONE_ORIGIN=Zetrach-Solution/power-grid-digital-twin     # the one origin a clone of an ESI account has (host_tasks.py CLONE_ORIGIN_NAME; a test holds them equal)
 MODULES="ip_set xt_set"          # .devcontainer/egress-allowlist.sh makes an ipset and matches it in iptables (the role user)
@@ -462,7 +464,8 @@ d %h/pgdt/setup - - - $SETUP_AGE
 d %h/pgdt/logs - - - $LOGS_AGE"
   if [ "$role" = svc ]; then       # the account whose pgdt-airflow.service starts start_airflow.sh: Airflow writes one file per task try and removes none
     tmpfiles="$tmpfiles
-e %h/airflow-pgdt/logs - - - $AIRFLOW_LOGS_AGE"
+e %h/airflow-pgdt/logs - - - $AIRFLOW_LOGS_AGE
+e %h/pgdt/landing/check_results - - - $LANDING_AGE"   # the landing folder: files by age, the folder (made by hand, with its ACLs) kept
   fi
   put_file "$TMPFILES" 644 "$tmpfiles"
   # systemd ships it with WantedBy=timers.target and no link, so a user manager runs it only once it is enabled

@@ -87,9 +87,10 @@ def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_tim
     assert not RETIRED & set(hs.CHECKS) and not RETIRED & set(PLAN)
 
 
-def test_the_declared_checks_leave_one_free_slot_on_the_plan():
-    """The account is on Healthchecks' free plan (ACCOUNT_CHECK_LIMIT) and the project spends nothing extra: the table keeps one slot free."""
-    assert len(hs.CHECKS) <= hs.ACCOUNT_CHECK_LIMIT - 1 and hs.declared_over_limit() == ""
+def test_the_declared_checks_fit_the_plan():
+    """The account is on Healthchecks' free plan (ACCOUNT_CHECK_LIMIT) and the project spends nothing extra: since check-results-prd (#494) the
+    table uses every slot, so a new check means retiring one first."""
+    assert len(hs.CHECKS) == hs.ACCOUNT_CHECK_LIMIT and hs.declared_over_limit() == ""
 
 
 def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_availability_checks_and_the_two_watchdog_checks():
@@ -100,11 +101,12 @@ def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_ava
                                                   "pgdt-warehouse-pitr-check-svc", "pgdt-restore-drill-svc",
                                                   "pgdt-retention",
                                                   "pgdt-verify",
-                                                  "pgdt-check-results", "pgdt-host-liveness",
+                                                  "pgdt-check-results", "pgdt-check-results-prd", "pgdt-host-liveness",
                                                   "pgdt-members-site", "pgdt-docker-engine", "pgdt-members-api", "pgdt-pub-database",
                                                   "pgdt-watchdog-databases", "pgdt-watchdog-exposure"]
-    # one check per job class of pgdt-svc (#740), the pgBackRest backups monitored by their outcome: 19 checks, one slot of the free plan free
-    assert len(hs.CHECKS) == 19 and hs.declared_over_limit() == ""
+    # one check per job class of pgdt-svc (#740), the pgBackRest backups monitored by their outcome, and pgdt-prd's check results (#494): 20
+    # checks, every slot of the free plan
+    assert len(hs.CHECKS) == 20 and hs.declared_over_limit() == ""
     # a daily job's grace is an hour unless its run may last longer: the sealed copy pings after the night's copy ends, and pgdt_verify's five task
     # limits add up to 107 minutes (the warehouse backup's timer stops a run at 30 minutes), and the off-site copy's upload may take its
     # unit's 3 hours; pgdt-svc's pgBackRest check and drill checks cover their units' runs with margin
@@ -120,7 +122,7 @@ def test_the_table_is_the_host_jobs_the_two_dags_the_liveness_check_the_four_ava
                      ("warehouse-backup-svc", "pgdt-warehouse-backup"), ("airflow-db-backup-svc", "pgdt-airflow-db-backup"),
                      ("offsite-backup-svc", "pgdt-offsite-backup"),
                      ("warehouse-pitr-check-svc", "pgdt-warehouse-pitr-check"), ("restore-drill-svc", "pgdt-restore-drill"),
-                     ("check-results", "pgdt_check_results")]:
+                     ("check-results", "pgdt_check_results"), ("check-results-prd", "pgdt-prd-check-results")]:
         assert job in PLAN[key][3], key
 
 
