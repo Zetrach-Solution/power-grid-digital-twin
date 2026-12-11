@@ -13,6 +13,10 @@ carries a version in its name.
   policy deletes. Empty or `client` keeps today's behaviour. No host sets `storage` until the laboratory's remote and its retention
   policy exist (slices 2 to 4).
 
+### Removed
+- **`governance/review_tests.py` and its test** (#785; decision 0066). The old CI Reviewer's summary of the unit-test job had no caller
+  since the reviewer moved to claude-code-action; the ruleset's required check `unit tests (no database)` holds the merge by itself.
+
 ## [data-platform-0.6.0] - 2026-12-11
 
 Flyway becomes the release's migration step on the service account, and the warehouse's migration history moves into Flyway. dbt

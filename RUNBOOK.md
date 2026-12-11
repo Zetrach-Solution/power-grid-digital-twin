@@ -1519,8 +1519,8 @@ pull request's base), and `tests/conftest.py` lists `git diff --name-only BASE..
 graph of `import_closure`, plus the tests that name a changed file in their text) and skips the other test files before importing them.
 The first line of the pytest output says how many test files were selected, or why the whole suite runs: a change to a non-Python file, to
 `tests/conftest.py` or another shared test file, to the lock or `pyproject.toml`, or a module that cannot be read. `workflow_dispatch`
-gives no `--changed-from` and runs everything; `full_suite.yml` runs the whole suite on main after each merge. The reviewer's test summary
-(`governance/review_tests.py`) reads this job's log. `tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the
+gives no `--changed-from` and runs everything; `full_suite.yml` runs the whole suite on main after each merge. The ruleset's required check
+`unit tests (no database)` holds the merge for this job; the reviewer does not read its log. `tests/unit/test_lock_change_gates.py` and `tests/unit/test_ci_shard.py` hold the
 job's shape.
 
 **The end-to-end specs run in eight shards** (2026-12-03), on request only (tiered gates, 2026-12-08; "Tiered gates" under
