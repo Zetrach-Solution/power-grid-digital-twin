@@ -1914,7 +1914,9 @@ gates. The Lead session does small issues itself; agent jobs are for long, Linux
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App); a label
 added by anyone else starts nothing. When the
 task reads the development database, add `agent:db` first: only the `agent:work` event starts a run. By hand, for the database route:
-`python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`. The form `.github/ISSUE_TEMPLATE/agent_work.yml` is the
+`python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`. Nothing holds or releases a job on GitHub's "blocked by"
+(decision 0066, the dependency gate): label an issue only once its last prerequisite has closed as completed, and a hold comment
+from before 2026-12-09 (`pgdt-agent-job-hold`) promises a release that no workflow performs any longer. The form `.github/ISSUE_TEMPLATE/agent_work.yml` is the
 recommended shape of the body, never a rule.
 
 **Revise one.** As the project lead or the agents App, write a comment that begins `@claude`, then what to change, on the agent pull
