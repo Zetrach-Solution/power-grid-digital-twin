@@ -1475,7 +1475,7 @@ it is put in place, and a file it replaces is kept beside it as `<file>.before_<
 
 | timer | when | what |
 |---|---|---|
-| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`, then dangling anonymous volumes older than 24 hours; never a named or labelled volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
+| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`, then a report of dangling anonymous volumes older than 24 hours, which fails the unit when it lists any; it never removes a volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
 | `pgdt-disk-budget.timer` | daily 05:30 Tokyo time | `install_user_env.sh --disk-budget`: `du` of `~/pgdt` and of Docker's data root (inside rootless Docker's user namespace, where every file can be read) against `PGDT_DISK_BUDGET_GB`, 500 GB by default; over it, the unit fails |
 | `systemd-tmpfiles-clean.timer` | daily | the retention in `~/.config/user-tmpfiles.d/pgdt.conf`: `~/pgdt/setup` 14 days, `~/pgdt/logs` 30 days, by age; `~/pgdt/repo` has none |
 | `systemd-tmpfiles-clean.timer` (role `svc` only) | daily | Airflow's task logs, `~/airflow-pgdt/logs` of `pgdt-svc`: files older than 30 days are removed, the folder is kept; Airflow writes one file per task try and removes none |
@@ -1640,14 +1640,17 @@ them). The keep list is derived on every run, never typed: `pgdt-runner:latest` 
 `pgdt-postgis-h3` image, the pinned base images), every digest `python conf/deploy/image_digests.py keep` lists when `PGDT_IMAGE_RECORDS`
 names a folder on the account, and every digest of the staging and production deploy logs (`~/pgdt/staging/deploys.jsonl`,
 `~/pgdt/production/deploys.jsonl`). A source it cannot read keeps every named image and fails the unit (`systemctl --user --failed`).
-**Named volumes are excluded**: the only volumes it removes are dangling anonymous ones (Docker's 64-hex name, no label but Docker's own
-anonymous marker, so one labelled `keep` stays) older than 24 hours, one `docker volume rm` each, never `--force`: the backstop for a throwaway
-removed without `docker run --rm` or `docker rm -v`. It never runs `docker volume prune`, `docker system prune` or `--volumes`, so the development
-database's data, a named volume, is never in reach. Each image and volume removed or kept is one line in the journal; a dry run changes nothing:
+**Volumes are excluded**: it never removes a volume, never runs `docker volume rm`, `docker volume prune`, `docker system prune` or `--volumes`,
+so the development database's data is never in reach. Its last step only reports: `docker volume ls --filter dangling=true` and `docker volume
+inspect` list the dangling anonymous volumes (Docker's 64-hex name; a named volume is never listed) older than 24 hours, one line each with its
+size when the account can read its folder, and one line with their count and total size; when it lists any, the unit fails
+(`systemctl --user --failed`). Such a volume is a throwaway's, left by a `docker rm` without `-v` or a `docker run` without `--rm`: fix that
+job, then a person reads the report and deletes the listed volumes by name, `docker volume rm <name>`, as batch A was deleted on 2026-12-11.
+Each image removed or kept is one line in the journal; a dry run changes nothing:
 
 ```bash
 cd ~/pgdt/repo && DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock python3 -s -E -m orchestration.docker_hygiene --docker ~/bin/docker --dry-run
-journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove and build cache lines
+journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove, build cache and volume report lines
 ```
 
 To install it after a pull request that changes the unit: `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role <role> --to <tag>` ("The clone of an ESI account"), then

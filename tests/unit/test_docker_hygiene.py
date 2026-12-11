@@ -42,7 +42,7 @@ class FakeDocker:
     def __init__(self, images, containers=None, fail_rm=(), volumes=()):
         self.images = {i["Id"]: i for i in images}
         self.containers = dict(containers or {})          # container id: image id
-        self.volumes = {v["Name"]: v for v in volumes}    # the dangling volumes
+        self.volumes = {v["Name"]: v for v in volumes}    # every volume; `InUse` marks one a container is on
         self.fail_rm, self.calls = set(fail_rm), []
 
     def __call__(self, argv, capture_output=True, text=True, env=None, timeout=None):
@@ -67,11 +67,10 @@ class FakeDocker:
         elif args[:2] == ["buildx", "prune"]:
             out = "ID\tRECLAIMABLE\tSIZE\nTotal:\t14.5GB\n"
         elif args[:2] == ["volume", "ls"]:
-            out = "".join(f"{v}\n" for v in self.volumes)
+            dangling = "dangling=true" in args
+            out = "".join(f"{n}\n" for n, v in self.volumes.items() if not (dangling and v.get("InUse")))
         elif args[:2] == ["volume", "inspect"]:
-            out = json.dumps([self.volumes[v] for v in args[2:]])
-        elif args[:2] == ["volume", "rm"]:
-            code = 1 if set(args[2:]) & self.fail_rm else 0
+            out = json.dumps([{k: x for k, x in self.volumes[v].items() if k != "InUse"} for v in args[2:]])
         else:
             raise AssertionError(f"unexpected docker call {args}")
         return subprocess.CompletedProcess(argv, code, out, "error" if code else "")
@@ -193,65 +192,93 @@ def test_a_time_docker_gives_that_cannot_be_read_counts_as_new():
     assert dh.decide([unknown], set(), set(), set(), NOW)[0][0] == "keep"
 
 
-def test_named_volumes_containers_and_the_system_prune_are_never_named(tmp_path, account, capsys):
+def test_volumes_containers_and_the_system_prune_are_never_named_but_by_the_reports_reads(tmp_path, account, capsys):
     _, fake = run(tmp_path, the_store(), environ=account)
     assert not {w for call in fake.calls for w in call} & {"volumes", "--volumes", "system"}
     assert not [c for c in fake.calls if c[0] in ("system", "container", "rm", "stop") and c[:2] != ["container", "inspect"]]
-    assert [c for c in fake.calls if c[0] == "volume"] == [["volume", "ls", "--quiet", "--filter", "dangling=true"]]
+    assert [c for c in fake.calls if "volume" in c] == [["volume", "ls", "--quiet", "--filter", "dangling=true"]]
     assert not [c for c in fake.calls if c[:2] == ["image", "rm"] and ({"-f", "--force"} & set(c))]
     assert not [c for c in fake.calls if c[:2] == ["image", "prune"] and ({"-a", "--all"} & set(c))]
-    for refused in (["volume", "prune", "--force"], ["system", "prune", "--volumes"], ["volume", "rm", "pgdt_warehouse_data"],
-                    ["volume", "rm", "--force", VOL_A], ["volume", "rm"], ["volume", "create", VOL_A]):
+    assert "volume" in dh.NEVER
+    for refused in (["volume", "prune", "--force"], ["system", "prune", "--volumes"], ["volume", "rm", VOL_A], ["volume", "rm", "--force", VOL_A],
+                    ["volume", "rm", "pgdt_warehouse_data"], ["volume", "create", VOL_A], ["system", "df"], ["container", "prune", "volume"]):
         with pytest.raises(dh.HygieneError, match="names a volume"):
             dh.Docker("docker", run=fake)._run(refused)
 
 
-# ---- the anonymous-volume backstop
+# ---- the report of dangling anonymous volumes (report-only: a person deletes)
 
 VOL_A, VOL_B, VOL_C, VOL_D = ("a" * 64, "b" * 64, "c" * 64, "d" * 64)
 
 
-def volume(name, age_h=48, labels=None):
-    return {"Name": name, "CreatedAt": stamp(NOW - age_h * 3600).replace(".123456789", ""), "Labels": labels, "Driver": "local"}
+def volume(name, age_h=48, in_use=False, mountpoint=""):
+    return {"Name": name, "CreatedAt": stamp(NOW - age_h * 3600).replace(".123456789", ""), "Labels": None, "Driver": "local",
+            "Mountpoint": str(mountpoint), "InUse": in_use}
 
 
-def the_volumes():
-    """Dangling volumes, one of each rule: the ones a throwaway left behind (old: go; new: stay), a named one, a labelled one."""
+def the_volumes(tmp_path):
+    """One volume of each rule. Two are listed: the anonymous, dangling ones older than 24 h a throwaway left behind."""
+    data = tmp_path / "volumes" / VOL_A / "_data"
+    (data / "base").mkdir(parents=True)
+    (data / "base" / "1").write_bytes(b"x" * 1500)
     return [
-        volume(VOL_A, age_h=48, labels={dh.ANONYMOUS_LABEL: ""}),        # Docker 23+: marked anonymous, two days old: goes
-        volume(VOL_B, age_h=30),                                         # an older engine: no label at all, 30 h old: goes
-        volume(VOL_C, age_h=3, labels={dh.ANONYMOUS_LABEL: ""}),         # inside the grace period: stays
-        volume(VOL_D, age_h=900, labels={"keep": "true"}),               # labelled keep: stays
-        volume("pgdt_warehouse_data", age_h=900),                         # a named volume no container is on now (between restores): stays
-        volume("e" * 64, age_h=900, labels={"com.docker.compose.project": "pgdt"}),   # a compose volume: stays
+        volume(VOL_A, age_h=48, mountpoint=data),                       # anonymous, dangling, two days old, its folder readable: listed with its size
+        volume(VOL_B, age_h=30, mountpoint=tmp_path / "gone"),          # anonymous, dangling, 30 h old, its folder unreadable: listed, size unknown
+        volume(VOL_C, age_h=3),                                         # inside the grace period: not listed
+        volume(VOL_D, age_h=900, in_use=True),                          # a container is on it: not dangling, not listed
+        volume("pgdt_warehouse_data", age_h=900),                        # a named volume no container is on now (between restores): never listed
+        volume("e" * 63, age_h=900),                                    # not Docker's 64-hex name: not listed
     ]
 
 
-def test_only_dangling_anonymous_volumes_older_than_the_grace_go(tmp_path, capsys):
-    fake = FakeDocker([], {}, volumes=the_volumes())
+def test_the_report_lists_only_dangling_64_hex_volumes_older_than_24_h_and_fails_the_unit(tmp_path, capsys):
+    fake = FakeDocker([], {}, volumes=the_volumes(tmp_path))
     rc = dh.run(dh.Docker("docker", run=fake, environ={}), {}, tmp_path, NOW, False, dh.ROOT)
     out = capsys.readouterr().out
-    assert rc == 0, out
-    assert fake.verb("volume", "rm") == [["volume", "rm", VOL_A], ["volume", "rm", VOL_B]]
-    assert f"remove volume {VOL_A[:19]}: anonymous, no container, older than 24 h" in out
-    assert f"keep volume {VOL_C[:19]}: younger than 24 h" in out and f"keep volume {VOL_D[:19]}: a named or labelled volume" in out
-    assert "keep volume pgdt_warehouse_data: a named or labelled volume" in out
+    listed = [ln for ln in out.splitlines() if ln.startswith("[docker-hygiene] stale volume ")]
+    assert rc == 1, out
+    assert [ln.split()[3] for ln in listed] == [VOL_A, VOL_B]
+    assert listed[0].endswith(": 0.00 GB") and listed[1].endswith(": size unknown")
+    assert "volumes: 2 dangling anonymous volumes older than 24 h, 0.00 GB (1 of unknown size); none removed" in out
+    assert "pgdt_warehouse_data" not in out and VOL_C not in out and VOL_D not in out
 
 
-def test_the_volume_rule_never_selects_a_named_or_labelled_or_young_volume():
-    verdicts = {v["Name"]: verdict for verdict, v, _ in dh.decide_volumes(the_volumes(), NOW)}
-    assert {n for n, verdict in verdicts.items() if verdict == "remove"} == {VOL_A, VOL_B}
-    assert dh.decide_volumes([volume(VOL_A) | {"CreatedAt": ""}], NOW)[0][0] == "keep"           # an unreadable time counts as new
-    assert dh.decide_volumes([volume(VOL_A, age_h=23)], NOW)[0][0] == "keep" and dh.decide_volumes([volume(VOL_A, age_h=25)], NOW)[0][0] == "remove"
+def test_the_report_filter():
+    vols = [volume(VOL_A, age_h=25), volume(VOL_B, age_h=23), volume("pgdt_warehouse_data", age_h=900), volume(VOL_C) | {"CreatedAt": ""},
+            volume(VOL_D.upper(), age_h=900)]
+    assert [v["Name"] for v in dh.stale_volumes(vols, NOW)] == [VOL_A]            # an unreadable time counts as new; a named volume never shows
 
 
-def test_a_dry_run_lists_the_volumes_and_removes_none_and_a_refused_removal_fails_the_unit(tmp_path, capsys):
-    fake = FakeDocker([], {}, volumes=the_volumes())
-    assert dh.run(dh.Docker("docker", run=fake, environ={}), {}, tmp_path, NOW, True, dh.ROOT) == 0
-    assert not fake.verb("volume", "rm") and f"would remove volume {VOL_A[:19]}" in capsys.readouterr().out
-    fake = FakeDocker([], {}, fail_rm={VOL_A}, volumes=the_volumes())
-    assert dh.run(dh.Docker("docker", run=fake, environ={}), {}, tmp_path, NOW, False, dh.ROOT) == 1
-    assert len(fake.verb("volume", "rm")) == 2 and "error: docker volume rm" in capsys.readouterr().out
+def test_no_stale_volume_is_one_line_and_no_failure(tmp_path, capsys):
+    fake = FakeDocker([], {}, volumes=[volume(VOL_C, age_h=3), volume("pgdt_warehouse_data", age_h=900)])
+    assert dh.run(dh.Docker("docker", run=fake, environ={}), {}, tmp_path, NOW, False, dh.ROOT) == 0
+    assert "volumes: no dangling anonymous volume older than 24 h" in capsys.readouterr().out
+
+
+def test_a_volume_size_is_the_bytes_of_its_folder_or_unknown(tmp_path):
+    (tmp_path / "d" / "e").mkdir(parents=True)
+    (tmp_path / "d" / "f").write_bytes(b"x" * 10)
+    (tmp_path / "d" / "e" / "g").write_bytes(b"x" * 5)
+    assert dh.folder_bytes(tmp_path / "d") == 15
+    assert dh.folder_bytes(tmp_path / "missing") is None and dh.folder_bytes("") is None
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_no_run_removes_or_prunes_a_volume(tmp_path, dry_run, capsys):
+    fake = FakeDocker([], {}, volumes=the_volumes(tmp_path))
+    dh.run(dh.Docker("docker", run=fake, environ={}), {}, tmp_path, NOW, dry_run, dh.ROOT)
+    assert [c[:2] for c in fake.calls if "volume" in c] == [["volume", "ls"], ["volume", "inspect"]]
+    assert not [c for c in fake.calls if {"rm", "prune"} & set(c) and ("volume" in c or "system" in c)]
+
+
+def test_the_module_has_no_volume_removal_in_its_code():
+    """Read from the code: every literal argument list that begins `volume` is a read of VOLUME_READS, and no `prune` follows `volume` or `system`."""
+    tree = ast.parse((ROOT / "orchestration" / "docker_hygiene" / "prune.py").read_text(encoding="utf-8"))
+    seqs = [[e.value if isinstance(e, ast.Constant) else None for e in n.elts] for n in ast.walk(tree) if isinstance(n, (ast.List, ast.Tuple))]
+    volume_calls = [s[:2] for s in seqs if s[:1] == ["volume"] and s != list(dh.NEVER)]
+    assert volume_calls and all(tuple(c) in dh.VOLUME_READS for c in volume_calls), volume_calls
+    assert not [s for s in seqs if s[:2] in (["volume", "rm"], ["volume", "prune"], ["system", "prune"])]
+    assert "remove_volume" not in vars(dh.Docker) and not hasattr(dh, "decide_volumes")
 
 
 # ---- failing closed
