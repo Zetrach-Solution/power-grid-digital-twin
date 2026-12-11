@@ -195,6 +195,84 @@ def test_flyway_is_unpacked_once_with_its_pin_and_a_second_run_changes_nothing(t
     assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 2                 # in place: nothing fetched again
 
 
+PGDG_INDEX = "https://apt-archive.postgresql.org/pub/repos/apt/dists/jammy-pgdg-archive/main/binary-amd64/Packages"
+
+
+def test_psql_is_pgdgs_16_client_pinned_from_its_packages_index_checked_before_it_is_unpacked_and_installed_for_the_role_svc_only():
+    """#559: the production estimate as pgdt_engine reaches the warehouse over DT_DSN, where dt/db/client.py runs the psql on PATH. The
+    client is PostgreSQL 16's (the warehouse's major) and its libpq of the same build: the PostgreSQL project's .deb files for Ubuntu 22.04,
+    from apt-archive (every version kept), each sha256 the archive's Packages index line for that file."""
+    table = SCRIPT[SCRIPT.index("# ---- the pinned tools"):SCRIPT.index("\nBUDGET_GB=")]
+    version = _setting("PSQL_VERSION")
+    assert re.fullmatch(r"16\.\d+-\d+\.pgdg22\.04\+\d+", version), version
+    assert _setting("PSQL_URL") == ("https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/"
+                                    "postgresql-client-16_${PSQL_VERSION}_amd64.deb")
+    assert _setting("LIBPQ_URL") == "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_${PSQL_VERSION}_amd64.deb"
+    for name, file in (("PSQL_SHA256", f"postgresql-client-16_{version}_amd64.deb"), ("LIBPQ_SHA256", f"libpq5_{version}_amd64.deb")):
+        m = re.search(rf"^{name}=([0-9a-f]{{64}})\s+# (.*)$", table, re.M)
+        assert m and m.group(2) == f"{file} in {PGDG_INDEX}", name                # the file the URL names, and where its digest is published
+    tool = SCRIPT.split("psql_tool() {", 1)[1].split("\n}\n", 1)[0]
+    assert (tool.index('fetch "$PSQL_URL" "$work/psql.deb" sha256 "$PSQL_SHA256"') < tool.index('dpkg-deb -x "$work/psql.deb"')
+            < tool.index('run mv "$work/psql" "$PSQL_DIR"'))
+    assert tool.index('fetch "$LIBPQ_URL" "$work/libpq.deb" sha256 "$LIBPQ_SHA256"') < tool.index('dpkg-deb -x "$work/libpq.deb"')
+    assert tool.index("command -v dpkg-deb") < tool.index("fetch ")                                  # no unpacker, no download
+    assert '"$(cat "$PSQL_DIR/.pgdt-sha256" 2> /dev/null)" = "$PSQL_SHA256 $LIBPQ_SHA256"' in tool   # the same pins again: nothing fetched
+    assert 'put_file "$PSQL_BIN" 755' in tool and 'export LD_LIBRARY_PATH' in tool
+    assert 'PSQL_DIR="$HOME/.local/opt/psql-$PSQL_VERSION"' in SCRIPT and 'PSQL_BIN="$LOCAL_BIN/psql"' in SCRIPT
+    tools = SCRIPT.split("install_tools() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'if [ "$role" = svc ]; then psql_tool; fi' in tools
+    client = (REPO / "dt" / "db" / "client.py").read_text(encoding="utf-8")
+    assert 'shutil.which("psql")' in client                                                         # the psql it runs is the one on PATH
+
+
+@needs_bash
+def test_psql_is_unpacked_once_with_its_pins_started_by_its_wrapper_with_its_libpq_and_a_second_run_changes_nothing(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    payloads = {"psql": tmp_path / "psql.deb", "libpq": tmp_path / "libpq.deb"}
+    for name, path in payloads.items():
+        path.write_bytes(f"a stand-in for the {name} .deb\n".encode())
+    pins = {name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in payloads.items()}
+
+    def psql_tool(psql_pin, libpq_pin, says="psql (PostgreSQL) 16.16 (Ubuntu 16.16-1.pgdg22.04+1)"):
+        script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nrole=svc\nwork="$(mktemp -d)"\nstamp=T\n'
+                  f'PSQL_SHA256={psql_pin}\nLIBPQ_SHA256={libpq_pin}\n'
+                  'curl() { while [ "$1" != -o ]; do shift; done; case "$3" in '
+                  f'*postgresql-client-16_*) cp "{payloads["psql"].as_posix()}" "$2" ;; *libpq5_*) cp "{payloads["libpq"].as_posix()}" "$2" ;; esac; '
+                  'echo "$2" >> "$HOME/fetched"; }\n'
+                  'dpkg-deb() { case "$2" in '
+                  '*psql.deb) mkdir -p "$3/usr/lib/postgresql/16/bin"; '
+                  f'printf \'#!/bin/sh\\nif [ "$1" = --version ]; then echo "{says}"; else echo "LD=$LD_LIBRARY_PATH args=$*"; fi\\n\' '
+                  '> "$3/usr/lib/postgresql/16/bin/psql"; chmod 755 "$3/usr/lib/postgresql/16/bin/psql" ;; '
+                  '*libpq.deb) mkdir -p "$3/usr/lib/x86_64-linux-gnu"; echo libpq > "$3/usr/lib/x86_64-linux-gnu/libpq.so.5" ;; esac; }\n'
+                  'psql_tool\nprintf "failed: %s\\n" "${failed[@]}"\n')
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+    folder, wrapper = home / ".local" / "opt" / "psql-16.16-1.pgdg22.04+1", home / ".local" / "bin" / "psql"
+    r = psql_tool(pins["psql"], "0" * 64)
+    assert r.returncode == 1 and "libpq.deb: its sha256 is not the pinned one; nothing was installed" in r.stderr
+    assert not folder.exists() and not wrapper.exists()
+    r = psql_tool(pins["psql"], pins["libpq"])
+    assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
+    assert "ok: " in r.stdout and "says psql (PostgreSQL) 16.16 (Ubuntu" in r.stdout                  # it started, through the wrapper
+    assert (folder / "usr" / "lib" / "x86_64-linux-gnu" / "libpq.so.5").is_file()
+    assert (folder / ".pgdt-sha256").read_text(encoding="utf-8").strip() == f"{pins['psql']} {pins['libpq']}"
+    text = wrapper.read_text(encoding="utf-8")
+    assert "/.local/opt/psql-16.16-1.pgdg22.04+1/usr/lib/postgresql/16/bin/psql' \"$@\"" in text and "export LD_LIBRARY_PATH" in text
+    ran = subprocess.run([BASH, wrapper.as_posix(), "-c", "select 1"], capture_output=True, text=True,
+                         env=dict(os.environ, LD_LIBRARY_PATH="/elsewhere"), timeout=30)
+    assert re.fullmatch(r"LD=\S+/\.local/opt/psql-16\.16-1\.pgdg22\.04\+1/usr/lib/x86_64-linux-gnu:/elsewhere args=-c select 1\n", ran.stdout), ran
+    r = psql_tool(pins["psql"], pins["libpq"])
+    assert r.returncode == 0 and "ok: psql 16.16-1.pgdg22.04+1" in r.stdout and "+ " not in r.stdout, r.stdout
+    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 4                 # in place: nothing fetched again
+    (folder / ".pgdt-sha256").unlink()                                                            # a build that does not start here is named
+    r = psql_tool(pins["psql"], pins["libpq"], says="psql: error while loading shared libraries: libldap-2.5.so.0")
+    assert r.returncode == 0 and "failed: psql: " in r.stdout and "does not start as psql 16.16" in r.stdout, r.stdout
+    wrapper.write_text("#!/bin/sh\nexec /usr/bin/psql \"$@\"\n", encoding="utf-8")                # a psql this script did not write is left as it is
+    r = psql_tool(pins["psql"], pins["libpq"])
+    assert "failed: psql: " in r.stdout and "is not this script's" in r.stdout and "/usr/bin/psql" in wrapper.read_text(encoding="utf-8")
+
+
 OBS_TOOLS = {"prometheus": ("PROMETHEUS", "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/"
                                           "prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz", "sha256sums.txt", "1"),
              "otelcol-contrib": ("OTELCOL", "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/"
@@ -982,6 +1060,11 @@ def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_time
             "then check its sha256" in out)
     assert re.search(r"^\+ mv \S+/flyway \S+/home/\.local/opt/flyway-13\.13\.0$", out, re.M)
     assert re.search(r"^\+ install -D -m 755 \S+ \S+/home/\.local/bin/flyway$", out, re.M)
+    for url in ("https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/postgresql-16/postgresql-client-16_16.16-1.pgdg22.04+1_amd64.deb",
+                "https://apt-archive.postgresql.org/pub/repos/apt/pool/16/p/postgresql-16/libpq5_16.16-1.pgdg22.04+1_amd64.deb"):
+        assert f"+ download {url}, then check its sha256" in out, url
+    assert re.search(r"^\+ mv \S+/psql \S+/home/\.local/opt/psql-16\.16-1\.pgdg22\.04\+1$", out, re.M)
+    assert re.search(r"^\+ install -D -m 755 \S+ \S+/home/\.local/bin/psql$", out, re.M)
     not_done = out[out.index("not done:"):] if "not done:" in out else ""
     assert "7zz" not in not_done and "rclone" not in not_done                    # exit 1 only for what --check would change and the clone
     for name, (prefix, _, _, _) in OBS_TOOLS.items():                            # decision 0058's binaries: planned, or refused while unpinned

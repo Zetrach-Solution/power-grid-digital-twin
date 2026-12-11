@@ -19,3 +19,11 @@ def test_every_sha256_pin_is_64_hex():
     text = SCRIPT.read_text(encoding="utf-8")
     for name, value in re.findall(r"^([A-Z0-9_]+_SHA256)=(\S+)", text, flags=re.M):
         assert re.fullmatch(r"[0-9a-f]{64}", value), name
+
+
+def test_every_download_has_its_own_checksum_pin():
+    text = SCRIPT.read_text(encoding="utf-8")
+    urls = re.findall(r"^([A-Z0-9_]+)_URL=https://", text, flags=re.M)
+    assert "PSQL" in urls and "LIBPQ" in urls, urls
+    unpinned = [stem for stem in urls if not re.search(rf"^{stem}_SHA(?:256|512)=\S", text, flags=re.M)]
+    assert not unpinned, f"downloads without a checksum pin: {unpinned}"
