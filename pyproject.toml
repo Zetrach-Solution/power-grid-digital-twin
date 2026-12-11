@@ -27,7 +27,7 @@ requires-python = ">=3.12"
 [tool.setuptools.packages.find]
 include = ["dt", "dt.*"]
 
-# Lint and format: plain ruff, configured here and nowhere else. CI (gates.yml, the unit job), the agent job's fast checks and the pre-commit hooks run
+# Lint and format: plain ruff, configured here and nowhere else. CI (gates.yml, the unit job), the agent job's pre-commit manual stage and the pre-commit hooks run
 #   python -m ruff check .
 #   python -m ruff format --check .
 # over the whole repository, and each must pass. ruff is pinned in requirements_lock.txt.
