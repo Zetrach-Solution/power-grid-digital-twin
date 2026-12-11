@@ -63,6 +63,12 @@ def test_the_variable_and_the_role_are_the_migrations_and_dt_db_imports_nothing_
     sql = (REPO / "db" / "migrate_072_ci_ro_role.sql").read_text(encoding="utf-8")
     assert f"CREATE ROLE {client.READ_ONLY_ROLE} LOGIN" in sql
     assert client.READ_ONLY_ROLE not in client.ROLES            # not a docker exec role
+    # migrate_078 (decision 0065): the role's reads move to the layer role pgdt_read, which it joins with INHERIT, as it is NOINHERIT; the login
+    # role keeps its own attributes (read-only by default, its connection limit), which the migration does not touch
+    layer = (REPO / "db" / "migrate_078_layer_roles.sql").read_text(encoding="utf-8")
+    code = "\n".join(re.sub(r"--.*$", "", line) for line in layer.splitlines())
+    assert f"GRANT pgdt_read TO {client.READ_ONLY_ROLE} WITH INHERIT TRUE;" in code
+    assert "ALTER ROLE" not in code
 
 
 def test_the_dsn_comes_from_the_file_the_environment_names_and_not_from_dt_dsn(session, monkeypatch, tmp_path):
