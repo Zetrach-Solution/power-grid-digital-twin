@@ -23,6 +23,18 @@ storage:
 
 rule_files: [rules.yaml]
 
+# Decision 0076: the scrape of Healthchecks.io, kept on the host because its path holds the project's read-only key (a glob, so a missing
+# file is no error; conf/observability/healthchecks.scrape.template.yml), and the alert router, through the same login as the store.
+scrape_config_files: [healthchecks.scrape.yml]
+
+alerting:
+  alertmanagers:
+    - basic_auth:
+        username: pgdt
+        password_file: client.password
+      static_configs:
+        - targets: ['127.0.0.1:19093']
+
 scrape_configs:
   - job_name: prometheus                   # the store itself, through its own login
     basic_auth:
