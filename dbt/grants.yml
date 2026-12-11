@@ -2,7 +2,14 @@
 # Platform's dbt_dev migration turns this file into GRANT statements; tests/unit/test_dbt_project.py
 # keeps it equal to the sources declared in models/sources.yml, so a source added without a grant
 # line (or a grant without a source) fails CI. See dbt/README.md for the role and why.
+#
+# Since migrate_079 (decision 0065) every privilege this file lists (usage, select, the *_by_migration blocks) is held by the layer role
+# pgdt_transform, a NOLOGIN group role, and not by dbt_runner itself: dbt_runner joins it WITH INHERIT TRUE and is its only member. What
+# stays on dbt_runner: ownership of dbt_dev and dbt_prod (owns_schema), the login, the connection limit and the statement timeout (and the
+# row policy of policies_by_migration, a policy and not a grant, which still names dbt_runner). A new grant for dbt goes to the layer role,
+# never to the login role.
 role: dbt_runner
+layer_role: pgdt_transform
 login: true            # password lives in the Secrets folder, supplied to dbt as DBT_ENV_SECRET_PASSWORD; never in the repository
 connection_limit: 2
 statement_timeout: 15min

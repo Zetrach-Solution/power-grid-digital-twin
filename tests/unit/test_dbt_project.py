@@ -418,6 +418,7 @@ def test_the_grants_file_equals_the_declared_sources():
         for t in src["tables"]:
             declared.add(f"{src['schema']}.{t['name']}")
     grants = yaml.safe_load(_text("grants.yml"))
+    assert grants["role"] == "dbt_runner" and grants["layer_role"] == "pgdt_transform"   # every privilege below is the layer role's (decision 0065, migrate_079)
     later = {m: set(tables) for m, tables in (grants.get("select_by_migration") or {}).items()}
     assert set(grants["select"]) | set().union(*later.values()) == declared
     assert not set(grants["select"]) & set().union(*later.values())          # a table is granted by exactly one migration
