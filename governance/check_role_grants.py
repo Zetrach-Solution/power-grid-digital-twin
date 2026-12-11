@@ -200,6 +200,11 @@ def wrapped(sql):
     return f"BEGIN; {sql.strip().rstrip(';').rstrip()}; ROLLBACK;"
 
 
+# What psql prints when dt.db moves a non-ASCII command to stdin: it runs that script with -1 (dt/db/client.py, _command_to_stdin), so
+# wrapped()'s BEGIN and ROLLBACK nest inside psql's own transaction. Notices about the wrapping, never a result: run() drops them.
+NESTED_TRANSACTION_NOTICES = ("WARNING:  there is already a transaction in progress", "WARNING:  there is no transaction in progress")
+
+
 def run(sql):
     """One statement inside BEGIN ... ROLLBACK through dt.db's psql route: (returncode, stdout and stderr).
 
@@ -208,7 +213,8 @@ def run(sql):
     from dt import db as _db
     p = _db.psql(["-q", "-v", "ON_ERROR_STOP=1", "-tAc", wrapped(sql)], capture_output=True)
     out = (p.stdout + p.stderr).decode("utf-8", "replace")
-    out = "\n".join(l for l in out.splitlines() if l.strip() not in ("BEGIN", "ROLLBACK", "SET", "RESET"))
+    out = "\n".join(l for l in out.splitlines()
+                    if l.strip() not in ("BEGIN", "ROLLBACK", "SET", "RESET") and l.strip() not in NESTED_TRANSACTION_NOTICES)
     return p.returncode, out.strip()
 
 
