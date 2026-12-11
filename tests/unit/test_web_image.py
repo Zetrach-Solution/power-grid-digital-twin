@@ -1,7 +1,12 @@
 """The web image's Dockerfile (Zetrach-Solution/power-grid-dt-history#1649): what must hold for one image to serve every origin and to build without reaching anywhere but the pinned registries.
-Static: nothing here runs docker. The build itself was run and its result is in the pull request that added the file."""
+Nothing here runs docker: the glyph preparation script runs against a stub of it. The build itself was run and its result is in the pull request that added the file."""
+import os
 import pathlib
 import re
+import shutil
+import subprocess
+
+import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DOCKERFILE = (REPO / "conf" / "gateway" / "Dockerfile.web").read_text(encoding="utf-8")
@@ -43,3 +48,50 @@ def test_the_glyphs_come_in_as_a_named_build_context_kept_out_of_the_main_one():
 def test_the_glyph_preparation_uses_the_same_node_image_and_the_manifest():
     assert "ARG NODE_IMAGE=" in PREPARE and "Dockerfile.web" in PREPARE
     assert "fetch-glyphs.mjs" in PREPARE and "glyphs.manifest.json" in PREPARE
+
+
+SH = shutil.which("sh") or next((p for p in ("C:/Program Files/Git/usr/bin/sh.exe", "/bin/sh") if os.path.exists(p)), None)
+STUBS = {
+    # docker: `info` prints the security options the test names; `run` keeps its arguments and writes one glyph file into the bind mount, as the node image would.
+    "docker": '#!/bin/sh\nhere="$(dirname "$0")"\ncase "$1" in\n  info) printf "%s\\n" "$FAKE_SECURITY" ;;\n'
+              '  run) printf "%s\\n" "$@" > "$here/run.argv"\n'
+              '       while [ $# -gt 0 ]; do [ "$1" = -v ] && mount="${2%:/w}"; shift; done\n'
+              '       mkdir -p "$mount/public/glyphs/NotoSansJP-Regular" && printf x > "$mount/public/glyphs/NotoSansJP-Regular/0-255.pbf" ;;\n'
+              '  *) exit 9 ;;\nesac\n',
+    "uname": '#!/bin/sh\nprintf "%s\\n" "$FAKE_UNAME"\n',
+    "id": '#!/bin/sh\ncase "$1" in -u) echo 1001 ;; -g) echo 118 ;; *) exit 9 ;; esac\n',
+}
+
+
+def run_prepare(tmp_path, uname, security):
+    """prepare_glyphs.sh, copied into a scratch repository with web/scripts, run with docker, uname and id stubbed ahead of the real ones on PATH."""
+    repo, stubs, out = tmp_path / "repo", tmp_path / "stubs", tmp_path / "glyphs"
+    (repo / "conf" / "gateway").mkdir(parents=True)
+    (repo / "web" / "scripts").mkdir(parents=True)
+    (repo / "web" / "scripts" / "fetch-glyphs.mjs").write_text("// stand-in\n", encoding="utf-8")
+    shutil.copy(REPO / "conf" / "gateway" / "prepare_glyphs.sh", repo / "conf" / "gateway" / "prepare_glyphs.sh")
+    (repo / "conf" / "gateway" / "Dockerfile.web").write_text(f"ARG NODE_IMAGE={args()['NODE_IMAGE']}\n", encoding="utf-8", newline="\n")
+    stubs.mkdir()
+    for name, body in STUBS.items():
+        (stubs / name).write_text(body, encoding="utf-8", newline="\n")
+        (stubs / name).chmod(0o755)
+    env = dict(os.environ, PATH=str(stubs) + os.pathsep + os.environ["PATH"], FAKE_UNAME=uname, FAKE_SECURITY=security)
+    done = subprocess.run([SH, (repo / "conf" / "gateway" / "prepare_glyphs.sh").as_posix(), out.as_posix()], capture_output=True, text=True, env=env)
+    assert done.returncode == 0, done.stderr
+    assert [p.name for p in out.iterdir()] == ["0-255.pbf"] and "glyph folder ready: 1 files" in done.stdout
+    return (stubs / "run.argv").read_text(encoding="utf-8").splitlines()
+
+
+@pytest.mark.skipif(SH is None, reason="no POSIX sh")
+def test_on_rootful_linux_docker_the_glyph_container_runs_as_the_invoking_user(tmp_path):
+    # #823: on a GitHub-hosted runner the node image ran as root, its files came out owned by root and the runner user's cleanup could not remove them.
+    argv = run_prepare(tmp_path, "Linux", "[name=apparmor name=seccomp,profile=builtin name=cgroupns]")
+    assert argv[:6] == ["run", "--rm", "--user", "1001:118", "-e", "HOME=/tmp"]
+
+
+@pytest.mark.skipif(SH is None, reason="no POSIX sh")
+@pytest.mark.parametrize("uname, security", [("Linux", "[name=seccomp,profile=builtin name=rootless name=cgroupns]"),   # rootless: root in the container is this user
+                                             ("MINGW64_NT-10.0-26200", "")])                                          # Docker Desktop under Git Bash
+def test_where_the_daemon_already_maps_ownership_to_the_user_the_glyph_container_takes_no_user(tmp_path, uname, security):
+    argv = run_prepare(tmp_path, uname, security)
+    assert argv[:3] == ["run", "--rm", "-v"] and "--user" not in argv
