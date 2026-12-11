@@ -14,6 +14,8 @@ import sys
 import pytest
 import yaml
 
+from dt.api import telemetry
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 OBS = REPO / "conf" / "observability"
 sys.path.insert(0, str(REPO / "governance"))
@@ -106,10 +108,7 @@ def test_the_allowlist_keeps_exactly_the_six_attributes_on_the_pipeline_that_rec
             m = re.fullmatch(r"keep_keys\(attributes, \[(.*)\]\)", statement)
             assert m, statement
             kept |= set(re.findall(r'"([^"]+)"', m.group(1)))
-    assert kept == SIX
-    sys.path.insert(0, str(REPO))
-    from dt.api import telemetry                                                                    # the SDK's own allowlist, the same six
-    assert kept == telemetry.RESOURCE_ATTRIBUTES | telemetry.METRIC_ATTRIBUTES
+    assert kept == SIX == telemetry.RESOURCE_ATTRIBUTES | telemetry.METRIC_ATTRIBUTES                 # the SDK's own allowlist, the same six
     pipelines = GATEWAY["service"]["pipelines"]
     otlp = [p for p in pipelines.values() if "otlp" in p["receivers"]]
     assert len(otlp) == 1 and otlp[0]["processors"] == ["memory_limiter", "transform/allowlist", "batch"]
