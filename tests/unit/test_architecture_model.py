@@ -282,6 +282,15 @@ def test_every_concern_has_a_target_and_every_file_it_replaces_exists(cid):
             f"{cid}: target.replaces names {p}, which is not in the tree; a retired file leaves the list in the change that deletes it")
 
 
+def test_the_telemetry_concern_names_the_metrics_stores_configuration_and_says_it_has_landed():
+    """E28 slice 1 (#482): conf/observability/ joins the canonical entries under decision 0058, and `owns` no longer calls it a later slice."""
+    c = CONCERNS["telemetry"]
+    assert {"path": "conf/observability/", "decision": "0058"} in c["canonical"]
+    assert "later slice" not in c["owns"] and "conf/observability/" in c["owns"]
+    for unit in ("pgdt-prometheus", "pgdt-otelcol"):
+        assert unit in c["owns"], unit
+
+
 def test_the_stack_concern_lists_exactly_the_compose_files_the_deployment_names():
     c = CONCERNS["stack_definitions"]
     named = {inst["defined_by"]["compose"] for inst in INSTANCES.values() if "compose" in inst.get("defined_by", {})}

@@ -195,6 +195,64 @@ def test_flyway_is_unpacked_once_with_its_pin_and_a_second_run_changes_nothing(t
     assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 2                 # in place: nothing fetched again
 
 
+OBS_TOOLS = {"prometheus": ("PROMETHEUS", "https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/"
+                                          "prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz", "sha256sums.txt", "1"),
+             "otelcol-contrib": ("OTELCOL", "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/"
+                                            "v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz",
+                                 "opentelemetry-collector-releases_otelcol-contrib_checksums.txt", "0")}
+
+
+def test_prometheus_and_otelcol_are_pinned_from_their_published_checksums_or_not_at_all_and_installed_for_the_role_svc_only():
+    """Decision 0058's two binaries: the official GitHub release archives, each sha256 copied from that release's own checksums file. A
+    row with no version or no sha256 installs nothing (the stop rule of #482: never a binary without a published checksum)."""
+    table = SCRIPT[SCRIPT.index("# ---- the pinned tools"):SCRIPT.index("\nBUDGET_GB=")]
+    for name, (prefix, url, source, strip) in OBS_TOOLS.items():
+        assert _setting(f"{prefix}_URL") == url, name
+        version = re.search(rf"^{prefix}_VERSION=(\S*)", table, re.M).group(1)
+        m = re.search(rf"^{prefix}_SHA256=([0-9a-f]*)\s+# (.*)$", table, re.M)
+        assert m and source in m.group(2), name
+        assert (version, m.group(1)) == ("", "") or (re.fullmatch(r"\d+\.\d+\.\d+", version) and len(m.group(1)) == 64), name
+        assert (f'unpack_tool {name} "${prefix}_VERSION" "${prefix}_URL" "${prefix}_SHA256" "${prefix}_DIR" {strip} {name}') in SCRIPT, name
+        assert re.search(rf'^{prefix}_DIR="\$HOME/\.local/lib/pgdt/{name}"', SCRIPT, re.M), name
+    unpack = SCRIPT.split("unpack_tool() {", 1)[1].split("\n}\n", 1)[0]
+    assert unpack.index('if [ -z "$version" ] || [ -z "$sha" ]; then') < unpack.index("fetch ")      # no pin, no download
+    assert unpack.index('fetch "$url" "$work/$name.tar.gz" sha256 "$sha"') < unpack.index("tar -xzf") < unpack.index('run mv "$work/$name" "$dir"')
+    tools = SCRIPT.split("install_tools() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'if [ "$role" = svc ]; then observability_tools; fi' in tools
+    assert "%h/.local/lib/pgdt/prometheus/prometheus " in SVC_UNITS["pgdt-prometheus.service"]        # where the units run them
+    assert "%h/.local/lib/pgdt/otelcol-contrib/otelcol-contrib " in SVC_UNITS["pgdt-otelcol.service"]
+
+
+@needs_bash
+def test_an_observability_tool_is_unpacked_once_with_its_pin_and_an_unpinned_one_is_refused(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    payload = tmp_path / "prometheus.tar.gz"
+    payload.write_bytes(b"a stand-in for Prometheus's archive\n")
+    pin = hashlib.sha256(payload.read_bytes()).hexdigest()
+
+    def unpack(version, sha):
+        script = (f'source "{SCRIPT_PATH.as_posix()}"\nmode=install\nrole=svc\nwork="$(mktemp -d)"\nstamp=T\n'
+                  f'curl() {{ while [ "$1" != -o ]; do shift; done; cp "{payload.as_posix()}" "$2"; echo "$2" >> "$HOME/fetched"; }}\n'
+                  'tar() { printf \'#!/bin/sh\\necho prometheus\\n\' > "$4/prometheus"; chmod 755 "$4/prometheus"; }\n'
+                  f'unpack_tool prometheus "{version}" "$PROMETHEUS_URL" "{sha}" "$PROMETHEUS_DIR" 1 prometheus\n'
+                  'printf "failed: %s\\n" "${failed[@]}"\n')
+        return subprocess.run([BASH, "-c", script], capture_output=True, text=True, env=dict(os.environ, HOME=home.as_posix()), timeout=60)
+
+    folder = home / ".local" / "lib" / "pgdt" / "prometheus"
+    r = unpack("", "")
+    assert r.returncode == 0 and "failed: prometheus: this script's table has no pinned version and sha256" in r.stdout
+    assert "+ download" not in r.stdout and not folder.exists()
+    r = unpack("3.0.0", "0" * 64)
+    assert r.returncode == 1 and "prometheus.tar.gz: its sha256 is not the pinned one; nothing was installed" in r.stderr and not folder.exists()
+    r = unpack("3.0.0", pin)
+    assert r.returncode == 0 and "failed: \n" in r.stdout, r.stdout + r.stderr
+    assert (folder / "prometheus").is_file() and (folder / ".pgdt-sha256").read_text(encoding="utf-8").strip() == pin
+    r = unpack("3.0.0", pin)
+    assert r.returncode == 0 and "ok: prometheus 3.0.0" in r.stdout and "+ " not in r.stdout, r.stdout
+    assert len((home / "fetched").read_text(encoding="utf-8").splitlines()) == 2                 # in place: nothing fetched again
+
+
 def test_the_uv_pin_is_the_wsl_installers_and_the_sandboxs():
     wsl = (REPO / "orchestration" / "wsl" / "install_linux_env.sh").read_text(encoding="utf-8")
     dockerfile = (REPO / ".devcontainer" / "Dockerfile").read_text(encoding="utf-8")
@@ -458,6 +516,7 @@ def test_check_reports_every_change_and_makes_none(tmp_path):
     assert "note: no age key at " in out and ".sops.yaml" not in out                          # no key, no rule: this script never makes a key
     assert "ok: uv 0.12.13" in out and "uv-x86_64-unknown-linux-gnu.tar.gz" not in out     # uv is there: never fetched
     assert "rclone" not in out and "7zz" not in out                                       # the backups' tools are the role svc's
+    assert "prometheus" not in out and "otelcol" not in out                               # and so are the metrics store's
     assert "summary (check, role user):" in out
     for unit in HOST_UNITS:
         assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
@@ -702,10 +761,15 @@ def test_the_svc_backups_are_enabled_at_the_wsl_timers_times_and_the_pitr_timers
         assert calendar[svc.replace(".service", ".timer")] == [twin_timer], svc
 
 
+OBSERVABILITY = ("pgdt-prometheus.service", "pgdt-otelcol.service")   # decision 0058's native binaries: no container, so no Docker
+
+
 def test_every_svc_unit_reaches_the_accounts_rootless_docker_and_names_no_placeholder_or_setting():
     for unit, text in SVC_UNITS.items():
         assert not ht.PLACEHOLDER.search(text) and "0.0.0.0" not in text and "--network host" not in text, unit
-        if unit.endswith(".service") and unit not in HOST_UNITS:
+        if unit in OBSERVABILITY:
+            assert "docker" not in text.lower() and not ht.unit_environment(text), unit
+        elif unit.endswith(".service") and unit not in HOST_UNITS:
             assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in _sections(text)["Service"], unit
             assert set(ht.unit_environment(text)) <= {"DOCKER_HOST", "PGDT_HOME"}, unit          # a host setting comes from the host env file
 
@@ -920,6 +984,11 @@ def test_check_with_role_svc_reports_its_units_and_tools_and_enables_no_svc_time
     assert re.search(r"^\+ install -D -m 755 \S+ \S+/home/\.local/bin/flyway$", out, re.M)
     not_done = out[out.index("not done:"):] if "not done:" in out else ""
     assert "7zz" not in not_done and "rclone" not in not_done                    # exit 1 only for what --check would change and the clone
+    for name, (prefix, _, _, _) in OBS_TOOLS.items():                            # decision 0058's binaries: planned, or refused while unpinned
+        if not re.search(rf"^{prefix}_SHA256=(\S*)", SCRIPT, re.M).group(1):
+            assert f"- {name}: this script's table has no pinned version and sha256" in not_done, name
+        else:
+            assert re.search(rf"^\+ mv \S+/{name} \S+/home/\.local/lib/pgdt/{name}$", out, re.M), name
     assert "registry.npmjs.org" not in out and "devcontainer" not in out and "an administrator must run" not in out
     for unit in SVC_UNITS:
         assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
@@ -1150,6 +1219,7 @@ def test_check_of_the_role_prd_plans_its_units_and_the_backup_tools_and_enables_
     assert "summary (check, role prd):" in out
     assert "/7z2606-linux-x64.tar.xz, then check its sha256" in out and "/rclone-v1.75.2-linux-amd64.deb, then check its sha256" in out   # backup_tools
     assert "devcontainers/cli" not in out and "modprobe" not in out                                  # the role user's alone
+    assert "prometheus" not in out and "otelcol" not in out                                          # the role svc's alone
     for unit in PRD_UNITS:
         assert re.search(rf"^\+ install -D -m 644 \S+ \S+/home/\.config/systemd/user/{re.escape(unit)}$", out, re.M), unit
     enabled = set(re.findall(r"^\+ systemctl --user enable --now (\S+)$", out, re.M))
