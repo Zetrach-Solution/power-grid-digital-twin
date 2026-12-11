@@ -167,7 +167,8 @@ def remove_drill(name, volume=False):
         return None if "no such" in err.lower() else f"{' '.join(docker)} inspect {name} failed (exit {r.returncode}): {err.strip()[-300:]}"
     if r.stdout.decode("utf-8", "replace").strip() != THROWAWAY[1]:
         return f"refusing to remove {name}: it does not carry the label {'='.join(THROWAWAY)}, so no drill made it; it is left as it is"
-    rm = [*docker, "rm", *([] if volume else ["-f", "-v"]), name]
+    # a container goes with its anonymous volume (docker rm -f -v); a named volume is removed on its own
+    rm = ["docker", "volume", "rm", name] if volume else ["docker", "rm", "-f", "-v", name]
     r = subprocess.run(rm, capture_output=True, timeout=300)
     if r.returncode != 0:
         return f"{' '.join(rm)} failed (exit {r.returncode}): {r.stderr.decode('utf-8', 'replace').strip()[-300:]}"
