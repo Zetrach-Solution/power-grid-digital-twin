@@ -315,7 +315,8 @@ def test_a_concurrent_statement_with_its_script_configuration_file_passes(tmp_pa
 # #552's rehearsal stopped at migrate_073: has_schema_privilege raises "schema does not exist" on a name, and the warehouse of record has no
 # proprietary since the NDA data left it (#728). A "no access" check holds trivially for a schema that is not there, so it must ask the function
 # only of a schema that exists: inside CASE WHEN to_regnamespace(<name>) IS NULL THEN false ELSE ... END (an AND may be evaluated in any order),
-# or by the schema's oid from pg_namespace, or behind IF EXISTS (... pg_namespace WHERE nspname = <name>) in the same block. A GRANT or REVOKE on
+# or by the schema's oid from pg_namespace, or behind IF EXISTS (... pg_namespace WHERE nspname = <name>) or IF to_regnamespace(<name>) IS NOT
+# NULL THEN (migrate_080's form) in the same block. A GRANT or REVOKE on
 # the schema sits behind that IF EXISTS. A schema a migration needs (a literal other than proprietary, or a column of a declared view) stays
 # unguarded: its absence stops the migration, as it should.
 
@@ -347,7 +348,8 @@ def unguarded_schema_names(sql: str) -> list[str]:
                 continue
             case = re.search(r"\bCASE\s+WHEN\s+to_regnamespace\(\s*" + re.escape(name) + r"\s*\)\s+IS\s+NULL\s+THEN\s+false\b", stmt, re.I)
             exists = _exists_guard(name).search(stmt)
-            if not ((case and case.start() < m.start()) or (exists and exists.start() < m.start())):
+            regns = re.search(r"\bIF\s+to_regnamespace\(\s*" + re.escape(name) + r"\s*\)\s+IS\s+NOT\s+NULL\s+THEN\b", stmt, re.I)
+            if not any(g and g.start() < m.start() for g in (case, exists, regns)):
                 out.append(f"has_schema_privilege({m.group(1)}, {name}, ...) with no guard")
         if f"'{ARCHIVED_SCHEMA}'" in stmt and not re.search(r"\bpg_namespace\b|\bto_regnamespace\(", stmt, re.I):
             out.append(f"a statement naming '{ARCHIVED_SCHEMA}' with no pg_namespace or to_regnamespace")
@@ -387,6 +389,11 @@ def test_every_migration_above_the_warehouse_baseline_guards_a_schema_that_may_n
     ("DO $$\nBEGIN\n  IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'proprietary') THEN\n"
      "    IF has_schema_privilege('r', 'proprietary', 'USAGE') THEN RAISE EXCEPTION 'x'; END IF;\n"
      "    REVOKE ALL ON SCHEMA proprietary FROM r;\n  END IF;\nEND $$;", 0),
+    # migrate_080's form: IF to_regnamespace(<name>) IS NOT NULL THEN, in a DO block
+    ("DO $$\nBEGIN\n  IF to_regnamespace('proprietary') IS NOT NULL THEN\n"
+     "    IF has_schema_privilege('r', 'proprietary', 'USAGE') THEN RAISE EXCEPTION 'x'; END IF;\n  END IF;\nEND $$;", 0),
+    # a call before that IF is not guarded by it
+    ("SELECT 1 WHERE has_schema_privilege('r', 'proprietary', 'USAGE') AND to_regnamespace('proprietary') IS NOT NULL;", 1),
     # what needs no guard: a schema the migration requires, a declared view's column, the name in a comment or a message
     ("SELECT has_schema_privilege('dbt_runner', 'grid', 'USAGE');", 0),
     ("SELECT string_agg(d.nsp, ', ') FROM m079_declared_usage d WHERE NOT has_schema_privilege('dbt_runner', d.nsp, 'USAGE');", 0),
