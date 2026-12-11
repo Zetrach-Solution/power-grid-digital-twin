@@ -1113,7 +1113,7 @@ class FakeResticStore:
         return self.codes[0], self.codes[1], "restic says no" if self.codes[0] else "", "pg_restore: error: bad" if self.codes[1] else ""
 
 
-def _restic_drill(monkeypatch, store, restored, live):
+def _restic_drill(monkeypatch, rstore, restored, live):
     """restic_drill with Docker faked: the image of the running container, the drill copy started and removed by name, and the table counts given."""
     calls = []
     monkeypatch.setattr(d, "docker_answers", lambda: calls.append("docker version"))
@@ -1128,7 +1128,7 @@ def _restic_drill(monkeypatch, store, restored, live):
         marks.append(label)
         return time.monotonic()
 
-    return d.restic_drill(a, step, store=store), calls, marks
+    return d.restic_drill(a, step, store=rstore), calls, marks
 
 
 def _snapshot(hours_ago):
@@ -1140,21 +1140,21 @@ def test_the_restic_drills_argv_restores_from_standard_input_in_its_own_copy_onl
     assert d.restic_restore_argv("airflow") == ["docker", "exec", "-i", "pgdt_airflow_drill", "pg_restore", "-U", "airflow", "-d", "airflow", "--exit-on-error"]
     assert "pgdt_airflow_drill" in d.DRILL_CONTAINERS and "pgdt_airflow_db" not in d.DRILL_CONTAINERS
     assert d.RESTIC_DRILLS["airflow"]["live"] == "pgdt_airflow_db"
-    store = d.restic_store.Store(RESTIC_KEY, repository="/r", restic="/bin/restic")
-    assert store.dump_argv("airflow") == ["/bin/restic", "--repo", "/r", "dump", "latest", "airflow.dump", "--tag", "airflow"]
-    assert RESTIC_KEY not in " ".join(store.dump_argv("airflow"))
+    rstore = d.restic_store.Store(RESTIC_KEY, repository="/r", restic="/bin/restic")
+    assert rstore.dump_argv("airflow") == ["/bin/restic", "--repo", "/r", "dump", "latest", "airflow.dump", "--tag", "airflow"]
+    assert RESTIC_KEY not in " ".join(rstore.dump_argv("airflow"))
 
 
 def test_a_clean_restic_drill_starts_its_copy_from_the_live_image_streams_the_dump_counts_both_sides_and_removes_only_its_copy(monkeypatch, capsys):
-    store = FakeResticStore([_snapshot(3)])
+    rstore = FakeResticStore([_snapshot(3)])
     restored = {"public.dag": 12, "public.task_instance": 900}
     live = {"public.dag": 12, "public.task_instance": 950}
-    rc, calls, marks = _restic_drill(monkeypatch, store, restored, live)
+    rc, calls, marks = _restic_drill(monkeypatch, rstore, restored, live)
     out = capsys.readouterr().out
     assert rc == 0, out
     assert ["docker", "inspect", "--format", "{{.Config.Image}}", "pgdt_airflow_db"] in calls
     assert ("start", "pgdt_airflow_drill", RESTIC_IMAGE, ["POSTGRES_DB", "POSTGRES_PASSWORD", "POSTGRES_USER"]) in calls
-    assert store.consumers == [("airflow", d.restic_restore_argv("airflow"))]
+    assert rstore.consumers == [("airflow", d.restic_restore_argv("airflow"))]
     assert calls.count(("remove", "pgdt_airflow_drill")) == 2 and not [c for c in calls if c[0] == "remove" and c[1] != "pgdt_airflow_drill"]
     assert ("count", "pgdt_airflow_drill") in calls and ("count", "pgdt_airflow_db") in calls
     assert "note: public.task_instance: 50 more rows in the running database" in out
@@ -1170,9 +1170,9 @@ def test_a_clean_restic_drill_starts_its_copy_from_the_live_image_streams_the_du
     ([None], (0, 0), {}, "public.dag: not in the restored copy"),
 ])
 def test_a_failed_restic_drill_says_why_and_still_removes_its_copy(monkeypatch, capsys, snaps, codes, restored, message):
-    store = FakeResticStore([_snapshot(3) for _ in snaps], codes)
+    rstore = FakeResticStore([_snapshot(3) for _ in snaps], codes)
     try:
-        rc, calls, _ = _restic_drill(monkeypatch, store, restored, {"public.dag": 1})
+        rc, calls, _ = _restic_drill(monkeypatch, rstore, restored, {"public.dag": 1})
     except SystemExit as e:                                   # main() prints it as a FAIL line
         assert message in str(e.code)
         return
