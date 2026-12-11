@@ -295,7 +295,7 @@ def copy_file_store(s, folder, stamp, log):
                 f"the tar of the volume {s['volume']} through the read-only mount of {helper} (docker cp {helper}:{DATA})", stdout=f)
     finally:
         try:
-            run(["docker", "rm", "-f", helper], TIMEOUT["docker rm"], f"docker rm of the helper {helper}")
+            run(["docker", "rm", "-f", "-v", helper], TIMEOUT["docker rm"], f"docker rm of the helper {helper}")
         except Failure as e:
             log(f"warning: {e}; remove it with docker rm -f {helper}", err=True)
     try:
