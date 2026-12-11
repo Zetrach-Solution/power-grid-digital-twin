@@ -44,12 +44,18 @@ older than MAX_AGE; the newest full is older than FULL_MAX_AGE (8 days); the rep
 last_archived_time; or archive_mode is not on. It prints the newest full, differential and incremental, the WAL range and the archive's lag.
 On Windows nothing of this changes.
 
+A small store's restic repository (decision 0071) is judged with `--restic <kind>` (airflow): db/restic_store.py reads `restic snapshots --tag
+<kind> --json` in the account's repository with the backups' key, and the check fails when the repository cannot be read, the kind has no
+snapshot, or its newest snapshot is older than MAX_AGE. It prints the newest snapshot's age and the bytes its backup read. Without the
+option nothing of the above changes.
+
 Exit codes: 0 passed, 1 failed, 2 not applicable (the sealed copy and the WSL account's folders are read through the
 Windows host's settings; a non-Windows host with neither --pgbackrest nor PGDT_PITR_CONTAINER gets this, not a FAIL — see verify.py's own
 summary, which counts the two apart).
 
     python governance/check_backup_fresh.py
     python governance/check_backup_fresh.py --pgbackrest pgdt-db       # Linux: the pgBackRest repository of the warehouse of record
+    python governance/check_backup_fresh.py --restic airflow           # Linux: the restic repository's snapshots of a small store
 """
 import datetime as dt
 import hashlib
@@ -501,10 +507,56 @@ def main_pgbackrest(container, now=None, run=None, query=None):
     return 1 if problems else 0
 
 
+def assess_restic(kind, snaps, now):
+    """(problems, lines to print) for the snapshots of `kind` (db/restic_store.py Snapshot tuples, oldest first) at `now` (aware)."""
+    if not snaps:
+        return [f"the restic repository holds no snapshot of {kind}"], []
+    newest = snaps[-1]
+    age = (now - newest.time).total_seconds()
+    size = "an unknown number of" if newest.size is None else f"{newest.size:,}"
+    lines = [f"        {len(snaps)} snapshot(s) of {kind}; newest {newest.id}, {_age(max(0.0, age))} old, {size} bytes read"]
+    if age > MAX_AGE.total_seconds():
+        return [f"the newest snapshot of {kind}, {newest.id}, is {_age(age)} old (limit {MAX_AGE.total_seconds() / 3600:.0f} h)"], lines
+    return [], lines
+
+
+def main_restic(kind, now=None, store=None):
+    """The restic judge of one kind: prints what it saw and returns 0 or 1. `store` is a db/restic_store.py Store (the tests' to give)."""
+    problems, lines, where = [], [], "the restic repository"
+    try:
+        db = str(pathlib.Path(__file__).resolve().parents[1] / "db")
+        if db not in sys.path:
+            sys.path.insert(0, db)
+        import restic_store
+        store = store or restic_store.Store(restic_store.read_key())
+        where = str(store.repository)
+        snaps = store.snapshots(kind)
+    except Exception as e:                                       # a missing key, binary or repository, a refusal or a timeout: a failure, never a pass
+        problems.append(f"the restic repository cannot be read: {e}")
+    else:
+        problems, lines = assess_restic(kind, snaps, now or dt.datetime.now(dt.UTC))
+    print(f"=== restic snapshots of {kind} in {where}")
+    for line in lines:
+        print(line)
+    if not problems:
+        print(f"  PASS  the newest snapshot of {kind} is under {MAX_AGE.total_seconds() / 3600:.0f} h old")
+    for p in problems:
+        print(f"  FAIL  {p}")
+    print(f"\n{'all passed' if not problems else f'{len(problems)} FAILED'}")
+    return 1 if problems else 0
+
+
 def main(is_windows=None, argv=()):
     """is_windows is injected by the tests, so no test has to patch os.name (that changes pathlib for the whole process). `argv` is the
     command line (the entry point passes sys.argv[1:])."""
     sys.stdout.reconfigure(encoding="utf-8")
+    kind = next((a.split("=", 1)[1] if "=" in a else (argv[i + 1] if i + 1 < len(argv) else "") for i, a in enumerate(argv)
+                 if a == "--restic" or a.startswith("--restic=")), None)
+    if kind is not None:
+        if not kind:
+            print("  FAIL  --restic needs a kind (airflow)")
+            return 1
+        return main_restic(kind)
     if is_windows is None:
         is_windows = os.name == "nt"
     if not is_windows:

@@ -29,7 +29,8 @@
 #      for the role user, the devcontainer CLI, unpacked into ~/.local/lib/pgdt/devcontainers-cli and started by ~/.local/bin/devcontainer
 #      with nvm's Node, which a non-interactive shell does not have on PATH; sops and age (age, age-keygen) into ~/.local/bin, for the
 #      units' secrets; for the roles svc and prd, 7zz (7-Zip's own Linux build: the backups' encryption) and rclone (unpacked from its release's
-#      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH; for the role svc, Flyway's command-line
+#      .deb with dpkg-deb, which needs no root) into ~/.local/bin, where the units find them on PATH, and restic (the small stores' backups,
+#      decision 0071: its release's .bz2, decompressed with bzip2) into ~/.local/bin, once its pin is filled in; for the role svc, Flyway's command-line
 #      tool (Community, Linux x64 with its own Java), unpacked into ~/.local/opt/flyway-<version> and started by ~/.local/bin/flyway, for
 #      the release's migration step (governance/host_tasks.py migrate).
 #      Once the account has an age key (~/.config/sops/age/keys.txt, mode 0600, made by the Lead on the host, never by this script),
@@ -45,12 +46,12 @@
 #      folder ~/pgdt/landing/check_results (LANDING_AGE), where its DAGs leave check-result rows for pgdt-prd, the same way.
 #   5. the units of the role: for user, the timers of conf/deploy/host_tasks.yaml user_host_timers, Docker hygiene and the disk budget, and
 #      the services of its user_host_services, the runner pool's scaler, the three staging units and the development database; for svc,
-#      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill) and the services of
+#      the same two timers, the timers of svc_host_timers (the backups, the off-site copy, the restore drill, the restic backup and check) and the services of
 #      svc_host_services (pgdt-db, the warehouse of record, pgdt-airflow-db, pgdt-airflow, pgdt-mlflow); for prd, the same two timers,
 #      the timers of prd_host_timers (the Keycloak, publication and off-site backups, the check results, the availability ping, the restore drill) and the services of
 #      prd_host_services (the three production units and the two Keycloak units). Each unit's text from
 #      governance/host_tasks.py render, written into ~/.config/systemd/user, then each timer the file declares enabled is enabled
-#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill is written disabled; of prd_host_timers the three backups and the check results;
+#      (ROLE_TIMERS: of svc_host_timers the three backups; the restore drill and the two restic timers are written disabled; of prd_host_timers the three backups and the check results;
 #      the availability ping and the restore drill are written disabled). A service is written and never enabled here: RUNBOOK does it,
 #      in "Runner pool on ESI", "Staging on ESI", "Development database on ESI", "Warehouse of record on ESI", "The data platform on
 #      ESI" and "Production on ESI".
@@ -88,6 +89,11 @@ RCLONE_SHA256=efbfe852181f7191eb3c9043ed1ab49c9b2d0ba045c61c926a5da111c939ec5c  
 SEVEN_ZIP_VERSION=26.06                                                            # ip7z/7zip, 7-Zip's own releases; `7zz` prints "7-Zip (z) 26.06 (x64)"
 SEVEN_ZIP_URL=https://github.com/ip7z/7zip/releases/download/$SEVEN_ZIP_VERSION/7z${SEVEN_ZIP_VERSION//./}-linux-x64.tar.xz
 SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e  # the digest GitHub publishes for the release asset 7z2606-linux-x64.tar.xz (1,575,552 bytes)
+# restic (BSD-2-Clause; decision 0071): the release's bzip2-compressed binary. Its pin is the Lead's to fill in from the release's SHA256SUMS
+# (issue #530, Pins); while either value is empty, backup_tools installs no restic and names it in `not done`.
+RESTIC_VERSION=
+RESTIC_URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2
+RESTIC_SHA256=                                                                     # the release's SHA256SUMS, its line for restic_<version>_linux_amd64.bz2
 FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
 FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
 FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
@@ -101,7 +107,7 @@ LANDING_AGE=35d                   # ~/pgdt/landing/check_results, the role svc's
 # a test holds both to the file.
 declare -A ROLE_UNITS=(
   [user]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-runner-scaler.service pgdt-stg-pubdb.service pgdt-stg-api.service pgdt-stg-web.service pgdt-dev-db.service"
-  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
+  [svc]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-warehouse-backup.service pgdt-warehouse-backup.timer pgdt-airflow-db-backup.service pgdt-airflow-db-backup.timer pgdt-offsite-backup.service pgdt-offsite-backup.timer pgdt-warehouse-pitr-full.service pgdt-warehouse-pitr-full.timer pgdt-warehouse-pitr-diff.service pgdt-warehouse-pitr-diff.timer pgdt-warehouse-pitr-incr.service pgdt-warehouse-pitr-incr.timer pgdt-warehouse-pitr-check.service pgdt-warehouse-pitr-check.timer pgdt-restore-drill.service pgdt-restore-drill.timer pgdt-airflow-db-restic.service pgdt-airflow-db-restic.timer pgdt-restic-check.service pgdt-restic-check.timer pgdt-db.service pgdt-airflow-db.service pgdt-airflow.service pgdt-mlflow.service"
   [prd]="pgdt-docker-hygiene.service pgdt-docker-hygiene.timer pgdt-disk-budget.service pgdt-disk-budget.timer pgdt-clone-fetch.service pgdt-clone-fetch.timer pgdt-prd-keycloak-backup.service pgdt-prd-keycloak-backup.timer pgdt-prd-pub-backup.service pgdt-prd-pub-backup.timer pgdt-prd-offsite-backup.service pgdt-prd-offsite-backup.timer pgdt-prd-check-results.service pgdt-prd-check-results.timer pgdt-prd-availability-ping.service pgdt-prd-availability-ping.timer pgdt-prd-restore-drill.service pgdt-prd-restore-drill.timer pgdt-prd-quarantine-expiry.service pgdt-prd-quarantine-expiry.timer pgdt-prd-pubdb.service pgdt-prd-api.service pgdt-prd-web.service pgdt-prd-kcdb.service pgdt-prd-keycloak.service"
 )
 declare -A ROLE_TIMERS=(
@@ -125,6 +131,7 @@ SOPS_BIN="$LOCAL_BIN/sops"
 AGE_BIN="$LOCAL_BIN/age"
 SEVEN_ZIP_BIN="$LOCAL_BIN/7zz"                    # db/archive_warehouse.py finds 7zz on PATH (the roles svc and prd)
 RCLONE_BIN="$LOCAL_BIN/rclone"                    # db/archive_offsite.py runs the rclone on PATH (the roles svc and prd)
+RESTIC_BIN="$LOCAL_BIN/restic"                    # db/restic_store.py runs this one, by its path (the roles svc and prd)
 FLYWAY_DIR="$HOME/.local/opt/flyway-$FLYWAY_VERSION"   # the unpacked archive (the role svc): one folder per version, this script's own
 FLYWAY_BIN="$LOCAL_BIN/flyway"                    # its wrapper: db/flyway/migrate.py runs the flyway on PATH (host_tasks.py migrate)
 AGE_KEY="$HOME/.config/sops/age/keys.txt"         # the account's age key: made by the Lead on the host (RUNBOOK, "Staging on ESI"), never here
@@ -354,6 +361,22 @@ backup_tools() {  # the roles svc and prd: 7zz and rclone into ~/.local/bin, eac
     fi
   fi
   summary+=("rclone:   $RCLONE_VERSION, sha256 from the release's SHA256SUMS, $RCLONE_BIN")
+
+  # restic: the release's .bz2 checked against the pin, then decompressed into place; no pin, no restic
+  if [ -z "$RESTIC_VERSION" ] || [ -z "$RESTIC_SHA256" ]; then
+    failed+=("restic: no pin (RESTIC_VERSION and RESTIC_SHA256 are empty: the release's SHA256SUMS fills them in); nothing was installed")
+    return 0
+  fi
+  have="$("$RESTIC_BIN" version 2> /dev/null | grep -m 1 -o '^restic [0-9.]*' || true)"
+  if [ "$have" = "restic $RESTIC_VERSION" ]; then
+    echo "ok: restic $RESTIC_VERSION ($RESTIC_BIN)"
+  else
+    fetch "$RESTIC_URL" "$work/restic.bz2" sha256 "$RESTIC_SHA256"
+    if [ "$mode" = install ]; then bzip2 -dc "$work/restic.bz2" > "$work/restic"; fi
+    if [ -e "$RESTIC_BIN" ]; then run cp -p "$RESTIC_BIN" "$RESTIC_BIN.before_$stamp"; fi
+    run install -D -m 755 "$work/restic" "$RESTIC_BIN"
+  fi
+  summary+=("restic:   $RESTIC_VERSION, sha256 from the release's SHA256SUMS, $RESTIC_BIN")
 }
 
 flyway_tool() {   # the role svc: Flyway's archive, checked against its pin, unpacked into ~/.local/opt, started by a wrapper in ~/.local/bin
@@ -512,7 +535,7 @@ install_units() {
   done
   summary+=("timers:   pgdt-docker-hygiene.timer (images nothing keeps after 24 h, build cache 20 GB), pgdt-disk-budget.timer (${PGDT_DISK_BUDGET_GB:-$BUDGET_GB} GB by default)")
   if [ "$role" = svc ]; then
-    summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; the four pgdt-warehouse-pitr timers and pgdt-restore-drill written, disabled until the Lead enables them (RUNBOOK, Point-in-time recovery of the warehouse)")
+    summary+=("timers:   pgdt-warehouse-backup (02:00), pgdt-airflow-db-backup (03:15) and pgdt-offsite-backup (04:00) enabled; the four pgdt-warehouse-pitr timers and pgdt-restore-drill written, disabled until the Lead enables them (RUNBOOK, Point-in-time recovery of the warehouse); pgdt-airflow-db-restic (03:45) and pgdt-restic-check (Sunday 05:00) written, disabled until the Lead's first run by hand (RUNBOOK, restic for the small stores)")
     summary+=("services: pgdt-db.service written, enabled by hand once record restore has made its container (RUNBOOK, Warehouse of record on ESI)")
     summary+=("services: pgdt-airflow-db and pgdt-airflow written, enabled by hand (RUNBOOK, The data platform on ESI); pgdt-mlflow written, never enabled")
     return 0
