@@ -2,7 +2,7 @@
 
 - Date: 2026-11-25
 - Decided by: the Lead, under SO-10 A and B (staging deploys itself; the Lead promotes to the members' site) and the project lead's rulings of 2026-11-25 (Linux first, a later AWS move, zero spend). Each slice that opens a one-way door (a credential, a database write that deletes or overwrites, a copy of the databases) waits for the project lead's GO by hash, as SO-10 B keeps it
-- Status: proposed (accepted when the pull request that carries it merges)
+- Status: proposed (accepted when the pull request that carries it merges); amended by 0073 (slice 4's job runs on the target's own account, a read key and token on a service account, S6 closed for pgdt-svc)
 
 ## Context
 

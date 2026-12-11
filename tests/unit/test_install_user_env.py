@@ -396,7 +396,7 @@ def test_the_svc_deploy_units_run_the_one_entry_point_and_are_written_disabled()
     assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in runner and ("Restart", "on-failure") in runner
     for role in ("user", "prd"):
         assert not {"pgdt-svc-reconcile.timer", "pgdt-svc-runner.service"} & set(ht.user_host_units(DECLARED, role)), role
-    assert not [u for role in ht.HOST_ROLES for u in _role_list("ROLE_UNITS", role) if "clone-fetch" in u]
+    assert not [u for role in ht.HOST_ROLES for u in _role_list("ROLE_UNITS", role) if "fetch" in u]
 
 
 def test_the_origin_the_installer_accepts_is_the_one_checkout_clone_accepts():

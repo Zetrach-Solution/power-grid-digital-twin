@@ -1374,24 +1374,62 @@ clone is pinned to one release tag from one source, GitHub, moved by one command
    origin is not GitHub's.
 2. **Read key.** One read-only deploy key per account: `ssh-keygen -t ed25519` on the account, the private key never leaves it, the
    public key added to the repository as read-only by the project lead (by Terraform once #501 lands). No script here makes or places a key.
-3. **Move** to a release tag: `git -C ~/pgdt/repo fetch --tags origin`, then
-   `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>`. It refuses, changing nothing, an
-   origin that is not GitHub's, a name that is not a `conf/deploy/promote.py` tag, a tag the clone does not know or whose commit is not
-   on `origin/main`, and a clone with any change or untracked file (bytecode caches aside). Then it detaches the clone at the tag,
-   rebuilds the environments (`install_linux_env.sh --env`) and imports, in the clone's `.venv`, every repository script the role's units
-   run. Any failure puts the previous commit back and exits 1. Afterwards restart the long-running services (`pgdt-airflow` on
-   `pgdt-svc`) and run `install_user_env.sh --role <role>`, which writes the units of the new tag.
-4. **Back**: `checkout --target clone --role <role> --back` moves to the commit the newest successful move came from.
-5. **Show**: `checkout --target clone --show` says where the clone is and lists the recorded moves. Every run appends one JSON line (UTC
-   time, role, from, to, tag, outcome) to `~/pgdt/logs/clone_checkout.jsonl`.
-6. **The fetch timer.** `pgdt-clone-fetch.timer` runs `git fetch --prune --tags origin` hourly, niced, so a new tag is already in the
-   clone. It never moves the checkout. It is written disabled; enable it once the origin is GitHub's and the key reads it:
-   `systemctl --user enable --now pgdt-clone-fetch.timer`.
-7. **A pinned clone under `sync_clone.sh`.** The DAGs of `pgdt-svc` run `orchestration/wsl/sync_clone.sh`. On a clone detached at the
+3. **The move** is `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>`. On
+   `pgdt-svc` nobody runs it by hand: `deploy` calls it (next section). It refuses, changing nothing, an origin that is not GitHub's, a
+   name that is not a `conf/deploy/promote.py` tag, a tag the clone does not know or whose commit is not on `origin/main`, and a clone
+   with any change or untracked file (bytecode caches aside). Then it detaches the clone at the tag, rebuilds the environments
+   (`install_linux_env.sh --env`) and imports, in the clone's `.venv`, every repository script the role's units run. Any failure puts
+   the previous commit back and exits 1. There is no `--back`: a rollback is a redeploy of the previous recorded target.
+4. **Show**: `checkout --target clone --show` says where the clone is and lists the recorded moves. Every run appends one JSON line (UTC
+   time, role, from, to, tag, outcome, and the trigger of a deploy) to `~/pgdt/logs/clone_checkout.jsonl`.
+5. **A pinned clone under `sync_clone.sh`.** The DAGs of `pgdt-svc` run `orchestration/wsl/sync_clone.sh`. On a clone detached at the
    commit of the newest successful record line it moves nothing, checks and rebuilds the environments as usual, and prints
    `[sync] pinned at <tag> (<commit>)`. Detached anywhere else it refuses (exit 3); on `main` (the WSL host) it is unchanged.
 
-Move `pgdt-svc` outside 01:45-07:00 Tokyo time with no DAG running. Moving to new tags automatically is not done here (S6, #497).
+### Deploying to an ESI account
+
+Decision 0073. What `pgdt-svc` runs is the target of the newest `data-platform` production deployment record (`promote.py
+current_target()`); nothing else names one. One command puts the account there, and two triggers call it:
+
+```bash
+~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py deploy --role svc --trigger job|timer
+```
+
+At the target it prints `in sync` and exits 0. Otherwise it waits, holding nothing, until the time is outside 01:45-07:00 Tokyo time and
+no DAG run is running or queued; then `git fetch --prune --tags origin`, the move of step 3 above, and from the moved clone's own code
+`install_user_env.sh --role svc`, `host_tasks.py migrate`, `systemctl --user restart pgdt-airflow.service` and Airflow's health endpoint
+on the loopback. A failure after the move puts the previous commit back with its units and restarts Airflow on it; the release's applied
+migrations stay (Flyway goes forward only, which is why migrations are expand-only). It exits 1 then, 2 when it refused before moving
+anything.
+
+- **The deploy job** (`deploy-svc` of `promote.yml`, after `record`, in the environment `production`) runs on the **deploy runner**
+  `pgdt-svc`, registered under that account: the unit `pgdt-svc-runner.service` (`runsvc.sh` of `~/actions-runner`). It deploys, then
+  records the outcome with `promote.py finish`. The only person's act is the `promote` dispatch and the environment's approval.
+- **The reconcile timer** `pgdt-svc-reconcile.timer` runs the same command hourly at :10 with `--trigger timer`. When the job missed a
+  target (the runner was down past GitHub's 24-hour queue) it applies it and exits 3 with `applied by the fallback`, so the unit is
+  failed and `systemctl --user --failed` shows it; any other failure fails it too. The next run says `in sync`. It has no Healthchecks
+  check yet: the free plan's 20 checks are all declared.
+- **The hook.** `~/actions-runner/.env` holds
+  `ACTIONS_RUNNER_HOOK_JOB_STARTED=/home/pgdt-svc/pgdt/repo/orchestration/host/deploy_runner_hook.sh`. The runner runs it before every
+  job and fails any job that is not `promote.yml` on `main` of this repository, started by `workflow_dispatch` or `workflow_run`.
+  Try it: `GITHUB_EVENT_NAME=pull_request bash ~/pgdt/repo/orchestration/host/deploy_runner_hook.sh` exits 1.
+- **Rollback**: dispatch `promote.yml` with `rollback`. It records the previous successful target, and the same deploy job moves the
+  account there; the timer then says `in sync`.
+
+Setting it up, once, by the Lead (the project lead's ruling of 2026-12-11 approves it in principle):
+
+1. **Register the runner** as `pgdt-svc`: a registration token for this repository (Settings > Actions > Runners, repository admin),
+   then `cd ~/actions-runner && ./config.sh --url https://github.com/Zetrach-Solution/power-grid-digital-twin --token <token>
+   --labels pgdt-svc --runnergroup <group> --unattended`. The runner group is its own, restricted to this repository and to the
+   selected workflow `.github/workflows/promote.yml@refs/heads/main` (an organisation owner sets it). Write the hook line above into
+   `~/actions-runner/.env`.
+2. `install_user_env.sh --role svc` writes both units; it enables neither. Start the runner:
+   `systemctl --user enable --now pgdt-svc-runner.service`.
+3. **The read token** (deployments and contents: read) in a file of mode 0600, named by the host setting
+   `PGDT_DEPLOY_READ_TOKEN_FILE` in `~/.config/pgdt/host.env`; the read-only deploy key of step 2 above lets the fetch through. Then
+   `systemctl --user enable --now pgdt-svc-reconcile.timer`.
+4. The first deploy after this change is the account's own: the clone must already hold `host_tasks.py deploy`, so move it once to a
+   tag that has it with the move of step 3 above, then run `deploy --role svc --trigger timer` and expect `in sync`.
 
 ## Development environment (WSL) (2026-12-01)
 
