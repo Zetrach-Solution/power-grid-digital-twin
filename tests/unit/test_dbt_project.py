@@ -22,7 +22,7 @@ import api_exposures as ax  # noqa: E402
 # password file or the real repository through one of them, so every test starts without them and sets what it needs itself. The two host settings
 # (dt/paths.py) start at stand-in values outside the repository, which no host has; the host's own env file is never read (conftest.py).
 _OUTSIDE_SETTINGS = ("PGDT_REPO", "PGDT_PYTHON", "PGDT_DBT", "PGDT_DAG_STATE_DIR", "PGDT_STATE_DIR", "PGDT_DBT_PASSWORD_FILE",
-                     "DBT_HOST", "DBT_PORT", "DBT_USER", "DBT_DBNAME", "DBT_PROFILES_DIR", "DBT_ENV_SECRET_PASSWORD")
+                     "DBT_HOST", "DBT_PORT", "DBT_DBNAME", "DBT_PROFILES_DIR", "DBT_ENV_SECRET_PASSWORD")
 STAND_IN_STATE_DIR = "/srv/pgdt_state"
 STAND_IN_PASSWORD_FILE = "/srv/secrets/dbt_runner_password.txt"
 
@@ -55,11 +55,31 @@ def test_the_profile_is_environment_only_and_has_a_dev_default_and_a_prod_target
     assert pins["target_schemas"] == {"dev": "dbt_dev", "prod": "dbt_prod"}       # the guard's pins say the same: the two targets that build
     assert pins["ci_target"]["schema"] == "dbt_ci"                                 # the ci target builds nothing (below)
     for name in ("dev", "prod"):
-        for key in ("host", "port", "user", "password", "dbname"):
+        for key in ("host", "port", "password", "dbname"):
             assert "env_var(" in str(prof["outputs"][name][key]), f"{name}: {key} must come from the environment"
     dev, prod = prof["outputs"]["dev"], prof["outputs"]["prod"]
-    assert {k: v for k, v in dev.items() if k != "schema"} == {k: v for k, v in prod.items() if k != "schema"}   # the same server and role: only the schema differs
+    same = lambda out: {k: v for k, v in out.items() if k not in ("schema", "user")}   # noqa: E731
+    assert same(dev) == same(prod)                                      # the same server: only the schema and the login differ
     assert "pgdt-db" not in _text("profiles.yml").replace("# ", "") and "lab_database" not in _text("profiles.yml").replace("# ", "")  # no database name written in
+
+
+def test_each_target_logs_in_as_its_own_role_and_only_the_prod_targets_owns_dbt_prod():
+    """#808 (db/migrate_081): the dev target's login holds nothing on dbt_prod, so the database itself refuses a dev session's write there. The roles
+    are written in, as the ci target's is, and are the ones dbt/grants.yml names."""
+    prof = yaml.safe_load(_text("profiles.yml"))["pgdt"]["outputs"]
+    grants = yaml.safe_load(_text("grants.yml"))
+    assert prof["dev"]["user"] == "dbt_dev_runner" == grants["dev_role"]
+    assert prof["prod"]["user"] == "dbt_runner" == grants["role"]
+    assert grants["owns_schema_by_migration"] == {"061": prof["prod"]["schema"]} and grants["dev_schema_by_migration"] == {"081": prof["dev"]["schema"]}
+
+
+def test_no_file_of_dbt_or_orchestration_reads_dbt_user():
+    """Each target names its own login (above): the environment variable DBT_USER is read nowhere, and no DAG sets it."""
+    for root in (DBT, REPO / "orchestration", REPO / "conf" / "deploy", REPO / "governance"):
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix in (".py", ".yml", ".yaml", ".sql", ".md", ".sh", ".template") and ".venv" not in path.parts \
+                    and "dbt_packages" not in path.parts and "target" not in path.parts:
+                assert "DBT_USER" not in path.read_text(encoding="utf-8", errors="replace"), path
 
 
 def test_the_ci_target_is_the_read_only_role_with_the_jobs_connection_and_no_password_of_its_own():
@@ -261,7 +281,7 @@ def test_the_dag_pins_the_environment_and_calls_the_dbt_venv_only():
         assert env["DT_DB_CONTAINER"] == "pgdt-db" and "DT_DB_CONTAINER" in env["WSLENV"]       # the dt/db route of due and confirm_fresh: the development database only
         assert env["DBT_PROFILES_DIR"].endswith("/dbt")
         assert ".exe" not in t.kw["bash_command"]
-        assert env["DBT_PORT"] == RECORD_PORT and env["DBT_USER"] == "dbt_runner" and env["DBT_DBNAME"] == "lab_database"
+        assert env["DBT_PORT"] == RECORD_PORT and env["DBT_DBNAME"] == "lab_database" and "DBT_USER" not in env   # the login is the profile's
     for name in DBT_TASKS:
         assert tasks[name].kw["skip_on_exit_code"] is None and "/dbt/.venv/bin/dbt" in tasks[name].kw["bash_command"]
     assert tasks["confirm_fresh"].kw["skip_on_exit_code"] is None                                       # no task skips the run

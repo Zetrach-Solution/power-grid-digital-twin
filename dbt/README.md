@@ -38,16 +38,19 @@ which rewrites the lock.
 
 ## Running it
 
-Connection comes from the environment only: `DBT_PORT`, `DBT_USER`, `DBT_ENV_SECRET_PASSWORD`, `DBT_DBNAME`
-(`DBT_HOST` defaults to 127.0.0.1 and must be local). `DBT_PROFILES_DIR` is this folder.
+Connection comes from the environment: `DBT_PORT`, `DBT_ENV_SECRET_PASSWORD`, `DBT_DBNAME`
+(`DBT_HOST` defaults to 127.0.0.1 and must be local). `DBT_PROFILES_DIR` is this folder. The login role is
+not a setting: each target names its own in `profiles.yml` (below).
 
 **The password has two routes.** By hand, export `DBT_ENV_SECRET_PASSWORD` yourself; the `DBT_ENV_SECRET_` prefix is dbt's own convention, so dbt keeps the value out of its logs. In the Airflow DAG `pgdt_dbt` the value is read at run time from the file named by `PGDT_DBT_PASSWORD_FILE` (the Secrets folder) and **an exported `DBT_ENV_SECRET_PASSWORD` is ignored**: the DAG pins it empty so nothing inherited from the scheduler can be used. If that file is missing, unreadable or empty, the task stops before dbt starts, saying so.
 
 **Two targets** (`profiles.yml`, dbt's development and production pattern). `dev` is the default: a run with no `--target`
 builds `dbt_dev`, and that is what an agent's manual run uses. `prod` builds `dbt_prod`, the schema production objects read
 (`public_data.input_coverage`, migrate_062; `canonical.station_features`, migrate_063; `canonical.substation_mesh`, migrate_064; `canonical.mesh_city_map`, `staging.fit_pv_city_solar` and `public_data.pv_mesh_1km`, migrate_066; `grid.pv_capacity_cell`, `grid.substation_pv_area_weighted`, `grid.pv_rollup_report` and `grid.pv_rollup_movement`, migrate_067; `grid.crosswalk_utility_area` and `grid.pv_cell_weight`, migrate_069; `canonical.substation_pv`, the engine's PV input, migrate_070; `canonical.source_catalog`, from the seed, migrate_071), and only the Airflow DAG `pgdt_dbt` runs it: the guard refuses `--target prod`
-unless `AIRFLOW_CTX_DAG_ID`, which Airflow sets for each task, is that DAG's id. The two targets share the server, the role and
-the password; only the schema differs, pinned in `dbt_project.yml` (var `target_schemas`).
+unless `AIRFLOW_CTX_DAG_ID`, which Airflow sets for each task, is that DAG's id. The two targets share the server; the schema,
+pinned in `dbt_project.yml` (var `target_schemas`), and the login differ. `dev` logs in as `dbt_dev_runner`, which holds nothing on
+`dbt_prod`, so the database itself refuses a dev session's write there; `prod` logs in as `dbt_runner`, which owns `dbt_prod`
+(`db/migrate_081_dbt_target_roles.sql`). Each login has its own password.
 
 ```bash
 dbt deps                                                                   # the locked packages
@@ -103,8 +106,9 @@ reads only what is granted, and a unit test holds the grants equal to the declar
 ## Where it writes: one schema per target, and nothing else
 
 `dbt_dev` (migrate_030), `dbt_prod` (migrate_061) and the role below are created by Platform migrations,
-not by this project: the role holds no CREATE on the database, so dbt cannot make a schema itself. Both
-are owned by `dbt_runner` and closed to every other role. Promoting a model to replace a `canonical`
+not by this project: neither login holds CREATE on the database, so dbt cannot make a schema itself. Both
+schemas are owned by `dbt_runner`; since migrate_081 the dev target's login, `dbt_dev_runner`, creates in `dbt_dev`
+and owns every model there, and holds nothing on `dbt_prod`. Both are closed to every other role. Promoting a model to replace a `canonical`
 table is a separate decision, and it moves that model's ownership to Platform.
 
 **Production reads the prod target; Platform owns the name readers read** (decided by Platform for
@@ -155,7 +159,9 @@ The frozen Windows warehouse has the same database name as the warehouse of reco
 
    **The password and the login.** The migration creates `dbt_runner` without a password. On the warehouse
    of record, `record restore` sets it from the file `dbt_runner` in `~/.config/pgdt/db` of `pgdt-svc`, and
-   `pg_hba.conf` admits `dbt_runner` alone over TCP, by scram-sha-256 (RUNBOOK, "Warehouse of record on
+   `pg_hba.conf` admits `dbt_runner` over TCP, by scram-sha-256, beside the dev target's `dbt_dev_runner`
+   (made through Flyway by migrate_081; the Lead sets its password from the file `dbt_dev_runner` in the
+   same folder) and the roles of `TCP_ROLE_LINES` in `db/dev_database.py` (RUNBOOK, "Warehouse of record on
    ESI"). That holds from outside the container only: the local socket inside it is as the image made it,
    so anyone who can `docker exec` into `pgdt-db` as `pgdt-svc` can act as any role with no password, the
    same reach as that account. The role limits what a dbt run reads and writes; it is not a barrier
@@ -199,9 +205,20 @@ The charter limits what dbt writes; the grants limit what it reads.
    **The layer role.** Since `db/migrate_079_transform_layer.sql` (decision 0065) the privileges
    `grants.yml` lists are held by `pgdt_transform`, the transform layer's NOLOGIN group role
    (`layer_role` in the file), and not by `dbt_runner` itself. `dbt_runner` joins it `WITH INHERIT TRUE`,
-   so it reads through the layer role without `SET ROLE` although it is NOINHERIT, and it is the
-   layer role's only member. What stays on `dbt_runner`: ownership of `dbt_dev` and `dbt_prod` (and of
-   every model built there), the login, the connection limit, the statement timeout and the row policy
-   of migration 048. What dbt may read is unchanged: the migration compares everything `dbt_runner`
+   so it reads through the layer role without `SET ROLE` although it is NOINHERIT. What stays on
+   `dbt_runner`: ownership of `dbt_prod` (and of every model built there), the login, the connection
+   limit and the statement timeout. Migration 079 changed no access: it compares everything `dbt_runner`
    can do before and after the move, and asserts that it can read exactly what `grants.yml` declares.
    A later grant for dbt goes to `pgdt_transform`, never to `dbt_runner`.
+
+   **One login per target.** Since `db/migrate_081_dbt_target_roles.sql` the dev target logs in as
+   `dbt_dev_runner` (`dev_role` in `grants.yml`) and the prod target as `dbt_runner`. Both join
+   `pgdt_transform` `WITH INHERIT TRUE`, so both read exactly the same sources, and the register's row
+   policy names the layer role (`p_sub_pgdt_transform_read`, in place of migration 048's). `dbt_dev_runner`
+   has `USAGE` and `CREATE` on `dbt_dev` and owns every model built there; it holds nothing on `dbt_prod`.
+   `dbt_runner` owns `dbt_prod` and owns nothing in `dbt_dev`; the schema `dbt_dev` itself stays its own,
+   since PostgreSQL changes a schema's owner only for a role with `CREATE` on the database (the migration's
+   header). `dbt_dev_runner` has `connection_limit 2` and the 15-minute statement timeout, as `dbt_runner` has.
+   Its password is the file `dbt_dev_runner` in `~/.config/pgdt/db` of `pgdt-svc` (mode 600); a dev run
+   exports that file's value as `DBT_ENV_SECRET_PASSWORD`. The DAG's password file, `PGDT_DBT_PASSWORD_FILE`,
+   stays `dbt_runner`'s.

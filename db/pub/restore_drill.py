@@ -47,7 +47,7 @@ The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; th
 With --rehearse-handover (decision 0064, #552's rehearsal; by hand, never by the timer), and only when the copy came back whole, the Flyway handover is then
 rehearsed on the copy, which keeps the warehouse of record's system_identifier, so handover_warehouse.sql and the migrations' pins accept it:
   6. run db/flyway/handover_warehouse.sql as the copy's superuser in one transaction, and count what pgdt_migrator owns per schema afterwards;
-  7. admit pgdt_migrator and pgdt_engine over TCP in the copy's pg_hba.conf, the record's (record_hba.sh), with production's own step:
+  7. admit pgdt_migrator, pgdt_engine and dbt_dev_runner over TCP in the copy's pg_hba.conf, the record's (record_hba.sh), with production's own step:
      db/dev_database.py's admit_tcp_roles, which `archive_warehouse.py record admit-tcp-roles` runs on pgdt-db (the lines before the reject,
      a reload, a read-back);
   8. give pgdt_migrator a random throwaway password, on the copy only (made here, never printed, never on a command line, not logged by the copy's server);
@@ -921,8 +921,8 @@ def flyway_argv(command, location, target="warehouse"):
 
 def admit_tcp_roles():
     """The pg_hba.conf step on the copy, by production's own code (db/dev_database.py's admit_tcp_roles, which `archive_warehouse.py record
-    admit-tcp-roles` runs on pgdt-db): the restored data folder carries the record's pg_hba.conf, which may reject pgdt_migrator and
-    pgdt_engine over TCP. Its statements run in the copy's own read-only superuser session (wh_sql), where production's go through dt.db's
+    admit-tcp-roles` runs on pgdt-db): the restored data folder carries the record's pg_hba.conf, which may reject pgdt_migrator,
+    pgdt_engine and dbt_dev_runner over TCP. Its statements run in the copy's own read-only superuser session (wh_sql), where production's go through dt.db's
     logged superuser route."""
     try:
         return dd.admit_tcp_roles(dd.Docker("docker"), WH_DRILL, lambda line, err=False: print("   " + line, flush=True), lambda sql: wh_sql(WH_DRILL, sql))
@@ -958,7 +958,7 @@ def rehearse_handover(step, target="warehouse"):
     t = step(f"{handover.name} as {r['user']}, one transaction: pgdt_migrator owns " + (", ".join(f"{s} {n}" for s, n in sorted(owned.items())) or "nothing"), t)
     if r["admit_tcp"]:
         admit_tcp_roles()
-        t = step(f"pg_hba.conf admits {flyway_migrate.MIGRATOR_ROLE} and pgdt_engine over TCP (dev_database.admit_tcp_roles, "
+        t = step(f"pg_hba.conf admits {flyway_migrate.MIGRATOR_ROLE}, pgdt_engine and {dd.DBT_DEV_ROLE} over TCP (dev_database.admit_tcp_roles, "
                  f"production's `record admit-tcp-roles`)", t)
     password = secrets.token_urlsafe(32)
     wh_write(PASSWORD_SQL, "the throwaway password of pgdt_migrator", secret=password, env={FLYWAY_PASSWORD_ENV: password}, target=target)

@@ -42,8 +42,9 @@ engine's Python; `confirm_fresh` runs the engine's Linux Python, which reads pgd
 dt/db as the default read-only role (DT_DB_CONTAINER pinned to it). Like pgdt_verify, no task runs
 through Windows interop (decision 0009).
 
-**Where it writes.** The connection is DBT_PORT (default 15432, the warehouse of record's port, dbt's `pinned_port`), DBT_USER (dbt_runner) and DBT_DBNAME
-(lab_database), each overridable from the scheduler's environment; DBT_HOST defaults to 127.0.0.1.
+**Where it writes.** The connection is DBT_PORT (default 15432, the warehouse of record's port, dbt's `pinned_port`) and DBT_DBNAME
+(lab_database), each overridable from the scheduler's environment; DBT_HOST defaults to 127.0.0.1. The prod target logs in as
+dbt_runner, which dbt/profiles.yml names.
 None of them is a secret. Before any model, `dbt/macros/guards.sql` refuses any server but the warehouse of record, a
 schema other than the target's own (`dbt_prod` here), and a non-local host. DT_DSN and ALLOW_DB_WRITE are pinned empty so
 neither arrives from whoever started Airflow (the same pins as pgdt_verify).
@@ -129,7 +130,6 @@ ENV = {
     "BASH_ENV": "",
     "WSLENV": ":".join(PINNED),
     "DBT_PORT": os.environ.get("DBT_PORT") or "15432",
-    "DBT_USER": os.environ.get("DBT_USER") or "dbt_runner",
     "DBT_DBNAME": os.environ.get("DBT_DBNAME") or "lab_database",
     "DBT_ENV_SECRET_PASSWORD": "",
 }  # pinned empty: only the file below can supply it, never the scheduler's environment

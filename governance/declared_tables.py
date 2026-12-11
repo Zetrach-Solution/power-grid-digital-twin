@@ -105,7 +105,7 @@ CATALOGUE_PARAMS = (sorted(OUT_OF_SCOPE_SCHEMAS), len(SYSTEM_PREFIX), SYSTEM_PRE
 # (pinned_port in dbt/dbt_project.yml), never typed here. The guard is unchanged, and a run, build or seed still meets every check.
 PARSE_ENV = {"DBT_PROFILES_DIR": ".", "DBT_HOST": "127.0.0.1",
              "DBT_PORT": re.search(r"^\s+pinned_port:\s*(\d+)\s*$", (ROOT / "dbt" / "dbt_project.yml").read_text(encoding="utf-8"), re.M).group(1),
-             "DBT_USER": "parse_only", "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
+             "DBT_ENV_SECRET_PASSWORD": "", "DBT_DBNAME": "parse_only"}
 DBT_RESOURCES = ("model", "seed", "snapshot")          # what dbt builds; a test or an operation builds no relation
 
 

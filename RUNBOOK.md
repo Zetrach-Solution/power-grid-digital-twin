@@ -2465,9 +2465,14 @@ docker exec pgdt-db psql -h 127.0.0.1 -U postgres -d postgres -c 'select 1'   # 
 
 The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; the extensions; <n>
 rows in <the register>` and `pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; TCP admits
-dbt_runner, pgdt_migrator and pgdt_engine alone, by scram-sha-256`. The 14 are the restored warehouse's; migrate_078's and migrate_080's
-policies come later, through Flyway. A record restored earlier printed `TCP admits dbt_runner alone` or `dbt_runner and pgdt_migrator
-alone`; the lines it lacks come from `record admit-tcp-roles` ("Migrations through Flyway").
+dbt_runner, pgdt_migrator, pgdt_engine and dbt_dev_runner alone, by scram-sha-256`. The 14 are the restored warehouse's; migrate_078's,
+migrate_080's and migrate_081's policy changes come later, through Flyway. A record restored earlier printed `TCP admits dbt_runner alone`,
+`dbt_runner and pgdt_migrator alone` or `dbt_runner, pgdt_migrator and pgdt_engine alone`; the lines it lacks come from `record
+admit-tcp-roles` ("Migrations through Flyway").
+
+The dev target's login, `dbt_dev_runner` (migrate_081), is set the same way as `dbt_runner` once Flyway has made it: its password from the
+file `dbt_dev_runner` in `~/.config/pgdt/db` of `pgdt-svc` (mode 600), by `ALTER ROLE dbt_dev_runner PASSWORD ...` as `pgdt_migrator`, and
+its pg_hba.conf line, `host all dbt_dev_runner all scram-sha-256`, by `record admit-tcp-roles`, then `select pg_reload_conf()`.
 
 **Exact row counts of the five largest tables, equal on both sides.** On the Windows host (Git Bash, the warehouse's container in
 `DT_DB_CONTAINER`), the five largest tables of the allowed schemas become five count queries, `top5.sql` (table names only), which run there

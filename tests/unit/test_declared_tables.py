@@ -313,7 +313,7 @@ def _stand_in_dbt(tmp_path, monkeypatch, fail=None):
         if cmd[1] == "parse":
             target = pathlib.Path(cmd[cmd.index("--target-path") + 1])
             (target / "manifest.json").write_text('{"nodes": {}}', encoding="utf-8")
-        assert cwd == str(tmp_path / "dbt") and env["DBT_USER"] == "parse_only" and env["DBT_LOG_PATH"]
+        assert cwd == str(tmp_path / "dbt") and env["DBT_DBNAME"] == "parse_only" and env["DBT_LOG_PATH"]
         return subprocess.CompletedProcess(cmd, 1 if cmd[1] == fail else 0, "", "no package")
 
     monkeypatch.setattr(dtb.subprocess, "run", fake_run)

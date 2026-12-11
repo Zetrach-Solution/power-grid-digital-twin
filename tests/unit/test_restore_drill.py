@@ -836,7 +836,7 @@ def test_the_rehearsal_admits_the_tcp_roles_in_pg_hba_with_productions_step_afte
     assert docker.order.index("reload") < docker.order.index("info"), "before Flyway's first command"
     assert docker.hba == "\n".join([*HBA_BEFORE[:2], *d.dd.TCP_ROLE_LINES[1:], HBA_BEFORE[2]]) + "\n"
     out = capsys.readouterr().out
-    assert "pg_hba.conf admits pgdt_migrator and pgdt_engine over TCP" in out and "read back through pg_hba_file_rules in pgdt_wh_drill" in out
+    assert "pg_hba.conf admits pgdt_migrator, pgdt_engine and dbt_dev_runner over TCP" in out and "read back through pg_hba_file_rules in pgdt_wh_drill" in out
     assert d.dd.TCP_ROLE_LINES[1].split()[2] == d.flyway_migrate.MIGRATOR_ROLE, "the line names the role Flyway runs as"
     hba_calls = [c for c, _ in docker.calls if "cat" in c or d.dd.HBA_WRITE in c]
     assert len(hba_calls) == 2 and all(d.WH_DRILL in c and WH_LIVE not in c for c in hba_calls), "only the copy's pg_hba.conf is read or written"
