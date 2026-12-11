@@ -95,18 +95,18 @@ SEVEN_ZIP_SHA256=2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62
 # (issue #530, Pins); while either value is empty, backup_tools installs no restic and names it in `not done`.
 RESTIC_VERSION=0.20.0
 RESTIC_URL=https://github.com/restic/restic/releases/download/v$RESTIC_VERSION/restic_${RESTIC_VERSION}_linux_amd64.bz2
-RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7     # the release's SHA256SUMS, its line for restic_<version>_linux_amd64.bz2
+RESTIC_SHA256=0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7  # restic_0.20.0_linux_amd64.bz2 in https://github.com/restic/restic/releases/download/v0.20.0/SHA256SUMS
 FLYWAY_VERSION=13.13.0                                                             # Flyway Community (Apache-2.0); the Linux x64 archive bundles its own Java runtime
 FLYWAY_URL=https://github.com/flyway/flyway/releases/download/flyway-$FLYWAY_VERSION/flyway-commandline-$FLYWAY_VERSION-linux-x64.tar.gz
 FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e     # the digest GitHub shows for the asset flyway-commandline-13.13.0-linux-x64.tar.gz of the release flyway-13.13.0
 # Prometheus and otelcol-contrib (the role svc, decision 0058): not pinned yet. Each pin is the newest stable release on the day it is set, and
 # its sha256 is copied from that release's own published checksums file; until both are set, observability_tools installs nothing and says so.
-PROMETHEUS_VERSION=                                                                # prometheus/prometheus, a v3 release
+PROMETHEUS_VERSION=3.16.0                                                                # prometheus/prometheus, a v3 release
 PROMETHEUS_URL=https://github.com/prometheus/prometheus/releases/download/v$PROMETHEUS_VERSION/prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz
-PROMETHEUS_SHA256=                                                                 # from the release's sha256sums.txt, its line for prometheus-<version>.linux-amd64.tar.gz
-OTELCOL_VERSION=                                                                   # open-telemetry/opentelemetry-collector-releases, the contrib distribution
+PROMETHEUS_SHA256=68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  # prometheus-3.16.0.linux-amd64.tar.gz in https://github.com/prometheus/prometheus/releases/download/v3.16.0/sha256sums.txt
+OTELCOL_VERSION=0.166.0                                                                   # open-telemetry/opentelemetry-collector-releases, the contrib distribution
 OTELCOL_URL=https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz
-OTELCOL_SHA256=                                                                    # from the release's opentelemetry-collector-releases_otelcol-contrib_checksums.txt, its line for otelcol-contrib_<version>_linux_amd64.tar.gz
+OTELCOL_SHA256=928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391  # otelcol-contrib_0.166.0_linux_amd64.tar.gz in https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v0.166.0/otelcol-contrib_0.166.0_linux_amd64.tar.gz.sha256
 
 BUDGET_GB=500                     # the disk budget's default; the unit pgdt-disk-budget.service sets the same (a test holds them equal)
 SETUP_AGE=14d                     # ~/pgdt/setup, a scratch area
