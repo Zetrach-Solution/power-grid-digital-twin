@@ -229,3 +229,22 @@ def test_the_golden_pins_are_read_at_head_and_only_under_the_lf_rule(tmp_path):
     (golden / "fy2024.json").write_text('{"_meta": {"inputs_hash_rule": "lf"}, "inputs_sha256": {"a": "1"}}\n', encoding="utf-8")
     _git(repo, "commit", "-q", "-am", "lf")
     assert rc.golden_pins(repo) == {"a": "1"}
+
+
+def test_a_path_of_record_linked_out_of_the_root_keeps_its_pin_key(tmp_path):
+    """The private data root may be mounted by a link under artifacts/out: the pin key is the path as named, not where the link points."""
+    import pytest
+
+    from dt.registry.fingerprint import file_sha256
+
+    root = tmp_path / "repo"
+    (root / "artifacts").mkdir(parents=True)
+    private = tmp_path / "private"
+    private.mkdir()
+    try:
+        (root / "artifacts" / "out").symlink_to(private, target_is_directory=True)
+    except OSError:
+        pytest.skip("this host cannot make a symbolic link")
+    rebuilt = _files(tmp_path / "scratch", **{"a.csv": "x,1\n"})
+    pins = {"artifacts/out/a.csv": file_sha256(rebuilt / "a.csv", "lf")}
+    assert rc.compare_pinned({root / "artifacts" / "out" / "a.csv": rebuilt / "a.csv"}, pins, root) == []

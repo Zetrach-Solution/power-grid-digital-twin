@@ -26,6 +26,7 @@ Some objects of record are database tables, not committed files. For those,
 import atexit
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -160,7 +161,8 @@ def compare_pinned(outputs, pins, root):
         if new_path.resolve() == old_path.resolve():
             problems.append((name, "written over the file of record, not into scratch"))
             continue
-        rel = old_path.resolve().relative_to(pathlib.Path(root).resolve()).as_posix()
+        # the key is the path as named, never resolved: the private data root may be reached through a link out of `root`
+        rel = pathlib.Path(os.path.relpath(old_path, root)).as_posix()
         pin = pins.get(rel)
         got = file_sha256(new_path, "lf")
         if got is None:
