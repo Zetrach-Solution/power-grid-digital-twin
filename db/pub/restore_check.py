@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
-"""Restore check for the publication database: dump it, restore the dump into a throwaway container on a second port, prove the restored copy.
+"""Restore check for the publication database: dump it, restore the dump into a throwaway container with no network, prove the restored copy.
 
-    DT_PUB_CONTAINER=pgdt_pub python db/pub/restore_check.py [--run-id RUN] [--require-key-numbers] [--results-jsonl PATH]
+    DT_PUB_CONTAINER=pgdt_pub python db/pub/restore_check.py [--run-id RUN] [--require-key-numbers] [--key-numbers {file,source}] [--results-jsonl PATH]
 
 Steps (each prints one line):
   1. pg_dump -Fc of the schemas pub, metadata and tenancy of database pgdt_pub from the source container (read-only; the image adds PostGIS schemas of its own, which are not content).
-  2. a throwaway container (pgdt_pub_restore_check, 127.0.0.1:55498, no volume, removed at the end) is started from the source container's image.
+  2. a throwaway container (pgdt_pub_restore_check, --network none, no published port, no volume, removed at the end) is started from the source container's
+     image; every command reaches it through docker exec and docker cp.
   3. the four roles are created from db/pub/grants.yml (roles live outside a database dump), then the dump is restored.
   4. the restored copy is compared with the source: the same migrations recorded (names and hashes) and the same table privileges for every pub_* role.
      (migrate_pub_003 can no longer be re-applied to a copy: later migrations moved tables it names.)
-  5. docs/key_numbers.json is flattened and compared with pub.key_number for the run (--run-id; the newest run that has key numbers when none is named). An empty key_number table is reported as "not compared",
-     and it is a failure only with --require-key-numbers (the build that fills it comes later).
+  5. pub.key_number of the restored copy for the run (--run-id; the newest run that has key numbers when none is named) is compared with a reference: with
+     --key-numbers file (the default), docs/key_numbers.json of this checkout, flattened; with --key-numbers source, the source container's pub.key_number rows
+     for the same run (the production account's unit: its clone follows main while the database serves a release, so the file is no reference there). An empty
+     key_number table is reported as "not compared", and it is a failure only with --require-key-numbers (the build that fills it comes later).
 --results-jsonl PATH writes one check-result row per step (dt/publish/check_result.py, subject 'publication', source 'restore'), also when a step stops the run; db/pub/load_check_results.py appends them
 to the check-result table. Key numbers not compared are status 'skipped' ('fail' with --require-key-numbers), and only that row names the run it judged.
 Only the throwaway container is ever stopped, by its own name. The source container is only read.
@@ -29,7 +32,6 @@ import yaml
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 THROWAWAY = "pgdt_pub_restore_check"
-PORT = 55498
 DATABASE = "pgdt_pub"
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(ROOT))
@@ -102,10 +104,21 @@ def newest_run_with_key_numbers(container):
     return out.strip() or None
 
 
+def key_numbers_in(container, run_id):
+    """{key: value} of pub.key_number in the container, for the run when one is named (every row when none is)."""
+    if run_id:
+        lines = psql_in(container, "SELECT key || '|' || value FROM pub.key_number WHERE run_id = :'run'", variables={"run": run_id}).splitlines()
+    else:
+        lines = psql_in(container, "SELECT key || '|' || value FROM pub.key_number").splitlines()
+    return dict(r.split("|", 1) for r in lines if r)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--run-id", default=None)
     ap.add_argument("--require-key-numbers", action="store_true")
+    ap.add_argument("--key-numbers", choices=("file", "source"), default="file",
+                    help="step 5's reference: docs/key_numbers.json (file) or the source container's pub.key_number rows for the run (source)")
     ap.add_argument("--results-jsonl", default=None)
     args = ap.parse_args(argv)
     steps = []
@@ -141,10 +154,10 @@ def _run(args, steps):
         print(f"1. dumped {DATABASE} from {source}: {len(data):,} bytes")
         steps.append(("dump", "pass", f"dumped {len(data):,} bytes", None))
         subprocess.run(["docker", "rm", "-f", THROWAWAY], capture_output=True)       # only our own throwaway, by name
-        # A random password, not trust authentication: the port is published on loopback, and a password costs nothing on a throwaway. Commands inside
-        # the container use its local socket, which the image leaves open to the container's own user.
-        run(["docker", "run", "-d", "--rm", "--name", THROWAWAY, "-e", f"POSTGRES_PASSWORD={secrets.token_hex(16)}", "-e", f"POSTGRES_DB={DATABASE}",
-             "-p", f"127.0.0.1:{PORT}:5432", image_of(source)])
+        # No network and no published port: every command reaches the copy through docker exec and docker cp, over the container's local socket, which
+        # the image leaves open to its own user. The image refuses to start without a password, so it gets a random one that nothing uses.
+        run(["docker", "run", "-d", "--rm", "--name", THROWAWAY, "--network", "none", "-e", f"POSTGRES_PASSWORD={secrets.token_hex(16)}",
+             "-e", f"POSTGRES_DB={DATABASE}", image_of(source)])
         try:
             for _ in range(90):                                                      # the image restarts its server once while it initialises
                 logs = subprocess.run(["docker", "logs", THROWAWAY], capture_output=True).stdout + subprocess.run(
@@ -154,7 +167,7 @@ def _run(args, steps):
                 time.sleep(2)
             else:
                 sys.exit("the throwaway container did not come up")
-            print(f"2. throwaway container {THROWAWAY} is up on 127.0.0.1:{PORT}")
+            print(f"2. throwaway container {THROWAWAY} is up, with no network")
             for role, s in spec.items():
                 psql_in(THROWAWAY, f"CREATE ROLE {role} {'LOGIN' if s.get('login') else 'NOLOGIN'};")
             run(["docker", "cp", str(dump), f"{THROWAWAY}:/tmp/pub.dump"])
@@ -170,18 +183,18 @@ def _run(args, steps):
             print("4. the restored copy records the source's migrations and gives every pub role the source's table privileges")
             steps.append(("migrations_and_privileges", "pass", "same migrations, same table privileges", None))
             run_id = args.run_id or newest_run_with_key_numbers(THROWAWAY)
-            if run_id:
-                stored_lines = psql_in(THROWAWAY, "SELECT key || '|' || value FROM pub.key_number WHERE run_id = :'run'", variables={"run": run_id}).splitlines()
-            else:
-                stored_lines = psql_in(THROWAWAY, "SELECT key || '|' || value FROM pub.key_number").splitlines()
-            stored = dict(r.split("|", 1) for r in stored_lines if r)
+            stored = key_numbers_in(THROWAWAY, run_id)
             if not stored:
                 print("5. pub.key_number is empty: key numbers not compared (the build fills it)")
                 steps.append(("key_numbers", "fail" if args.require_key_numbers else "skipped", "pub.key_number is empty: not compared", run_id))
                 return 1 if args.require_key_numbers else 0
-            published = published_leaves(ROOT / "docs" / "key_numbers.json")
+            if args.key_numbers == "source":                                        # the restored copy against the rows it was dumped from
+                published, against = key_numbers_in(source, run_id), f"the source {source}"
+            else:
+                published, against = published_leaves(ROOT / "docs" / "key_numbers.json"), "docs/key_numbers.json"
             missing, differing, extra = compare(published, stored)
-            print(f"5. key numbers: {len(published)} published, {len(stored)} stored; missing {len(missing)}, differing {len(differing)}, extra {len(extra)}")
+            print(f"5. key numbers against {against}: {len(published)} published, {len(stored)} stored; "
+                  f"missing {len(missing)}, differing {len(differing)}, extra {len(extra)}")
             for label, keys in (("missing", missing), ("differing", differing), ("extra", extra)):
                 for k in keys[:20]:
                     print(f"   {label}: {k}")

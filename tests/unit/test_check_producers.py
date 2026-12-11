@@ -78,6 +78,7 @@ class FakeHost:
         self.answers, self.statements = answers, []
 
     def run(self, cmd, **kw):
+        self.commands = getattr(self, "commands", []) + [cmd]
         return b"image:1" if cmd[:2] == ["docker", "inspect"] else b"dump-bytes"
 
     def psql_in(self, container, sql=None, data=None, variables=None):
@@ -130,6 +131,42 @@ def test_restore_real_run_writes_a_successful_key_numbers_row_when_every_figure_
     answers = {"information_schema.role_table_grants": GRANTS, "FROM metadata.build_info": "r7\n", "FROM pub.key_number WHERE run_id": "a|1\nb|2.0\n"}
     code, rows, _ = _real_restore(tmp_path, monkeypatch, answers, {"a": 1, "b": 2})
     assert code == 0 and rows[-1]["check_id"] == "restore.key_numbers" and rows[-1]["status"] == "pass" and len(rows) == 4
+
+
+def test_the_throwaway_has_no_network_and_publishes_no_port(tmp_path, monkeypatch):
+    answers = {"information_schema.role_table_grants": GRANTS, "FROM metadata.build_info": "r7\n", "FROM pub.key_number WHERE run_id": "a|1\n"}
+    _, _, host = _real_restore(tmp_path, monkeypatch, answers, {"a": 1})
+    [start] = [c for c in host.commands if c[:2] == ["docker", "run"]]
+    assert start[start.index("--network") + 1] == "none" and "-p" not in start and "--publish" not in start and not any("127.0.0.1" in a for a in start)
+    assert not hasattr(_restore_module(), "PORT")
+
+
+def test_key_numbers_source_compares_the_restored_copy_with_the_source_not_the_file(tmp_path, monkeypatch):
+    """The production unit's mode: the clone's docs/key_numbers.json follows main, so the reference is the source container's rows for the same run."""
+    class Both(FakeHost):
+        def psql_in(self, container, sql=None, data=None, variables=None):
+            if "FROM pub.key_number WHERE run_id" in (sql or ""):
+                self.statements.append((container, sql, dict(variables or {})))
+                return {"pgdt_pub": "a|1\nb|2\n", "pgdt_pub_restore_check": "a|1\nb|3\n"}[container]
+            return super().psql_in(container, sql, data, variables)
+
+    answers = {"information_schema.role_table_grants": GRANTS, "FROM metadata.build_info": "r7\n"}
+    rc = _restore_module()
+    host = Both(answers)
+    monkeypatch.setattr(rc, "run", host.run)
+    monkeypatch.setattr(rc, "psql_in", host.psql_in)
+    monkeypatch.setattr(rc.subprocess, "run", host.subprocess_run(subprocess.run))
+    monkeypatch.setattr(rc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(rc.apply_pub, "container", lambda: "pgdt_pub")
+    monkeypatch.setattr(rc.apply_pub, "applied", lambda name: {"pub_001": "a" * 64})
+    monkeypatch.setattr(rc, "published_leaves", lambda path: pytest.fail("--key-numbers source never reads docs/key_numbers.json"))
+    out = tmp_path / "r.jsonl"
+    assert rc.main(["--results-jsonl", str(out), "--key-numbers", "source"]) == 1
+    last = check_result.loads(out.read_text(encoding="utf-8"))[-1]
+    assert last["check_id"] == "restore.key_numbers" and last["status"] == "fail" and last["run_id"] == "r7"
+    assert last["detail"] == "2 published, 2 stored; missing 0, differing 1, extra 0"
+    read = {c for c, sql, v in host.statements if "FROM pub.key_number WHERE run_id" in sql and v == {"run": "r7"}}
+    assert read == {"pgdt_pub", "pgdt_pub_restore_check"}                               # both sides read for the same run
 
 
 def test_restore_real_run_records_an_empty_key_number_table_as_skipped_or_failed_when_required(tmp_path, monkeypatch):
