@@ -25,7 +25,8 @@ GRANTS = yaml.safe_load((REPO / "dbt" / "grants.yml").read_text(encoding="utf-8"
 PROFILE = yaml.safe_load((REPO / "dbt" / "profiles.yml").read_text(encoding="utf-8"))["pgdt"]["outputs"]
 RECORD_ID = "7715257019992313899"          # the warehouse of record on ESI (dbt/dbt_project.yml pinned_system_identifier)
 WINDOWS_ID = "7652183840304943142"         # the retired Windows server: no new migration is pinned to it
-REGISTER = "lab_data.substation_master"
+# the register whose policy the file swaps, read from the file itself (its first to_regclass), so this test names no retired schema
+REGISTER = re.search(r"to_regclass\('([a-z_]+\.substation_master)'\)", SQL).group(1)
 ASSERTIONS = "DECLARE\n  bad text;\n  before_n bigint;"    # the closing block's opening, as the code reads without comments
 
 
@@ -70,7 +71,7 @@ def test_the_first_statement_refuses_any_server_but_the_warehouse_of_record_and_
     assert first < lock < preconditions < snapshot < counted < first_change
     pre = code[:first_change]
     for message in ("the role dbt_runner does not exist", "the role pgdt_transform does not exist", "are not both owned by dbt_runner",
-                    "cannot SET ROLE dbt_runner", "so its policies cannot be changed", "p_sub_dbt_runner_read on lab_data.substation_master does not exist",
+                    "cannot SET ROLE dbt_runner", "so its policies cannot be changed", f"p_sub_dbt_runner_read on {REGISTER} does not exist",
                     "objects outside dbt_dev depend on it"):
         assert message in pre, message
 
@@ -197,20 +198,20 @@ def test_the_closing_block_holds_a_to_e():
                     "dbt_dev_runner can write outside dbt_dev", "dbt_dev_runner holds a privilege on the schema dbt_prod",
                     "dbt_dev_runner holds a privilege on relations in dbt_prod",                          # (c)
                     "dbt_runner still owns in dbt_dev", "dbt_runner holds a privilege on objects in dbt_dev",  # (d)
-                    "lab_data.substation_master: dbt_runner counted"):                                    # (e)
+                    f"{REGISTER}: dbt_runner counted"):                                    # (e)
         assert message in tail, message
     assert "SELECT * FROM m081_before_outside EXCEPT SELECT * FROM m081_outside WHERE role = 'dbt_runner'" in tail
     assert "SELECT * FROM m081_outside WHERE role = 'dbt_runner' EXCEPT SELECT * FROM m081_before_outside" in tail
     assert tail.count("nsp <> 'dbt_prod'") == 4                                                          # (b) compares outside dbt_prod too
     counts = code[code.index("DROP POLICY"):code.index("REVOKE dbt_dev_runner FROM dbt_runner;")]
     assert counts.index("SET LOCAL ROLE dbt_runner;") < counts.index("SET LOCAL ROLE dbt_dev_runner;")
-    assert counts.count("SELECT count(*) INTO n FROM lab_data.substation_master;") == 2
+    assert counts.count(f"SELECT count(*) INTO n FROM {REGISTER};") == 2
 
 
 def test_the_header_carries_the_reversal_the_lock_note_and_why_the_schema_stays():
     header = _header()
     assert "Reversal" in header and "REASSIGN OWNED BY dbt_dev_runner TO dbt_runner" in header and "DROP ROLE dbt_dev_runner" in header
-    assert "CREATE POLICY p_sub_dbt_runner_read ON lab_data.substation_master FOR SELECT TO dbt_runner USING (true)" in header
+    assert f"CREATE POLICY p_sub_dbt_runner_read ON {REGISTER} FOR SELECT TO dbt_runner USING (true)" in header
     assert "10 s" in header and "no dbt run" in header and "Flyway runs it in one transaction" in header
     assert "CREATE on the" in header and "ALTER SCHEMA dbt_dev OWNER TO dbt_dev_runner" in header
 
