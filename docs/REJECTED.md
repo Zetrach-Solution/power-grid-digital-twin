@@ -62,6 +62,8 @@ z2's correlation stops here** (it has the lowest marginal value). The one path l
 - **Merging v5 and v5R**: two products is the right structure. Merging them would damage academic credibility and
   operational usability at the same time
 - **Real-time processing**: updates follow the data's own calendar (fiscal year, month). Nobody needs real time
+- **Mainstream platform products held back on purpose** (Kubernetes, HA PostgreSQL, a cloud warehouse, a full catalogue, Kafka,
+  Flink, Spark, Trino): the reason and the condition that reopens each are in decision 0059, "Deliberate deviations" (point 6)
 
 ## Station positions and service areas (2026-11-10, [#289](https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/289), [Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240))
 
