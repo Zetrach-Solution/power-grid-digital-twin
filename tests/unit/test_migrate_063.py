@@ -70,7 +70,7 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_is_applied_in_one_
 
 def test_no_other_file_claims_the_number():
     numbers = [int(re.match(r"migrate_(\d+)_", p.name).group(1)) for p in (REPO / "db").glob("migrate_*.sql")]
-    assert numbers.count(63) == 1                                                                   # a gap below it (060) is normal: db/apply_migrations.py applies by name
+    assert numbers.count(63) == 1                                                                   # a gap below it (060) is normal: Flyway applies by version
 
 
 def test_the_hash_the_ledger_records_is_the_hash_of_the_committed_lf_blob_on_an_lf_or_a_crlf_checkout():

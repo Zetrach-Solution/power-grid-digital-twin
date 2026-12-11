@@ -41,7 +41,7 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_is_applied_in_one_
 
 
 def test_the_hash_the_ledger_records_is_the_hash_of_the_committed_lf_blob_on_an_lf_or_a_crlf_checkout():
-    # db/apply_migrations.py hashes the file with CRLF read as LF, and .gitattributes keeps *.sql as text, so the committed blob is LF: the hash a GO names
+    # the ledger (metadata.schema_migrations, up to Flyway's baseline) recorded the file's hash with CRLF read as LF, and .gitattributes keeps *.sql as text, so the committed blob is LF: the hash a GO names
     # (sha256 of the blob) is the ledger's on any checkout. The Windows runner checks *.sql out with CRLF, so the working file is normalised first, as the ledger does.
     for path in (FILE, REPO / "db" / "rollback" / "059_substation_mesh_before.sql"):
         assert b"\r" not in path.read_bytes().replace(b"\r\n", b"\n"), path.name                # a lone CR would survive the ledger's normalisation
@@ -114,5 +114,5 @@ def test_the_rollback_deletes_exactly_the_pinned_rows_once_and_names_its_ledger_
     assert "DELETE FROM canonical.substation_mesh WHERE utility = 'TEPCO' AND station_id = ANY (pinned);" in code
     assert "IF n <> 25" in code and "DELETE FROM metadata.schema_migrations WHERE version = '059'" in code
     assert "INSERT INTO canonical.correction_log" in code                                       # the log is append-only: the reversal is a new line
-    assert not (REPO / "db" / "rollback" / "059_substation_mesh_before.sql").name.startswith("migrate_")   # apply_migrations reads db/migrate_*.sql only
+    assert not (REPO / "db" / "rollback" / "059_substation_mesh_before.sql").name.startswith("migrate_")   # Flyway reads db/migrate_*.sql only (db/flyway/migrate.py)
     assert "db/rollback/059_substation_mesh_before.sql" in SQL                                  # the migration names its reversal

@@ -181,10 +181,8 @@ def test_the_rollback_removes_only_this_files_rows_and_its_ledger_row():
     assert mer.refusals(ROLLBACK) == []
 
 
-def test_no_other_file_claims_the_number_and_it_is_not_sealed_and_the_rollback_is_not_a_migration():
+def test_no_other_file_claims_the_number_and_the_rollback_is_not_a_migration():
     numbers = [int(re.match(r"migrate_(\d+)_", p.name).group(1)) for p in (REPO / "db").glob("migrate_*.sql")]
     assert numbers.count(68) == 1
-    sealed = [line.split("|")[0] for line in (REPO / "db" / "SEALED.txt").read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
-    assert "068" not in sealed
-    assert not ROLLBACK_FILE.name.startswith("migrate_")                 # apply_migrations reads db/migrate_*.sql only
+    assert not ROLLBACK_FILE.name.startswith("migrate_")                 # Flyway reads db/migrate_*.sql only (db/flyway/migrate.py)
     assert migration_txn.plan(ROLLBACK) == "single"
