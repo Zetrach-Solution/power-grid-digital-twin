@@ -1192,10 +1192,10 @@ def prepare_clone(checkout, role, run=_run):
 
 def move_clone(target, role, ref, record_file, prepare=None, run=_run, now=None):
     """Move the clone `target` of an ESI account to the release tag `ref` (a conf/deploy/promote.py TAG, known to the clone, its commit on
-    origin/main) and record it. (entry, lines to print), as move(). clone_main has refused Windows and checked `role` (HOST_ROLES)."""
+    origin/main) and record it. (entry, lines to print), as move(). Windows is refused first, before anything is read; clone_main checked `role`."""
     target = pathlib.Path(target)
-    if not target.is_dir():
-        raise Refused(f"there is no clone at {target}")
+    if os.name == "nt" or not target.is_dir():
+        raise Refused("the clone of an ESI account is a Linux folder: this does not run on Windows" if os.name == "nt" else f"there is no clone at {target}")
     rc, toplevel = _git(target, "rev-parse", "--show-toplevel", run=run)
     if rc != 0 or not _same_path(toplevel, target):
         raise Refused(f"{target} is not a git clone of its own")
