@@ -88,7 +88,8 @@ def test_the_migration_asserts_the_grant_and_that_the_role_writes_nothing_and_re
     assert "a privilege other than SELECT" in code
     assert "can read relations of grid that grants.yml does not declare" in code and "can create objects in grid or public_data" in code
     assert "SET LOCAL ROLE dbt_runner" in code and "RESET ROLE" in code and "reads no row of it" in code      # readable, not only granted (migrate_048's lesson)
-    assert "AND (has_schema_privilege('dbt_runner', s, 'USAGE')" in code and "WHERE s NOT IN (" in code
+    assert "ELSE has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE') END;" in code and "WHERE s NOT IN (" in code
+    assert "AND CASE WHEN to_regnamespace(s) IS NULL THEN false" in code      # a schema that is gone (proprietary, #728) grants nothing (#552)
 
 
 def test_the_assertions_check_the_declared_relations_of_grid():

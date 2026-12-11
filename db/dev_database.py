@@ -16,7 +16,7 @@ copy does, with one verb per profile:
     python db/archive_warehouse.py record send --host esi --as pgdt-svc   # Windows host: dump, check, stream into ~pgdt-svc/pgdt/setup/record/
     python3 ~/pgdt/repo/db/archive_warehouse.py record restore  # ESI, as the service account, by hand: restore into the empty slot
     ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record upgrade [--check | --undo]   # ESI, as that account (the clone's .venv: dt.db): pgBackRest and WAL archiving
-    ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record migrator-hba   # ESI, as that account, #552: pgdt_migrator's pg_hba.conf line
+    ~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles   # ESI, as that account: pgdt_migrator's and pgdt_engine's pg_hba.conf lines
 
 The rule is the warehouse's allowed schemas, every schema but the withheld archive and exp_estimation, held as an allowlist: the schemas of
 ALLOWED_SCHEMAS are what leaves, and a schema not named there stays. Both profiles take the same allowlist, the same guard and the same
@@ -95,9 +95,11 @@ gives it until the cut-over), and another is refused. What differs:
   - the container pgdt-db, on the volume pgdt-db-data and the docker network pgdt-svc, publishes 127.0.0.1:15432 alone and keeps the
     warehouse's lasting server settings on its command line (RECORD_SETTINGS: docker-compose.yml's command for the warehouse, held
     equal by a test);
-  - its init files add record_hba.sh first (pg_hba.conf: the local socket as the image made it; over TCP the roles dbt_runner and
-    pgdt_migrator alone, by scram-sha-256, and every other role rejected) and record_check.sql last (dbt_runner's password, then the 14 row-security policies of
-    substation_master and estimation_run, row security on both, dbt_runner able to log in, and pg_hba.conf as record_hba.sh wrote it).
+  - its init files add record_hba.sh first (pg_hba.conf: the local socket as the image made it; over TCP the roles of TCP_ROLE_LINES,
+    dbt_runner, pgdt_migrator and pgdt_engine, alone, by scram-sha-256, and every other role rejected) and record_check.sql last
+    (dbt_runner's password, then the 14 row-security policies of substation_master and estimation_run, row security on both, dbt_runner
+    able to log in, and pg_hba.conf as record_hba.sh wrote it). pgdt_migrator (Flyway's) and pgdt_engine (the published estimate's
+    login, with its four policies, migrate_080) are made later, through Flyway.
     check.sql runs between them as for devdb, less the CI role's password, its work_mem and the copy's mark, which the record does not set;
   - the source is the Windows warehouse frozen at T0 (db/e13_freeze.py). The dump of the allowlist carries no database-level setting
     or comment, so neither the freeze's default_transaction_read_only nor its comment arrives; its roles file carries dbt_runner NOLOGIN,
@@ -120,9 +122,10 @@ gives it until the cut-over), and another is refused. What differs:
     the unit. It refuses when both containers would run on the volume at once. No volume is removed in either direction;
   - the repository volume is made here, never removed by code; its contents are pruned by pgBackRest's `expire`.
 
-`record migrator-hba` (#552, decision 0064) admits pgdt_migrator, the role Flyway runs as, over TCP on the running pgdt-db, whose
-pg_hba.conf record_hba.sh wrote at its first start, before it had that line: migrator_hba inserts record_hba.sh's line for the role just
-before the reject, reloads the server's configuration, and reads the file back through pg_hba_file_rules with record_check.sql's own rule
+`record admit-tcp-roles` (#552, decision 0064; #807, decision 0075) admits pgdt_migrator, the role Flyway runs as, and pgdt_engine, the
+published estimate's login, over TCP on the running pgdt-db, whose pg_hba.conf record_hba.sh wrote at its first start, before it had
+their lines: admit_tcp_roles inserts each of record_hba.sh's lines (TCP_ROLE_LINES) the file lacks before the reject, in record_hba.sh's
+order, reloads the server's configuration, and reads the file back through pg_hba_file_rules with record_check.sql's own rule
 (hba_rule_sql). A second run changes nothing. db/pub/restore_drill.py --rehearse-handover calls the same function on its copy, after
 handover_warehouse.sql and before Flyway, the order of the production run.
 """
@@ -161,7 +164,7 @@ EXTENSIONS = ("postgis", "postgis_raster", "h3", "h3_postgis", "pgcrypto", "pg_t
 IMAGE = "pgdt-postgis-h3:16-3.4-h3.4.2.2"       # db/Dockerfile's tag, which docker-compose.yml names for the warehouse
 NEXT = "pgdt-dev-db-next"                        # devdb's new copy, beside the live one until the swap
 CI_ROLE = "pgdt_ci_ro"
-DBT_ROLE = "dbt_runner"                          # dbt's login role: the record's one TCP role, NOLOGIN on a warehouse frozen at T0 (db/e13_freeze.py)
+DBT_ROLE = "dbt_runner"                          # dbt's login role: the record's first TCP role (TCP_ROLE_LINES), NOLOGIN on a warehouse frozen at T0 (db/e13_freeze.py)
 # The copy's own mark: check.sql sets it on the restored database (ALTER DATABASE ... SET), and only there. Contract C43 reads it to tell the copy
 # from the warehouse (governance/declared_tables.py, on_copy); a test holds check.sql to these two values.
 COPY_SETTING = "pgdt.copy"
@@ -219,11 +222,12 @@ TOC_PUBLIC = re.compile(r"^SCHEMA - public \S+$")
 CHECK_PASSED = re.compile(r"^pgdt-dev-db check passed: (\d+) tables, as the table of contents lists; "
                           r"the extensions; [1-9]\d* rows in \S+$")   # the line check.sql prints when every check passed, and only then
 RECORD_PASSED = re.compile(r"^pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; "
-                           r"TCP admits dbt_runner and pgdt_migrator alone, by scram-sha-256$")   # record_check.sql's line, printed when its checks passed
+                           r"TCP admits dbt_runner, pgdt_migrator and pgdt_engine alone, by scram-sha-256$")   # record_check.sql's line, printed when its checks passed
 CHECK_LINE = re.compile(r"pgdt-dev-db check|pgdt-db record check")   # any line of either check, passed or failed
-# `record migrator-hba` (#552): the line record_hba.sh writes for db/flyway/migrate.py's MIGRATOR_ROLE (tests hold both equal), inserted just
-# before the line that rejects every other TCP connection, on a record whose pg_hba.conf predates it.
-MIGRATOR_HBA = "host all pgdt_migrator all scram-sha-256"
+# The TCP lines record_hba.sh writes before the reject, in its order (a test holds them equal): dbt_runner's, then those of db/flyway/migrate.py's
+# MIGRATOR_ROLE and dt/db's ENGINE_ROLE (tests hold both names equal). `record admit-tcp-roles` (#552, #807) inserts each one a record's
+# pg_hba.conf lacks before the line that rejects every other TCP connection, on a record whose pg_hba.conf predates it.
+TCP_ROLE_LINES = ("host all dbt_runner all scram-sha-256", "host all pgdt_migrator all scram-sha-256", "host all pgdt_engine all scram-sha-256")
 HBA_REJECT = "host all all all reject"
 HBA_WRITE = 'umask 077 && cat > "$1.pgdt-new" && mv "$1.pgdt-new" "$1"'   # as postgres in the container: the new text from stdin, renamed into place
 
@@ -877,7 +881,7 @@ def db_text(container, sql, superuser=False):
     """The rows of `sql` read through dt.db (its docker route, the role dt.db gives a session) in `container`, which dt.db is pointed at for this one
     read: a read, never a write. A session with DT_DSN set is refused, since dt.db would then read another server. With `superuser`, through dt.db's
     logged superuser route (DT_DB_SUPERUSER=1, for this one call), logged in ~/pgdt/logs when neither DT_AUDIT_LOG_DIR nor PGDT_STATE_DIR names
-    another folder: `record migrator-hba` reads pg_hba_file_rules and calls pg_reload_conf(), which only the superuser may."""
+    another folder: `record admit-tcp-roles` reads pg_hba_file_rules and calls pg_reload_conf(), which only the superuser may."""
     from dt import db
     if db.dsn():
         w.stop("DT_DSN is set: dt.db would read the server it names, not the record's container; unset it")
@@ -970,30 +974,40 @@ def hba_rule_sql():
     return m.group(1) + ";\n"
 
 
-def with_migrator_line(text):
-    """(text, changed): pg_hba.conf's `text` with MIGRATOR_HBA inserted just before the first HBA_REJECT line, or `text` itself, unchanged,
-    when the line is already there before it. Lines compare with their blanks collapsed. A file with no reject line, or with the
-    migrator's line after it, is not the one record_hba.sh wrote: refused, nothing written."""
+def with_tcp_role_lines(text):
+    """(text, inserted): pg_hba.conf's `text` with each line of TCP_ROLE_LINES that is not there before the first HBA_REJECT line inserted
+    before it, and the lines inserted, in TCP_ROLE_LINES' order; `text` itself and () when every line is there already. A line goes just
+    before the first of the lines after it in TCP_ROLE_LINES that is there, else just before the reject, so the file keeps record_hba.sh's
+    order. Lines compare with their blanks collapsed. A file with no reject line, or with one of the lines only after it, is not the one
+    record_hba.sh wrote: refused, nothing written."""
     lines = text.splitlines()
     norm = [" ".join(line.split()) for line in lines]
     if HBA_REJECT not in norm:
         w.stop(f"pg_hba.conf has no line `{HBA_REJECT}`: it is not the file record_hba.sh wrote; nothing was changed")
-    reject = norm.index(HBA_REJECT)
-    if MIGRATOR_HBA in norm:
-        if norm.index(MIGRATOR_HBA) < reject:
-            return text, False
-        w.stop(f"pg_hba.conf has `{MIGRATOR_HBA}` after the reject, where it admits nothing: a person decides; nothing was changed")
-    return "\n".join([*lines[:reject], MIGRATOR_HBA, *lines[reject:]]) + "\n", True
+    before = norm[:norm.index(HBA_REJECT)]
+    late = [line for line in TCP_ROLE_LINES if line not in before and line in norm]
+    if late:
+        w.stop(f"pg_hba.conf has `{late[0]}` after the reject, where it admits nothing: a person decides; nothing was changed")
+    inserted = tuple(line for line in TCP_ROLE_LINES if line not in before)
+    if not inserted:
+        return text, ()
+    for line in reversed(inserted):              # the last first: each one's successors in TCP_ROLE_LINES are then in place
+        after = [norm.index(n) for n in TCP_ROLE_LINES[TCP_ROLE_LINES.index(line) + 1:] if n in norm[:norm.index(HBA_REJECT)]]
+        at = min(after) if after else norm.index(HBA_REJECT)
+        lines.insert(at, line)
+        norm.insert(at, line)
+    return "\n".join(lines) + "\n", inserted
 
 
-def migrator_hba(docker, container, log, sql):
-    """Admit pgdt_migrator over TCP on the warehouse of record in `container` (#552): insert MIGRATOR_HBA before the reject in the pg_hba.conf
-    the server names (SHOW hba_file), as postgres in the container, reload the configuration, and read the file back through
-    pg_hba_file_rules with record_check.sql's rule. True when the line was inserted, False when it was there already (then nothing is
-    written; the reload changes nothing). A read-back that fails puts the old text back, reloads again and stops. `docker` is a Docker;
-    `sql(statement)` returns what the statement prints, run as the superuser in `container`: for pgdt-db (`record migrator-hba`) dt.db's
-    logged superuser route (db_text), for db/pub/restore_drill.py's copy pgdt_wh_drill (the handover rehearsal) the drill's own session.
-    Undo, as postgres in the container: sed -i '/^host all pgdt_migrator all scram-sha-256$/d' "$PGDATA/pg_hba.conf" && psql -XAtc 'SELECT pg_reload_conf()'"""
+def admit_tcp_roles(docker, container, log, sql):
+    """Admit the roles of TCP_ROLE_LINES over TCP on the warehouse of record in `container` (#552's pgdt_migrator, #807's pgdt_engine): insert
+    each line the pg_hba.conf the server names (SHOW hba_file) lacks before the reject, in record_hba.sh's order, as postgres in the
+    container, reload the configuration, and read the file back through pg_hba_file_rules with record_check.sql's rule. The lines inserted,
+    () when every one was there already (then nothing is written; the reload changes nothing). A read-back that fails puts the old text
+    back, reloads again and stops. `docker` is a Docker; `sql(statement)` returns what the statement prints, run as the superuser in
+    `container`: for pgdt-db (`record admit-tcp-roles`) dt.db's logged superuser route (db_text), for db/pub/restore_drill.py's copy
+    pgdt_wh_drill (the handover rehearsal) the drill's own session. Undo, as postgres in the container, for each line the log names as
+    inserted: sed -i '/^<the line>$/d' "$PGDATA/pg_hba.conf", then psql -XAtc 'SELECT pg_reload_conf()'"""
     def write(text):
         docker("exec", "-i", "-u", "postgres", container, "sh", "-c", HBA_WRITE, "sh", path, feed=text.encode("utf-8"), what=f"writing {path} in {container}")
 
@@ -1001,21 +1015,22 @@ def migrator_hba(docker, container, log, sql):
     if not path.startswith("/"):
         w.stop(f"SHOW hba_file in {container} returned {path!r}, not a path")
     old = docker("exec", "-u", "postgres", container, "cat", path, what=f"reading {path} in {container}")
-    new, changed = with_migrator_line(old)
-    if changed:
+    new, inserted = with_tcp_role_lines(old)
+    if inserted:
         write(new)
-        log(f"{path} in {container}: `{MIGRATOR_HBA}` inserted before `{HBA_REJECT}`")
+        log(f"{path} in {container}: " + ", ".join(f"`{line}`" for line in inserted) + f" inserted before `{HBA_REJECT}`")
     else:
-        log(f"{path} in {container}: `{MIGRATOR_HBA}` is there before the reject already; the file is unchanged")
+        log(f"{path} in {container}: every line of TCP_ROLE_LINES is there before the reject already; the file is unchanged")
     sql("SELECT pg_reload_conf();")
     problems = sql(hba_rule_sql()).strip()
     if problems:
-        if changed:
+        if inserted:
             write(old)
             sql("SELECT pg_reload_conf();")
-        w.stop(f"pg_hba.conf in {container}, read back through pg_hba_file_rules: {problems}" + ("; the old file is back and reloaded" if changed else ""))
-    log(f"read back through pg_hba_file_rules in {container}: no line in error; over TCP dbt_runner and pgdt_migrator alone, by scram-sha-256, then the reject")
-    return changed
+        w.stop(f"pg_hba.conf in {container}, read back through pg_hba_file_rules: {problems}" + ("; the old file is back and reloaded" if inserted else ""))
+    log(f"read back through pg_hba_file_rules in {container}: no line in error; over TCP dbt_runner, pgdt_migrator and pgdt_engine alone, "
+        f"by scram-sha-256, then the reject")
+    return inserted
 
 
 def esi_docker(args):
@@ -1042,14 +1057,15 @@ def run_upgrade(args, log, profile=RECORD):
             f"pgbackrest stanza-create, check, the first full backup (RUNBOOK)")
 
 
-def run_migrator_hba(args, log, profile=RECORD):
+def run_admit_tcp_roles(args, log, profile=RECORD):
     docker = esi_docker(args)
     docker("version", "--format", "{{.Server.Version}}", what="docker version (the Docker daemon does not answer)")
     from dt.db import retired_names
     if retired_names.live(profile.container) != profile.container:   # docker and dt.db must reach the one container
         w.stop(f"dt.db reaches {profile.container} as {retired_names.live(profile.container)} on this host (PGDT_DB_CONTAINER_NAME): refused")
-    changed = migrator_hba(docker, profile.container, log, lambda sql: db_text(profile.container, sql, superuser=True))
-    return (f"{profile.container} admits pgdt_migrator over TCP by scram-sha-256" + ("" if changed else "; nothing was changed") +
+    inserted = admit_tcp_roles(docker, profile.container, log, lambda sql: db_text(profile.container, sql, superuser=True))
+    return (f"{profile.container} admits dbt_runner, pgdt_migrator and pgdt_engine over TCP by scram-sha-256" +
+            ("" if inserted else "; nothing was changed") +
             "; next: the migrator's password and DSN file, then Flyway (RUNBOOK, \"Migrations through Flyway\")")
 
 
@@ -1076,13 +1092,14 @@ def run_restore(args, log, profile=DEVDB):
     if profile.swap:
         return f"{profile.container} serves {db} on the network {profile.network}; this run's dump files are removed"
     return (f"{profile.container} serves {db} on {', '.join(p.rsplit(':', 1)[0] for p in profile.publish)} and the "
-            f"network {profile.network}, TCP for dbt_runner and pgdt_migrator alone; enable {profile.unit} (RUNBOOK); this run's dump files are removed")
+            f"network {profile.network}, TCP for dbt_runner, pgdt_migrator and pgdt_engine alone; enable {profile.unit} (RUNBOOK); "
+            f"this run's dump files are removed")
 
 
 def main(argv=None, verb="devdb"):
     profile = PROFILES[verb]
-    # the runners' files are devdb's alone, and the pgBackRest upgrade and pgdt_migrator's pg_hba.conf line are the record's alone
-    record_only = ("upgrade", "migrator-hba")
+    # the runners' files are devdb's alone, and the pgBackRest upgrade and the TCP roles' pg_hba.conf lines are the record's alone
+    record_only = ("upgrade", "admit-tcp-roles")
     commands = ("dump", "send", "restore", *(("runner-files",) if profile.swap else record_only))
     ap = argparse.ArgumentParser(prog=f"archive_warehouse.py {verb}", description=__doc__.split("\n")[0])
     ap.add_argument("command", nargs="?", choices=("dump", "send", "restore", "runner-files", *record_only))
@@ -1108,10 +1125,10 @@ def main(argv=None, verb="devdb"):
         ap.error(f"name {', '.join(commands[:-1])} or {commands[-1]}, or --check")
     if args.command not in (None, *commands):
         ap.error("upgrade is the record's alone: the development database has no pgBackRest" if args.command == "upgrade" else
-                 "migrator-hba is the record's alone: Flyway migrates the warehouse of record" if args.command == "migrator-hba" else
+                 "admit-tcp-roles is the record's alone: Flyway migrates the warehouse of record" if args.command == "admit-tcp-roles" else
                  f"{args.command} is devdb's alone: the {verb} profile has no CI role and no database runners")
-    if args.command == "migrator-hba" and (args.check or args.container):
-        ap.error("migrator-hba acts on the record's own container and has no --check: run it, a second run changes nothing")
+    if args.command == "admit-tcp-roles" and (args.check or args.container):
+        ap.error("admit-tcp-roles acts on the record's own container and has no --check: run it, a second run changes nothing")
     if args.command == "send" and not args.host:
         ap.error("send needs --host")
     if args.command == "send" and profile.swap == bool(args.account):
@@ -1124,8 +1141,8 @@ def main(argv=None, verb="devdb"):
     try:
         if args.command == "upgrade":
             done = run_upgrade(args, log, profile)
-        elif args.command == "migrator-hba":
-            done = run_migrator_hba(args, log, profile)
+        elif args.command == "admit-tcp-roles":
+            done = run_admit_tcp_roles(args, log, profile)
         elif args.command == "restore":
             done = run_restore(args, log, profile)
         elif args.command == "runner-files":

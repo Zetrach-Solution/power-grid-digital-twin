@@ -37,3 +37,7 @@ Flyway, run from the CI pipeline as an application-owner role, is the standard p
 
 - The project lead, Lead session, 2026-12-06.
 - Issue #548; decisions 0051, 0059 and 0062; `db/apply_migrations.py`, `db/pub/apply_pub.py`, `dt/db/client.py`.
+
+## Amendments
+
+- 2026-12-11, Lead: a statement edit to an unapplied version above the baseline is admitted in db/checksum_repairs.txt when the old statement raised (#552's rehearsal, PR #818). Lead approval 2026-12-11, recorded on #552: https://github.com/Zetrach-Solution/power-grid-digital-twin/issues/552#issuecomment-7610185038

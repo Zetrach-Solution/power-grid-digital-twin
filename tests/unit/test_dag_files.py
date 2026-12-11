@@ -141,7 +141,8 @@ def _load_dag_files(monkeypatch):
     for name in ("PGDT_REPO", "PGDT_PYTHON", "PGDT_DBT"):
         monkeypatch.delenv(name, raising=False)
     for name, value in (("PGDT_DAG_STATE_DIR", "/srv/pgdt_state"), ("PGDT_DBT_PASSWORD_FILE", "/srv/secrets/dbt.txt"),
-                        ("PGDT_PUB_DSN_RO_FILE", "/srv/secrets/pub_dsn.txt")):       # stand-ins no host has: every task builds its real command
+                        ("PGDT_PUB_DSN_RO_FILE", "/srv/secrets/pub_dsn.txt"),
+                        ("PGDT_ENGINE_DSN_FILE", "/srv/secrets/pgdt_engine.dsn")):   # stand-ins no host has: every task builds its real command
         monkeypatch.setenv(name, value)
     monkeypatch.delitem(sys.modules, "pgdt_pins", raising=False)    # the pins are read from the environment at import
     monkeypatch.delitem(sys.modules, "pgdt_loaders", raising=False)  # and the loaders' tasks are built from them
