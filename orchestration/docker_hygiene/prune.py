@@ -12,8 +12,8 @@ It never names a volume, a container or `system prune`: the development database
 
 The keep list (keep_list) is derived on every run, never typed here, and an image is kept when any of these names it:
   - a container of this account, running or stopped, uses it;
-  - the runner pool's images, orchestration/runners/scaler.py IMAGES (the runner image and the migration job's), with the tag `latest` (what
-    the scaler runs) or `prev` (the one before the last rebuild, its rollback; RUNBOOK, "Runner pool on ESI");
+  - the runner pool's image, orchestration/runners/scaler.py IMAGE, with the tag `latest` (what the scaler runs) or `prev` (the one before the last
+    rebuild, its rollback; RUNBOOK, "Runner pool on ESI");
   - a configuration file of CONFIG_FILES names it: every `image:` reference of the compose files (the development database's
     pgdt-postgis-h3 image among them) and every sha256 digest in those files, which pins the Dockerfiles' base images, the compose files' and the units'
     images by digest;
@@ -103,7 +103,7 @@ def familiar(ref) -> str:
 def config_keep(root=ROOT) -> tuple[set[str], set[str]]:
     """({image references}, {digests}) that the configuration names: the runner image's tags, each literal `image:` of CONFIG_FILES (one with a
     variable in it is the deploy's to resolve, and its digests come from the deploy logs) and every sha256 digest in them. A missing file raises."""
-    refs = {f"{image}:{tag}" for image in scaler.IMAGES for tag in RUNNER_TAGS}
+    refs = {f"{scaler.IMAGE}:{tag}" for tag in RUNNER_TAGS}
     digests = set()
     for rel in CONFIG_FILES:
         path = pathlib.Path(root) / rel

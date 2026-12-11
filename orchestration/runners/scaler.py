@@ -5,15 +5,13 @@ with one of the pool's labels, on the ESI server's rootless Docker.
     python3 -m orchestration.runners --once          # one poll, then exit (0, or 1 when the poll failed)
     python3 -m orchestration.runners --dry-run       # reads GitHub and Docker; starts, stops and deletes nothing, and says what it would
     python3 -m orchestration.runners --label esi-db  # the database job's runners alone (by default both labels, esi-db first)
-    python3 -m orchestration.runners --label esi-migrate --label esi-db   # the host's unit: the migration job's runner, then the database job's
 
 The mainstream form, GitHub's own: an ephemeral runner with a just-in-time (JIT) configuration. For each runner the scaler asks
 `POST /orgs/{org}/actions/runners/generate-jitconfig` for a configuration that registers one runner for one job, and starts one container
 of the runner image (the `runner` stage of .devcontainer/Dockerfile) with it; the runner takes one job, deregisters itself and exits, and
 `docker run --rm` removes the container. GitHub's Actions Runner Controller does the same on Kubernetes, which the ESI server does not have.
 
-Three labels, read in one poll (one set of GitHub reads for all, so a second label costs no second poll of the API); esi-migrate is
-served only when --label names it:
+Two labels, read in one poll (one set of GitHub reads for both, so the second label costs no second poll of the API):
   esi     every self-hosted job that needs neither the database nor the Windows host. Its containers get no volume but the copy of GitHub's
           /meta (below) and no network but Docker's default bridge.
   esi-db  the gates workflow's database job and the database agent job's `work` job alone: a runner is started only for a queued job of
@@ -25,18 +23,6 @@ served only when --label names it:
           checked before a runner starts, and never read: it must hold those two files and nothing else, inside a secrets folder only this
           account may enter. A runner labelled esi gets neither, and the labels keep the two apart: a runner takes a job only when it holds
           every label the job asks for.
-  esi-migrate  the migration job alone (decision 0064; .github/workflows/migrate.yml): a runner is started only for a queued job of
-          MIGRATE_WORKFLOW named MIGRATE_JOB, of a run of main (a push or a dispatch), at most MAX_MIGRATE_RUNNERS (one) at a time and never
-          ahead of its job. Its containers run MIGRATE_IMAGE (the `migrate` stage of .devcontainer/Dockerfile: the runner stage with Flyway)
-          and get the migration role's three files, `dsn`, `pub_dsn` and `pgpass`, by a read-only mount at MIGRATOR_MOUNT of the folder the
-          host setting PGDT_RUNNER_MIGRATOR_CREDENTIALS names (dt/paths.py: the environment, then the host env file; no default), checked
-          before each start as the database runners' folder is; PGDT_MIGRATOR_DSN_FILE and PGDT_PUB_MIGRATOR_DSN_FILE name the two DSN files
-          there (db/flyway/migrate.py). They join no docker network: the warehouse of record runs under another account's rootless Docker
-          and publishes only 127.0.0.1:15432, so the DSNs name the host's loopback as rootless Docker's slirp4netns shows it to a container,
-          10.0.2.2, which this account's dockerd opens with DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false (RUNBOOK, "The migration
-          job's runner"), and the egress allowlist admits exactly the host and port each DSN file names, for this runner alone. A queued job
-          that asks for esi-migrate and is not that job holds the label as a fork's job does (fork safety, below): a JIT runner takes the next
-          job its labels match, so no runner of the label may wait while another job could take it.
 Each poll, in order:
   1. Docker: the running containers labelled pgdt.runner-pool=<label>, for each label. One older than --max-age (6 h) is stopped.
   2. GitHub: the organisation's runners of the labels this scaler serves, each told by the pool label it was registered with (pool_label:
@@ -52,8 +38,8 @@ Each poll, in order:
      held (fork safety, below).
   4. For each label not held, starts min(queued + warm - idle, cap - running) runners, where idle is the label's running containers whose
      runner is not busy (a container whose runner has not taken a job yet will take one of the queued jobs, so it is not started
-     twice), warm is --warm-runners for esi and 0 for the others, and the cap is --max-database-runners for esi-db and
-     MAX_MIGRATE_RUNNERS for esi-migrate, all within --max-runners for the labels together.
+     twice), warm is --warm-runners for esi and 0 for esi-db, and the cap is --max-database-runners for esi-db, all within
+     --max-runners for the two labels together.
 
 Warm runners (--warm-runners, ARC's minRunners). Each job waits for a poll and a container start, about 30 s at the median, and a
 pull request pays it once for each wave of jobs (the unit tests' gathering job is a second wave). With N warm runners the scaler keeps
@@ -96,7 +82,6 @@ Image rebuild (--rebuild-image, the host's unit sets it). At most every IMAGE_CH
 checkout and compares the sha256 of main's requirements_lock.txt with the one baked in the image (/opt/venv/.pgdt-lock-sha256). When they differ
 it tags the image :prev and builds the runner stage from `git archive origin/main`; Docker's cache keys the environment's layer on the lock, so
 only that layer and the ones after it run again. The next runner started uses the new image. A failed check or build is one `image-failed` line.
-When the scaler serves esi-migrate, MIGRATE_IMAGE (the `migrate` stage) is checked and rebuilt the same way, after the runner image.
 
 Watchdog (--stale-minutes, 10). A job queued longer than that while no runner of its label is online and idle is logged `stale` with its
 job id, once, and gets one more runner (within the caps). The runs are read from the queued and in-progress lists and from the newest page
@@ -128,10 +113,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 _AS_APP_SPEC = importlib.util.spec_from_file_location("pgdt_as_app", ROOT / "governance" / "as_app.py")
 as_app = importlib.util.module_from_spec(_AS_APP_SPEC)
 _AS_APP_SPEC.loader.exec_module(as_app)
-# dt/paths.py, the one reader of host settings (standard library only, loaded by its file as Airflow loads it): the migrator's folder.
-_PATHS_SPEC = importlib.util.spec_from_file_location("pgdt_paths", ROOT / "dt" / "paths.py")
-paths = importlib.util.module_from_spec(_PATHS_SPEC)
-_PATHS_SPEC.loader.exec_module(paths)
 
 # The GitHub App pgdt-runners (organisation self-hosted runners: write; actions: read), installed on the organisation. Not secrets.
 APP_ID = "6025156"
@@ -143,22 +124,17 @@ TOKEN_MARGIN_S = 300                                                  # a token 
 
 POOL_LABEL = "esi"
 DATABASE_LABEL = "esi-db"                                             # the gates workflow's database job: its runners alone reach the database
-MIGRATE_LABEL = "esi-migrate"                                         # migrate.yml's job on main: its runner alone holds the migration role's files
 LABELS = (DATABASE_LABEL, POOL_LABEL)                                 # the default, in the order they take the room under --max-runners
-ALL_LABELS = (MIGRATE_LABEL, *LABELS)                                 # every label --label may name; esi-migrate only when it is named
 BASE_LABELS = ("self-hosted", "linux", "x64")                         # with the pool's label, every label a pool runner carries
 RUNNER_GROUP_ID = 3                                                   # esi: this repository only; public repositories only by the project lead's word (RUNBOOK)
 INTERVAL_S = 15
 BACKOFF_MAX_S = 240                                                   # the longest wait after transient failures (15 s doubled four times)
 MAX_RUNNERS = 16                                                      # both labels together (the project lead, 2026-12-04; 8 queued the shards)
 MAX_DATABASE_RUNNERS = 2                                              # one database: as many as the Windows host had contracts runners
-MAX_MIGRATE_RUNNERS = 1                                               # one migration at a time (migrate.yml's concurrency group says the same)
 WARM_RUNNERS = 0                                                      # idle esi containers kept ahead of the queue (module docstring); the host's unit sets more
 MAX_AGE_S = 6 * 3600
 STALE_MINUTES = 10                                                    # a job queued this long with no idle runner of its label: the watchdog
 IMAGE = "pgdt-runner"                                                 # docker buildx build --target runner -t pgdt-runner (RUNBOOK)
-MIGRATE_IMAGE = "pgdt-runner-migrate"                                 # docker buildx build --target migrate -t pgdt-runner-migrate (RUNBOOK)
-IMAGES = {IMAGE: "runner", MIGRATE_IMAGE: "migrate"}                  # each image the pool runs and the Dockerfile stage it is built from
 DOCKERFILE = ".devcontainer/Dockerfile"
 LOCK_FILE = "requirements_lock.txt"
 BAKED_LOCK = "/opt/venv/.pgdt-lock-sha256"                            # the Dockerfile writes the lock's sha256 here
@@ -202,17 +178,6 @@ DATABASE_JOB = "contracts, golden, imports (needs the database)"
 # the issue number, so the name is matched by its prefix (a test holds the workflow and the name).
 AGENT_WORKFLOW = ".github/workflows/claude_db.yml"
 AGENT_WORK_JOB_PREFIX = "agent job: the model's work on issue #"
-# The migration job's runner (label esi-migrate, decision 0064): the one job it is started for, the branch and events of its run, the host
-# setting that names the migration role's folder, the files in it and where they are mounted, and the variables db/flyway/migrate.py reads
-# (its TARGETS' settings) naming the DSN files there. A test holds the workflow, the job's name, the settings and the mount equal to their sources.
-MIGRATE_WORKFLOW = ".github/workflows/migrate.yml"
-MIGRATE_JOB = "apply the merged migrations (Flyway)"
-MIGRATE_BRANCH = "main"
-MIGRATE_EVENTS = ("push", "workflow_dispatch")
-MIGRATOR_SETTING = "PGDT_RUNNER_MIGRATOR_CREDENTIALS"
-MIGRATOR_FILES = ("dsn", "pub_dsn", "pgpass")
-MIGRATOR_MOUNT = "/etc/pgdt/migrator"
-MIGRATOR_DSN_ENV = {"PGDT_MIGRATOR_DSN_FILE": "dsn", "PGDT_PUB_MIGRATOR_DSN_FILE": "pub_dsn"}
 PER_PAGE = 100
 MAX_PAGES = 50
 
@@ -247,26 +212,24 @@ def database_dir(environ=None, home=None):
     return pathlib.Path(environ.get(DATABASE_DIR_ENV) or pathlib.Path(home or pathlib.Path.home()).joinpath(*DATABASE_DIR_DEFAULT))
 
 
-def database_credentials(path, files=DATABASE_FILES,
-                         made_by="`archive_warehouse.py devdb runner-files` writes it (RUNBOOK, \"Runner pool on ESI\")"):
+def database_credentials(path):
     """`path` when it may be mounted into a database runner, else ScalerError. Its entries are listed and their modes read; no file is read.
 
-    It must be a folder (not a link) holding exactly `files` (DATABASE_FILES), each a plain file (not a link, which could name the
-    superuser's password beside it), none writable by group or others and all this account's, inside a folder no other account may enter.
-    The files are 0644 so that the container's user, whom rootless Docker maps to another id, can read them; the folder around them keeps
-    the server's other accounts out (db/dev_database.py writes them so). The migration job's folder is checked the same way
-    (migrator_credentials)."""
+    It must be a folder (not a link) holding exactly DATABASE_FILES, each a plain file (not a link, which could name the superuser's password
+    beside it), none writable by group or others and all this account's, inside a folder no other account may enter. The files are 0644
+    so that the container's user, whom rootless Docker maps to another id, can read them; the folder around them keeps the server's other
+    accounts out (db/dev_database.py writes them so)."""
     path = pathlib.Path(path)
     if "," in str(path):
         raise ScalerError(f"{path} has a comma, which a --mount option cannot carry")
     if path.is_symlink() or not path.is_dir():
-        raise ScalerError(f"{path} is not a folder: {made_by}")
+        raise ScalerError(f"{path} is not a folder: `archive_warehouse.py devdb runner-files` writes it (RUNBOOK, \"Runner pool on ESI\")")
     names = sorted(p.name for p in path.iterdir())
-    if names != sorted(files):
-        raise ScalerError(f"{path} must hold {' and '.join(files)} and nothing else; it holds {len(names)} entries")
-    files = [path / n for n in files]
+    if names != sorted(DATABASE_FILES):
+        raise ScalerError(f"{path} must hold {' and '.join(DATABASE_FILES)} and nothing else; it holds {len(names)} entries")
+    files = [path / n for n in DATABASE_FILES]
     if any(f.is_symlink() or not f.is_file() for f in files):
-        raise ScalerError(f"{path}: {' and '.join(f.name for f in files)} must be plain files, not links")
+        raise ScalerError(f"{path}: {' and '.join(DATABASE_FILES)} must be plain files, not links")
     if os.name == "posix":
         if path.parent.stat().st_mode & 0o077:
             raise ScalerError(f"{path.parent} may be entered by other accounts (mode {path.parent.stat().st_mode & 0o777:o}): chmod 700 it")
@@ -275,21 +238,6 @@ def database_credentials(path, files=DATABASE_FILES,
             if st.st_mode & 0o022 or st.st_uid != os.getuid():
                 raise ScalerError(f"{p} is writable by others or is not this account's (mode {st.st_mode & 0o777:o}): refused")
     return path
-
-
-def migrator_dir(environ=None):
-    """The folder of the migration role's files for the migration job's runner: the host setting MIGRATOR_SETTING (the environment, then
-    the host env file), or None when it is unset. There is no default: the operator fills the folder and names it."""
-    return paths.setting(MIGRATOR_SETTING, required=False, environ=os.environ if environ is None else environ)
-
-
-def migrator_credentials(path):
-    """`path` when it may be mounted into the migration job's runner, else ScalerError: MIGRATOR_FILES and nothing else, checked as
-    database_credentials checks the database runners' folder."""
-    if not path:
-        raise ScalerError(f"the host setting {MIGRATOR_SETTING} is not set: it names the folder of the migration role's "
-                          f"{', '.join(MIGRATOR_FILES)} (RUNBOOK, \"The migration job's runner\")")
-    return database_credentials(path, MIGRATOR_FILES, "the operator fills it (RUNBOOK, \"The migration job's runner\")")
 
 
 def state_dir(environ=None, home=None):
@@ -452,19 +400,15 @@ class Docker:
         return out
 
     @staticmethod
-    def run_argv(name, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None, migrator=None):
+    def run_argv(name, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None):
         """`docker run`'s arguments for one runner. The JIT configuration is named here, never given: its value is in the environment.
         The CPU quota goes in as CPUS_ENV too: a job sizes its workers by it, since nproc counts the host's cores and the job's user
         cannot read the container's cgroup cpu.max. `database`, the folder database_credentials() passed, is given for the label esi-db
         and only for it: the network pgdt-dev, the folder mounted read-only at DATABASE_MOUNT, and DSN_FILE_ENV naming the DSN file there
         (a path: the DSN holds no password, and no command line or environment names the password file's content). `meta`, the scaler's
-        copy of GitHub's /meta (GitHubMeta.current), is mounted read-only at META_MOUNT for every label when there is one. `migrator`, the
-        folder migrator_credentials() passed, is given for the label esi-migrate and only for it: mounted read-only at MIGRATOR_MOUNT, with
-        MIGRATOR_DSN_ENV naming its two DSN files; no network but the default bridge."""
+        copy of GitHub's /meta (GitHubMeta.current), is mounted read-only at META_MOUNT for either label when there is one."""
         if (label == DATABASE_LABEL) != (database is not None):
             raise ScalerError(f"the database's network and files go to the label {DATABASE_LABEL} and only to it, not to {label}")
-        if (label == MIGRATE_LABEL) != (migrator is not None):
-            raise ScalerError(f"the migration role's files go to the label {MIGRATE_LABEL} and only to it, not to {label}")
         extra = []
         if meta is not None:
             extra = ["--mount", f"type=bind,source={meta},target={META_MOUNT},readonly"]
@@ -472,20 +416,15 @@ class Docker:
             extra += ["--network", DATABASE_NETWORK,
                       "--mount", f"type=bind,source={database},target={DATABASE_MOUNT},readonly",
                       "--env", f"{DSN_FILE_ENV}={DATABASE_MOUNT}/{DATABASE_FILES[0]}"]
-        if migrator is not None:
-            extra += ["--mount", f"type=bind,source={migrator},target={MIGRATOR_MOUNT},readonly"]
-            for env, file in MIGRATOR_DSN_ENV.items():
-                extra += ["--env", f"{env}={MIGRATOR_MOUNT}/{file}"]
         return ["run", "--detach", "--rm", "--name", name,
                 "--label", f"{POOL_LABEL_KEY}={label}", "--label", f"{STARTED_KEY}={int(started)}",
                 f"--cpus={cpus}", f"--memory={memory}", f"--pids-limit={pids_limit}",
                 *CONTAINER_CAPS, *extra, "--env", JIT_ENV, "--env", f"{CPUS_ENV}={cpus}", image]
 
-    def start(self, name, jit, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None,
-              migrator=None):
+    def start(self, name, jit, image, label, started, cpus=CPUS, memory=MEMORY, pids_limit=PIDS_LIMIT, database=None, meta=None):
         env = dict(self._environ)
         env[JIT_ENV] = jit
-        p = self._run(self.run_argv(name, image, label, started, cpus, memory, pids_limit, database, meta, migrator), env=env)
+        p = self._run(self.run_argv(name, image, label, started, cpus, memory, pids_limit, database, meta), env=env)
         if p.returncode:
             raise ScalerError(f"docker run {name} failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
 
@@ -494,16 +433,15 @@ class Docker:
         p = self._run(["run", "--rm", "--entrypoint", "cat", image, BAKED_LOCK])
         return (p.stdout or "").strip() or None if p.returncode == 0 else None
 
-    def build(self, image, context, keep_previous, target="runner"):
-        """Builds the stage `target` of DOCKERFILE (IMAGES[image]) from the tar `context` (stdin), as RUNBOOK's "Build the image" does; the
-        build cache keys the environment's layer on the lock, so only that layer and the ones after it run again. The old image is kept as
-        <image>:prev first."""
+    def build(self, image, context, keep_previous):
+        """Builds the runner stage of DOCKERFILE from the tar `context` (stdin), as RUNBOOK's "Build the image" does; the build cache keys the
+        environment's layer on the lock, so only that layer and the ones after it run again. The old image is kept as <image>:prev first."""
         if keep_previous:
             p = self._run(["tag", f"{image}:latest", f"{image}:prev"])
             if p.returncode:
                 raise ScalerError(f"docker tag {image}:prev failed (exit {p.returncode}): {(p.stderr or '').strip()[:200]}")
         with open(context, "rb") as fh:
-            p = self._run_fn([self.exe, "buildx", "build", "--load", "--target", target, "-t", image, "-f", DOCKERFILE, "-"],
+            p = self._run_fn([self.exe, "buildx", "build", "--load", "--target", "runner", "-t", image, "-f", DOCKERFILE, "-"],
                              stdin=fh, capture_output=True, text=True, env=self._environ, timeout=IMAGE_BUILD_TIMEOUT_S)
         if p.returncode:
             raise ScalerError(f"docker build {image} failed (exit {p.returncode}): {(p.stderr or '').strip()[-200:]}")
@@ -515,10 +453,9 @@ class Docker:
 
 
 def ensure_image(cfg, docker, run, now, state):
-    """Rebuilds the runner image when main's requirements_lock.txt differs from the sha256 baked in it (--rebuild-image), and then, when
-    the scaler serves esi-migrate, the migration image (`migrate` stage) the same way. Checked at most every IMAGE_CHECK_S (`state` keeps
-    the time); the checkout's `git fetch` and `git show` read main's lock, `git archive` makes the build context from main's tree. A
-    failure is one `image-failed` line, never raised: the pool goes on with the image it has."""
+    """Rebuilds the runner image when main's requirements_lock.txt differs from the sha256 baked in it (--rebuild-image). Checked at most
+    every IMAGE_CHECK_S (`state` keeps the time); the checkout's `git fetch` and `git show` read main's lock, `git archive` makes the build
+    context from main's tree. A failure is one `image-failed` line, never raised: the pool goes on with the image it has."""
     if not cfg.rebuild_image or now - state.get("checked", -IMAGE_CHECK_S) < IMAGE_CHECK_S:
         return
     state["checked"] = now
@@ -531,22 +468,18 @@ def ensure_image(cfg, docker, run, now, state):
             return p
         g("fetch", "--quiet", "origin", "main")
         wanted = hashlib.sha256(g("show", f"{MAIN_REF}:{LOCK_FILE}").stdout).hexdigest()
-        images = [(cfg.image, IMAGES[IMAGE])]
-        if MIGRATE_LABEL in cfg.labels:
-            images.append((cfg.migrate_image, IMAGES[MIGRATE_IMAGE]))       # after the runner image: its stage is built from that one
-        for image, target in images:
-            baked = docker.baked_lock(image)
-            if baked == wanted:
-                continue
-            if cfg.dry_run:
-                log("would-build", image=image, baked=baked or "none", main=wanted)
-                continue
-            log("image-build", image=image, baked=baked or "none", main=wanted)
-            with tempfile.TemporaryDirectory() as tmp:
-                context = os.path.join(tmp, "context.tar")
-                g("archive", "--format=tar", "-o", context, MAIN_REF)
-                docker.build(image, context, keep_previous=baked is not None, target=target)
-            log("image-built", image=image, lock=wanted)
+        baked = docker.baked_lock(cfg.image)
+        if baked == wanted:
+            return
+        if cfg.dry_run:
+            log("would-build", image=cfg.image, baked=baked or "none", main=wanted)
+            return
+        log("image-build", image=cfg.image, baked=baked or "none", main=wanted)
+        with tempfile.TemporaryDirectory() as tmp:
+            context = os.path.join(tmp, "context.tar")
+            g("archive", "--format=tar", "-o", context, MAIN_REF)
+            docker.build(cfg.image, context, keep_previous=baked is not None)
+        log("image-built", image=cfg.image, lock=wanted)
     except (ScalerError, OSError, subprocess.SubprocessError) as e:
         log("image-failed", why=str(e)[:300])
 
@@ -572,8 +505,8 @@ def pool_label(runner):
     """The pool label a registered runner carries (one of LABELS among its labels, with the name prefix of that label), or None. The same
     value as its container's pgdt.runner-pool label, since both come from the label the runner was started for."""
     names = {str(x.get("name", "")).lower() for x in runner.get("labels") or [] if isinstance(x, dict)}
-    carried = [label for label in ALL_LABELS if label in names]
-    by_name = max((label for label in ALL_LABELS if str(runner.get("name", "")).startswith(prefix(label))), key=len, default=None)
+    carried = [label for label in LABELS if label in names]
+    by_name = max((label for label in LABELS if str(runner.get("name", "")).startswith(prefix(label))), key=len, default=None)
     return carried[0] if len(carried) == 1 and carried[0] == by_name else None
 
 
@@ -582,14 +515,6 @@ def database_job(run, job):
     AGENT_WORKFLOW."""
     path, name = str(run.get("path") or "").split("@", 1)[0], str(job.get("name") or "")
     return (path == DATABASE_WORKFLOW and name == DATABASE_JOB) or (path == AGENT_WORKFLOW and name.startswith(AGENT_WORK_JOB_PREFIX))
-
-
-def migrate_job(run, job):
-    """True for the one job an esi-migrate runner is started for: MIGRATE_JOB of a run of MIGRATE_WORKFLOW on MIGRATE_BRANCH, started by
-    a push or a dispatch (MIGRATE_EVENTS)."""
-    path = str(run.get("path") or "").split("@", 1)[0]
-    return (path == MIGRATE_WORKFLOW and str(job.get("name") or "") == MIGRATE_JOB and run.get("head_branch") == MIGRATE_BRANCH
-            and run.get("event") in MIGRATE_EVENTS)
 
 
 def created_s(job):
@@ -602,9 +527,7 @@ def created_s(job):
 
 def queued_jobs(gh, repositories, labels, refused, foreign=None, ages=None):
     """{label: [(repository, run id, job id, job name)]}: every queued job a runner of each label can take, from one read of the runs and
-    their jobs. A refused run, a job labelled esi-db that is not the database job, and a job labelled esi-migrate that is not main's
-    migration job, is logged once (`refused` holds what was logged). Such an esi-migrate job also goes into `foreign` under its label,
-    so that it holds the label as a refused run's job does: a runner started for main's job could take it.
+    their jobs. A refused run, and a job labelled esi-db that is not the database job, is logged once (`refused` holds what was logged).
 
     `foreign`, when given, is filled with what a refused run of a configured repository holds: under each label [(repository, run id, job
     id)] for each of its queued jobs a runner of that label could take (an esi-db job whatever its name: a runner takes any queued job its
@@ -655,15 +578,6 @@ def queued_jobs(gh, repositories, labels, refused, foreign=None, ages=None):
                                 why=f"only {DATABASE_WORKFLOW}'s job {json.dumps(DATABASE_JOB)} and {AGENT_WORKFLOW}'s `work` job "
                                     f"gets a runner of {label}")
                         continue
-                    if label == MIGRATE_LABEL and not migrate_job(run, job):
-                        if ("job", job["id"]) not in refused:
-                            refused.add(("job", job["id"]))
-                            log("refuse", repository=repo, run=run_id, job=job["id"], label=label,
-                                why=f"only {MIGRATE_WORKFLOW}'s job {json.dumps(MIGRATE_JOB)} on {MIGRATE_BRANCH} gets a runner of {label}; "
-                                    "the label is held while this job is queued")
-                        if foreign is not None:
-                            foreign[label].append((repo, run_id, job["id"]))
-                        continue
                     out[label].append((repo, run_id, job["id"], job.get("name", "")))
                     if ages is not None and created_s(job) is not None:
                         ages[job["id"]] = created_s(job)
@@ -677,33 +591,30 @@ def plan(queued, running, busy, max_runners, warm=0):
     return max(min(queued + warm - idle, max_runners - running), 0)
 
 
-def start_one(cfg, gh, docker, now, label, database=None, meta=None, migrator=None):
+def start_one(cfg, gh, docker, now, label, database=None, meta=None):
     name = f"{prefix(label)}{time.strftime('%Y%m%d%H%M%S', time.gmtime(now))}-{secrets.token_hex(3)}"
     labels = runner_labels(label)
-    image = cfg.migrate_image if label == MIGRATE_LABEL else cfg.image
     if cfg.dry_run:
-        log("would-start", name=name, labels=",".join(labels), group=cfg.runner_group_id, image=image,
-            **({"network": DATABASE_NETWORK, "mount": DATABASE_MOUNT} if database is not None else {}),
-            **({"mount": MIGRATOR_MOUNT} if migrator is not None else {}))
+        log("would-start", name=name, labels=",".join(labels), group=cfg.runner_group_id, image=cfg.image,
+            **({"network": DATABASE_NETWORK, "mount": DATABASE_MOUNT} if database is not None else {}))
         return False
     got = gh.request("POST", f"/orgs/{cfg.org}/actions/runners/generate-jitconfig",
                      {"name": name, "runner_group_id": cfg.runner_group_id, "labels": labels, "work_folder": "_work"})
     runner_id = got["runner"]["id"]
     try:
-        docker.start(name, got["encoded_jit_config"], image, label, now, cfg.cpus, cfg.memory, cfg.pids_limit, database, meta, migrator)
+        docker.start(name, got["encoded_jit_config"], cfg.image, label, now, cfg.cpus, cfg.memory, cfg.pids_limit, database, meta)
     except ScalerError as e:
         log("start-failed", name=name, runner=runner_id, why=str(e))
         gh.request("DELETE", f"/orgs/{cfg.org}/actions/runners/{runner_id}")
         log("delete", runner=name, id=runner_id, why="its container did not start")
         return False
-    log("start", name=name, runner=runner_id, labels=",".join(labels), image=image)
+    log("start", name=name, runner=runner_id, labels=",".join(labels), image=cfg.image)
     return True
 
 
 def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=None):
     """One round: reap, count, start, for each label. Returns {label: counts}. `held` keeps the ids of runners whose delete GitHub refused,
-    and `said` the refusals of the database runners' and the migration runner's folders already logged, as (label, message), across
-    rounds. `meta`, a GitHubMeta, gives the copy of
+    and `said` the refusals of the database runners' folder already logged, across rounds. `meta`, a GitHubMeta, gives the copy of
     GitHub's /meta that every runner started in the round mounts (none when not given)."""
     held = set() if held is None else held
     said = set() if said is None else said
@@ -769,8 +680,8 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
             if ("hold", label, job_id) not in refused:
                 refused.add(("hold", label, job_id))
                 log("hold", label=label, repository=repo, run=run_id, job=job_id,
-                    why=f"a queued job a runner of {label} could take, of a refused run or not the job {label} serves: no runner of "
-                        f"{label} is registered while it is queued; cancelling the run releases the label")
+                    why=f"a refused run's queued job a runner of {label} could take: no runner of {label} is registered while it is "
+                        "queued; cancelling the run releases the label")
         if foreign[label]:
             for name in [n for n in alive_by[label] if not any(r["name"] == n and r.get("busy") for r in runners)]:
                 stop(label, name, why=f"idle while a refused run's job of {label} is queued")
@@ -781,8 +692,7 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
     for label in cfg.labels:
         alive, held_jobs = alive_by[label], foreign[label]
         busy = sum(1 for r in runners if r.get("busy") and r["name"] in alive)
-        cap = {DATABASE_LABEL: min(cfg.max_database_runners, cfg.max_runners),
-               MIGRATE_LABEL: min(MAX_MIGRATE_RUNNERS, cfg.max_runners)}.get(label, cfg.max_runners)
+        cap = min(cfg.max_database_runners, cfg.max_runners) if label == DATABASE_LABEL else cfg.max_runners
         warm = cfg.warm_runners if label == POOL_LABEL else 0         # never a database runner ahead of its job: the folder's checks are per start
         want = 0 if held_jobs else plan(len(queued[label]), len(alive), busy, min(cap, len(alive) + max(cfg.max_runners - total, 0)), warm)
         # Watchdog: a job queued longer than --stale-minutes while no runner of its label is online and idle (a container that has not
@@ -796,24 +706,20 @@ def poll(cfg, gh, docker, refused, clock=time.time, held=None, said=None, meta=N
                     log("stale", label=label, job=job_id, queued_s=now - ages[job_id], idle_runners=0)
                     if want == 0 and len(alive) < cap and total < cfg.max_runners:
                         want = 1
-        database = migrator = None
-        if want and label in (DATABASE_LABEL, MIGRATE_LABEL):
+        database = None
+        if want and label == DATABASE_LABEL:
             try:
-                if label == DATABASE_LABEL:
-                    database = database_credentials(cfg.database_credentials)
-                else:
-                    migrator = migrator_credentials(cfg.migrator_credentials)
+                database = database_credentials(cfg.database_credentials)
             except ScalerError as e:
-                if (label, str(e)) not in said:
-                    said.add((label, str(e)))
+                if str(e) not in said:
+                    said.add(str(e))
                     log("refuse-start", label=label, queued=len(queued[label]), why=str(e))
                 want = 0
             else:
-                said.difference_update({s for s in said if s[0] == label})
+                said.clear()
         if want and meta is not None and not meta_path:
             meta_path.append(meta.current(gh, now, cfg.dry_run))
-        started = sum(1 for _ in range(want)
-                      if start_one(cfg, gh, docker, now, label, database, meta_path[0] if meta_path else None, migrator))
+        started = sum(1 for _ in range(want) if start_one(cfg, gh, docker, now, label, database, meta_path[0] if meta_path else None))
         total += started
         counts[label] = {"queued": len(queued[label]), "running": len(alive), "busy": busy, "to_start": want, "started": started,
                          "stopped": stopped[label], "held": len(held_jobs)}
@@ -826,10 +732,9 @@ def parse(argv, environ):
     ap.add_argument("--org", default=as_app.OWNER)
     ap.add_argument("--repositories", default=environ.get("PGDT_RUNNER_REPOSITORIES", as_app.full_name()),
                     help="owner/name, comma-separated: the only repositories whose jobs get a runner")
-    ap.add_argument("--label", action="append", choices=ALL_LABELS, dest="labels",
-                    help=f"a label whose queued jobs get a runner, once for each (default: {' and '.join(LABELS)}; {MIGRATE_LABEL} only when named)")
+    ap.add_argument("--label", action="append", choices=LABELS, dest="labels",
+                    help=f"a label whose queued jobs get a runner, once for each (default: {' and '.join(LABELS)})")
     ap.add_argument("--image", default=IMAGE)
-    ap.add_argument("--migrate-image", default=MIGRATE_IMAGE, help=f"the image of the {MIGRATE_LABEL} runner")
     ap.add_argument("--rebuild-image", action="store_true",
                     help="rebuild --image from origin/main of the scaler's checkout when its requirements_lock.txt differs from the sha256 baked in the image")
     ap.add_argument("--interval", type=float, default=INTERVAL_S, help="seconds between polls")
@@ -839,8 +744,6 @@ def parse(argv, environ):
                     help=f"idle {POOL_LABEL} containers kept started ahead of the queue, within --max-runners (never {DATABASE_LABEL}; see the module docstring on forks)")
     ap.add_argument("--database-credentials", default=str(database_dir(environ)),
                     help=f"the folder mounted into the {DATABASE_LABEL} runners (default: {DATABASE_DIR_ENV}, else ~/{'/'.join(DATABASE_DIR_DEFAULT)})")
-    ap.add_argument("--migrator-credentials", default=None,
-                    help=f"the folder mounted into the {MIGRATE_LABEL} runner (default: the host setting {MIGRATOR_SETTING}; no other default)")
     ap.add_argument("--state", default=str(state_dir(environ)),
                     help=f"the scaler's state folder, which keeps its copy of GitHub's /meta (default: {STATE_ENV}, else ~/{'/'.join(STATE_DEFAULT)})")
     ap.add_argument("--stale-minutes", type=float, default=STALE_MINUTES,
@@ -858,8 +761,6 @@ def parse(argv, environ):
     cfg = ap.parse_args(argv)
     cfg.repositories = [r.strip() for r in str(cfg.repositories).split(",") if r.strip()]
     cfg.labels = list(dict.fromkeys(cfg.labels or LABELS))
-    if cfg.migrator_credentials is None and MIGRATE_LABEL in cfg.labels:
-        cfg.migrator_credentials = migrator_dir(environ)                 # read only when the label is served
     if cfg.warm_runners < 0:
         ap.error("--warm-runners cannot be negative")
     return cfg

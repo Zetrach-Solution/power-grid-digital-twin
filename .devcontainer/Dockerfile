@@ -135,31 +135,3 @@ COPY --chown=root:root --chmod=0755 orchestration/runners/entrypoint.sh /usr/loc
 USER dev
 WORKDIR /opt/actions-runner
 ENTRYPOINT ["/usr/local/bin/runner-entrypoint.sh"]
-
-# ---- the migration job's image (RUNBOOK.md, "The migration job's runner"; decision 0064): the runner stage with Flyway, one container per job
-#
-#   docker buildx build --load --target migrate -t pgdt-runner-migrate -f .devcontainer/Dockerfile .
-#
-# Only the scaler's runner labelled esi-migrate runs it (orchestration/runners/scaler.py, MIGRATE_IMAGE), for .github/workflows/migrate.yml's
-# job on main; db/flyway/migrate.py runs `flyway` from PATH. It adds Flyway's command-line tool, the open-source Community edition
-# (Apache-2.0), from Flyway's own GitHub release: the Linux x64 archive, which bundles its own Java runtime, so the image needs no JDK. The
-# archive's sha256 is checked before it is unpacked: FLYWAY_SHA256 is the digest GitHub shows for the asset
-# flyway-commandline-13.13.0-linux-x64.tar.gz on the release flyway-13.13.0 (published 2026-11-19), read on 2026-12-11. Raise the version and
-# the hash together. Redgate's telemetry is off (REDGATE_DISABLE_TELEMETRY): the runner's egress allowlist would refuse it in any case. The
-# entrypoint, the user and the working folder are the runner stage's.
-FROM runner AS migrate
-ARG FLYWAY_VERSION=13.13.0
-ARG FLYWAY_SHA256=f803cf630f721446877b0b8ad5cd15742cbc856560f8ec96e415abc3be53d97e
-USER root
-RUN curl -fsSL --retry 3 -o /tmp/flyway.tar.gz \
-      "https://github.com/flyway/flyway/releases/download/flyway-${FLYWAY_VERSION}/flyway-commandline-${FLYWAY_VERSION}-linux-x64.tar.gz" \
- && echo "${FLYWAY_SHA256}  /tmp/flyway.tar.gz" | sha256sum -c - \
- && mkdir -p /opt/flyway \
- && tar -xzf /tmp/flyway.tar.gz -C /opt/flyway --strip-components=1 --no-same-owner \
- && rm /tmp/flyway.tar.gz \
- && test -x /opt/flyway/flyway
-ENV REDGATE_DISABLE_TELEMETRY=true \
-    PATH=/opt/flyway:$PATH
-USER dev
-WORKDIR /opt/actions-runner
-ENTRYPOINT ["/usr/local/bin/runner-entrypoint.sh"]

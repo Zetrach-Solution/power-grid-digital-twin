@@ -86,19 +86,16 @@ def test_sudo_lets_dev_run_the_egress_allowlist_script_and_nothing_else():
 
 
 def _stage(name):
-    """The lines of one stage of the Dockerfile, from its FROM line to the next, less the blank and comment lines that end it (the next
-    stage's header)."""
+    """The lines of one stage of the Dockerfile, from its FROM line to the next."""
     lines = DOCKERFILE.splitlines()
     start = next(i for i, ln in enumerate(lines) if re.match(rf"FROM \S+ AS {name}$", ln))
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("FROM ")), len(lines))
-    while end > start and (not lines[end - 1].strip() or lines[end - 1].startswith("#")):
-        end -= 1
     return lines[start:end]
 
 
 def test_the_runner_stage_is_built_from_the_sandbox_and_the_sandbox_stays_the_devcontainers_target():
     froms = [ln for ln in DOCKERFILE.splitlines() if ln.startswith("FROM ")]
-    assert froms[-3:] == ["FROM ${PYTHON_IMAGE} AS sandbox", "FROM sandbox AS runner", "FROM runner AS migrate"]
+    assert froms[-2:] == ["FROM ${PYTHON_IMAGE} AS sandbox", "FROM sandbox AS runner"]
     assert not [ln for ln in _stage("sandbox") if RUNNER_PROFILE in ln and not ln.startswith("#")]  # the sandbox's list is never widened
 
 
@@ -110,25 +107,6 @@ def test_the_runner_is_pinned_and_its_hash_is_checked_before_it_is_unpacked():
     assert "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" in runner
     assert runner.index('echo "${RUNNER_SHA256}  /tmp/actions-runner.tar.gz" | sha256sum -c -') < runner.index("tar -xzf /tmp/actions-runner.tar.gz")
     assert f"v{version.group(1)}" in DOCKERFILE.split("FROM sandbox AS runner")[0]                       # the comment names the release read
-
-
-def test_the_migration_stage_adds_flyway_pinned_by_version_and_sha256_checked_before_it_is_unpacked():
-    """Decision 0064: the migration job's image is the runner stage with Flyway's command-line tool, the Linux x64 archive that bundles its own
-    Java runtime, from Flyway's GitHub release, its digest checked as the runner's own downloads are. It keeps the runner's user and entrypoint."""
-    migrate = _stage("migrate")
-    text = "\n".join(migrate)
-    version = re.search(r"^ARG FLYWAY_VERSION=(\d+\.\d+\.\d+)$", text, re.M)
-    digest = re.search(r"^ARG FLYWAY_SHA256=([0-9a-f]{64})$", text, re.M)
-    assert version and digest, "Flyway's version and sha256 are pinned"
-    url = "https://github.com/flyway/flyway/releases/download/flyway-${FLYWAY_VERSION}/flyway-commandline-${FLYWAY_VERSION}-linux-x64.tar.gz"
-    assert url in text
-    assert text.index('echo "${FLYWAY_SHA256}  /tmp/flyway.tar.gz" | sha256sum -c -') < text.index("tar -xzf /tmp/flyway.tar.gz")
-    header = DOCKERFILE.split("FROM runner AS migrate")[0].rsplit("ENTRYPOINT", 1)[1]
-    assert f"flyway-commandline-{version.group(1)}-linux-x64.tar.gz" in header and f"flyway-{version.group(1)}" in header   # the comment names the release read
-    assert "PATH=/opt/flyway:$PATH" in text and "REDGATE_DISABLE_TELEMETRY=true" in text
-    users = [ln for ln in migrate if ln.startswith("USER ")]
-    assert users[-1] == "USER dev" and migrate[-1] == 'ENTRYPOINT ["/usr/local/bin/runner-entrypoint.sh"]'
-    assert not [ln for ln in migrate if ln.startswith(("COPY", "ADD"))]                                   # nothing of the repository goes in
 
 
 def test_the_runner_carries_bun_and_a_warm_cache_for_the_pinned_claude_code_action():

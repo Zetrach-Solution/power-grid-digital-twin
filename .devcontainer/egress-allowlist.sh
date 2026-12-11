@@ -27,13 +27,6 @@
 # allowed, by its own rule, not through the ipset, so no other port of that address opens. A name that resolves to nothing (the database
 # is stopped) adds no rule and is said: the job's first step, which must reach the database as pgdt_ci_ro, then fails by name.
 #
-# The runner pool's migration runner (label esi-migrate) adds its own destinations, and only it: when the runner profile holds and
-# MIGRATOR_DIR is a root-owned folder (the read-only mount orchestration/runners/scaler.py gives that runner alone), TCP to the host and
-# port that the first line of each of MIGRATOR_DSN_FILES names (`host=<IPv4 address>` and `port=<number>`: the warehouse of record and
-# pgdt_pub, whose ports are published on the server's loopback, which rootless Docker shows a container as 10.0.2.2) is allowed, each by
-# its own rule, so no other port of that address opens. The files are the operator's, and the job cannot change them. A file whose first
-# line names no IPv4 host and port adds no rule and is said: the job then fails by name when Flyway cannot connect.
-#
 # What it does, in order. Everything is gathered first (the GitHub ranges, the names' addresses, the resolvers in /etc/resolv.conf), so a
 # failure there changes no rule. Then it saves Docker's embedded-DNS NAT rules (127.0.0.11), flushes every other rule, puts those back, and
 # allows loopback, DNS to the container's own resolvers, replies to traffic already allowed, and the allowlist (one ipset). The policy of
@@ -61,8 +54,6 @@ GITHUB_META_FILE=/etc/pgdt/github-meta.json
 DATABASE_DIR=/etc/pgdt/ci-ro
 DATABASE_HOST=pgdt-dev-db
 DATABASE_PORT=5432
-MIGRATOR_DIR=/etc/pgdt/migrator
-MIGRATOR_DSN_FILES=(dsn pub_dsn)
 
 IPSET_NAME=pgdt-egress
 DENIED_PROBE=example.com
@@ -121,22 +112,6 @@ if [ "$runner" = yes ] && [ -d "$DATABASE_DIR" ] && [ ! -L "$DATABASE_DIR" ] && 
   database=yes
   database_addresses="$(dig +short +time=3 +tries=2 A "$DATABASE_HOST" | grep -E "$IPV4_CIDR" | grep -Ev '/' | sort -u | tr '\n' ' ' || true)"
 fi
-migrator=no
-migrator_targets=()
-migrator_unread=()
-if [ "$runner" = yes ] && [ -d "$MIGRATOR_DIR" ] && [ ! -L "$MIGRATOR_DIR" ] && [ "$(stat -c %u "$MIGRATOR_DIR")" = 0 ]; then
-  migrator=yes
-  for f in "${MIGRATOR_DSN_FILES[@]}"; do
-    line=""
-    if [ -f "$MIGRATOR_DIR/$f" ] && [ ! -L "$MIGRATOR_DIR/$f" ]; then IFS= read -r line < "$MIGRATOR_DIR/$f" || true; fi
-    if [[ " $line " =~ [[:space:]]host=([0-9.]+)[[:space:]] ]] && host="${BASH_REMATCH[1]}" && [[ "$host" =~ $IPV4_CIDR ]] \
-        && [[ " $line " =~ [[:space:]]port=([0-9]{1,5})[[:space:]] ]]; then
-      migrator_targets+=("$host:${BASH_REMATCH[1]}")
-    else
-      migrator_unread+=("$f")
-    fi
-  done
-fi
 
 mapfile -t resolvers < <(awk '$1 == "nameserver" {print $2}' /etc/resolv.conf | grep -E "$IPV4_CIDR" | sort -u || true)
 [ "${#resolvers[@]}" -gt 0 ] || die "/etc/resolv.conf names no IPv4 nameserver"
@@ -194,9 +169,6 @@ iptables -A OUTPUT -m set --match-set "$IPSET_NAME" dst -j ACCEPT
 for a in $database_addresses; do
   iptables -A OUTPUT -d "$a" -p tcp --dport "$DATABASE_PORT" -j ACCEPT
 done
-for t in "${migrator_targets[@]}"; do
-  iptables -A OUTPUT -d "${t%:*}" -p tcp --dport "${t##*:}" -j ACCEPT
-done
 
 iptables -P INPUT DROP
 iptables -P FORWARD DROP
@@ -231,10 +203,4 @@ if [ "$database" = yes ] && [ -n "$database_addresses" ]; then
   echo "egress-allowlist: database runner: $DATABASE_HOST ($database_addresses) on TCP $DATABASE_PORT allowed"
 elif [ "$database" = yes ]; then
   echo "egress-allowlist: database runner: $DATABASE_HOST resolves to no IPv4 address (is the database running?): no rule added" >&2
-fi
-if [ "$migrator" = yes ]; then
-  echo "egress-allowlist: migration runner: TCP to ${migrator_targets[*]:-nothing} allowed"
-  if [ "${#migrator_unread[@]}" -gt 0 ]; then
-    echo "egress-allowlist: migration runner: ${migrator_unread[*]} in $MIGRATOR_DIR name no IPv4 host and port on the first line: no rule added for them" >&2
-  fi
 fi

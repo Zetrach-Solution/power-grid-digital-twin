@@ -241,7 +241,6 @@ def test_the_configuration_keeps_the_runner_images_tags_the_development_database
     sys.path.insert(0, str(ROOT))
     import dev_database
     assert {f"{dh.scaler.IMAGE}:latest", f"{dh.scaler.IMAGE}:prev", dev_database.IMAGE} <= refs
-    assert {f"{dh.scaler.MIGRATE_IMAGE}:latest", f"{dh.scaler.MIGRATE_IMAGE}:prev"} <= refs          # the migration job's image is kept too
     assert KEYCLOAK in digests
     devcontainer = (ROOT / ".devcontainer" / "Dockerfile").read_text(encoding="utf-8")
     assert {d for d in dh.DIGEST.findall(devcontainer)} <= digests                   # the runner image's base images
