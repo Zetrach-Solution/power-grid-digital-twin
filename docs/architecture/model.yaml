@@ -1093,8 +1093,8 @@ concerns:
       ring: trial
       replaces: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py]
       row: "none yet"
-    canonical: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py]
-    owns: "the database layer rule, the host path rule and the import rule"
+    canonical: [governance/db_layer.py, governance/host_paths.py, governance/check_imports.py, {path: tests/unit/test_import_contracts.py, decision: "0059"}]
+    owns: "the database layer rule (import-linter's db-layer contract holds the database drivers), the host path rule and the import rule"
     check: manual
     allow: []
     elsewhere: []

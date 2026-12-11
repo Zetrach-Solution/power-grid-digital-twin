@@ -239,7 +239,8 @@ def tests_scope(paths, root=None):
     The whole suite when a path is under tests/ without being a test file (conftest.py, ci_shard.py, a fixture), or is in DEPENDENCY_FILES; when there are no paths or
     they could not be read (None); or when an import closure reports `*unreadable*`. Otherwise a test file is selected when it changed itself, when the import closure of
     its imports (resolved as the suite's sys.path does: import_roots, and its own folder) holds a changed file, or when its text names a changed file by path or by dotted
-    module name, or by its file name in quotes (`ROOT / "governance" / "x.py"`): a test that reads a module as text. A file that is not Python (a workflow, a document, a
+    module name, or by its file name in quotes (`ROOT / "governance" / "x.py"`): a test that reads a module as text. A module of import-linter's `root_package`
+    (pyproject.toml) also selects the tests that name `lint-imports`, which read that whole package. A file that is not Python (a workflow, a document, a
     policy) selects the tests that name it by path or by file name in quotes, or name its folder in quotes (a test that globs `.github/workflows`); until 2026-12-09 it
     meant the whole suite, which 22 of the last 25 merges ran for a RUNBOOK or workflow line. full_suite.yml runs everything after each merge. No stored state."""
     root = pathlib.Path(root) if root else pathlib.Path(__file__).resolve().parent.parent
@@ -256,12 +257,18 @@ def tests_scope(paths, root=None):
     except OSError:
         return None, "the tests could not be listed"
     roots, cache = import_roots(root), {}
+    try:
+        linted = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8")).get("tool", {}).get("importlinter", {}).get("root_package")
+    except (OSError, ValueError):
+        linted = None
     needles = []
     for p in changed:
         name = p.rsplit("/", 1)[-1]
         needles += [p, f'"{name}"', f"'{name}'"]
         if p.endswith(".py"):
             needles.append(p[:-3].removesuffix("/__init__").replace("/", "."))
+            if linted and p.split("/", 1)[0] == linted:
+                needles.append("lint-imports")      # a module of the package import-linter reads (`[tool.importlinter]`): the test that runs it reads the whole package
         elif "/" in p:
             folder = p.rsplit("/", 2)[-2]
             needles += [f'"{folder}"', f"'{folder}'"]

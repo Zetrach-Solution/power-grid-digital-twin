@@ -344,6 +344,16 @@ def test_a_change_named_only_in_a_tests_text_selects_it(tmp_path):
     assert cs.tests_needed(["pkg/lonely.py"], _tree(tmp_path)) == ["tests/unit/test_dotted.py", "tests/unit/test_text.py"]
 
 
+def test_a_module_of_the_linted_package_selects_the_test_that_runs_import_linter(tmp_path):
+    root = _tree(tmp_path)
+    (root / "tests" / "unit" / "test_imports.py").write_text('CMD = "lint-imports"\n', encoding="utf-8")
+    assert cs.tests_needed(["pkg/lonely.py"], root) == ["tests/unit/test_dotted.py", "tests/unit/test_text.py"]      # no [tool.importlinter]: not selected
+    with (root / "pyproject.toml").open("a", encoding="utf-8") as f:
+        f.write('[tool.importlinter]\nroot_package = "pkg"\n')
+    assert "tests/unit/test_imports.py" in cs.tests_needed(["pkg/lonely.py"], root)
+    assert cs.tests_needed(["governance/x.py"], root) == []
+
+
 def test_a_test_file_that_changed_is_selected_and_a_package_init_reaches_its_importers(tmp_path):
     root = _tree(tmp_path)
     assert cs.tests_needed(["tests/unit/test_unrelated.py"], root) == ["tests/unit/test_unrelated.py"]
