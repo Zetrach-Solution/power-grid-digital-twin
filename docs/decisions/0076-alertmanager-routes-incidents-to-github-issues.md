@@ -38,4 +38,6 @@ receiver puts the alert in the work queue rather than an inbox.
   enabled by hand; RUNBOOK, "Incident issues".
 - Three host settings: the two pinned images and the token file.
 - No code is added: the units, the routing and the rules are configuration.
+- **Revisit** when the receiver (`m-lab/alertmanager-github-receiver`, a small project: v0.11, about 50 stars on 2026-12-11) has had no
+  release for 12 months, or a security advisory against it stays unfixed; Grafana Alerting or a maintained successor is the fallback.
 - **Retire** by deleting the two units, `alertmanager.yml`, the incident group of `rules.yaml` and Prometheus's `alerting` block in one pull request.

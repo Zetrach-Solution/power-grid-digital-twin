@@ -76,6 +76,7 @@ def test_the_healthchecks_scrape_is_a_template_with_placeholders_over_https():
     [job] = template["scrape_configs"]
     assert job["job_name"] == "healthchecks" and job["scheme"] == "https"
     assert job["static_configs"] == [{"targets": ["healthchecks.io"]}]
+    assert job["scrape_interval"] == "1m"                                                           # inside the lookback: no flap between scrapes
     assert job["metrics_path"] == "/projects/REPLACE-project-uuid/metrics/REPLACE-read-only-key"     # a placeholder, never a real key
 
 
@@ -151,6 +152,7 @@ def test_every_alert_names_its_healthchecks_check_or_its_incident_and_the_groups
     for rule in incidents.values():                                       # no `check`: availability_ping.py never pings pgdt-verify too
         assert rule["labels"] == {"incident": "data-check"}, rule["alert"]
     assert incidents["PgdtVerifyDown"]["expr"] == 'hc_check_up{job="healthchecks", name="pgdt-verify"} == 0'
+    assert incidents["PgdtVerifyDown"]["keep_firing_for"] == "15m"                                  # auto-close must not reopen on a blip
     assert incidents["PgdtVerifyUnseen"]["expr"] == 'absent(hc_check_up{job="healthchecks", name="pgdt-verify"})'
     assert incidents["PgdtVerifyUnseen"]["for"] == "30m"
     platform = {r["alert"]: r for r in groups["pgdt-platform-esi"]}

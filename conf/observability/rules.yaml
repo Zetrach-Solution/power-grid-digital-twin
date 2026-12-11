@@ -70,6 +70,7 @@ groups:
     rules:
       - alert: PgdtVerifyDown
         expr: hc_check_up{job="healthchecks", name="pgdt-verify"} == 0
+        keep_firing_for: 15m           # a missed scrape or a short blip does not resolve it, so auto-close never opens a second issue
         labels: {incident: data-check}
         annotations:
           summary: "Healthchecks holds pgdt-verify down: the nightly data check failed or did not report in time"
