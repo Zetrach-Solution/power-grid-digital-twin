@@ -2,6 +2,7 @@
 import json
 import pathlib
 import re
+import subprocess
 import sys
 
 import pytest
@@ -121,3 +122,30 @@ def test_the_workflow_is_one_fast_pass_with_the_model_pinned():
     args = " ".join(model["run"].split())
     assert '"$CLAUDE" -p --model claude-opus-5-5 --tools "" --max-turns 2 --output-format json --json-schema' in args
     assert set(model["env"]) == {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE"} and model["timeout-minutes"] <= 2       # no GitHub token for the model
+
+
+def test_the_diff_is_built_per_file_without_the_generated_files():
+    # #793: the single .diff call is refused above GitHub's size limit, mostly for web/package-lock.json (#802)
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    doc = yaml.safe_load(text)
+    step = next(s for s in doc["jobs"]["review"]["steps"] if s.get("id") == "diff")["run"]
+    assert 'rest_list "pulls/${PR}/files?per_page=100"' in step and "rest_diff" not in text
+    assert "rest_diff" not in (ROOT / ".github" / "scripts" / "github_rest.sh").read_text(encoding="utf-8")
+    assert "git check-attr -z --stdin linguist-generated" in step and ".patch" in step
+    assert "[not shown: the API gives no patch for this file" in step and "+\\(.additions) -\\(.deletions) lines" in step   # never dropped silently
+    assert 'cat "$t/skipped.txt"' in step and "generated files left out of the diff" in step                                 # the prompt names them
+    # the read that fails still fails loudly; a diff over the budget is still cut and says so (the comment, through --truncated-at)
+    assert "::error::the diff of #${PR} could not be read (too large for the API, or a read failed): no review" in step
+    assert 'head -n "$DIFF_LINES"' in step and "[The diff was cut here: only the first part is shown" in step and 'echo "truncated=${DIFF_LINES}"' in step
+
+
+def test_gitattributes_marks_every_lock_file_generated():
+    tracked = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split("\n")
+    locks = [p for p in tracked if re.search(r"(\.lock|[-_]lock\.(json|ya?ml|txt))$", p)]
+    assert {"web/package-lock.json", "requirements_lock.txt", "dbt/uv.lock", "dbt/package-lock.yml"} <= set(locks)
+    out = subprocess.run(["git", "check-attr", "linguist-generated", "--", *locks], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    unmarked = [line for line in out.splitlines() if not line.endswith((": set", ": true"))]
+    assert not unmarked, unmarked
+    # the attribute names lock files only: source with "lock" in its name stays in the review
+    out = subprocess.run(["git", "check-attr", "linguist-generated", "--", "dt/db/lock.py"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+    assert out.strip().endswith(": unspecified")

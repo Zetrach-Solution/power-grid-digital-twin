@@ -19,16 +19,6 @@ rest_get() {    # rest_get <path under the repository>: the response body
   curl -fsS --retry 3 -H @"$REST_HDR" "$REST_API/$1"
 }
 
-rest_diff() {   # rest_diff <path under the repository>: the response as a unified diff (Accept: application/vnd.github.diff)
-  local h rc
-  h="$(mktemp "${RUNNER_TEMP:?}/restdiff.XXXXXX")"
-  sed 's#^Accept:.*#Accept: application/vnd.github.diff#' "$REST_HDR" > "$h"
-  rc=0
-  curl -fsS --retry 3 -H @"$h" "$REST_API/$1" || rc=$?
-  rm -f "$h"
-  return "$rc"
-}
-
 rest_list() {   # rest_list <path with per_page=100> <jq path to the page's array>: the items of every page as one JSON array (at most 30 pages)
   local page=1 out
   while [ "$page" -le 30 ]; do
