@@ -1227,8 +1227,7 @@ units cannot be read. It never calls `wsl`. A unit's `${NAME}` is a setting of t
 account's host env file under `PGDT_WSL_HOME`, never from the Windows one. To install the units as declared, in Ubuntu from the WSL clone:
 `.venv/bin/python -I governance/host_tasks.py render --units > /tmp/pgdt_units.sh`, read it, `bash /tmp/pgdt_units.sh`; it saves each
 installed unit as `<unit>.before_<stamp>`, writes the declared text and reloads systemd, and enables, starts or stops nothing.
-`render --system-units` prints the same units, with Airflow and MLflow (`wsl_services`), as system units of the service account
-`pgdt`, for `sudo bash` ("The service account pgdt", below); `compare` reads the user form only.
+`render --system-units` prints the same units as system units of the service account `pgdt`, for `sudo bash` ("The service account pgdt", below); `compare` reads the user form only.
 A new timer is then enabled by hand (`systemctl --user enable --now <timer>`) and its check created by
 `orchestration/healthchecks_sync.py --apply`. The four backups were cut over to their timers on 2026-12-01 (lane G): the publication,
 Airflow database and Keycloak backups' Windows tasks are unregistered, and the database stack's own backup task is declared and kept disabled.
@@ -1341,9 +1340,8 @@ wsl -d Ubuntu-24.04 --cd ~ -- sudo bash /mnt/c/Users/<user>/Workspace/DSDE/20260
 
 The wsl.conf change takes effect when the distribution restarts, which the script prints and does not do: `wsl --terminate
 Ubuntu-24.04` while no DAG run or WSL timer is in progress, never `wsl --shutdown` (docs/runbook/airflow_wsl.md, "Never do these").
-That stops Airflow, MLflow, the systemd user timers and every Ubuntu shell and session; start them again with
-`wsl -d Ubuntu-24.04 --cd ~ -- bash ~/pgdt/repo/orchestration/wsl/autostart.sh`, which also starts the distribution and so its
-timers (`systemctl --user list-timers 'pgdt-*'`). After the restart, a Windows program is reached by its full `/mnt/c/...` path only.
+That stops the systemd timers and every Ubuntu shell and session; `wsl -d Ubuntu-24.04 --cd ~ -- systemctl list-timers 'pgdt-*'`
+starts the distribution again, and so its timers, and lists them. After the restart, a Windows program is reached by its full `/mnt/c/...` path only.
 
 **2. The development checkout, by the Lead, in an Ubuntu shell as the personal account:**
 
@@ -2806,13 +2804,13 @@ Clearing the slot).
 
 ## The service account pgdt (2026-12-01)
 
-The runtime (Airflow, MLflow, the WSL backup and liveness timers, and the clone they run) moves from the personal Linux account's
+The WSL runtime (the backup and liveness timers, and the clone they run; Airflow and MLflow run on ESI alone, decision 0070) moves from the personal Linux account's
 systemd user units to the Linux system account **`pgdt`** and systemd **system units** (the ruling of 2026-12-01, option B with
 isolation; migration step A4). `pgdt` has no password and no login shell; its home `/var/lib/pgdt` holds the runtime clone
 `~pgdt/repo` (kept at `main` by `sync_clone.sh`, as `~/pgdt/repo` is today), `airflow-pgdt/`, `pgdt-mlflow/`, `backups/` and
 `.config/pgdt/` (its host env file, and `secrets/`, 0700). The personal account joins the group `pgdt` and reads all but the secrets;
 it writes none of it, and a change reaches the runtime only as a merged commit. The units are the ones `conf/deploy/host_tasks.yaml`
-declares (`wsl_timers`, and `wsl_services` for Airflow and MLflow), rendered in their system form; the user form stays until the
+declares (`wsl_timers`), rendered in their system form; the user form stays until the
 system form has run one green night.
 
 **The backups stay on `D:`.** `~pgdt/backups/<name>` holds no file of the WSL disk image: each is a mount of the Windows folder
@@ -2881,8 +2879,8 @@ replaced unit moved back, each new one disabled and removed, a reload). It enabl
 of the system form carries `RequiresMountsFor=` its backup folder; the user form has no such line.
 
 **3. The cut-over,** between DAG runs and away from the timers' times (01:45, 02:20, 02:50, 03:15), in the order it was run on
-2026-12-01. First bring the personal clone to `main` (`bash ~/pgdt/repo/orchestration/wsl/sync_clone.sh`), so that its `autostart.sh`
-knows the system units. Then:
+2026-12-01, less its Airflow and MLflow lines (decision 0070). First bring the personal clone to `main`
+(`bash ~/pgdt/repo/orchestration/wsl/sync_clone.sh`). Then:
 
 ```bash
 sudo systemctl start pgdt-liveness-ping-wsl.service                                                               # smoke test: one ping as pgdt
@@ -2890,14 +2888,11 @@ systemctl list-units --type=mount | grep pgdt                                   
 for d in lab_database_wsl pgdt_pub_wsl keycloak_wsl; do                                                           # ... and pgdt writes each, as its units will
   sudo systemd-run --wait --pipe --quiet --collect -p User=pgdt -p Group=pgdt -p UMask=0027 --     sh -c 'touch "$1/.pgdt_write_probe" && rm "$1/.pgdt_write_probe"' probe /var/lib/pgdt/backups/$d && echo "$d writable"
 done
-bash ~/pgdt/repo/orchestration/wsl/stop_airflow.sh; bash ~/pgdt/repo/orchestration/wsl/stop_mlflow.sh            # the personal copies
 systemctl --user disable --now pgdt-pub-backup-wsl.timer pgdt-airflow-db-backup-wsl.timer pgdt-keycloak-backup-wsl.timer \
   pgdt-warehouse-backup-wsl.timer pgdt-liveness-ping-wsl.timer                                                    # the user timers
-sudo cp -a ~/pgdt-mlflow /var/lib/pgdt/pgdt-mlflow && sudo chown -R pgdt:pgdt /var/lib/pgdt/pgdt-mlflow             # once; the original stays
-sudo systemctl enable --now pgdt-airflow.service pgdt-mlflow.service pgdt-pub-backup-wsl.timer pgdt-airflow-db-backup-wsl.timer \
+sudo systemctl enable --now pgdt-pub-backup-wsl.timer pgdt-airflow-db-backup-wsl.timer \
   pgdt-keycloak-backup-wsl.timer pgdt-warehouse-backup-wsl.timer pgdt-liveness-ping-wsl.timer
 systemctl list-timers 'pgdt-*' --all; systemctl --user list-timers 'pgdt-*' --all                                    # system: five; user: none enabled
-systemctl status pgdt-airflow.service pgdt-mlflow.service --no-pager; journalctl -u pgdt-airflow.service -n 50 --no-pager
 for u in pgdt-keycloak-backup-wsl pgdt-warehouse-backup-wsl pgdt-pub-backup-wsl pgdt-airflow-db-backup-wsl; do         # each backup once, now
   sudo systemctl start "$u.service" && echo "$u ok" || journalctl -u "$u.service" -n 30 --no-pager
 done
@@ -2906,10 +2901,6 @@ done
 Each backup run once proves the night's path end to end: its Healthchecks check turns green and a new archive is in its `D:\backup\*_wsl`
 folder. One that fails with `Permission denied` on its folder is the namespace trap above: check the mounts first.
 
-`http://localhost:8080` then signs in with the new account's generated password (`/var/lib/pgdt/airflow-pgdt/
-simple_auth_manager_passwords.json.generated`, group-readable; never pasted anywhere). At the next logon `PGDT_StartOrchestration`
-still starts the distribution, and `autostart.sh` starts no personal copy of a component whose system unit is enabled.
-
 **4. One green night, then retire the user form.** The next morning every check the timers ping (`pub-backup-wsl`,
 `keycloak-backup-wsl`, `t0`) is green on Healthchecks and the DAG runs of the night
 ran as `pgdt`. Then one pull request retires the user form, as [Zetrach-Solution/power-grid-dt-history#2022](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/2022) retired the Windows tasks: `render --units` and the user-unit
@@ -2917,7 +2908,7 @@ ran as `pgdt`. Then one pull request retires the user form, as [Zetrach-Solution
 in the personal account's host env file (`check_backup_fresh.py` through `PGDT_WSL_HOME`); the backup folders themselves do not
 move, so the seal job and the retention policy keep their `D:` paths. **Roll back** before that
 pull request with the steps of 3 reversed: `sudo systemctl disable --now` the system units, `systemctl --user enable --now` the user
-timers, `autostart.sh` for the personal Airflow and MLflow; then the rollback the install printed.
+timers; then the rollback the install printed.
 
 ## Building a release bundle (2026-11-24)
 

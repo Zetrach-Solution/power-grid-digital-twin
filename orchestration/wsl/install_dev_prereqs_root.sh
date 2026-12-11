@@ -429,10 +429,9 @@ run is in progress (http://localhost:8080) and no WSL timer is due (01:45, 02:00
 
 Never `wsl --shutdown`: it also stops Docker Desktop's distribution, and with it both databases. --terminate stops
 this distribution alone. What stops with it, and how each comes back:
-  - Airflow and MLflow: PGDT_StartOrchestration starts them at logon only, so start them now, from Windows:
-        wsl -d Ubuntu-24.04 --cd ~ -- bash ~/pgdt/repo/orchestration/wsl/autostart.sh
-  - the systemd user timers (pgdt-liveness-ping-wsl and the four backup twins): that command starts the distribution,
-    and systemd starts them with it; check with  systemctl --user list-timers 'pgdt-*'
+  - the systemd user timers (pgdt-liveness-ping-wsl and the four backup twins): start the distribution again, from
+    Windows, and systemd starts them with it:
+        wsl -d Ubuntu-24.04 --cd ~ -- systemctl --user list-timers 'pgdt-*'
     A backup missed while it was down starts then (Persistent=true); the host liveness check t0 alarms only if the
     distribution stays down past its period and grace (RUNBOOK, "The outside dead-man switch").
   - docker from Ubuntu: Docker Desktop reattaches its WSL integration when the distribution starts; check

@@ -111,13 +111,14 @@ number stays taken here.
 | [0059](0059-technology-selection.md) | Technology selection: one test order for every tool choice, a target per concern in the architecture model, what stays excluded, the open items of E33 | 2026-12-06 | Project lead |
 | [0060](0060-lakehouse.md) | The lakehouse: Iceberg, Polaris and SeaweedFS; PyIceberg writes, DuckDB reads (Proposed until the smoke test of #459; extends 0045) | 2026-12-06 | Project lead |
 | [0061](0061-partitioning-native-and-pg-partman.md) | Partitioning: PostgreSQL native declarative partitioning with pg_partman, no TimescaleDB (amends 0007 §1 and 0019 §1) | 2026-12-06 | Project lead |
-| [0063](0063-one-scheduler-on-esi.md) | One scheduler on ESI: Airflow for data jobs, systemd user units for host upkeep (Proposed; supersedes 0009) | 2026-12-06 | Project lead |
+| [0063](0063-one-scheduler-on-esi.md) | One scheduler on ESI: Airflow for data jobs, systemd user units for host upkeep (Proposed; supersedes 0009; points 3 and 4 amended by 0070) | 2026-12-06 | Project lead |
 | [0064](0064-migrations-by-the-pipeline-as-a-migration-role.md) | Migrations are applied by the pipeline as a migration role (Flyway, baselined at 072 and pub_011); the superuser is break-glass only (Proposed) | 2026-12-06 | Project lead |
 | [0065](0065-the-engine-has-its-own-role-and-each-layer-a-group-role.md) | The engine has its own login role, and each layer a group role (Proposed) | 2026-12-06 | Project lead |
 | [0066](0066-claude-code-action-for-the-agent-pipeline.md) | Evaluate anthropics/claude-code-action as the replacement for the agent dispatch, revision loop and review runner; guards move to the merge (Proposed; trial first) | 2026-12-09 | Project lead (direction); the trial awaits approval |
 | [0067](0067-tiered-gates-heavy-checks-run-in-the-merge-queue.md) | Tiered gates: a pull request keeps the fast checks, the database job and the full suite run in the merge queue, the end-to-end specs on request only (superseded by 0068) | 2026-12-08 | Project lead |
 | [0068](0068-the-pull-request-path-is-one-required-check-and-the-ruleset.md) | The pull request path is one required check and the ruleset; the admin role is the only bypass, in pull-request mode, and Rule insights record it; the homegrown main audit and the merge queue retire (supersedes 0067, and 0015 §4 and 0046 in part) | 2026-12-09 | Project lead |
 | [0069](0069-the-validation-firewall-is-a-research-rule.md) | The validation firewall is a research rule, not a rule of the system; data-leakage control lives with each model: its model card, its registered evaluation set and lineage | 2026-12-10 | Project lead |
+| [0070](0070-two-schedulers.md) | Two schedulers: Airflow on ESI for data jobs, systemd timers on ESI for host upkeep; code checks run on GitHub events, and the Windows tasks and WSL timers retire with the Windows exit (amends 0063, points 3 and 4) | 2026-12-11 | Project lead |
 
 Earlier rulings, such as the choice of register coverage as the published headline
 (2026-07-24) and applying the seasonal and time-of-day corrections to TEPCO only,

@@ -1,11 +1,11 @@
 # Airflow on this host (WSL2 Ubuntu-24.04)
 
 Airflow runs PGDT's pipelines as DAGs you can see: what runs, in what order, and
-whether it passed. On this host it runs in the WSL2 distribution `Ubuntu-24.04`,
-Linux-native: a clone of the repository and a Linux environment in the Linux user's
-home, and tasks that run in Linux (decision 0009; IWA-120). Ubuntu is a rehearsal for
-the on-prem Linux server, which stays Airflow's long-term home. It starts at logon (see "Autostart"); it can still be
-started and stopped by hand.
+whether it passed. It runs on ESI, as the user service `pgdt-airflow` of the data platform
+account `pgdt-svc` (RUNBOOK, "The data platform on ESI"), the one data scheduler (decision
+0070). The WSL Airflow of this host is retired: nothing starts it at logon, and it is not
+started by hand. The rest of this page still describes the WSL layout, which the ESI account
+mirrors; its rewrite for ESI is a later slice of #485.
 
 **Installed:** apache-airflow 3.3.1 on Python 3.12.3, pinned by the official constraints
 file (`constraints-3.3.1/constraints-3.12.txt`). The exact package versions are in
@@ -37,11 +37,8 @@ The WSL2 virtual machine is shared with Docker Desktop, and so with the warehous
   sql_alchemy_conn`.** Either can print the metadata database's URL with its password
   in it (see "The metadata database").
 - **No sudo by an agent, no systemd unit outside `conf/deploy/host_tasks.yaml`, no new Windows
-  scheduled task.** Airflow and MLflow move to the system units `pgdt-airflow.service` and
-  `pgdt-mlflow.service` of the service account `pgdt`, declared there and installed by the project
-  lead (RUNBOOK, "The service account pgdt"); until that cut-over, `PGDT_StartOrchestration`
-  (approved on 2026-10-06, see "Autostart") starts them as the personal account. A service is a
-  host change, and host changes go to the project lead.
+  scheduled task.** Airflow's units are those of `pgdt-svc` on ESI (`svc_host_services` there),
+  installed by the project lead. A service is a host change, and host changes go to the project lead.
 
 ## What is where
 
@@ -201,43 +198,6 @@ into `~/airflow-pgdt/logs/components/api-server.log`. And `~/airflow-pgdt/standa
 left from before `start_airflow.sh` replaced `airflow standalone`, holds it as well;
 `start_airflow.sh` makes it readable by the Linux user only. Neither is pasted into a
 ticket or a chat. `standalone.log` is no longer written, and can be deleted.
-
-## Autostart
-
-The scheduled task `PGDT_StartOrchestration` runs at logon and starts Airflow and MLflow
-in Ubuntu if they are not running (approved 2026-10-06). Its script,
-`start_orchestration.ps1`, calls `orchestration/wsl/autostart.sh` in Ubuntu, which makes the
-decision from the status scripts' exit codes (`status_airflow.sh --require-running` and
-`status_mlflow.sh --require-running`: 0 running and healthy, 4 cleanly not running, 1 stray
-processes or a listener beyond loopback, 3 nothing proved). It starts only what is cleanly
-not running, never a second copy, then waits up to five minutes for both to be healthy. The
-Windows script logs to `lab_database\orchestration_status.log` and exits 0 when both run
-and 2 when not. The repository holds a reference copy at `governance/start_orchestration.ps1`;
-the deployed copy is in `lab_database`, and if they differ the repository's is the intended
-one. (Until 2026-10-17 the line was `status || start`, and the status script answered 0 for
-"cleanly not running", so nothing was started after a WSL shutdown.)
-
-**Changing the script is a deploy, in the same unit of work.** A change to `governance/start_orchestration.ps1`, or to the
-hash that pins it (`SCRIPT_SHA256["orchestration_down"]` in pgdt-ops' `orchestration/team_health.py`, held equal here by the
-literal in `tests/unit/test_autostart.py`), must replace the deployed copy before the change merges and before the unit job
-runs on the host:
-1. Keep the old deployed file as `start_orchestration.ps1.orig-<date>` beside it.
-2. Copy the reference over `lab_database\start_orchestration.ps1` byte for byte (LF), and check the sha256 equals the pin.
-3. Run it once with both servers up (it must log `already running and healthy` for each and `ok`), and, when the change is
-   to the start path itself, rehearse a cold start as the task does (stop both with their stop scripts, run the deployed
-   script with `powershell -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File`, read the log).
-4. Then merge the pin change. On 2026-11-06 the reference was fixed ([Zetrach-Solution/power-grid-dt-history#328](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/328)) but the deployed copy was not replaced, and after
-   a reboot the task ran the old text and started nothing; pgdt-ops' `tests/unit/test_team_health.py` now fails on the host
-   when the deployed copy is missing or differs from the pin.
-Between the copy and the merge, `team_health` refuses the deployed file and escalates instead of running it; that is the
-safe side. In the same window the host-copy test in pgdt-ops' `tests/unit/test_team_health.py` also fails the unit job of any other
-pull request that runs on this host. Those red jobs are the swap, not a regression in those pull requests: put the pin
-change first: merge it before the others. A plain re-run of those jobs does not turn them green: it reuses the merge ref made
-before the pin merged, which still carries the old pin. After the pin merges, update each of them with main (or push to
-it) so the job runs on a new merge ref.
-
-It runs the scripts in the clone, so a stale clone starts stale code until the next
-`sync_clone`. Changing the task is a host change, and goes to the project lead.
 
 ## Run `pgdt_verify`
 
