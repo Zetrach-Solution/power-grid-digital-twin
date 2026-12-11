@@ -1244,8 +1244,8 @@ def main(argv=None):
     p.add_argument("--rehearse-handover", action="store_true", help="--pgbackrest: after the restore, rehearse the Flyway handover (handover_warehouse.sql, "
                                                                      "baseline, migrate) on the drill copy")
     p.add_argument("--upgrade-to", type=int, choices=(18,), default=None, help="--pgbackrest: after the restore, rehearse pg_upgrade --link of the copy to this major")
-    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/Dockerfile.pg18's upgrade target)")
-    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on db/Dockerfile.pg18's pg18 target)")
+    p.add_argument("--upgrade-image", default=None, help="--upgrade-to: the image with both majors' binaries (db/build_image.py --pg-major 18 --target upgrade)")
+    p.add_argument("--new-image", default=None, help="--upgrade-to: the new major's server image with pgBackRest (db/pgbackrest/Dockerfile on db/build_image.py --pg-major 18)")
     a = p.parse_args(argv)
     if a.upgrade_to and not (a.pgbackrest and a.upgrade_image and a.new_image) or (a.upgrade_image or a.new_image) and not a.upgrade_to:
         p.error("--upgrade-to rehearses the major upgrade on a pgBackRest restore: it needs --pgbackrest, --upgrade-image and --new-image, which go with it only")

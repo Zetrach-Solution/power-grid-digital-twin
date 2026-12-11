@@ -1097,18 +1097,6 @@ def test_the_rehearsals_statements_name_the_migrator_role_of_migrate_py():
 
 # ---- the major upgrade rehearsal on the warehouse drill copy (--upgrade-to 18, #786) ------------------------------------------------------------------
 
-def test_the_pg18_dockerfile_pins_its_real_base_and_holds_no_placeholder():
-    """db/Dockerfile.pg18 builds the two images the upgrade rehearsal runs: its base is pinned by a real digest, and no pin is a placeholder."""
-    text = (REPO / "db" / "Dockerfile.pg18").read_text(encoding="utf-8")
-    digests = re.findall(r"@sha256:([0-9a-f]{64})", text)
-    assert re.findall(r"^FROM\s+(\S+)", text, re.M) == [
-        "postgis/postgis:18-3.7@sha256:d15ce49573815bae77db4299ef43571efe5cb334eb9002a761492b6ce3f21269", "pg18"]
-    assert digests and not [h for h in digests if set(h) == {"0"}], "an all-zero digest is a placeholder"
-    assert not re.search(r"FILL|TODO|PLACEHOLDER|XXX", text, re.I)
-    assert not re.search(r"sha256:0{64}|FILL-ON-BUILD-DAY", (REPO / "db" / "pgbackrest" / "Dockerfile").read_text(encoding="utf-8"))
-    assert "pg18" not in (REPO / "db" / "Dockerfile").read_text(encoding="utf-8")       # the published 16 image's file stays 16 only
-
-
 UP_IMAGE = "pgdt-pg-upgrade:16-to-18"
 NEW_IMAGE = "pgdt-postgis-h3:18-3.7-h3.4.2.3-pgbackrest2.60.0"
 CONTROLDATA = ("pg_control version number:            1300\nDatabase cluster state:               shut down\n"

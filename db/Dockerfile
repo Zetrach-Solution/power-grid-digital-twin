@@ -1,4 +1,15 @@
-FROM postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+# One recipe for every PostgreSQL major the project runs (#786), chosen by the build argument PG_MAJOR; db/base_images.json is the table of
+# each major's base image and digest. A plain build is the 16 image the warehouse and pgdt-pubdb run: PG_MAJOR and BASE_IMAGE default to the
+# table's "16" entry (a unit test holds the two equal), so conf/deploy/image_digests.py records the same base for it. Another major is built
+# through db/build_image.py, which fills BASE_IMAGE from the table:
+#   python db/build_image.py --pg-major 18                  -t pgdt-postgis-h3:18-3.7-h3.4.2.3
+#   python db/build_image.py --pg-major 18 --target upgrade -t pgdt-pg-upgrade:16-to-18
+# The 18 builds serve only the upgrade rehearsal (db/pub/restore_drill.py --upgrade-to 18) until the production cut.
+ARG PG_MAJOR=16
+ARG BASE_IMAGE=postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5
+
+FROM ${BASE_IMAGE} AS server
+ARG PG_MAJOR
 
 # h3-pg (https://github.com/postgis/h3-pg): the official PGDG binary package, same
 # GitHub org as PostGIS itself (decision 0019 §1, phase 1 — the grid registry's H3
@@ -52,9 +63,39 @@ FROM postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765
 # pgdg.list still names it. PGDG keeps every version it ever published on
 # apt-archive.postgresql.org, so the exact pins below resolve there. The source keeps its
 # signed-by keyring: apt still verifies the archive's Release signature against it.
-RUN sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgresql.org/pub/repos/apt/#' /etc/apt/sources.list.d/pgdg.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
-       libh3-1=4.5.0-1.pgdg11+1 \
-       postgresql-16-h3=4.2.2-1.pgdg110+1 \
+#
+# 18: postgis/postgis:18-3.7 on Debian 13 (trixie), from the live apt.postgresql.org (no archive rewrite: trixie is supported). From 18 the
+# image's VOLUME is /var/lib/postgresql, not .../data. Its PGDG packages are unpinned until their trixie versions are read: the build prints
+# each installed version (dpkg-query -W), and the commit after the first build pins them here exactly, as the 16 case pins its own.
+RUN set -e; case "$PG_MAJOR" in \
+      16) sed -i 's#http://apt.postgresql.org/pub/repos/apt/#http://apt-archive.postgresql.org/pub/repos/apt/#' /etc/apt/sources.list.d/pgdg.list \
+          && apt-get update \
+          && apt-get install -y --no-install-recommends \
+             libh3-1=4.5.0-1.pgdg11+1 \
+             postgresql-16-h3=4.2.2-1.pgdg110+1 ;; \
+      18) apt-get update \
+          && apt-get install -y --no-install-recommends \
+             libh3-1 \
+             postgresql-18-h3 \
+          && dpkg-query -W libh3-1 postgresql-18-h3 ;; \
+      *) echo "PG_MAJOR=$PG_MAJOR has no package set in db/Dockerfile" >&2; exit 1 ;; \
+    esac \
     && rm -rf /var/lib/apt/lists/*
+
+# upgrade (PG_MAJOR=18 only): the 18 server plus the 16 server, PostGIS and h3 from PGDG trixie, so pg_upgrade finds the old binaries
+# (/usr/lib/postgresql/16/bin) and every extension library on both sides. Only restore_drill.py --upgrade-to and the production cut run it,
+# with no network. Its packages are unpinned for the reason the 18 case gives. A plain build never builds it: BuildKit builds only the stages
+# the target needs, and the default target is the last stage below.
+FROM server AS upgrade
+ARG PG_MAJOR
+RUN set -e; [ "$PG_MAJOR" = 18 ] || { echo "the upgrade target is built with PG_MAJOR=18, not $PG_MAJOR" >&2; exit 1; }; \
+    apt-get update \
+    && apt-get install -y --no-install-recommends \
+       postgresql-16 \
+       postgresql-16-postgis-3 \
+       postgresql-16-h3 \
+    && dpkg-query -W postgresql-16 postgresql-16-postgis-3 postgresql-16-h3 \
+    && rm -rf /var/lib/apt/lists/*
+
+# The default target: the server image of PG_MAJOR.
+FROM server

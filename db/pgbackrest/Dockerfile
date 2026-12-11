@@ -12,7 +12,7 @@ FROM ${BASE}
 #
 # Pinned versions, one per Debian release of the base, so the build argument chooses a base and never a version:
 #   bullseye (16): pgbackrest 2.59.1-1.pgdg11+1, from http://apt-archive.postgresql.org/pub/repos/apt/ (the PGDG archive; the same source
-#                  rewrite as db/Dockerfile's pg16 stage, for the same reason: apt.postgresql.org dropped bullseye-pgdg);
+#                  rewrite as db/Dockerfile's 16 case, for the same reason: apt.postgresql.org dropped bullseye-pgdg);
 #   trixie (18):   unpinned, from the live apt.postgresql.org: its PGDG trixie version has not been read yet; the first build's log names
 #                  it (dpkg-query below), and the commit after that build pins it here and in the 18 tag.
 # A bullseye pin that does not resolve, or a base of another release, fails the build loudly; it never installs another version. A new pin

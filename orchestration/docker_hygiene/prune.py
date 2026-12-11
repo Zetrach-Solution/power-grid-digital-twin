@@ -58,7 +58,7 @@ GRACE_FILTER = "until=24h"                # the same grace, as `docker image pru
 BUILD_CACHE_CAP = "20gb"
 RUNNER_TAGS = ("latest", "prev")          # the tag the scaler runs and the one kept for a rollback of a rebuild (RUNBOOK, "Runner pool on ESI")
 # The repository's files that name images: every compose file and Dockerfile git tracks outside an archive folder (a test holds this equal to
-# `git ls-files`), and the units of host_tasks.yaml.
+# `git ls-files`), db/Dockerfile's table of base images and the units of host_tasks.yaml.
 CONFIG_FILES = (
     "docker-compose.yml",
     "conf/gateway/compose.yaml",
@@ -70,7 +70,7 @@ CONFIG_FILES = (
     "conf/deploy/api.Dockerfile",
     "conf/gateway/Dockerfile.web",
     "db/Dockerfile",
-    "db/Dockerfile.pg18",
+    "db/base_images.json",
     "db/pgbackrest/Dockerfile",
     "conf/deploy/host_tasks.yaml",
 )
