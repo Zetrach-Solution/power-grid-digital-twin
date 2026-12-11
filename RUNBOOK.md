@@ -2408,7 +2408,8 @@ docker exec pgdt-db psql -h 127.0.0.1 -U postgres -d postgres -c 'select 1'   # 
 
 The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; the extensions; <n>
 rows in <the register>` and `pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; TCP admits
-dbt_runner alone, by scram-sha-256`.
+dbt_runner and pgdt_migrator alone, by scram-sha-256`. A record restored before #552 printed `TCP admits dbt_runner alone`; its
+`pgdt_migrator` line comes from `record migrator-hba` ("Migrations through Flyway").
 
 **Exact row counts of the five largest tables, equal on both sides.** On the Windows host (Git Bash, the warehouse's container in
 `DT_DB_CONTAINER`), the five largest tables of the allowed schemas become five count queries, `top5.sql` (table names only), which run there
@@ -3315,11 +3316,26 @@ A migration above the baseline has no psql meta-command, no superuser statement,
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
 checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
 
+**Admit `pgdt_migrator` in `pg_hba.conf` (#552).** `record_hba.sh` wrote `pgdt-db`'s `pg_hba.conf` at the record's first start, when
+it admitted only `dbt_runner` over TCP, so Flyway's connection as `pgdt_migrator` is rejected. After `handover_warehouse.sql` and
+before the first Flyway command, as `pgdt-svc`:
+
+```bash
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record migrator-hba
+```
+
+It inserts `host all pgdt_migrator all scram-sha-256` (the scope of `dbt_runner`'s line) just before `host all all all reject`, runs
+`SELECT pg_reload_conf()`, and reads the file back through `pg_hba_file_rules` with `record_check.sql`'s own rule; its statements take
+dt/db's logged superuser route (`~/pgdt/logs/db_superuser.jsonl` unless `DT_AUDIT_LOG_DIR` or `PGDT_STATE_DIR` names another folder). A second run changes
+nothing; a read-back that fails puts the old file back. A record restored from now on has the line from `record_hba.sh`. Undo: the one
+line in the docstring of `migrator_hba` (`db/dev_database.py`). The rehearsal below runs the same function on its copy, at the same point.
+
 **Rehearse the handover.** Before #552 runs on the warehouse of record, rehearse it by hand on a pgBackRest restore, as `pgdt-svc`:
 `python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db --rehearse-handover`. A physical restore keeps the
 warehouse's `system_identifier`, so `handover_warehouse.sql` and the migrations' pins accept the copy; a pg_dump copy cannot rehearse
 it. After the monthly drill's checks come back clean, the same run applies `handover_warehouse.sql` to the throwaway `pgdt_wh_drill`
-in one transaction, gives `pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
+in one transaction, admits `pgdt_migrator` in the copy's `pg_hba.conf` with `record migrator-hba`'s own function, gives
+`pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
 official Flyway image, pinned by digest in `restore_drill.py` (`FLYWAY_DIGEST`, the version of `install_user_env.sh`), inside the
 copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, `migrate`
 (every file above it), `info`, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a

@@ -806,7 +806,7 @@ def test_record_send_needs_an_account_and_devdb_takes_none_and_another_database_
 
 RSTEM = f"{DB}_record_20261203_101500"
 RECORD_OK = ("pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; "
-             "TCP admits dbt_runner alone, by scram-sha-256")
+             "TCP admits dbt_runner and pgdt_migrator alone, by scram-sha-256")
 BOTH = f"{PASSED}\n{RECORD_OK}"
 
 
@@ -981,12 +981,164 @@ def test_record_check_requires_the_warehouses_14_policies_and_sets_dbt_runners_p
     assert "\\if :{?ci_password}" in (d.INIT / "check.sql").read_text(encoding="utf-8"), "the record sets no CI role's password"
 
 
-def test_record_hba_keeps_the_local_socket_and_admits_dbt_runner_alone_over_tcp():
+def test_record_hba_keeps_the_local_socket_and_admits_dbt_runner_and_pgdt_migrator_alone_over_tcp():
     hba = (d.INIT / "record_hba.sh").read_text(encoding="utf-8")
     written = re.findall(r'^\s*echo "(host[^"]*)"', hba, re.M)
-    assert written == ["host all dbt_runner all scram-sha-256", "host all all all reject"]
+    # pgdt_migrator's line has dbt_runner's scope exactly (every database, every address, scram-sha-256), and comes before the reject (#552)
+    assert written == ["host all dbt_runner all scram-sha-256", "host all pgdt_migrator all scram-sha-256", "host all all all reject"]
+    assert written[1] == d.MIGRATOR_HBA and written[2] == d.HBA_REJECT
+    assert written[1].replace("pgdt_migrator", "dbt_runner") == written[0]
     assert "grep -E '^[[:space:]]*local[[:space:]]'" in hba and "exit 1" in hba
     assert "trust" not in "".join(written) and "md5" not in hba
+
+
+# ---- pg_hba.conf's rule, record_check.sql's CTE hba, evaluated on pg_hba_file_rules rows faked in DuckDB
+
+LOCAL = "local all all trust"
+RECORD_HBA = [LOCAL, "host all dbt_runner all scram-sha-256", d.MIGRATOR_HBA, d.HBA_REJECT]   # what record_hba.sh writes
+OLD_RECORD_HBA = [LOCAL, "host all dbt_runner all scram-sha-256", d.HBA_REJECT]                 # what it wrote before #552's line
+
+
+def hba_problems(lines, errors=()):
+    """The `problems` row of d.hba_rule_sql() over pg_hba_file_rules as PostgreSQL 16 shows `lines` (1-based line numbers in `errors` are in error),
+    run in DuckDB: printf for format, and %d since every value the rule formats is a count."""
+    import duckdb
+    con = duckdb.connect()
+    con.execute("CREATE TABLE pg_hba_file_rules (line_number int, type text, database text[], user_name text[], address text, auth_method text, error text)")
+    for n, line in enumerate(lines, 1):
+        f = line.split()
+        if f[0] == "local":
+            row = (n, "local", [f[1]], [f[2]], None, f[3])
+        else:
+            row = (n, f[0], [f[1]], [f[2]], f[3], f[4])
+        con.execute("INSERT INTO pg_hba_file_rules VALUES (?, ?, ?, ?, ?, ?, ?)", [*row, "invalid" if n in errors else None])
+    out = con.execute(d.hba_rule_sql().replace("format(", "printf(").replace("%s", "%d")).fetchall()
+    assert len(out) == 1 and len(out[0]) == 1
+    return out[0][0]
+
+
+def test_the_hba_rule_accepts_what_record_hba_writes_and_still_refuses_any_other_tcp_role():
+    assert hba_problems(RECORD_HBA) == ""
+    assert hba_problems(OLD_RECORD_HBA) == "pg_hba.conf has no scram-sha-256 line for pgdt_migrator before the reject"
+    another = hba_problems([*RECORD_HBA[:3], "host all pgdt_ci_ro all scram-sha-256", d.HBA_REJECT])
+    assert another == "pg_hba.conf admits TCP for another role or by another method in 1 lines"
+    assert "another role or by another method in 1 lines" in hba_problems([*RECORD_HBA[:2], "host all pgdt_migrator all trust", d.HBA_REJECT])
+    assert "another role or by another method in 1 lines" in hba_problems([*RECORD_HBA[:3], "host all postgres all scram-sha-256", d.HBA_REJECT])
+    late = hba_problems([*RECORD_HBA[:2], d.HBA_REJECT, d.MIGRATOR_HBA])
+    assert late == "pg_hba.conf has no scram-sha-256 line for pgdt_migrator before the reject"
+    assert hba_problems(RECORD_HBA[:3]) == "pg_hba.conf has no line rejecting every other TCP connection"
+    assert hba_problems(RECORD_HBA, errors=(3,)) == "pg_hba.conf has 1 lines in error"
+
+
+def test_record_check_runs_the_hba_rule_as_one_part_of_its_problems():
+    check = (d.INIT / "record_check.sql").read_text(encoding="utf-8")
+    assert "nullif(hba.problems, '')" in check and "FROM missing, extra, secured, runner, hba" in check
+    assert "pg_hba_file_rules" in d.hba_rule_sql() and "pgdt_migrator" in d.hba_rule_sql()
+
+
+# ---- `record migrator-hba` (#552): the line on a record whose pg_hba.conf predates it
+
+
+def test_the_migrator_line_goes_just_before_the_reject_and_a_second_pass_changes_nothing():
+    old = "\n".join(OLD_RECORD_HBA) + "\n"
+    new, changed = d.with_migrator_line(old)
+    assert changed and new == "\n".join(RECORD_HBA) + "\n"
+    assert d.with_migrator_line(new) == (new, False)
+    spaced = new.replace(d.MIGRATOR_HBA, "host   all\tpgdt_migrator  all  scram-sha-256")
+    assert d.with_migrator_line(spaced) == (spaced, False)
+    with pytest.raises(w.Failure, match="no line `host all all all reject`"):
+        d.with_migrator_line("\n".join(RECORD_HBA[:3]) + "\n")
+    with pytest.raises(w.Failure, match="after the reject"):
+        d.with_migrator_line("\n".join([*OLD_RECORD_HBA, d.MIGRATOR_HBA]) + "\n")
+
+
+class HbaDocker:
+    """The docker CLI of migrator_hba, as a Docker: a container's pg_hba.conf, read and written as postgres. `sql` is its superuser session:
+    SHOW hba_file, the reloads, and pg_hba_file_rules read through the rule in DuckDB."""
+    PATH = "/var/lib/postgresql/data/pg_hba.conf"
+
+    def __init__(self, text, broken=False):
+        self.text, self.broken, self.calls, self.writes, self.reloads, self.statements = text, broken, [], [], 0, []
+
+    def __call__(self, *args, feed=None, what=None):
+        self.calls.append(args)
+        assert args[:4] == ("exec", "-i", "-u", "postgres") or args[:3] == ("exec", "-u", "postgres")
+        assert "psql" not in args, "the statements go through `sql`, never a psql of this module's own"
+        if "cat" in args:
+            assert args[-1] == self.PATH
+            return self.text
+        assert args[-5:] == ("sh", "-c", d.HBA_WRITE, "sh", self.PATH)
+        self.text = feed.decode("utf-8")
+        self.writes.append(self.text)
+        return ""
+
+    def sql(self, statement):
+        self.statements.append(statement)
+        if statement == "SHOW hba_file;":
+            return self.PATH + "\n"
+        if statement == "SELECT pg_reload_conf();":
+            self.reloads += 1
+            return "t\n"
+        assert statement == d.hba_rule_sql()
+        return hba_problems(self.text.splitlines(), errors=(3,) if self.broken else ()) + "\n"
+
+
+def test_migrator_hba_inserts_reloads_reads_back_and_is_idempotent():
+    docker, said = HbaDocker("\n".join(OLD_RECORD_HBA) + "\n"), []
+    assert d.migrator_hba(docker, "pgdt-db", said.append, docker.sql) is True
+    assert docker.text == "\n".join(RECORD_HBA) + "\n" and len(docker.writes) == 1 and docker.reloads == 1
+    assert {a[a.index("postgres") + 1] for a in docker.calls} == {"pgdt-db"}, "only the container named"
+    assert docker.statements == ["SHOW hba_file;", "SELECT pg_reload_conf();", d.hba_rule_sql()], "reload, then the read-back"
+    first = docker.text
+    assert d.migrator_hba(docker, "pgdt-db", said.append, docker.sql) is False      # a second run changes nothing
+    assert docker.text == first and len(docker.writes) == 1
+    assert any("inserted before" in s for s in said) and any("unchanged" in s for s in said)
+    assert said[-1].startswith("read back through pg_hba_file_rules in pgdt-db")
+
+
+def test_migrator_hba_puts_the_old_file_back_when_the_read_back_fails():
+    old = "\n".join(OLD_RECORD_HBA) + "\n"
+    docker = HbaDocker(old, broken=True)
+    with pytest.raises(w.Failure, match="1 lines in error; the old file is back and reloaded"):
+        d.migrator_hba(docker, "pgdt-db", lambda line: None, docker.sql)
+    assert docker.text == old and len(docker.writes) == 2 and docker.reloads == 2
+
+
+def test_record_migrator_hba_reads_through_dt_db_s_logged_superuser_route_and_puts_the_environment_back(monkeypatch, tmp_path):
+    from dt import db
+    seen = []
+    for name in ("DT_DB_CONTAINER", "DT_DB_SUPERUSER", "DT_AUDIT_LOG_DIR", "PGDT_STATE_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(d.pathlib.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(db, "text", lambda sql: seen.append({k: os.environ.get(k) for k in ("DT_DB_CONTAINER", "DT_DB_SUPERUSER", "DT_AUDIT_LOG_DIR")}) or "t")
+    assert d.db_text("pgdt-db", "SELECT pg_reload_conf();", superuser=True) == "t"
+    assert seen == [{"DT_DB_CONTAINER": "pgdt-db", "DT_DB_SUPERUSER": "1", "DT_AUDIT_LOG_DIR": str(tmp_path / "pgdt" / "logs")}]
+    assert not {"DT_DB_CONTAINER", "DT_DB_SUPERUSER", "DT_AUDIT_LOG_DIR"} & set(os.environ)
+    seen.clear()
+    d.db_text("pgdt-db", "select 1")
+    assert seen == [{"DT_DB_CONTAINER": "pgdt-db", "DT_DB_SUPERUSER": None, "DT_AUDIT_LOG_DIR": None}], "a read is not the superuser's"
+    # the command: docker answers, then the same function on pgdt-db, its statements through db_text as the superuser
+    calls = []
+    monkeypatch.setattr(d, "esi_docker", lambda args: (lambda *a, **k: calls.append(a) or "27.3.1\n"))
+    monkeypatch.setattr(d, "migrator_hba", lambda docker, container, log, sql: calls.append((container, sql("SHOW hba_file;"))) or True)
+    monkeypatch.setattr(d, "db_text", lambda container, sql, superuser=False: f"{container} {superuser}")
+    from dt.db import retired_names
+    monkeypatch.setattr(retired_names, "live", lambda name: name)
+    assert w.main(["record", "migrator-hba"]) == 0
+    assert calls[0][0] == "version" and calls[1] == ("pgdt-db", "pgdt-db True")
+    calls.clear()                                                  # dt.db would reach another container than docker: refused before any change
+    monkeypatch.setattr(retired_names, "live", lambda name: "another-db")
+    assert w.main(["record", "migrator-hba"]) == 1 and [c for c in calls if c[0] != "version"] == []
+
+
+def test_migrator_hba_is_the_records_alone_and_has_no_check(capsys):
+    with pytest.raises(SystemExit) as e:
+        w.main(["devdb", "migrator-hba"])
+    assert e.value.code == 2 and "migrator-hba is the record's alone" in capsys.readouterr().err
+    for extra in (["--check"], ["--container", "pgdt-other"]):
+        with pytest.raises(SystemExit) as e:
+            w.main(["record", "migrator-hba", *extra])
+        assert e.value.code == 2 and "migrator-hba acts on the record's own container" in capsys.readouterr().err
 
 
 # ---- the warehouse of record: record upgrade (pgBackRest, decision 0062)

@@ -51,11 +51,13 @@ The warehouse of record (--pgbackrest STANZA --container NAME, decision 0062; th
 With --rehearse-handover (decision 0064, #552's rehearsal; by hand, never by the timer), and only when the copy came back whole, the Flyway handover is then
 rehearsed on the copy, which keeps the warehouse of record's system_identifier, so handover_warehouse.sql and the migrations' pins accept it:
   6. run db/flyway/handover_warehouse.sql as the copy's superuser in one transaction, and count what pgdt_migrator owns per schema afterwards;
-  7. give pgdt_migrator a random throwaway password, on the copy only (made here, never printed, never on a command line, not logged by the copy's server);
-  8. run the official Flyway image, pinned by digest (FLYWAY_IMAGE), in the copy's own network namespace (--network container:pgdt_wh_drill: no network, no
+  7. admit pgdt_migrator over TCP in the copy's pg_hba.conf, the record's (record_hba.sh), with production's own step: db/dev_database.py's
+     migrator_hba, which `archive_warehouse.py record migrator-hba` runs on pgdt-db (the line before the reject, a reload, a read-back);
+  8. give pgdt_migrator a random throwaway password, on the copy only (made here, never printed, never on a command line, not logged by the copy's server);
+  9. run the official Flyway image, pinned by digest (FLYWAY_IMAGE), in the copy's own network namespace (--network container:pgdt_wh_drill: no network, no
      port) against 127.0.0.1, with db/flyway/warehouse.toml and the files above its baseline: info, baseline (the toml's), migrate (every file above it),
      info, and a second migrate that must apply nothing; the password reaches Flyway by environment name;
-  9. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
+ 10. check that metadata.schema_migrations is a view that lists the rows it listed before and the versions Flyway applied.
 A small store's restic repository (--restic KIND, decision 0071; Airflow's metadata database, `airflow`, by hand as pgdt-svc):
   1. read the newest snapshot of the kind (db/restic_store.py snapshots, the backups' key as RESTIC_PASSWORD in restic's environment only): its age at
      the drill's start is the recovery point;
@@ -879,6 +881,17 @@ def flyway_argv(command, location):
             f"-url=jdbc:postgresql://127.0.0.1:{WH_PORT}/{dd.DEFAULT_DB}", f"-user={flyway_migrate.MIGRATOR_ROLE}", command]
 
 
+def migrator_hba():
+    """#552's pg_hba.conf step on the copy, by production's own code (db/dev_database.py's migrator_hba, which `archive_warehouse.py record
+    migrator-hba` runs on pgdt-db): the restored data folder carries the record's pg_hba.conf, which rejects pgdt_migrator over TCP. Its
+    statements run in the copy's own read-only superuser session (wh_sql), where production's go through dt.db's logged superuser route."""
+    try:
+        return dd.migrator_hba(dd.Docker("docker"), WH_DRILL, lambda line, err=False: print("   " + line, flush=True), lambda sql: wh_sql(WH_DRILL, sql))
+    except Failure as e:
+        print_server_log(WH_DRILL)
+        sys.exit(f"pgdt_migrator's pg_hba.conf line failed on {WH_DRILL}: {e}")
+
+
 def history():
     """[(type, version as a number)] of Flyway's successful rows on the copy, in the order they were installed."""
     rows = [line.split("|", 1) for line in wh_sql(WH_DRILL, HISTORY_SQL).splitlines() if "|" in line]
@@ -890,7 +903,7 @@ def ledger():
 
 
 def rehearse_handover(step):
-    """Rehearse #552 on the drill copy (the docstring's steps 6 to 9). Every failure stops the drill naming its step; the caller removes the copy."""
+    """Rehearse #552 on the drill copy (the docstring's steps 6 to 10). Every failure stops the drill naming its step; the caller removes the copy."""
     base = flyway_migrate.baseline_of(flyway_migrate.TARGETS["warehouse"]["config"])
     files = flyway_migrate.files_above_baseline("warehouse")
     expected = [int(flyway_migrate.TARGETS["warehouse"]["pattern"].match(f.name).group(1)) for f in files]
@@ -901,6 +914,8 @@ def rehearse_handover(step):
     wh_write(HANDOVER.read_text(encoding="utf-8"), f"the handover ({HANDOVER.name})")
     owned = wh_pairs(wh_sql(WH_DRILL, OWNED_SQL))
     t = step(f"{HANDOVER.name} as {dd.SUPERUSER}, one transaction: pgdt_migrator owns " + (", ".join(f"{s} {n}" for s, n in sorted(owned.items())) or "nothing"), t)
+    migrator_hba()
+    t = step(f"pg_hba.conf admits {flyway_migrate.MIGRATOR_ROLE} over TCP (dev_database.migrator_hba, production's `record migrator-hba`)", t)
     password = secrets.token_urlsafe(32)
     wh_write(PASSWORD_SQL, "the throwaway password of pgdt_migrator", secret=password, env={FLYWAY_PASSWORD_ENV: password})
     t = step(f"a throwaway password for {flyway_migrate.MIGRATOR_ROLE}, on the copy only", t)
