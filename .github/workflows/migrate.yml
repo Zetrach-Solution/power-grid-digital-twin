@@ -1,0 +1,95 @@
+# The migration job (decision 0064, slice 4 of #478; RUNBOOK.md, "Migrations through Flyway"): every migration merged to main is applied to the
+# warehouse of record and then to pgdt_pub by Flyway, as the migration role pgdt_migrator, through db/flyway/migrate.py, the one entry point to
+# Flyway. It runs from main only, for a push that changes a migration or Flyway's configuration, or by hand (workflow_dispatch on main), in the
+# GitHub environment warehouse-migrations, which has no required reviewer: the merged pull request is the review and this run's log the audit.
+#
+# The runner: the runner pool on ESI, label esi-migrate (orchestration/runners/scaler.py, MIGRATE_WORKFLOW and MIGRATE_JOB): one container of
+# the image pgdt-runner-migrate (the `migrate` stage of .devcontainer/Dockerfile, which carries Flyway), started only for this job of a run
+# of main, with the migration role's DSN files and password file mounted read-only by the scaler (PGDT_MIGRATOR_DSN_FILE,
+# PGDT_PUB_MIGRATOR_DSN_FILE, PGPASSFILE). The warehouse of record runs under another account's rootless Docker and publishes only on the
+# server's loopback, which the container reaches through rootless Docker's host loopback (RUNBOOK, "The migration job's runner"). No
+# secret of the repository is used.
+#
+# The write lock: dt/db/lock.py's Postgres advisory lock (WRITE_LOCK_KEY), taken on the warehouse of record over the migration role's DSN
+# through orchestration/with_db_lock.py. The lock lives in the session of the process that takes it, so the six Flyway commands run as
+# that process's children, in one step: a lock taken in a step of its own would be freed when that step's process ended. A failure stops
+# the job, and nothing retries a migration: Flyway records what it applied, and the next run starts from there.
+
+name: migrate
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "db/migrate_*.sql"
+      - "db/pub/migrate_pub_*.sql"
+      - "db/flyway/**"
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  migrate:
+    name: apply the merged migrations (Flyway)
+    # main only: a dispatch from another branch is skipped here, and the scaler starts no runner for it in any case.
+    if: ${{ (github.ref == 'refs/heads/main') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+    runs-on: [self-hosted, linux, x64, esi-migrate]
+    environment: warehouse-migrations
+    timeout-minutes: 120
+    concurrency:
+      group: migrate
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - name: Refuse to run unless the ref is main and the runner holds the migration role's files
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "::error::the migration job runs from main only, not from $GITHUB_REF"; exit 1; }
+          for v in PGDT_MIGRATOR_DSN_FILE PGDT_PUB_MIGRATOR_DSN_FILE PGPASSFILE; do
+            [ -n "${!v:-}" ] && [ -f "${!v}" ] || { echo "::error::$v names no file: this is not the esi-migrate runner"; exit 1; }
+          done
+          [ -z "${DT_DB_CONTAINER:-}" ] && [ -z "${DT_DSN:-}" ] && [ -z "${DT_DB_ROLE:-}" ] \
+            || { echo "::error::DT_DB_CONTAINER, DT_DSN or DT_DB_ROLE is set on the runner: refusing"; exit 1; }
+          command -v flyway > /dev/null || { echo "::error::flyway is not on PATH: the runner is not the image pgdt-runner-migrate"; exit 1; }
+          # The password is registered with the runner as a secret, so that no later step's output can show it; it is never printed.
+          while IFS=: read -r _ _ _ _ password; do
+            if [ -n "$password" ]; then echo "::add-mask::$password"; fi
+          done < "$PGPASSFILE"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pgdt
+
+      - name: Apply the migrations under the database write lock, the warehouse first and then pgdt_pub
+        env:
+          PGDT_STATE_DIR: ${{ runner.temp }}/pgdt-state     # dt/db/lock.py's file half needs a state folder; the advisory lock is the database's
+        run: |
+          set -euo pipefail
+          # The advisory lock's session connects over the migration role's warehouse DSN (dt/db's DSN-file reader: no password in it).
+          DT_DSN="$(.venv/bin/python -c 'from dt.db import client; print(client.read_only_dsn("PGDT_MIGRATOR_DSN_FILE", "pgdt_migrator"))')"
+          export DT_DSN
+          .venv/bin/python orchestration/with_db_lock.py --wait 1800 --tool flyway-migrate -- bash -c '
+            set -euo pipefail
+            flyway_run() { PYTHONPATH=db/flyway .venv/bin/python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target "$1" "$2"; }
+            for target in warehouse pub; do
+              for command in validate migrate; do
+                echo "::group::flyway $command, $target"
+                flyway_run "$target" "$command"
+                echo "::endgroup::"
+              done
+              echo "::group::flyway info, $target"
+              flyway_run "$target" info | tee "$RUNNER_TEMP/flyway-info-$target.txt"
+              echo "::endgroup::"
+              { echo "### Flyway info: $target"; echo; echo "\`\`\`text"; cat "$RUNNER_TEMP/flyway-info-$target.txt"; echo "\`\`\`"; } >> "$GITHUB_STEP_SUMMARY"
+            done
+          '

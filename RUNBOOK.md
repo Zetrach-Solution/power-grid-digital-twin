@@ -1478,7 +1478,8 @@ platform on ESI").
 
 ## Runner pool on ESI (2026-12-02)
 
-The **runner pool** runs the GitHub Actions jobs that need the development database, labelled `esi-db`, on the ESI server, one ephemeral
+The **runner pool** runs the GitHub Actions jobs that need the development database, labelled `esi-db`, and the migration job, labelled
+`esi-migrate`, on the ESI server, one ephemeral
 runner per job, each in its own container. It is GitHub's mainstream form for autoscaled self-hosted runners: for each runner the scaler
 asks GitHub for a **JIT configuration** (`POST /orgs/Zetrach-Solution/actions/runners/generate-jitconfig`), which registers one runner
 for one job, and starts one container with it; the runner takes one job, removes itself and exits, and `docker run --rm` removes the
@@ -1492,7 +1493,8 @@ shards of `e2e`, `e2e_all`), the dependency review (`supply_chain.yml`), the rev
 `promote.yml`, the agent jobs of `claude.yml`, the `admit` job of `claude_db.yml` and `claude_publish.yml` ("Agent jobs"). Only the jobs that
 need the database run here, on runners labelled `esi-db`: the database job of `gates.yml` (on request) and the database agent job's
 `work` (`claude_db.yml`; "The database job's runners", below; `DATABASE_JOBS` in
-`tests/unit/test_runner_labels.py`). The jobs that stay on the Windows host's runners, and why, are listed in the same test
+`tests/unit/test_runner_labels.py`). The migration job (`migrate.yml`) runs on the runner labelled `esi-migrate` ("The migration job's
+runner", below; `MIGRATE_JOBS` in the same test). The jobs that stay on the Windows host's runners, and why, are listed in the same test
 (`WINDOWS_HOST_JOBS`): the image build, the staging deploy and the production records. The required check `unit tests (no database)` no
 longer waits for the scaler. The few tests that run only on Windows skip themselves on Linux, so no CI job runs them (`full_suite.yml`
 names them). The label `esi` is retired: no workflow selects it and `.github/runners.yaml` declares no runner with it.
@@ -1533,12 +1535,13 @@ again.
 | part | where | what |
 |---|---|---|
 | runner image `pgdt-runner` | `.devcontainer/Dockerfile`, stage `runner` | the agent sandbox plus `actions/runner` 2.338.2 (its sha256 checked before it is unpacked), run as `dev`; the egress allowlist runs at each start |
+| migration image `pgdt-runner-migrate` | `.devcontainer/Dockerfile`, stage `migrate` | the runner image plus Flyway, for the runner labelled `esi-migrate` alone ("The migration job's runner") |
 | scaler | `orchestration/runners/scaler.py`, run as `python3 -m orchestration.runners` | polls every 15 s; starts, reaps and deletes; standard library only, the host's Python 3.10 or later |
 | user unit `pgdt-runner-scaler.service` | `conf/deploy/host_tasks.yaml`, `user_host_services` | the scaler, restarted on failure; written by `install_user_env.sh`, enabled by hand (below) |
 | GitHub App `pgdt-runners` | key `~/.config/pgdt/runner-app.pem`, mode 0600 | organisation self-hosted runners (write) and actions (read); the scaler names the key by path and openssl signs with it |
 
-**What a poll does.** The host's unit runs the scaler for the label `esi-db` alone (`--label esi-db` on `ExecStart` in
-`conf/deploy/host_tasks.yaml`). Each poll stops a container of that label older than 6 hours; it deletes a registered pool runner (name
+**What a poll does.** The host's unit runs the scaler for the labels `esi-migrate` and `esi-db` (`--label esi-migrate --label esi-db`
+on `ExecStart` in `conf/deploy/host_tasks.yaml`); what differs for `esi-migrate` is in "The migration job's runner", below. Each poll stops a container of that label older than 6 hours; it deletes a registered pool runner (name
 `pgdt-esi-db-...`) that is offline and has no running container; it reads the queued jobs of `Zetrach-Solution/power-grid-digital-twin`
 that a runner of the label can take (labels within `self-hosted`, `linux`, `x64` and the label, and the label among them), and starts
 min(queued - idle, cap - running) runners, where idle is the label's running containers whose runner has no job yet and the cap is
@@ -1632,7 +1635,7 @@ To install it after a pull request that changes the unit: `python -I ~/pgdt/repo
 `systemctl --user start pgdt-docker-hygiene.service` for a first run now.
 
 **Stop it.** `systemctl --user disable --now pgdt-runner-scaler.service`: no runner starts after that, and each running container
-finishes its job and exits. To end them at once as well: `docker ps -q --filter label=pgdt.runner-pool | xargs -r docker stop` (both labels).
+finishes its job and exits. To end them at once as well: `docker ps -q --filter label=pgdt.runner-pool | xargs -r docker stop` (every label).
 The runners they leave registered and offline are deleted by the scaler's next run, or under Settings, Actions, Runners.
 
 ### The database job's runners (label esi-db, 2026-12-03)
@@ -1761,7 +1764,7 @@ one) has the line `egress-allowlist: database runner: pgdt-dev-db (...) on TCP 5
 **Fork safety.** The scaler starts a runner only for a job of a configured repository, and only when the run's head repository is the
 run's own: a run from a fork's pull request, or one a fork's run chained to, is refused and logged once. That alone limits what the
 scaler counts, not what a started runner takes: GitHub gives a waiting job to any idle runner whose labels match, from any repository
-the runner group allows. So the scaler also reads a refused run's jobs, as data, and holds a pool label (`esi` or `esi-db`) while a
+the runner group allows. So the scaler also reads a refused run's jobs, as data, and holds a pool label (`esi`, `esi-db` or `esi-migrate`) while a
 refused run has a queued job a runner of that label could take (for `esi-db`, any job that label matches, not only the database job):
 it asks for no JIT configuration of that label, stops that label's idle containers, and logs `hold` once for each such job and label;
 a pool container of either label found running a refused run's job is stopped. A hold lasts until the run is cancelled (the remedy:
@@ -1796,9 +1799,71 @@ CDN and cloud addresses that serve other sites too, and DNS is open, as in the s
 
 **Retire condition.** The pool retires when this repository's CI leaves self-hosted runners on the ESI server, for GitHub-hosted
 runners or for Actions Runner Controller on a Kubernetes cluster. Then: disable the unit and stop the pool's containers (above), and one
-pull request removes the unit from `user_host_services` and `install_user_env.sh`, `orchestration/runners/`, the `runner` stage of
+pull request removes the unit from `user_host_services` and `install_user_env.sh`, `orchestration/runners/`, the `runner` and `migrate` stages of
 `.devcontainer/Dockerfile` with its line in `Dockerfile.dockerignore`, the runner profile and the database lines of
 `egress-allowlist.sh`, `runner_files` of `db/dev_database.py`, this section and the glossary rows.
+
+### The migration job's runner (label esi-migrate, 2026-12-11)
+
+The migration job (`.github/workflows/migrate.yml`, job `apply the merged migrations (Flyway)`; decision 0064, "Migrations through
+Flyway") runs on `[self-hosted, linux, x64, esi-migrate]`. Only a runner labelled `esi-migrate` can take it, and that runner takes
+nothing else (`tests/unit/test_runner_labels.py`, `MIGRATE_JOBS`). The scaler serves the label only when `--label` names it, as the
+host's unit does (`--label esi-migrate --label esi-db`). Beside what every pool container gets, the scaler gives such a runner, and no
+other:
+
+| what | how |
+|---|---|
+| the image `pgdt-runner-migrate` | the `migrate` stage of `.devcontainer/Dockerfile`: the runner stage plus Flyway's command-line tool (the Community edition, Apache-2.0; the Linux x64 archive, which bundles its own Java runtime), pinned by `FLYWAY_VERSION` and `FLYWAY_SHA256`, the digest GitHub shows for the asset. `--rebuild-image` rebuilds it after the runner image when the lock changes |
+| the migration role's three files | `--mount type=bind,source=<folder>,target=/etc/pgdt/migrator,readonly`, the folder the host setting `PGDT_RUNNER_MIGRATOR_CREDENTIALS` names (the account's host env file; no default): `dsn` (the warehouse of record) and `pub_dsn` (`pgdt_pub`), each one line with the user `pgdt_migrator` and no password, and `pgpass`. The scaler checks the folder before each start as it checks the database runners' folder and never reads a file in it; otherwise it logs one `refuse-start` line, starts no migration runner, and the job waits |
+| `PGDT_MIGRATOR_DSN_FILE`, `PGDT_PUB_MIGRATOR_DSN_FILE` | `/etc/pgdt/migrator/dsn` and `/etc/pgdt/migrator/pub_dsn`, the files `db/flyway/migrate.py` reads |
+| the password file | the entrypoint copies `pgpass` to `~/.pgpass` with mode 0600 and sets `PGPASSFILE`, which Flyway's PostgreSQL driver reads as libpq does; nothing prints it, and the job's first step registers it as a secret (`::add-mask::`) |
+| no docker network | the databases are reached on the server's loopback (below) |
+| the egress allowlist | TCP to the host and port on the first line of `dsn` and of `pub_dsn` (`host=<IPv4 address>`, `port=<number>`), each by its own rule, only when the runner profile holds and `/etc/pgdt/migrator` is a root-owned folder (the mount). A file that names no IPv4 host and port adds no rule and the start says so; the job then fails by name |
+
+At most one runs (`MAX_MIGRATE_RUNNERS`), never ahead of its job, and only for a run of main started by a push or a dispatch. Any other
+queued job that asks for `esi-migrate` (a branch's copy of the workflow, a pull request's run, another job's name) is refused and logged
+once, and it holds the label as a fork's job does: a JIT runner takes the next queued job its labels match, so no runner of the label
+starts, and an idle one is stopped, while such a job waits. The remedy is to cancel that run; main's migration gets its runner at the
+next poll.
+
+**The route to the warehouse of record.** The warehouse of record runs in the rootless Docker of the data platform account `pgdt-svc`
+("Warehouse of record on ESI"), published on `127.0.0.1:15432` alone, and the pool runs in this account's own rootless Docker: no docker
+network joins the two, and a container's 127.0.0.1 is its own. A container of rootless Docker reaches the server's loopback at
+`10.0.2.2` (slirp4netns, the network driver `dockerd-rootless.sh` picks first when it is installed) once this account's daemon runs with
+`DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false`; by default it refuses. So the DSN files name `host=10.0.2.2` and the
+published port: 15432 for the warehouse, and for `pgdt_pub` the loopback port its container publishes. The setting opens the server's
+loopback to every container of this account at the network layer; each runner's egress allowlist still refuses everything but its own
+list, and only the migration runner's list names those ports. Two things the role's change (slice 3 of #478) must also bring: the
+record's `pg_hba.conf` admits `pgdt_migrator` over TCP (`record_hba.sh` admits `dbt_runner` alone today), and the `pgdt_pub` the job
+migrates publishes a loopback port on ESI (staging's and production's publish none today). Until then the job fails by name at its
+first connection.
+
+**Set it up, once, on the pool's account** (the operator; the password in `pgpass` is the project lead's, written without a command
+line, as for `pgdt_ci_ro`):
+
+```bash
+mkdir -p ~/.config/systemd/user/docker.service.d
+printf '[Service]\nEnvironment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK=false\n' > ~/.config/systemd/user/docker.service.d/host-loopback.conf
+systemctl --user daemon-reload && systemctl --user restart docker.service   # every container of this account stops, pgdt-dev-db among them: do it with the pool idle, then start them again
+install -d -m 700 ~/.config/pgdt/migrator-secrets && install -d -m 755 ~/.config/pgdt/migrator-secrets/migrator
+#   in it: dsn and pub_dsn, one line each (host=10.0.2.2 port=<port> dbname=<database> user=pgdt_migrator), and pgpass; each mode 0644
+echo "PGDT_RUNNER_MIGRATOR_CREDENTIALS=$HOME/.config/pgdt/migrator-secrets/migrator" >> ~/.config/pgdt/host.env
+cd ~/pgdt/repo && docker buildx build --load --target migrate -t pgdt-runner-migrate -f .devcontainer/Dockerfile .
+docker run --rm --entrypoint flyway pgdt-runner-migrate --version             # the pinned version
+bash ~/pgdt/repo/orchestration/host/install_user_env.sh && systemctl --user restart pgdt-runner-scaler.service   # the unit with --label esi-migrate
+```
+
+The GitHub environment `warehouse-migrations` has no required reviewer and admits main only; GitHub makes it, with no rule, at the
+job's first run if it does not exist yet, until `infra/terraform/github/main.tf` declares it (`local.environments`, a later change of
+#478), or the operator makes it by hand under Settings, Environments, with the deployment branch main.
+
+**Check it.** Dispatch the job (`python governance/as_app.py -- gh workflow run migrate.yml`): the journal has `label=esi-migrate`
+lines and no `refuse-start`, the container's start has `egress-allowlist: migration runner: TCP to 10.0.2.2:15432 ... allowed`, and the
+run's summary has Flyway's `info` for the warehouse and for `pgdt_pub`.
+
+**Undo.** Take `--label esi-migrate` off the unit with a drop-in (`systemctl --user edit pgdt-runner-scaler.service`), or clear the host
+setting (the scaler then logs `refuse-start` and starts none); remove `host-loopback.conf` and restart `docker.service`. The job then
+waits in GitHub's queue, and the operator runs `db/flyway/migrate.py` by hand ("Migrations through Flyway").
 
 ## Agent jobs (decision 0066)
 
@@ -3061,8 +3126,14 @@ migrate_072, run by the Lead.
 
 ## Migrations through Flyway
 
-`db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064). The normal route is the CI
-job of slice 4; the operator calls the same file:
+`db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064). The normal route is the
+migration job, `.github/workflows/migrate.yml` (slice 4): on every push to main that changes `db/migrate_*.sql`, `db/pub/migrate_pub_*.sql`
+or `db/flyway/`, and by hand (`workflow_dispatch` on main), in the GitHub environment `warehouse-migrations` with no required reviewer,
+it takes the database write lock (`dt/db/lock.py`'s advisory lock, on the warehouse of record over the migration role's DSN, through
+`orchestration/with_db_lock.py`) and, under it, runs `validate`, `migrate` and `info` for the warehouse and then for pgdt_pub, `info`
+going into the run's summary. The lock lives in the session of the process that takes it, so the six commands are that process's
+children, in one step. A failure stops the job, and nothing retries a migration. It runs on the runner labelled `esi-migrate` ("The
+migration job's runner"). The operator calls the same file by hand for `baseline`, and while the job cannot run:
 
 ```bash
 PYTHONPATH=db/flyway python -c "import sys, migrate; sys.exit(migrate.main(sys.argv[1:]))" --target warehouse|pub info|validate|migrate|baseline

@@ -102,7 +102,7 @@ class FakeGitHub:
 
 def pool_of(name):
     """The label of a stand-in container, by its name (the real filter is Docker's exact label match)."""
-    return sc.DATABASE_LABEL if name.startswith(sc.prefix(sc.DATABASE_LABEL)) else sc.POOL_LABEL
+    return max((label for label in sc.ALL_LABELS if name.startswith(sc.prefix(label))), key=len, default=sc.POOL_LABEL)
 
 
 class FakeDocker:
@@ -1044,3 +1044,211 @@ def test_the_state_folder_defaults_under_the_accounts_config_and_the_meta_consta
     with pytest.raises(sc.ScalerError, match="domains.actions_inbound.full_domains"):
         sc.check_meta({**META, "domains": {}})
     assert sc.check_meta(META) is not None
+
+
+# ---- the migration job's runner (label esi-migrate, decision 0064)
+
+
+MIGRATE_LABELS = ("self-hosted", "linux", "x64", "esi-migrate")
+MIGRATOR_SECRET = "not-a-real-migrator-password-for-tests"
+
+
+@pytest.fixture
+def migr(tmp_path):
+    """The migration role's folder as the operator fills it: <secrets 0700>/migrator (0755) with dsn, pub_dsn and pgpass (0644)."""
+    secrets_dir = tmp_path / "migrator-secrets"
+    folder = secrets_dir / "migrator"
+    folder.mkdir(parents=True)
+    (folder / "dsn").write_text("host=10.0.2.2 port=15432 dbname=warehouse user=pgdt_migrator\n", encoding="utf-8")
+    (folder / "pub_dsn").write_text("host=10.0.2.2 port=15433 dbname=pgdt_pub user=pgdt_migrator\n", encoding="utf-8")
+    (folder / "pgpass").write_text(f"10.0.2.2:*:*:pgdt_migrator:{MIGRATOR_SECRET}\n", encoding="utf-8")
+    if os.name == "posix":
+        secrets_dir.chmod(0o700)
+        folder.chmod(0o755)
+        for f in folder.iterdir():
+            f.chmod(0o644)
+    return folder
+
+
+def migrate_run(run_id, branch="main", event="push", head=REPO, path=sc.MIGRATE_WORKFLOW):
+    return {**run_job(run_id, head=head, event=event, path=path), "head_branch": branch}
+
+
+def migrate_job(job_id, name=None, status="queued"):
+    j = job(job_id, labels=MIGRATE_LABELS, status=status)
+    j["name"] = sc.MIGRATE_JOB if name is None else name
+    return j
+
+
+def scale_migrate(gh, docker, key, folder, *extra):
+    """scale() serving esi-migrate (and esi-db, as the unit does), with the folder in the environment and no host env file."""
+    out = io.StringIO()
+    old = sys.stdout
+    sys.stdout = out
+    env = {sc.KEY_ENV: str(key), "DOCKER_HOST": "unix:///run/user/1000/docker.sock", sc.STATE_ENV: str(key.parent / "runner-pool"),
+           "PGDT_HOST_ENV": str(key.parent / "no-host.env")}
+    if folder is not None:
+        env[sc.MIGRATOR_SETTING] = str(folder)
+    try:
+        rc = sc.main(["--once", "--docker", "docker", "--label", "esi-migrate", "--label", "esi", *extra], environ=env,
+                     run=docker, sleep=lambda s: None, clock=lambda: NOW, call=gh, sign=fake_sign)
+    finally:
+        sys.stdout = old
+    return rc, out.getvalue()
+
+
+def test_esi_migrate_is_served_only_when_named_and_takes_only_its_own_label_s_jobs():
+    assert sc.parse([], {}).labels == ["esi-db", "esi"] and sc.MIGRATE_LABEL not in sc.LABELS
+    assert sc.parse(["--label", "esi-migrate", "--label", "esi-db"], {sc.MIGRATOR_SETTING: "/x"}).labels == ["esi-migrate", "esi-db"]
+    assert sc.takes(MIGRATE_LABELS, "esi-migrate") and not sc.takes(MIGRATE_LABELS, "esi-db") and not sc.takes(MIGRATE_LABELS, "esi")
+    assert not sc.takes(["self-hosted", "linux", "x64", "esi-db"], "esi-migrate")
+    assert sc.pool_label({"name": "pgdt-esi-migrate-x", "labels": [{"name": "esi-migrate"}]}) == "esi-migrate"
+    assert sc.pool_label({"name": "pgdt-esi-migrate-x", "labels": [{"name": "esi"}]}) is None                # the name says esi-migrate
+
+
+def test_the_migration_runner_gets_its_image_the_role_s_files_read_only_and_no_network(key, migr):
+    gh = FakeGitHub([migrate_run(1), run_job(2)], {1: [migrate_job(11)], 2: [job(21)]})
+    docker = FakeDocker()
+    rc, out = scale_migrate(gh, docker, key, migr)
+    assert rc == 0, out
+    runs = {a[a.index("--label") + 1].split("=", 1)[1]: a for a, _ in docker.verbs("run")}
+    assert set(runs) == {"esi-migrate", "esi"}
+    m = runs["esi-migrate"]
+    assert m[-1] == sc.MIGRATE_IMAGE == "pgdt-runner-migrate" and runs["esi"][-1] == sc.IMAGE
+    assert [m[i + 1] for i, a in enumerate(m) if a == "--mount"] == [meta_mount(key), f"type=bind,source={migr},target=/etc/pgdt/migrator,readonly"]
+    assert "PGDT_MIGRATOR_DSN_FILE=/etc/pgdt/migrator/dsn" in m and "PGDT_PUB_MIGRATOR_DSN_FILE=/etc/pgdt/migrator/pub_dsn" in m
+    assert "--network" not in m and "--add-host" not in m
+    assert not any("migrator" in a for a in runs["esi"]), runs["esi"]
+    body = next(c[3] for c in gh.made("POST", "generate-jitconfig") if c[3]["labels"][-1] == "esi-migrate")
+    assert body["name"].startswith("pgdt-esi-migrate-") and body["labels"] == list(MIGRATE_LABELS)
+    for argv, env in docker.verbs("run"):
+        assert MIGRATOR_SECRET not in " ".join(argv) + " ".join(env.values())                                       # never read
+    assert MIGRATOR_SECRET not in out and re.search(r"\bpoll label=esi-migrate queued=1 running=0 busy=0 to_start=1 started=1\b", out), out
+
+
+def test_run_argv_gives_the_migration_role_s_files_to_esi_migrate_and_to_no_other_label():
+    argv = sc.Docker.run_argv("pgdt-esi-migrate-x", sc.MIGRATE_IMAGE, "esi-migrate", NOW, migrator="/home/a/migrator")
+    assert "type=bind,source=/home/a/migrator,target=/etc/pgdt/migrator,readonly" in argv
+    for label, kw in (("esi", {}), ("esi-db", {"database": "/home/a/runner"})):
+        with pytest.raises(sc.ScalerError, match="only to it"):
+            sc.Docker.run_argv(f"pgdt-{label}-x", "pgdt-runner", label, NOW, migrator="/home/a/migrator", **kw)
+    with pytest.raises(sc.ScalerError, match="only to it"):
+        sc.Docker.run_argv("pgdt-esi-migrate-x", sc.MIGRATE_IMAGE, "esi-migrate", NOW)
+
+
+@pytest.mark.parametrize("run, name", [
+    pytest.param(dict(branch="feature"), None, id="a branch's run"),
+    pytest.param(dict(event="pull_request"), None, id="a pull request's run"),
+    pytest.param(dict(path=".github/workflows/gates.yml"), None, id="another workflow"),
+    pytest.param({}, "another job of migrate.yml", id="another job's name"),
+])
+def test_any_other_job_asking_for_esi_migrate_gets_no_runner_and_holds_the_label(key, migr, run, name):
+    """A JIT runner takes the next queued job its labels match: while another job waits for esi-migrate, main's job waits too."""
+    live = {"pgdt-esi-migrate-idle": NOW - 30}
+    runners = [{"id": 7, "name": "pgdt-esi-migrate-idle", "status": "online", "busy": False}]
+    gh = FakeGitHub([migrate_run(1, **run), migrate_run(2)], {1: [migrate_job(11, name=name)], 2: [migrate_job(21)]}, runners)
+    docker = FakeDocker(live)
+    rc, out = scale_migrate(gh, docker, key, migr)
+    assert rc == 0, out
+    assert not gh.made("POST", "generate-jitconfig") and not docker.verbs("run"), out
+    assert [a[-1] for a, _ in docker.verbs("stop")] == ["pgdt-esi-migrate-idle"]                                # the idle one would take it
+    assert out.count(" refuse ") == 1 and "job=11" in out and out.count(" hold ") == 1 and "hold label=esi-migrate " in out
+    assert sc.migrate_job({"path": sc.MIGRATE_WORKFLOW + "@refs/heads/main", "head_branch": "main", "event": "workflow_dispatch"},
+                          {"name": sc.MIGRATE_JOB})
+
+
+def test_the_migration_runner_has_a_cap_of_one_and_is_never_started_ahead_of_its_job(key, migr):
+    gh = FakeGitHub([migrate_run(1), migrate_run(2, event="workflow_dispatch")], {1: [migrate_job(11)], 2: [migrate_job(21)]})
+    docker = FakeDocker()
+    rc, out = scale_migrate(gh, docker, key, migr, "--warm-runners", "3")
+    assert rc == 0, out
+    labels = [a[a.index("--label") + 1].split("=", 1)[1] for a, _ in docker.verbs("run")]
+    assert labels.count("esi-migrate") == sc.MAX_MIGRATE_RUNNERS == 1 and labels.count("esi") == 3
+    gh2, docker2 = FakeGitHub([], {}), FakeDocker()
+    assert scale_migrate(gh2, docker2, key, migr)[0] == 0 and not docker2.verbs("run")
+
+
+@pytest.mark.parametrize("fault", ["unset", "missing", "two files", "extra file"])
+def test_a_migration_folder_that_is_unset_or_not_exactly_the_three_files_is_refused_once(key, migr, tmp_path, fault):
+    folder = {"unset": None, "missing": tmp_path / "none"}.get(fault, migr)
+    if fault == "two files":
+        (migr / "pub_dsn").unlink()
+    elif fault == "extra file":
+        (migr / "superuser").write_text("x\n", encoding="utf-8")
+    gh, docker = FakeGitHub([migrate_run(1)], {1: [migrate_job(11)]}), FakeDocker()
+    rc, out = scale_migrate(gh, docker, key, folder)
+    assert rc == 0 and not docker.verbs("run") and not gh.made("POST", "generate-jitconfig"), out
+    assert out.count(" refuse-start label=esi-migrate ") == 1
+    if fault == "unset":
+        assert sc.MIGRATOR_SETTING in out
+
+
+def test_the_migrator_folder_is_the_host_setting_from_the_environment_or_the_host_env_file(tmp_path):
+    host_env = tmp_path / "host.env"
+    host_env.write_text(f"{sc.MIGRATOR_SETTING}=/srv/pgdt/migrator   # the operator's\n", encoding="utf-8")
+    env = {"PGDT_HOST_ENV": str(host_env)}
+    assert sc.parse(["--label", "esi-migrate"], env).migrator_credentials == "/srv/pgdt/migrator"
+    assert sc.parse(["--label", "esi-migrate"], {**env, sc.MIGRATOR_SETTING: "/other"}).migrator_credentials == "/other"
+    assert sc.parse(["--label", "esi-migrate"], {"PGDT_HOST_ENV": str(tmp_path / "none")}).migrator_credentials is None
+    assert sc.parse([], env).migrator_credentials is None                                                     # not read unless served
+
+
+def test_the_migration_constants_are_their_sources():
+    wf = yaml.safe_load((ROOT / sc.MIGRATE_WORKFLOW).read_text(encoding="utf-8"))
+    job = wf["jobs"]["migrate"]
+    assert job["name"] == sc.MIGRATE_JOB and job["runs-on"][-1] == sc.MIGRATE_LABEL
+    assert wf.get("on", wf.get(True))["push"]["branches"] == [sc.MIGRATE_BRANCH]
+    assert set(wf.get("on", wf.get(True))) == set(sc.MIGRATE_EVENTS)
+    sys.path.insert(0, str(ROOT / "db" / "flyway"))
+    import migrate
+    assert {migrate.TARGETS[t]["setting"] for t in migrate.TARGETS} == set(sc.MIGRATOR_DSN_ENV)
+    assert sorted(sc.MIGRATOR_DSN_ENV.values()) == sorted(f for f in sc.MIGRATOR_FILES if f != "pgpass")
+    template = (ROOT / "conf" / "deploy" / "host.env.template").read_text(encoding="utf-8")
+    assert re.search(rf"^{sc.MIGRATOR_SETTING}=\s+#", template, re.M)
+    allowlist = (ROOT / ".devcontainer" / "egress-allowlist.sh").read_text(encoding="utf-8")
+    assert f"\nMIGRATOR_DIR={sc.MIGRATOR_MOUNT}\n" in allowlist
+    assert "\nMIGRATOR_DSN_FILES=(" + " ".join(sc.MIGRATOR_DSN_ENV.values()) + ")\n" in allowlist
+    entry = (ROOT / "orchestration" / "runners" / "entrypoint.sh").read_text(encoding="utf-8")
+    assert f"elif [ -d {sc.MIGRATOR_MOUNT} ]; then" in entry and f"install -m 0600 {sc.MIGRATOR_MOUNT}/pgpass" in entry
+    dockerfile = (ROOT / sc.DOCKERFILE).read_text(encoding="utf-8")
+    assert all(re.search(rf"^FROM \S+ AS {stage}$", dockerfile, re.M) for stage in sc.IMAGES.values())
+    unit = ht.user_host_units(ht.load(ht.DECLARED))["pgdt-runner-scaler.service"][1]
+    assert "--label esi-migrate --label esi-db" in unit                                              # the host's unit serves it, first
+    runners = yaml.safe_load((ROOT / ".github" / "runners.yaml").read_text(encoding="utf-8"))["runners"]
+    assert runners["pgdt-esi-migrate-pool"]["labels"] == [sc.MIGRATE_LABEL]
+
+
+@pytest.mark.skipif(BASH is None, reason="no usable bash")
+@pytest.mark.parametrize("owner, dsn, pub, want, unread", [
+    ("0", "host=10.0.2.2 port=15432 dbname=w user=pgdt_migrator", "host=10.0.2.2 port=15433 dbname=pgdt_pub user=pgdt_migrator",
+     "10.0.2.2:15432 10.0.2.2:15433", ""),
+    ("0", "dbname=w port=15432 user=u host=10.0.2.2\r", "hostaddr=10.0.2.2 port=1 dbname=pgdt_pub user=u", "10.0.2.2:15432", "pub_dsn"),
+    ("0", "host=pgdt-db port=5432 dbname=w user=u", "host=10.0.2.2 dbname=pgdt_pub user=u", "", "dsn pub_dsn"),
+    ("1000", "host=10.0.2.2 port=15432 dbname=w user=u", "host=10.0.2.2 port=15433 dbname=pgdt_pub user=u", "", ""),
+])
+def test_the_egress_allowlist_admits_exactly_the_hosts_and_ports_the_migrator_s_dsn_files_name(tmp_path, owner, dsn, pub, want, unread):
+    """The script's own gathering lines, run in bash with a stand-in for stat (the folder's owner): a root-owned mount in the runner profile
+    admits each DSN's IPv4 host and port, and a file that names no IPv4 host and port admits nothing."""
+    text = (ROOT / ".devcontainer" / "egress-allowlist.sh").read_text(encoding="utf-8")
+    lines = text.splitlines()
+    start = lines.index("migrator=no")
+    block = "\n".join(lines[start:lines.index("fi", lines.index("  done", start)) + 1])
+    folder = tmp_path / "migrator"
+    folder.mkdir()
+    (folder / "dsn").write_bytes((dsn + "\n").encode())
+    (folder / "pub_dsn").write_bytes((pub + "\n").encode())
+    script = "\n".join([
+        "set -euo pipefail",
+        f"stat() {{ echo {owner}; }}",
+        "runner=yes",
+        r"IPV4_CIDR='^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$'",
+        f"MIGRATOR_DIR='{folder.as_posix()}'",
+        "MIGRATOR_DSN_FILES=(dsn pub_dsn)",
+        block,
+        'echo "${migrator_targets[*]:-}|${migrator_unread[*]:-}"',
+    ])
+    r = subprocess.run([BASH, "-c", script], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.strip() == f"{want}|{unread}"
+    rule = 'iptables -A OUTPUT -d "${t%:*}" -p tcp --dport "${t##*:}" -j ACCEPT'
+    assert text.count(rule) == 1 and text.index(rule) < text.rindex("iptables -A OUTPUT -j REJECT")

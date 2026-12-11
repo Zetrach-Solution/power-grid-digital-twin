@@ -10,7 +10,10 @@
 #   2. A database runner only (label esi-db: the scaler mounts the read-only role's files at /etc/pgdt/ci-ro, read-only): the password file
 #      copied to dev's home with mode 0600, since libpq ignores a password file that group or others may read and the mounted copy is
 #      0644 (the account that wrote it is root here, not dev), and PGPASSFILE naming the copy. Its content is never printed. The DSN file
-#      stays where it is: PGDT_CI_RO_DSN_FILE, set by the scaler, names it for dt/db.
+#      stays where it is: PGDT_CI_RO_DSN_FILE, set by the scaler, names it for dt/db. The migration runner (label esi-migrate: the
+#      migration role's files at /etc/pgdt/migrator, read-only) gets its password file the same way; Flyway's PostgreSQL driver reads
+#      PGPASSFILE too, and PGDT_MIGRATOR_DSN_FILE and PGDT_PUB_MIGRATOR_DSN_FILE, set by the scaler, name the DSN files for
+#      db/flyway/migrate.py. The scaler never mounts both folders into one container.
 #   3. The runner, in the foreground: it reads the configuration from that variable (as Actions Runner Controller passes it), registers
 #      as the one runner the configuration names, takes one job and exits. The container ends with it, and `docker run --rm` removes it.
 set -euo pipefail
@@ -22,6 +25,9 @@ sudo -n /usr/local/bin/egress-allowlist.sh
 
 if [ -d /etc/pgdt/ci-ro ]; then
   install -m 0600 /etc/pgdt/ci-ro/pgpass "$HOME/.pgpass"
+  export PGPASSFILE="$HOME/.pgpass"
+elif [ -d /etc/pgdt/migrator ]; then
+  install -m 0600 /etc/pgdt/migrator/pgpass "$HOME/.pgpass"
   export PGPASSFILE="$HOME/.pgpass"
 fi
 
