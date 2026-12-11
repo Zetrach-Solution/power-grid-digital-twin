@@ -8,6 +8,7 @@ the members' site's own compose file, then probed and recorded.
     python conf/deploy/staging_deploy.py show                             # ... what is served, what a rollback would serve, the volumes (read-only)
     python conf/deploy/staging_deploy.py rebuild                          # ... the served release's database volume made again from its bundle; the old one is kept in quarantine
     python conf/deploy/staging_deploy.py expire [--apply]                 # ... the quarantine volumes 14 days old or more removed (a dry run without --apply)
+    python conf/deploy/staging_deploy.py images --api REF@sha256:D --web REF@sha256:D   # ... the API and web images from GHCR by digest, provenance verified first
     python conf/deploy/staging_deploy.py bundle --environment production --dir RELEASE_BUNDLE   # the same three for production on ESI (PROFILES)
 
 Run by the `deploy` job of .github/workflows/build_images.yml after its `build` job, on every push to main, with `--record`. Run by hand from a clean checkout of an
@@ -52,6 +53,12 @@ digest, on rootless Docker, with only the proxy published, on 127.0.0.1:18443, w
             0055): a dry run unless --apply. Never the served entry's volumes, the rollback target's, a volume any container mounts, or a name whose stamp does not
             parse. More than QUARANTINE_EXPIRE_MAX (2) selected: none is removed, they are named, exit 1. Each removal is `docker volume rm` and one `expire` line
             of the deploy log (no tag: served_entry, rollback_target and show skip it). The timer pgdt-prd-quarantine-expiry of host_tasks.yaml runs it.
+  images    (#497, slice 3; used once the publishing job pushes images to GHCR) takes two ghcr.io references pinned by @sha256: (a tag is refused),
+            verifies each digest's build provenance (verify_command: `gh attestation verify oci://<ref> --repo` this repository) and refuses on a
+            failure before anything is pulled, pulls both by digest (each must then carry that digest in its RepoDigests, as in_store checks; the image
+            Id is the config digest), then serves them in place of the served release's API and web pins: the database pin and both volumes stay as
+            served. The probe asks /healthz for 200 with a body and the public copy for 200; a failed one serves the previous
+            pins again (switch). The log line is action `images`, its tag `img-<hash of the two digests>`, `replaced` the tag it was served over.
   show      prints the served release (or that none is, and why), the rollback target and the staging volumes that neither of them uses; it changes nothing.
 Each `bundle` and `rollback` appends one line to the deploy log: the time, the action, the outcome, the release's tag, commit, run, pins and volumes, and the
 line it would roll back to. The passwords never reach this script: the database steps run under `sops exec-env` (the encrypted ~/.config/pgdt/staging.sops.env,
@@ -87,6 +94,8 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from typing import NamedTuple
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -336,6 +345,10 @@ FINGERPRINT = ('cd /v && echo "files $(find . -type f | wc -l)" && echo "bytes $
                " && find . -type f -exec sha256sum {} + | LC_ALL=C sort")
 PLAIN = re.compile(r"[A-Za-z0-9@:._-]+")                          # a served value the units expand in a shell: name characters only
 PLAIN_PATH = re.compile(r"/[A-Za-z0-9@:._/-]+")                   # a served path (a file of Profile.host_values): an absolute path of the same characters
+PLAIN_PIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]*@sha256:[0-9a-f]{64}")   # a served pin: a local name or a registry path (`images`), always by digest
+REGISTRY_REF = re.compile(r"ghcr\.io/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}")   # what `images` takes: a GHCR image by digest, never a tag
+ATTESTATION_REPO = "Zetrach-Solution/power-grid-digital-twin"     # the repository whose build workflow attests the images (decision 0051)
+HEALTHZ = "/healthz"
 SITE_ORIGIN = re.compile(r"https://([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*):(8443)")   # the proxy publishes 8443
 
 
@@ -469,11 +482,12 @@ def served_text(entry, profile=STAGING, host=None) -> str:
     values = served_values(entry, profile, host)
     paths_ = {name for name, _, kind in profile.host_values if kind in ("file", "key")}
     origins = {name for name, _, kind in profile.host_values if kind == "origin"}
+    pins = set(profile.served_vars[1:4])
     missing = [n for n in profile.served_vars if n not in values]
     if missing:
         raise Stop(f"the served file of {profile.name} would have no {', '.join(missing)}")
     for name, value in values.items():
-        if not (PLAIN_PATH if name in paths_ else SITE_ORIGIN if name in origins else PLAIN).fullmatch(value):
+        if not (PLAIN_PATH if name in paths_ else SITE_ORIGIN if name in origins else PLAIN_PIN if name in pins else PLAIN).fullmatch(value):
             raise Stop(f"{name}={value!r} is not a plain value")        # the units expand these in a shell: nothing but name characters
     head = (f"# Written by conf/deploy/staging_deploy.py (bundle or rollback): the release the {profile.name} units run. No secret. Edited by nothing else;"
             " the deploy log beside it records each change.")
@@ -619,6 +633,17 @@ class UserHost:
         r = self.docker("image", "inspect", "--format", "{{.Id}}", ref)
         return r.stdout.strip() if r.returncode == 0 else None
 
+    def repo_digests(self, ref) -> list[str]:
+        """The image's RepoDigests (`name@sha256:<manifest digest>`), what a pull by digest records; its Id is the config digest, never the manifest's."""
+        r = self.docker("image", "inspect", "--format", "{{json .RepoDigests}}", ref)
+        if r.returncode != 0:
+            return []
+        try:
+            found = json.loads(r.stdout.strip() or "null")
+        except ValueError:
+            return []
+        return [str(d) for d in found] if isinstance(found, list) else []
+
     def load(self, archive) -> bool:
         return self.docker("load", "--input", str(archive)).returncode == 0
 
@@ -633,6 +658,14 @@ class UserHost:
         """`sops exec-env --same-process <secrets file> <command>`: the shell that runs the command has the decrypted values in its environment and
         nowhere else; the command names them, never holds them."""
         return self.run([self.sops, "exec-env", "--same-process", self.secrets, command], env=self.env)
+
+    def verify(self, ref) -> tuple[bool, str]:
+        """The build provenance of `ref` (verify_command): (ok, the verifier's last words)."""
+        r = self.run(verify_command(ref), env=self.env)
+        return r.returncode == 0, (r.stderr or r.stdout or "").strip()[-300:]
+
+    def pull(self, ref) -> bool:
+        return self.docker("pull", ref).returncode == 0
 
     def restart(self, units) -> int:
         return self.run(["systemctl", "--user", "restart", *units], env=self.env).returncode
@@ -936,7 +969,7 @@ def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=No
     prober = prober or (lambda: probe(profile.probe_urls(values), attempts=18, connect=profile.probe_connect(values)))
     current = served_entry(entries)
     for ref in target["images"].values():
-        if host.image_id(ref) != ref.split("@", 1)[1]:
+        if not in_store(host, ref):
             raise Stop(f"{ref} of {target['tag']} is no longer in the local image store: deploy its bundle again instead")
     for v in (target["volume"], target["basemap"]):
         if not host.volume_exists(v):
@@ -945,6 +978,85 @@ def user_rollback(stage, host, prober=None, now=_now, profile=STAGING, values=No
              "run_id": target["run_id"], "images": dict(target["images"]), "volume": target["volume"], "basemap": target["basemap"],
              "bundle": target.get("bundle", ""),
              "previous": target.get("previous"), "rolled_back_from": current["tag"]}
+    return switch(stage, host, entry, current, prober, profile, values)
+
+
+def verify_command(ref) -> list[str]:
+    """The provenance verifier of `images`: GitHub's build attestation of the digest, from this repository's workflows. The one place to change for
+    `cosign verify-attestation`."""
+    return ["gh", "attestation", "verify", f"oci://{ref}", "--repo", ATTESTATION_REPO]
+
+
+def healthz_check(origin=ORIGIN, fetch=None) -> tuple[bool, str]:
+    """GET <origin>/healthz answers 200 with a body that is not empty, and the public copy (the API behind the proxy) answers 200: (ok, detail)."""
+    if fetch is None:
+        ctx = probes.unverified_context()
+
+        def fetch(req, timeout):
+            return urllib.request.urlopen(req, context=ctx, timeout=timeout)
+    req = urllib.request.Request(origin + HEALTHZ, method="GET", headers={"User-Agent": promote.PROBE_AGENT})
+    try:
+        with fetch(req, timeout=promote.PROBE_TIMEOUT) as r:
+            status, body = r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return False, f"{HEALTHZ} answered {e.code}"
+    except OSError as e:
+        return False, f"{origin + HEALTHZ}: {e.__class__.__name__}"
+    if status != 200 or not body.strip():
+        return False, f"{HEALTHZ} answered {status} with {'an empty body' if not body.strip() else f'{len(body)} bytes'}"
+    ok, detail = probes.probe_urls((origin + promote.API_PROBE_PATH,), promote.PROBE_TIMEOUT, promote.PROBE_AGENT, fetch=fetch)
+    return ok, f"{HEALTHZ} answered 200 with {len(body)} bytes; {promote.API_PROBE_PATH} {detail}"
+
+
+def images_tag(api, web) -> str:
+    """The tag of an `images` entry: names the pair of digests, so a rollback (which skips entries of the served tag) goes back past it."""
+    return "img-" + hashlib.sha256(f"{api} {web}".encode()).hexdigest()[:12]
+
+
+def pulled_by_digest(ref, repo_digests) -> bool:
+    """Whether a pulled image is the one `ref` pins: one of its RepoDigests ends with the reference's @sha256:<manifest digest>. Docker's image Id is
+    the config digest, which never equals the registry's manifest digest, so it cannot tell."""
+    want = "@" + ref.split("@", 1)[1]
+    return any(str(d).endswith(want) for d in repo_digests)
+
+
+def in_store(host, ref) -> bool:
+    """Whether the local store holds the image `ref` pins: a registry pull (`images`) by its RepoDigests, a loaded bundle image by its Id (with
+    Docker's containerd image store, a loaded image's Id is the digest its pin names)."""
+    if REGISTRY_REF.fullmatch(ref):
+        return pulled_by_digest(ref, host.repo_digests(ref))
+    return host.image_id(ref) == ref.split("@", 1)[1]
+
+
+def user_images(stage, host, api, web, prober=None, now=_now, profile=STAGING) -> dict:
+    """`images`: the API and web images of the served release swapped for registry images pinned by digest, each verified for its build provenance
+    before anything is pulled; the database, its pin and its volumes stay as served. On a failed probe the previous pins are served again (switch)."""
+    stage = pathlib.Path(stage)
+    refs = {"pgdt-api": api, "pgdt-web": web}
+    bad = [f"--{n[5:]} {r!r}" for n, r in refs.items() if not REGISTRY_REF.fullmatch(r or "")]
+    if bad:
+        raise Stop(f"{', '.join(bad)} is not a ghcr.io image pinned by @sha256:<digest>: a tag is never deployed")
+    entries = read_log(stage / DEPLOY_LOG)
+    current = served_entry(entries)
+    if current is None:
+        raise Stop("nothing has been served from the deploy log yet: `bundle` serves a release first; `images` keeps its database")
+    if all(current["images"][n] == r for n, r in refs.items()):
+        raise Stop("these two digests are already served: nothing to do")
+    values = host_served(profile)
+    prober = prober or (lambda: probe(attempts=18, check=lambda: healthz_check(profile.origin_in(values))))
+    for n, ref in refs.items():
+        ok, detail = host.verify(ref)
+        if not ok:
+            raise Stop(f"the build provenance of {ref} does not verify ({' '.join(verify_command(ref)[:3])}): nothing was pulled; {detail}")
+        log(f"{n}: provenance verified for {ref}", profile.name)
+    for ref in refs.values():
+        if not host.pull(ref):
+            raise Stop(f"docker pull {ref} failed: nothing was switched")
+        if not in_store(host, ref):
+            raise Stop(f"after docker pull, no RepoDigests entry of {ref} ends with @{ref.split('@', 1)[1]}: nothing was switched")
+    entry = {"id": max(e.get("id", 0) for e in entries) + 1, "at": now(), "action": "images", "tag": images_tag(api, web), "commit": "",
+             "run_id": "", "images": {**current["images"], **refs}, "volume": current["volume"], "basemap": current["basemap"],
+             "bundle": current.get("bundle", ""), "previous": current["id"], "replaced": current["tag"]}
     return switch(stage, host, entry, current, prober, profile, values)
 
 
@@ -1064,12 +1176,24 @@ def main(argv=None) -> int:
     rb = sub.add_parser("rebuild", help="an environment on a user-space host: restore the served release's database volume from its bundle, keeping the old volume as a quarantine copy")
     ex = sub.add_parser("expire", help=f"an environment on a user-space host: remove the quarantine volumes at least {QUARANTINE_KEEP_DAYS} days old (a dry run unless --apply)")
     ex.add_argument("--apply", action="store_true", help=f"remove them (at most {QUARANTINE_EXPIRE_MAX}), each with a line in the deploy log; without it nothing is changed")
+    im = sub.add_parser("images", help="staging on a user-space host: serve the API and web images by registry digest, each verified for its build provenance first")
+    im.add_argument("--api", required=True, help="ghcr.io/<owner>/<name>@sha256:<digest> of the API image")
+    im.add_argument("--web", required=True, help="ghcr.io/<owner>/<name>@sha256:<digest> of the web image")
+    im.add_argument("--stage-dir", default=None, help=f"the served file and the deploy log (default {STAGE_DIR})")
+    im.add_argument("--docker", default=DOCKER, help=f"rootless Docker's client (default {DOCKER}, else docker on PATH)")
     for p in (b, r, s, rb, ex):
         p.add_argument("--environment", choices=sorted(PROFILES), default=ENVIRONMENT,
                        help=f"the environment of this account (PROFILES; default {ENVIRONMENT}): its folder, units, secrets file, volumes and probe")
         p.add_argument("--stage-dir", default=None, help=f"the served file and the deploy log (default: the environment's, {STAGE_DIR} for staging)")
         p.add_argument("--docker", default=DOCKER, help=f"rootless Docker's client (default {DOCKER}, else docker on PATH)")
     a = ap.parse_args(argv)
+    if a.cmd == "images":
+        try:
+            user_images(expand(a.stage_dir or STAGE_DIR), UserHost(docker=a.docker), a.api, a.web)
+        except (Stop, digests.RecordError) as e:
+            print(f"[{ENVIRONMENT}] STOP: {e}", file=sys.stderr, flush=True)
+            return 1
+        return 0
     if a.cmd in ("bundle", "rollback", "show", "rebuild", "expire"):
         profile = PROFILES[a.environment]
         stage = expand(a.stage_dir or profile.stage_dir)

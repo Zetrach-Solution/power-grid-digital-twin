@@ -1040,3 +1040,172 @@ def test_the_environment_selector_defaults_to_staging_and_takes_production(tmp_p
     assert capsys.readouterr().out.splitlines() == ["served: nothing yet", "served: nothing yet"]
     with pytest.raises(SystemExit):
         sd.main(["show", "--environment", "members"])
+
+
+# ---- `images`: the API and web images from GHCR by digest, provenance verified first (#497, slice 3) ------------------------------------------------------------------
+
+GHCR_API = "ghcr.io/zetrach-solution/pgdt-api@" + digest_of("ghcr api")
+GHCR_WEB = "ghcr.io/zetrach-solution/pgdt-web@" + digest_of("ghcr web")
+
+
+class FakeRegistryHost(FakeUserHost):
+    """FakeUserHost with the verifier and the registry, as Docker records a pull by digest: the image's Id is its config digest, which never equals
+    the manifest digest; the manifest digest lands in RepoDigests. `unverified` digests fail the verifier; `pulled_as` overrides what a pull records."""
+
+    def __init__(self, tmp, unverified=()):
+        super().__init__(tmp)
+        self.unverified = set(unverified)
+        self.repo = {}                                                     # ref -> its RepoDigests after a pull
+        self.pulled_as = None
+
+    def verify(self, ref):
+        self.calls.append(("verify", ref))
+        return (ref not in self.unverified), "verified" if ref not in self.unverified else "no attestation found"
+
+    def pull(self, ref):
+        self.calls.append(("pull", ref))
+        self.images.add(digest_of("config of " + ref))                     # the Id: the config digest, not the one in the reference
+        self.repo[ref] = [self.pulled_as or ref]
+        return True
+
+    def image_id(self, ref):
+        return digest_of("config of " + ref) if ref in self.repo else super().image_id(ref)
+
+    def repo_digests(self, ref):
+        return self.repo.get(ref, [])
+
+
+def served_bundle(tmp_path):
+    stage, host = tmp_path / "stage", FakeRegistryHost(tmp_path)
+    first = sd.user_deploy(make_bundle(tmp_path / "releases", TAG1), stage, host, prober=lambda: (True, "ok"))
+    return stage, host, first
+
+
+def test_images_swaps_the_api_and_web_pins_by_digest_and_keeps_the_served_database(tmp_path):
+    stage, host, first = served_bundle(tmp_path)
+    entry = sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert served(stage) == dict(sd.served_values(first), PGDT_STG_TAG=entry["tag"], PGDT_API_IMAGE=GHCR_API, PGDT_WEB_IMAGE=GHCR_WEB)
+    assert entry["action"] == "images" and entry["outcome"] == "served" and entry["previous"] == first["id"] and entry["replaced"] == TAG1
+    steps = [c[0] for c in host.calls if c[0] in ("verify", "pull", "restart")]
+    assert steps[-5:] == ["verify", "verify", "pull", "pull", "restart"]
+    assert sd.verify_command(GHCR_API) == ["gh", "attestation", "verify", "oci://" + GHCR_API, "--repo", "Zetrach-Solution/power-grid-digital-twin"]
+    back = sd.user_rollback(stage, host, prober=lambda: (True, "ok"))                     # a rollback goes back to the bundle's own pins
+    assert back["tag"] == TAG1 and served(stage) == sd.served_values(first)
+
+
+@pytest.mark.parametrize("api", ["ghcr.io/zetrach-solution/pgdt-api:latest", "ghcr.io/zetrach-solution/pgdt-api:" + "a" * 64,
+                                 "docker.io/x/pgdt-api@" + digest_of("x"), ""])
+def test_images_refuses_a_reference_without_a_digest_before_anything(tmp_path, api):
+    stage, host, first = served_bundle(tmp_path)
+    calls = len(host.calls)
+    with pytest.raises(sd.Stop, match="pinned by @sha256"):
+        sd.user_images(stage, host, api, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert host.calls[calls:] == [] and served(stage) == sd.served_values(first)
+
+
+def test_images_refuses_a_failed_verification_before_any_pull(tmp_path):
+    stage, host, first = served_bundle(tmp_path)
+    host.unverified = {GHCR_WEB}
+    restarts = host.restarts
+    with pytest.raises(sd.Stop, match="does not verify.*nothing was pulled; no attestation found"):
+        sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert not [c for c in host.calls if c[0] == "pull"] and host.restarts == restarts and served(stage) == sd.served_values(first)
+    assert [e["action"] for e in sd.read_log(stage / sd.DEPLOY_LOG)] == ["deploy"]
+
+
+def test_images_with_a_failed_probe_serves_the_previous_pins_again(tmp_path):
+    stage, host, first = served_bundle(tmp_path)
+    with pytest.raises(sd.Stop, match=r"images of img-[0-9a-f]{12} failed: /healthz answered 200 with an empty body; " + TAG1 + " is served again"):
+        sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (False, "/healthz answered 200 with an empty body"))
+    assert served(stage) == sd.served_values(first)
+    log = sd.read_log(stage / sd.DEPLOY_LOG)
+    assert [(e["action"], e["outcome"]) for e in log] == [("deploy", "served"), ("images", "failed")] and sd.served_entry(log)["tag"] == TAG1
+
+
+def test_images_with_nothing_served_or_the_same_digests_is_refused(tmp_path):
+    with pytest.raises(sd.Stop, match="`bundle` serves a release first"):
+        sd.user_images(tmp_path / "empty", FakeRegistryHost(tmp_path), GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    stage, host, _ = served_bundle(tmp_path)
+    sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    with pytest.raises(sd.Stop, match="already served"):
+        sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+
+
+def test_a_pull_is_matched_by_its_repo_digest_when_the_image_id_differs(tmp_path):
+    """Docker's `image inspect` after `docker pull ghcr.io/...@sha256:<manifest>`: Id is the config digest, RepoDigests holds the manifest digest."""
+    config = digest_of("the image config")
+    manifest = GHCR_API.split("@", 1)[1]
+    payload = {"{{.Id}}": config + "\n",
+               "{{json .RepoDigests}}": json.dumps(["ghcr.io/zetrach-solution/pgdt-api@" + digest_of("an older push"),
+                                                     "ghcr.io/zetrach-solution/pgdt-api@" + manifest]) + "\n"}
+    seen = []
+
+    def run(argv, env=None):
+        seen.append(argv)
+        return Done(0, payload[argv[argv.index("--format") + 1]]) if argv[1:3] == ["image", "inspect"] else Done(1)
+
+    host = sd.UserHost(docker=tmp_path / "no docker", run=run)
+    assert host.image_id(GHCR_API) == config != manifest
+    assert host.repo_digests(GHCR_API) == json.loads(payload["{{json .RepoDigests}}"])
+    assert seen[-1] == ["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", GHCR_API]
+    assert sd.pulled_by_digest(GHCR_API, host.repo_digests(GHCR_API))
+    assert not sd.pulled_by_digest(GHCR_API, ["ghcr.io/zetrach-solution/pgdt-api@" + digest_of("an older push")])
+    assert not sd.pulled_by_digest(GHCR_API, [])
+    payload["{{json .RepoDigests}}"] = "null\n"                                                # a locally built image has none
+    assert host.repo_digests(GHCR_API) == []
+    assert sd.UserHost(docker=tmp_path / "no docker", run=lambda argv, env=None: Done(1, "", "No such image")).repo_digests(GHCR_API) == []
+
+
+def test_a_rollback_to_an_images_entry_finds_its_pulls_by_repo_digest(tmp_path):
+    stage, host, _ = served_bundle(tmp_path)
+    first = sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    newer = "ghcr.io/zetrach-solution/pgdt-api@" + digest_of("ghcr api, a later build")
+    sd.user_images(stage, host, newer, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert host.image_id(GHCR_API) != GHCR_API.split("@", 1)[1]                          # the Id would refuse it; RepoDigests finds it
+    back = sd.user_rollback(stage, host, prober=lambda: (True, "ok"))
+    assert back["tag"] == first["tag"] and served(stage)["PGDT_API_IMAGE"] == GHCR_API
+    host.repo.pop(GHCR_API)                                                                # a pull that is gone is still refused
+    sd.user_images(stage, host, newer, GHCR_WEB, prober=lambda: (True, "ok"))
+    with pytest.raises(sd.Stop, match="no longer in the local image store"):
+        sd.user_rollback(stage, host, prober=lambda: (True, "ok"))
+
+
+def test_images_refuses_a_pull_whose_repo_digests_do_not_name_the_pinned_digest(tmp_path):
+    stage, host, first = served_bundle(tmp_path)
+    host.pulled_as = "ghcr.io/zetrach-solution/pgdt-api@" + digest_of("another manifest")
+    restarts = host.restarts
+    with pytest.raises(sd.Stop, match="no RepoDigests entry of .* ends with @sha256:.*nothing was switched"):
+        sd.user_images(stage, host, GHCR_API, GHCR_WEB, prober=lambda: (True, "ok"))
+    assert host.restarts == restarts and served(stage) == sd.served_values(first)
+
+
+class Answer:
+    def __init__(self, status, body):
+        self.status, self.body = status, body
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_the_images_probe_wants_a_body_from_healthz_and_200_from_the_public_copy():
+    def fetch_with(healthz_body, copy_status=200):
+        return lambda req, timeout: Answer(200, healthz_body) if req.full_url.endswith("/healthz") else Answer(copy_status, b"{}")
+    assert sd.healthz_check(fetch=fetch_with(b"ok")) == (True, "/healthz answered 200 with 2 bytes; /api/v1/copy answered 200")
+    assert sd.healthz_check(fetch=fetch_with(b"  \n"))[0] is False
+    assert sd.healthz_check(fetch=fetch_with(b"ok", 503))[0] is False
+
+
+def test_the_served_file_takes_a_registry_pin_only_by_digest():
+    entry = {"tag": TAG1, "images": {n: f"{n}@{digest_of(n)}" for n in sd.OWN}, "volume": "pgdt-stg-pub-" + TAG1, "basemap": "pgdt-stg-basemap-" + TAG1}
+    assert f"PGDT_API_IMAGE={GHCR_API}" in sd.served_text(dict(entry, images=dict(entry["images"], **{"pgdt-api": GHCR_API})))
+    for bad in ("ghcr.io/x/pgdt-api:latest", "ghcr.io/x/pgdt-api@" + digest_of("x") + ";id"):
+        with pytest.raises(sd.Stop, match="not a plain value"):
+            sd.served_text(dict(entry, images=dict(entry["images"], **{"pgdt-api": bad})))
+    with pytest.raises(sd.Stop, match="not a plain value"):
+        sd.served_text(dict(entry, volume="pgdt/stg"))                                       # a path stays refused outside the pins
