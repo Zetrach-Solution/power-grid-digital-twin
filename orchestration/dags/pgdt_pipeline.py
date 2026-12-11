@@ -15,7 +15,7 @@ gives; a red task skips the ones after it.
    refreshes `dbt_prod.station_features`, which `canonical.station_features` is a view over (migrate_063). This task is green only when that run
    is green; its tasks stay in `pgdt_dbt`, and none is repeated here.
 6. **monthly_blend**: `dt/validate/stage2_monthly_blend.py`, the blind validation.
-7. **key_numbers**: `dt/publish/gen_key_numbers.py`, the published figures. It reads the publication database (`pgdt_pub`) with the role
+7. **key_numbers**: `dt/publish/gen_key_numbers.py`, the published figures. It reads the publication database with the role
    `pub_api_ro`, from the DSN in PGDT_PUB_DSN_RO (see "The publication database's DSN").
 8. **claims_accounts**: `dt/publish/claims_check.py --render`, the claims accounts (`docs/product/claims/*.md`) rewritten from their templates
    and the key_numbers.json task 7 wrote. They are views of that file, so this step keeps them from going stale; the claims unit test, which compares them, runs in the
@@ -35,13 +35,13 @@ gives; a red task skips the ones after it.
    commit once the new stamp is put back to the old one (through `git hash-object --path`, so line endings compare as git stores them), the
    task writes no patch, lists the files in its log as the stamp alone, and restores them: main already holds this run's figures. The manual
    runs of 2026-11-30 and 2026-12-01 each handed back such a patch.
-   **Each hand-back records a check result**, the row `pipeline.hand_back` (subject `pipeline`, source `probe`, internal) of the check-result table
-   in pgdt_pub, which GET /v1/checks serves: warn when a patch is kept, its detail naming the patch (`pgdt_pipeline/<time>_<commit>.patch` in the
+   **Each hand-back records a check result**, the row `pipeline.hand_back` (subject `pipeline`, source `probe`, internal) of the check-result table,
+   which GET /v1/checks serves: warn when a patch is kept, its detail naming the patch (`pgdt_pipeline/<time>_<commit>.patch` in the
    state folder) and its measured text the count of changed files; a success when the clone had no tracked change or the stamp alone; a failure
-   when no patch could be written or the clone could not be restored. The callable `dt.publish.check_result:write_hand_back` writes the row and
-   `db/pub/load_check_results.py --apply` appends it, the route of pgdt_check_results; ALLOW_DB_WRITE=1 is set on the loader's command alone, and
-   DT_PUB_CONTAINER is pinned to `pgdt_pub`. GET /v1/checks expects the row daily (P1D, from SCHEDULE), so a run that never reached the hand-back
-   shows as stale there too.
+   when no patch could be written or the clone could not be restored. The callable `dt.publish.check_result:write_hand_back` writes the row into
+   the landing folder (the host setting PGDT_CHECK_LANDING_DIR: a temporary name, then renamed to `hand_back_<UTC stamp>_<run id>.jsonl`), the
+   route of pgdt_check_results; the production account pgdt-prd, which owns the publication database, loads it. GET /v1/checks expects the row
+   daily (P1D, from SCHEDULE), so a run that never reached the hand-back shows as stale there too.
    It is red only when the patch cannot be written, and then the clone is left as it is, when the clone cannot be restored, or when its check
    result cannot be recorded.
 
@@ -82,7 +82,7 @@ manual run on 2026-12-01 took about 65 minutes. A manual run starts when nothing
 after this DAG's scheduled run; max_active_runs 1 makes a scheduled run wait for a manual one in progress.
 
 **No Healthchecks ping.** A red or missed run is seen in the Airflow UI, and a missed or stopped hand-back as a stale `pipeline.hand_back` on
-GET /v1/checks; nothing outside the host watches it. The table keeps one slot of the account's check limit free (orchestration/healthchecks_sync.py,
+GET /v1/checks; nothing outside the host watches it. The table fills the account's check limit (orchestration/healthchecks_sync.py,
 ACCOUNT_CHECK_LIMIT), so no check of this DAG's own can be created, and sharing pgdt-verify's would let one DAG's ping hide the other's silence.
 Once a check is free, the ping is `orchestration/liveness_ping.py <name>` after check_contracts, as in pgdt_verify.
 
@@ -105,12 +105,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from pgdt_pins import ENV as PINS_ENV  # noqa: E402
 from pgdt_pins import (
     OWNER,
-    PUB_CONTAINER,
     PYTHON,
     REFUSED,
     SYNC_MINUTES,
     call,
     in_repo,
+    landing_names,
     paths,
     read_secret_file,
     sync_command,
@@ -127,12 +127,10 @@ SCHEDULE = "0 7 * * *"
 # The DSN key_numbers reads the publication database with (role pub_api_ro), from a file by path: the host setting PGDT_PUB_DSN_RO_FILE. Pinned empty in every
 # task's environment and listed in WSLENV, so an inherited value cannot be used; only the key_numbers command reads the file.
 PUB_DSN_FILE = paths.setting("PGDT_PUB_DSN_RO_FILE", required=False) or ""
-# DT_PUB_CONTAINER is pinned to the publication database for hand_back's load of its check result, as in pgdt_check_results.
-PINNED = tuple(dict.fromkeys(PINS_PINNED + ("PGDT_PUB_DSN_RO", "DT_PUB_CONTAINER")))
+PINNED = tuple(dict.fromkeys(PINS_PINNED + ("PGDT_PUB_DSN_RO",)))
 ENV = {
     **PINS_ENV,
     "PGDT_PUB_DSN_RO": "",
-    "DT_PUB_CONTAINER": PUB_CONTAINER,
     "WSLENV": ":".join(PINNED),
 }
 READ_PUB_DSN = (
@@ -194,18 +192,18 @@ STAMP_ONLY = (
     'echo "the clone is back at its commit, which holds this run\'s figures already"; record --outcome stamp --files "$n" || exit 1; exit 0; fi; '
 )
 
-# The hand-back's check result (the docstring's task 10): one row of pipeline.hand_back, written by the callable HAND_BACK_ROW of the checkout and
-# appended to the check-result table of pgdt_pub by the loader, the route pgdt_check_results takes. The loader alone is given ALLOW_DB_WRITE=1.
-# `record` returns the first non-zero exit code of the two, saying so; Airflow renders the run's id.
-# HAND_BACK_ROW is dt/publish/check_result.py HAND_BACK_PRODUCER; LOADER is db/pub/load_check_results.py, an entry point, run as a module.
+# The hand-back's check result (the docstring's task 10): one row of pipeline.hand_back, written by the callable HAND_BACK_ROW of the checkout to a
+# temporary name in the landing folder and renamed, the route pgdt_check_results takes; pgdt-prd loads it. `record` returns the first non-zero exit
+# code, saying so (an unset landing folder among them, which the clone's restore does not wait for); Airflow renders the run's id.
+# HAND_BACK_ROW is dt/publish/check_result.py HAND_BACK_PRODUCER.
 HAND_BACK_ROW = "dt.publish.check_result:write_hand_back"
-LOADER = "db.pub.load_check_results"
 RESULTS_FLAG = "--results-jsonl"  # dt/publish/check_result.py RESULTS_FLAG
 RECORD = (
-    'record() { out="$(mktemp -d)" || return 1; '
-    f'{call(HAND_BACK_ROW)} {RESULTS_FLAG} "$out/rows.jsonl" --run-id "{{{{ run_id }}}}" "$@" '
-    f'&& ALLOW_DB_WRITE=1 {call(LOADER)} "$out/rows.jsonl" --apply; rc=$?; rm -rf "$out"; '
-    'if [ "$rc" != 0 ]; then echo "the check result of the hand-back could not be recorded (exit $rc)" >&2; fi; return "$rc"; }; '
+    f"record() {{ {{ {landing_names('hand_back')}; }} || return 1; "
+    f'{call(HAND_BACK_ROW)} {RESULTS_FLAG} "$landing" --run-id "{{{{ run_id }}}}" "$@" '
+    '&& mv "$landing" "$landed"; rc=$?; rm -f "$landing"; '
+    'if [ "$rc" != 0 ]; then echo "the check result of the hand-back could not be recorded (exit $rc)" >&2; '
+    'else echo "the check result is in the landing folder: ${landed##*/}"; fi; return "$rc"; }; '
 )
 
 # The tracked changes of the clone, saved and then restored (the docstring's task 10). The patch is checked to be non-empty before anything is restored.

@@ -117,9 +117,11 @@ def _load(monkeypatch, path=DAG_FILE):
 
 
 @pytest.fixture(autouse=True)
-def _state_dir_stand_in(monkeypatch):
+def _state_dir_stand_in(monkeypatch, tmp_path):
     monkeypatch.setenv("PGDT_DAG_STATE_DIR", "/srv/pgdt_state")
     monkeypatch.setenv("PGDT_PUB_DSN_RO_FILE", STAND_IN_DSN_FILE)
+    (tmp_path / "landing").mkdir()
+    monkeypatch.setenv("PGDT_CHECK_LANDING_DIR", (tmp_path / "landing").as_posix())    # the landing folder of check results
     for name in ("PGDT_REPO", "PGDT_PYTHON", "PGDT_PUB_DSN_RO"):
         monkeypatch.delenv(name, raising=False)
 
@@ -250,19 +252,18 @@ def test_pgdt_dbt_is_triggered_as_a_manual_run_and_waited_for(dag):
     assert t.kw["execution_timeout"].total_seconds() > 35 * 60                  # pgdt_dbt's four task limits add up to 35 minutes
 
 
-def test_the_targets_are_pinned_and_only_the_estimate_and_the_check_result_load_are_given_the_write_opt_in(dag, monkeypatch):
+def test_the_targets_are_pinned_and_only_the_estimate_is_given_the_write_opt_in(dag, monkeypatch):
     monkeypatch.setenv("ALLOW_DB_WRITE", "1")
     monkeypatch.setenv("DT_DSN", "host=localhost port=55432")
-    monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_restore_check")
     module, tasks = _load(monkeypatch)
-    writes = {"estimate": 1, "hand_back": 1}
+    writes = {"estimate": 1}
     for t in tasks.values():
         if t.kind == "TriggerDagRunOperator":
             continue
         merged = {**os.environ, **t.kw["env"]}                    # what append_env=True hands the task
         assert merged["ALLOW_DB_WRITE"] == "" and merged["DT_DSN"] == "" and merged["DT_DB_SUPERUSER"] == "", t.task_id
         assert merged["DT_DB_CONTAINER"] == "pgdt-db" and merged["PGDT_STATE_DIR"] == "/srv/pgdt_state", t.task_id
-        assert merged["DT_PUB_CONTAINER"] == "pgdt_pub" and "DT_PUB_CONTAINER" in merged["WSLENV"].split(":"), t.task_id
+        assert "DT_PUB_CONTAINER" not in t.kw["env"] and "DT_PUB_CONTAINER" not in t.kw["env"]["WSLENV"].split(":"), t.task_id
         assert t.kw["append_env"] is True and t.kw["execution_timeout"].total_seconds() > 0, t.task_id
         if t.task_id != "estimate":
             assert t.kw["skip_on_exit_code"] is None, t.task_id
@@ -270,8 +271,8 @@ def test_the_targets_are_pinned_and_only_the_estimate_and_the_check_result_load_
         assert cmd.count("ALLOW_DB_WRITE=1") == writes.get(t.task_id, 0), t.task_id
     cmd = tasks["estimate"].kw["bash_command"]
     assert f'ALLOW_DB_WRITE=1 "{module.PYTHON}" pipelines/persist_stage2_fy2024.py' in cmd
-    cmd = tasks["hand_back"].kw["bash_command"]                  # the loader of the check-result table alone, not the callable that writes the row
-    assert f'ALLOW_DB_WRITE=1 "{module.PYTHON}" -m db.pub.load_check_results ' in cmd
+    cmd = tasks["hand_back"].kw["bash_command"]                  # the row goes to the landing folder; pgdt-prd loads it
+    assert "load_check_results" not in cmd and "pgdt_pub" not in cmd and not hasattr(module, "LOADER")
 
 
 def test_the_hand_back_row_is_the_producer_check_result_lists_and_is_expected_daily_from_this_dag(dag):
@@ -279,7 +280,6 @@ def test_the_hand_back_row_is_the_producer_check_result_lists_and_is_expected_da
 
     module, tasks = dag
     assert module.HAND_BACK_ROW == cr.HAND_BACK_PRODUCER and module.RESULTS_FLAG == cr.RESULTS_FLAG
-    assert (REPO / (module.LOADER.replace(".", "/") + ".py")).is_file()
     assert f"from dt.publish.check_result import write_hand_back; sys.exit(write_hand_back())' {cr.RESULTS_FLAG} " in tasks["hand_back"].kw["bash_command"]
     [entry] = [e for e in cr.expected() if e["check_id"] == cr.HAND_BACK_CHECK]
     assert (entry["subject"], entry["source"], entry["audience"]) == ("pipeline", "probe", "internal")
@@ -370,6 +370,7 @@ STAND_IN = """#!/usr/bin/env bash
 echo "ALLOW_DB_WRITE=${{ALLOW_DB_WRITE:-}} $*" >> "{log}"
 if [ -n "${{SEEN:-}}" ]; then printf %s "${{PGDT_PUB_DSN_RO-<unset>}}" > "$SEEN"; fi
 if [ "$1" = "-m" ] && [ "$2" = "dt.db.lock" ]; then exit "${{LOCK_RC:-0}}"; fi
+while [ $# -gt 0 ]; do if [ "$1" = "--results-jsonl" ]; then echo '{{"row": 1}}' > "$2"; fi; shift; done
 exit "${{SCRIPT_RC:-0}}"
 """
 
@@ -552,13 +553,15 @@ def test_a_hand_back_with_any_change_beside_the_stamp_writes_the_patch(monkeypat
 
 
 def _recorded(calls):
-    """(outcome, changed files, patch) of the hand-back's record, from the stand-in's log: the callable writes the row into a file of its own
-    temporary folder, with the run's id, and the loader appends that file with the write opt-in, which the callable is not given."""
-    assert len(calls) == 2, calls
-    row, load = calls
+    """(outcome, changed files, patch) of the hand-back's record, from the stand-in's log: the callable, with no write opt-in, writes the row with
+    the run's id to a temporary name in the landing folder, which is then renamed to hand_back_<stamp>_<run id>.jsonl; no loader runs."""
+    assert len(calls) == 1, calls
+    [row] = calls
     assert row.startswith("ALLOW_DB_WRITE= -c import sys; from dt.publish.check_result import write_hand_back; ") and " --run-id manual__test " in row
-    path = re.search(r"--results-jsonl (\S+)/rows\.jsonl ", row).group(1)
-    assert load == f"ALLOW_DB_WRITE=1 -m db.pub.load_check_results {path}/rows.jsonl --apply"
+    landing = pathlib.Path(os.environ["PGDT_CHECK_LANDING_DIR"])
+    tmp = pathlib.Path(re.search(r"--results-jsonl (\S+) ", row).group(1))
+    assert tmp.parent == landing and re.fullmatch(r"\.hand_back_\d{8}T\d{6}Z_manual__test\.jsonl\.tmp", tmp.name) and not tmp.exists()
+    assert (landing / tmp.name[1:-len(".tmp")]).is_file()                         # renamed, never read half-written
     args = dict(re.findall(r"--(outcome|files|patch) (\S+)", row))
     return args.get("outcome"), args.get("files"), args.get("patch")
 
@@ -570,15 +573,25 @@ def test_a_hand_back_whose_check_result_is_not_recorded_is_red_after_it_saved_th
     figures.write_text(figures.read_text(encoding="utf-8").replace('"stations": 1', '"stations": 2'), encoding="utf-8", newline="\n")
     r, calls = _run(monkeypatch, clone, "hand_back", state=state, SCRIPT_RC="1")
     assert r.returncode == 1 and "the check result of the hand-back could not be recorded (exit 1)" in r.stderr
-    assert len(calls) == 1 and "--outcome kept --files 1 --patch pgdt_pipeline/" in calls[0]     # the row was not written, so nothing was loaded
+    assert len(calls) == 1 and "--outcome kept --files 1 --patch pgdt_pipeline/" in calls[0]
+    assert list((tmp_path / "landing").iterdir()) == []                          # the row was not written, so nothing is left to load
     assert len(list((tmp_path / "state" / "pgdt_pipeline").glob("*.patch"))) == 1 and _git_clean(clone)
 
 
-# A stand-in that runs the row's callable in this interpreter and keeps the file it hands the loader.
+@pytest.mark.skipif(BASH is None or shutil.which("git") is None, reason="needs bash and git")
+def test_an_unset_landing_folder_makes_the_hand_back_red_after_it_restored_the_clone(monkeypatch, tmp_path):
+    clone, figures, _ = _stamped_clone(tmp_path)
+    figures.write_text(figures.read_text(encoding="utf-8").replace('"stations": 1', '"stations": 2'), encoding="utf-8", newline="\n")
+    monkeypatch.setenv("PGDT_CHECK_LANDING_DIR", "")
+    monkeypatch.setenv("PGDT_HOST_ENV", str(REPO / "no_such_host.env"))
+    r, calls = _run(monkeypatch, clone, "hand_back", state=(tmp_path / "state").as_posix())
+    assert r.returncode == 1 and "PGDT_CHECK_LANDING_DIR" in r.stderr and calls == [] and _git_clean(clone)
+
+
+# A stand-in that runs the row's callable in this interpreter.
 REAL_ROW = """#!/usr/bin/env bash
 echo "ALLOW_DB_WRITE=${{ALLOW_DB_WRITE:-}} $*" >> "{log}"
 if [ "$1" = "-c" ]; then exec "$REAL_PYTHON" "$@"; fi
-if [ "$1" = "-m" ] && [ "$2" = "db.pub.load_check_results" ]; then cp "$3" "$KEEP"; fi
 """
 
 
@@ -590,12 +603,12 @@ def test_a_kept_patch_is_recorded_as_a_warning_that_names_the_patch_and_counts_t
     state = (tmp_path / "state").as_posix()
     figures.write_text(figures.read_text(encoding="utf-8").replace('"stations": 1', '"stations": 2'), encoding="utf-8", newline="\n")
     account.write_text("2 stations, generated 2026-11-28 20:23\n", encoding="utf-8", newline="\n")
-    keep = tmp_path / "loaded.jsonl"
-    r, _ = _run(monkeypatch, clone, "hand_back", state=state, stand_in=REAL_ROW, REAL_PYTHON=sys.executable, KEEP=keep.as_posix(),
-                PYTHONPATH=str(REPO))
+    r, _ = _run(monkeypatch, clone, "hand_back", state=state, stand_in=REAL_ROW, REAL_PYTHON=sys.executable, PYTHONPATH=str(REPO))
     assert r.returncode == 0, r.stderr
     [patch] = (tmp_path / "state" / "pgdt_pipeline").glob("*.patch")
-    [row] = cr.loads(keep.read_text(encoding="utf-8"))
+    [landed] = (tmp_path / "landing").iterdir()                                   # the one file pgdt-prd's intake loads
+    assert landed.name.startswith("hand_back_") and landed.name.endswith("_manual__test.jsonl")
+    [row] = cr.loads(landed.read_text(encoding="utf-8"))
     assert (row["check_id"], row["subject"], row["source"], row["status"], row["audience"]) == ("pipeline.hand_back", "pipeline", "probe", "warn", "internal")
     assert row["measured"] == "changed files: 2" and row["run_id"] == "manual__test"
     assert row["detail"].startswith(f"pgdt_pipeline/{patch.name} in the state folder holds changes main lacks")

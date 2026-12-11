@@ -94,9 +94,26 @@ def read_secret_file(var, path, what):
     )
 
 
-# The publication database's container, where check results are appended (db/pub/load_check_results.py): pgdt_check_results' producers and
-# pgdt_pipeline's hand-back. A DAG that loads rows pins DT_PUB_CONTAINER to it and lists it in WSLENV, so an inherited value cannot move the load.
-PUB_CONTAINER = "pgdt_pub"
+# The landing folder of check results: pgdt_check_results' freshness and pgdt_pipeline's hand-back leave their rows there as files, and the production
+# account pgdt-prd, which owns the publication database, loads them (its unit pgdt-prd-check-results; RUNBOOK, "Production on ESI", "Check results").
+# No task of this account writes that database. The host setting is read when the DAG file is parsed; its age-based retention is install_user_env.sh's.
+LANDING_SETTING = "PGDT_CHECK_LANDING_DIR"
+LANDING_DIR = paths.setting(LANDING_SETTING, required=False) or ""
+
+
+def landing_names(prefix):
+    """The shell commands that set `landed`, the file a task leaves in the landing folder (<prefix>_<UTC stamp>_<run id>.jsonl), and `landing`, a
+    temporary name in the same folder that the intake never reads (a dot file, not *.jsonl): a task writes `landing`, then renames it to `landed`, so
+    the intake never reads half a file. Their exit status is 1, saying why, when the host setting is unset or names no writable folder."""
+    return (
+        f'land_dir="{LANDING_DIR}"; '
+        'if [ -z "$land_dir" ] || [ ! -d "$land_dir" ] || [ ! -w "$land_dir" ]; then '
+        f'echo "refusing to run: the landing folder of check results, the host setting {LANDING_SETTING}, is not set or not a writable folder '
+        '(conf/deploy/host.env.template)" >&2; false; else '
+        'land_run="{{ run_id }}"; '                                         # Airflow renders the run's id; anything but [A-Za-z0-9_.-] becomes _
+        f'landed="$land_dir/{prefix}_$(date -u +%Y%m%dT%H%M%SZ)_${{land_run//[^A-Za-z0-9_.-]/_}}.jsonl"; '
+        'landing="$land_dir/.${landed##*/}.tmp"; fi'
+    )
 
 
 # Every DAG fast-forwards the same Linux clone as its first task. flock makes a second sync wait (up to 5 minutes, inside SYNC_MINUTES) for
@@ -106,7 +123,7 @@ SYNC_LOCK = "/tmp/pgdt_sync_clone.lock"
 
 # The sync task's time limit, the same in every DAG: up to 5 minutes waiting for the lock, then the sync itself, seconds, or after a
 # lock change the rebuild of .venv from requirements_lock.txt, which took 1 to 2 minutes on 2026-12-01; 12 leaves room for a slow
-# download. pgdt_check_results caps it: its longest path (12 + 30 + 2 = 44 minutes from 04:00) must end at least 15 minutes before
+# download. pgdt_check_results caps it: its longest path (12 + 10 + 2 = 24 minutes from 04:00) must end at least 15 minutes before
 # pgdt_verify's 05:00 sync. A rebuild cut off by the limit leaves no record, so the next sync rebuilds again.
 SYNC_MINUTES = 12
 
