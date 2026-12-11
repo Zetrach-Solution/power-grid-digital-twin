@@ -7,14 +7,34 @@ carries a version in its name.
 ## [Unreleased]
 
 Pending changes are fragments in changelog.d/data-platform/; see them with towncrier build --draft --version next --config changelog.d/data-platform/towncrier.toml.
+
 <!-- towncrier release notes start -->
+
+## [data-platform-0.6.4] - 2026-12-11
+
+The Flyway handover can now run on the warehouse of record: `pgdt_migrator` may log in over TCP, and the rehearsal runs the same step as production before Flyway. The metrics store's configuration and towncrier fragments arrive with it.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Added
+- **The one metrics store's configuration and its units on `pgdt-svc`** (#482, E28 slice 1; decision 0058). `conf/observability/`
+  holds Prometheus 3's configuration and rules (the ESI host's filesystem, memory and `up`, and the members' API's error-budget burn and
+  p95) and the gateway collector's configuration (OTLP on a Unix socket, the host's metrics, the six-attribute allowlist).
+  `pgdt-prometheus.service` (127.0.0.1:19090, behind a login, 35 days or 10 GB) and `pgdt-otelcol.service` are written disabled,
+  and `install_user_env.sh --role svc` gains their install step. The two binaries are not pinned yet, so the step installs nothing;
+  RUNBOOK, "Observability on ESI (decision 0058)".
+
+### Changed
+- **A pull request records its change as a changelog fragment, and the release assembles the entry with towncrier** (#772, slice 1 of 2;
+  decision 0072, amending 0026 point 5). A change to `data-platform` or `grid` is a file of its own, `changelog.d/<product>/<issue>.<type>.md`,
+  instead of a line under `## [Unreleased]`, so parallel pull requests no longer conflict on the changelog. The release's last pull request
+  runs `towncrier build`, which writes the entry under the heading `promote.py` reads, with C42's fixed sentence from
+  `changelog.d/release_entry.md.j2`, and writes the summary (RUNBOOK.md, "Changelog fragments"). No estimate and no published figure changes.
 
 ### Fixed
 - **The warehouse of record's `pg_hba.conf` admits `pgdt_migrator` over TCP** (#552). The rehearsal's Flyway was rejected by the
   record's `pg_hba.conf`, and production would have been too. `record_hba.sh` now writes `host all pgdt_migrator all scram-sha-256`
   before the reject, and `record_check.sql` accepts that line alone. `archive_warehouse.py record migrator-hba` adds it to the running
   `pgdt-db`; the rehearsal runs the same step after the handover and before Flyway.
-
 ## [data-platform-0.6.3] - 2026-12-11
 
 The Flyway handover script's final check casts a 'char' column to text, the one error the rehearsal found; the drill now prints psql's ERROR line first.

@@ -8,6 +8,9 @@ start_string = "<!-- towncrier release notes start -->\n"
 title_format = "## [data-platform-{version}] - {project_date}"
 issue_format = "#{issue}"
 template = "../release_entry.md.j2"
+# title_format is already a Markdown heading: no underline under it (towncrier's default draws '=' for non-.rst files
+# only when underlines are set; an empty list keeps every level bare).
+underlines = ["", "", ""]
 # Every other file in this folder must be a fragment, <issue>.<type>[.<n>].md.
 ignore = ["towncrier.toml"]
 
