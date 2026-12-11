@@ -23,7 +23,7 @@ def _an_ordinary_session(monkeypatch):
     """The whole-suite job runs with DT_DB_ROLE=pgdt_ci_ro (and its DSN file) in its environment, which sends dt/db down the
     read-only route: the psql argv differs there. These tests are about the ordinary routes, so they start from a clean
     environment; a test that wants one of these sets it itself."""
-    for v in ("DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "DT_DSN", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE"):
+    for v in ("DT_DB_ROLE", "PGDT_CI_RO_DSN_FILE", "PGDT_ENGINE_DSN_FILE", "DT_DSN", "DT_DB_SUPERUSER", "ALLOW_DB_WRITE"):
         monkeypatch.delenv(v, raising=False)
 
 
@@ -601,6 +601,26 @@ def test_the_dsn_route_ignores_the_role_settings(monkeypatch):
     monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
     cmd, _, _ = client._argv(["-tAc", "SELECT 1"])
     assert "-U" not in cmd and cmd[:3] == ["psql", "-d", "postgresql://pgdt_estimation@localhost:5432/lab_database"]
+
+
+def test_the_engine_role_runs_the_local_psql_on_its_own_dsn_and_never_docker_exec(recorded, monkeypatch, tmp_path):
+    # the estimate (pipelines/persist_stage2_fy2024.py) loads through psql's \copy: as pgdt_engine that is the host's client on the DSN in
+    # PGDT_ENGINE_DSN_FILE, with the write opt-in the estimate task sets beside it, whatever DT_DSN says
+    engine_dsn = "host=127.0.0.1 port=15432 dbname=warehouse user=pgdt_engine"
+    f = tmp_path / "pgdt_engine.dsn"
+    f.write_text(engine_dsn + "\n", encoding="utf-8")
+    monkeypatch.setenv("DT_DB_ROLE", "pgdt_engine")
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
+    monkeypatch.setenv("DT_DSN", "postgresql://postgres@localhost:5432/warehouse")
+    monkeypatch.setenv("ALLOW_DB_WRITE", "1")
+    monkeypatch.setattr(client.shutil, "which", lambda n: "psql")
+    client.psql(["-q", "-1", "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1"], capture_output=True)
+    cmd, _ = recorded[0]
+    assert cmd[:3] == ["psql", "-d", engine_dsn] and "docker" not in cmd and "-U" not in cmd
+    monkeypatch.delenv("PGDT_ENGINE_DSN_FILE")
+    with pytest.raises(SystemExit) as e:
+        client.psql(["-tAc", "SELECT 1"], capture_output=True)
+    assert "PGDT_ENGINE_DSN_FILE is not set" in str(e.value) and len(recorded) == 1
 
 
 def test_a_permission_error_names_the_opt_in(monkeypatch, recorded):

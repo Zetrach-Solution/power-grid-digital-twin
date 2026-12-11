@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Probe what each agent role can and cannot do, and leave nothing behind.
 
-The roles are pgdt_estimation and pgdt_platform (db/migrate_018_agent_roles.sql).
+The roles are pgdt_estimation and pgdt_platform (db/migrate_018_agent_roles.sql), and
+pgdt_engine, the published estimate's login (db/migrate_080_engine_role.sql), whose
+probes are skipped, loudly, while the role does not exist.
 One checker, two sides, one list of probes (governance/role_probes.py), so the two
 sides cannot come to assert different things:
 
@@ -65,6 +67,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from role_probes import (  # noqa: E402
     APPENDS,
     DIRECT_GRANTS_SQL,
+    ENGINE,
+    ENGINE_PRESENT_SQL,
     EST,
     GRID_PRESENT_SQL,
     LAYERS,
@@ -79,7 +83,7 @@ from role_probes import PROBES as ROLE_PROBES
 # Decision 0003: estimation reads these four schemas, nothing withheld. A sealed
 # set, if one is ruled, is withheld row by row, so it does not appear here.
 READ_SCHEMAS = READS[EST]
-SHORT = {EST: "estimation", PLAT: "platform"}
+SHORT = {EST: "estimation", PLAT: "platform", ENGINE: "engine"}
 
 # Japanese text through both routes of the agent's session (IWA-84). CI and the superuser side only take the docker route, where a non-ASCII
 # command always worked. On the DSN route psql's command line arrived in cp932 and every such query failed, and no gate walked that path.
@@ -143,7 +147,7 @@ def layer_coverage(run, report):
 
 # Each role's own probes, taken as that role; then the two that need both roles.
 PROBES = [(f"{SHORT[role]} {what}", expect, f"SET ROLE {role}; {sql}")
-          for role in (EST, PLAT) for what, expect, sql in ROLE_PROBES[role]] + [
+          for role in (EST, PLAT, ENGINE) for what, expect, sql in ROLE_PROBES[role]] + [
     ("platform sees a table estimation created", "ok",
      f"SET ROLE {EST}; CREATE TABLE exp_estimation._probe(x int); RESET ROLE; "
      f"SET ROLE {PLAT}; SELECT * FROM exp_estimation._probe;"),
@@ -220,14 +224,22 @@ def reporter():
     return report, fails
 
 
+DENIALS = ("permission denied", "must be owner of")   # the second: a statement only an owner may run (COMMENT ON)
+
+
 def judge(report, what, expect, rc, out):
-    """A probe's verdict: "ok" holds when it succeeded, "denied" only on "permission denied"."""
+    """A probe's verdict: "ok" holds when it succeeded, "denied" only on a refusal of DENIALS."""
     last = out.splitlines()[-1][:160] if out else ""
     if expect == "ok":
         report(rc == 0, what, "" if rc == 0 else last)
     else:
-        report(rc != 0 and "permission denied" in out, what,
-               "succeeded" if rc == 0 else ("" if "permission denied" in out else "wrong error: " + last))
+        refused = any(d in out for d in DENIALS)
+        report(rc != 0 and refused, what, "succeeded" if rc == 0 else ("" if refused else "wrong error: " + last))
+
+
+def engine_absent(sql, present):
+    """True for a probe that takes pgdt_engine's identity while the role does not exist yet (migrate_080 not applied): skipped, never passed."""
+    return not present and f"SET ROLE {ENGINE};" in sql
 
 
 def summary(fails):
@@ -313,8 +325,14 @@ def superuser_main(container):
            "(IWA-100; a migration that creates a view must revoke them, as migrate_024 does)", out[:300])
     layer_coverage(run, report)
 
+    rce, oute = run(ENGINE_PRESENT_SQL)
+    engine_present = rce == 0 and oute.strip() == "t"
+
     print("=== row visibility (row-level security, IWA-86)")
-    for role in (EST, PLAT):
+    for role in (EST, PLAT, ENGINE):
+        if role == ENGINE and not engine_present:
+            print(f"  SKIP  {role} sees every row it reads (the role does not exist yet: migrate_080)")
+            continue
         bad, n = hidden_rows(run, role, READS[role])
         report(not bad, f"{role} sees every row of the {n} row-secured table(s) it reads",
                "; ".join(f"{t}: {v} of {tot} rows visible" for t, v, tot in bad))
@@ -325,6 +343,9 @@ def superuser_main(container):
     for what, expect, sql in PROBES:
         if needs_grid(sql) and not grid_present:
             print(f"  SKIP  {what} (the grid schema is not applied yet: migrate_026/027)")
+            continue
+        if engine_absent(sql, engine_present):
+            print(f"  SKIP  {what} (the role {ENGINE} does not exist yet: migrate_080)")
             continue
         rc, out = run(sql)
         judge(report, what, expect, rc, out)

@@ -97,8 +97,8 @@ def test_the_smoke_import_covers_every_script_the_jobs_run():
 def test_every_healthchecks_check_is_pinged_by_a_declared_task_or_timer_or_is_pending():
     d = ht.load(DECLARED)
     checks = ht.check_names()
-    assert {"warehouse-backup-svc", "pub-backup-wsl", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
-    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl"} & checks                    # retired: the free plan's limit
+    assert {"warehouse-backup-svc", "pub-backup-prd", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
+    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl", "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} & checks  # out of CHECKS: the free plan's limit
     pinged = ({k for t in d["tasks"].values() for k in t.get("healthchecks", [])} | {k for t in d["wsl_timers"].values() for k in t["healthchecks"]}
               | {k for s in ht.HOST_TIMER_SECTIONS for t in d[s].values() for k in t["healthchecks"]})
     assert pinged <= checks, sorted(pinged - checks)
@@ -235,7 +235,7 @@ def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accoun
 
 def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_free_time():
     """The members' site Keycloak backup is the WSL timer pgdt-keycloak-backup-wsl (lane G, step 4; its Windows task retired on 2026-12-01):
-    the stack the freshness check judges, its own Healthchecks check and log, a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
+    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is outside CHECKS, #809, and still pinged until #468 or #744), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
     a Windows placeholder), and a window of its own: a run signs in to the one Keycloak container's admin API and removes the cached session
     when it ends, and its time limit ends it before the warehouse backup's 02:00."""
     sys.path.insert(0, str(ROOT / "db"))
@@ -248,8 +248,8 @@ def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert f"db/archive_keycloak.py {fresh.KEYCLOAK_STACK} --log " in exec_line and fresh.KEYCLOAK_STACK in kb.stacks()
     assert ht.unit_scripts(service) == ["db/archive_keycloak.py"] and "PGDT_KeycloakBackup" not in d["tasks"]
-    assert timer_entry["healthchecks"] == ["keycloak-backup-wsl"]
-    assert re.findall(r"--healthcheck (\S+)", exec_line) == timer_entry["healthchecks"]
+    assert timer_entry["healthchecks"] == [] and "keycloak-backup-wsl" not in ht.check_names()
+    assert re.findall(r"--healthcheck (\S+)", exec_line) == ["keycloak-backup-wsl"]
     assert "--log ${DT_KEYCLOAK_BACKUP_DIR}/archive_keycloak.log" in exec_line
     assert "Environment=DT_KEYCLOAK_BACKUP_DIR=${DT_KEYCLOAK_BACKUP_DIR}" in service
     assert not set(ht.PLACEHOLDER.findall(service)) & ht.WINDOWS_VARIABLES
@@ -298,15 +298,14 @@ def _committed(path):
     return r.stdout if r.returncode == 0 else (ROOT / path).read_bytes()
 
 
-def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_own_check():
+def test_the_off_site_copy_runs_after_every_backup_and_the_seal():
     """The off-site copy is the WSL timer pgdt-offsite-backup-wsl (gap S4, the ruling of 2026-12-01; since to-do E13's cut-over for the kinds
     pub and keycloak, the ESI timer pgdt-offsite-backup of svc_host_timers copying warehouse and airflow): db/archive_warehouse.py offsite
-    (db/archive_offsite.py) from the clone, pinging its own check itself (no second sender in the unit), at 04:00, after the seal (02:30) and after the last backup's start and time limit
-    (the Airflow database's, 03:15 and 30 minutes). It reads its folders and settings through dt/paths.py, so the unit sets the state folder
-    alone and never a backup folder (check_backup_fresh.TWINS lists the writers of those). Its time limit is under the check's grace, so a
-    killed run is a failed ping, not a late one; and it renders in the system form, as the service account's."""
+    (db/archive_offsite.py) from the clone, at 04:00, after the seal (02:30) and after the last backup's start and time limit
+    (the Airflow database's, 03:15 and 30 minutes). Its check offsite-backup-wsl is outside CHECKS (#809) and the unit still pings
+    it until #468 or #744. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
+    (check_backup_fresh.TWINS lists the writers of those); and it renders in the system form, as the service account's."""
     import check_backup_fresh as fresh
-    hs = _load_checks_module()
     d = ht.load(DECLARED)
     entry = d["wsl_timers"]["off-site copy"]
     service = entry["units"]["pgdt-offsite-backup-wsl.service"]
@@ -314,7 +313,8 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_ow
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert ht.unit_scripts(service) == ["db/archive_warehouse.py"] and exec_line.split("db/archive_warehouse.py ", 1)[1].startswith("offsite ")
     assert entry["enabled"] is True and d[ht.SVC_HOST_SECTION]["off-site copy"]["enabled"] is True          # split by kind, one writer each
-    assert entry["healthchecks"] == ["offsite-backup-wsl"] == re.findall(r"--healthcheck (\S+)", exec_line)
+    assert entry["healthchecks"] == [] and re.findall(r"--healthcheck (\S+)", exec_line) == ["offsite-backup-wsl"]
+    assert "offsite-backup-wsl" not in ht.check_names()
     assert "ExecStartPre" not in service and "ExecStopPost" not in service, "the script pings itself; a ping in the unit would be a second sender"
     assert ht.unit_environment(service) == ["PGDT_STATE_DIR"]
     assert not {s for _, s, _ in fresh.TWINS} & set(ht.unit_environment(service))
@@ -324,9 +324,36 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_ow
     airflow = d["wsl_timers"]["Airflow database backup"]["units"]
     assert "OnCalendar=*-*-* 03:15:00 Asia/Tokyo" in airflow["pgdt-airflow-db-backup-wsl.timer"]
     assert "TimeoutStartSec=30min" in airflow["pgdt-airflow-db-backup-wsl.service"], "03:15 and 30 minutes end before 04:00"
-    assert "TimeoutStartSec=3h" in service and hs.GRACE["offsite-backup-wsl"] > 3 * 3600
+    assert "TimeoutStartSec=3h" in service
     system = ht.system_text("pgdt-offsite-backup-wsl.service", service)
     assert "User=pgdt" in system and "WorkingDirectory=/var/lib/pgdt/repo" in system and "%h" not in system
+
+
+PRD_PINGED = {"Keycloak backup": "keycloak-backup-prd", "publication backup": "pub-backup-prd", "off-site copy": "offsite-backup-prd"}
+
+
+def test_each_backup_and_the_off_site_copy_of_pgdt_prd_pings_its_own_check_from_its_unit():
+    """#809: every prd_host_timers entry whose command is a backup or the off-site copy names exactly one check, a key of CHECKS, and its
+    .service pings that key in the `-svc` form: start before the run (ExecStartPre, `-` so a failed ping never stops it), then success or
+    fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). One check per job, so a success of one never clears another's failure;
+    the grace of the 3-hour units is past their limit, so a killed run alarms as a failed one."""
+    hs = _load_checks_module()
+    d = ht.load(DECLARED)
+    feeds = {name for name, e in d["prd_host_timers"].items()
+             if re.search(r"db/(archive_\w+|pub/archive_pub)\.py", e["command"].split(",")[0])}
+    assert feeds == set(PRD_PINGED)
+    for name, key in PRD_PINGED.items():
+        entry = d["prd_host_timers"][name]
+        assert entry["healthchecks"] == [key] and key in hs.CHECKS, name
+        service = next(text for unit, text in entry["units"].items() if unit.endswith(".service"))
+        py = "%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py"
+        assert f"ExecStartPre=-{py} {key} start" in service.splitlines(), name
+        assert (f"ExecStopPost=/bin/sh -c 'if [ \"$SERVICE_RESULT\" = success ]; then {py} {key}; else {py} {key} fail; fi; exit 0'"
+                in service.splitlines()), name
+        assert "--healthcheck" not in service, "the unit pings; a --healthcheck would be a second sender"
+        if "TimeoutStartSec=3h" in service:
+            assert hs.grace(86400, key) > 3 * 3600, name
+    assert len(set(PRD_PINGED.values())) == len(PRD_PINGED)
 
 
 def _load_checks_module():

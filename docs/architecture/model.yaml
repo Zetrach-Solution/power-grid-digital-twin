@@ -544,14 +544,16 @@ deployment:
 host_jobs:
   # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, so they are listed in
   # `tasks` and add nothing to the drawn line. The check unit, the restore drill and pgdt-svc's three backups each ping their own -svc check;
-  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). The WSL warehouse and
-  # Airflow database backups' checks are retired (the free plan's check limit).
+  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). pgdt-prd's Keycloak and
+  # publication backups and its off-site copy ping their own -prd checks, which take the -wsl checks' slots when #468 makes pgdt-prd the
+  # serving site or at #744, whichever comes first. Until then the WSL Keycloak, publication and off-site timers ping their -wsl checks,
+  # kept outside CHECKS; the WSL warehouse and Airflow database backups' checks are retired (the free plan's check limit).
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
             off-site copy WSL timer, pgdt-warehouse-pitr-full (ESI), pgdt-warehouse-pitr-diff (ESI), pgdt-warehouse-pitr-incr (ESI),
             pgdt-warehouse-pitr-check (ESI)]
-    checks: [keycloak-backup-wsl, seal-backups, pub-backup-wsl, offsite-backup-wsl,
+    checks: [keycloak-backup-prd, seal-backups, pub-backup-prd, offsite-backup-prd,
              warehouse-backup-svc, airflow-db-backup-svc, offsite-backup-svc, warehouse-pitr-check-svc, restore-drill-svc]
   housekeeping:
     line: "retention 03:40"
@@ -1253,7 +1255,7 @@ names:
     - {name: pgdt_migrator, kind: database role,
        note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
     - {name: pgdt_engine, kind: database role,
-       note: "the production engine's own login role of decision 0065: no rights on validation or the examiner statistics, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
+       note: "the published estimate's own login role (decision 0065, as 0075 amends it; db/migrate_080): reads the relations its code reads, writes lab_data.estimated_demand, lab_data.estimation_run and the two run-registry logs, creates nothing; all-rows policies where row security needs one; joins no layer role; connects over the DSN in PGDT_ENGINE_DSN_FILE"}
     - {name: pgdt_ingest, kind: database role,
        note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
     - {name: pgdt_transform, kind: database role,

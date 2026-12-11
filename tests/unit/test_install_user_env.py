@@ -199,7 +199,7 @@ OBS_TOOLS = {"prometheus": ("PROMETHEUS", "https://github.com/prometheus/prometh
                                           "prometheus-$PROMETHEUS_VERSION.linux-amd64.tar.gz", "sha256sums.txt", "1"),
              "otelcol-contrib": ("OTELCOL", "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/"
                                             "v$OTELCOL_VERSION/otelcol-contrib_${OTELCOL_VERSION}_linux_amd64.tar.gz",
-                                 "opentelemetry-collector-releases_otelcol-contrib_checksums.txt", "0")}
+                                 "_linux_amd64.tar.gz.sha256", "0")}  # since 0.16x the release ships one .sha256 per asset
 
 
 def test_prometheus_and_otelcol_are_pinned_from_their_published_checksums_or_not_at_all_and_installed_for_the_role_svc_only():
@@ -800,8 +800,8 @@ def test_the_svc_backups_run_their_wsl_twins_commands_from_the_clone_with_the_lo
     assert ht.unit_scripts(drill) == ["orchestration/liveness_ping.py", "db/pub/restore_drill.py"] and "TimeoutStartSec=8h\n" in drill and "Nice=" not in drill   # the time measured is a recovery's
 
 
-# Issue #740: every backup unit, the pgBackRest check unit and the drill unit of pgdt-svc ping their own Healthchecks check for the whole run, as
-# pgdt-pub-backup-wsl does: one check per job class, so a success of one job never clears another's failure. The pgBackRest full, diff and incr
+# Issue #740: every backup unit, the pgBackRest check unit and the drill unit of pgdt-svc ping their own Healthchecks check for the whole run,
+# as pgdt-prd's do (#809): one check per job class, so a success of one job never clears another's failure. The pgBackRest full, diff and incr
 # backups ping nothing: the check unit's freshness judge fails on a newest backup over 26 h old or a newest full over 8 days (the outcome, not
 # each run), within the free plan's check limit.
 SVC_PINGS = {"pgdt-warehouse-backup.service": "warehouse-backup-svc", "pgdt-airflow-db-backup.service": "airflow-db-backup-svc",
