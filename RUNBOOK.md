@@ -15,6 +15,11 @@ restores the clone; those changes reach main in a pull request, from a worktree 
 whose only change is the generation stamp of `docs/key_numbers.json` writes no patch. A kept patch shows as the check
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
+A run with `estimate` true whose inputs moved since the last registration is refused by the run registry until the param
+`accept_input_change` holds the reason, which is recorded with the run's registration (`lab_data.run_registration.input_change`).
+The known case is the first registration under input fingerprints: the registrations before it recorded no inputs, so every
+input counts as added.
+
 **The estimate's login (migrate_080, decision 0075).** The `estimate` task runs `persist_stage2_fy2024.py` as `pgdt_engine`, a login
 role that reads what the estimate reads, writes the estimate, its run records and the two run-registry logs, creates nothing and joins
 no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
