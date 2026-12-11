@@ -11,6 +11,9 @@
     python db/archive_warehouse.py devdb [...]           # the development database on ESI instead (db/dev_database.py; its docstring)
     python db/archive_warehouse.py record [...]          # the warehouse of record on ESI instead (db/dev_database.py, its profile record)
     python db/archive_warehouse.py freeze [...]          # the Windows warehouse's freeze at T0 instead (db/e13_freeze.py; its docstring)
+    python db/archive_warehouse.py restic airflow        # Airflow's metadata database into the account's restic repository instead, then
+                                                         # its retention (db/restic_store.py, decision 0071); `restic check` and
+                                                         # `restic snapshots airflow` too
 
 The same program backs up Airflow's metadata database (the container pgdt_airflow_db of docker-compose.yml): --container,
 --database and --user name it in place of the warehouse, and --min-bytes gives its own floor, because that database is small. The
@@ -126,6 +129,9 @@ PRIVATE = 0o700                                        # the only mode a POSIX w
 GLOBALS_SUFFIX = ".globals.sql"                        # <db>_<stamp>.globals.sql, the roles beside <db>_<stamp>.dump
 PASSWORD_CLAUSE = re.compile(r"\bPASSWORD\s+'", re.IGNORECASE)   # the form a role line takes when it carries a hash
 ROLE_STATEMENT = "CREATE ROLE"                         # what each role of the roles file starts with: looked for, counted and named in messages
+# The small stores restic backs up (decision 0071): {kind: the dump command restic runs and reads, --stdin-from-command}. The retention
+# is KEEP_DAILY and KEEP_MONTHS, the 7-Zip archives' own numbers.
+RESTIC_STORES = {"airflow": ["docker", "exec", "pgdt_airflow_db", "pg_dump", "-Fc", "-U", "airflow", "airflow"]}
 
 
 class Failure(Exception):
@@ -533,6 +539,9 @@ def main(argv=None):
     if argv[:1] == ["freeze"]:                                      # the Windows warehouse's freeze at T0 (to-do E13; db/e13_freeze.py)
         import e13_freeze
         return e13_freeze.main(argv[1:])
+    if argv[:1] == ["restic"]:                                      # the small stores' restic repository (db/restic_store.py, decision 0071)
+        import restic_store
+        return restic_store.main(argv[1:], stores=RESTIC_STORES, keep=(KEEP_DAILY, KEEP_MONTHS))
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="preflight only; writes nothing")
     ap.add_argument("--env-file", help=f"the database checkout's .env (default: the host setting {ENV_FILE_SETTING})")

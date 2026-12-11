@@ -1,0 +1,46 @@
+# towncrier's configuration for the data-platform changelog (decision 0072; RUNBOOK.md, "Changelog fragments").
+# Paths are relative to this file's folder: with only --config given, towncrier resolves them from the configuration's folder.
+[tool.towncrier]
+name = "data-platform"
+directory = "."
+filename = "../../docs/changelog/data-platform.md"
+start_string = "<!-- towncrier release notes start -->\n"
+title_format = "## [data-platform-{version}] - {project_date}"
+issue_format = "#{issue}"
+template = "../release_entry.md.j2"
+# title_format is already a Markdown heading: no underline under it (towncrier's default draws '=' for non-.rst files
+# only when underlines are set; an empty list keeps every level bare).
+underlines = ["", "", ""]
+# Every other file in this folder must be a fragment, <issue>.<type>[.<n>].md.
+ignore = ["towncrier.toml"]
+
+# Keep a Changelog 1.1.0's sections, in its order.
+[[tool.towncrier.type]]
+directory = "added"
+name = "Added"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "changed"
+name = "Changed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "deprecated"
+name = "Deprecated"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "removed"
+name = "Removed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "fixed"
+name = "Fixed"
+showcontent = true
+
+[[tool.towncrier.type]]
+directory = "security"
+name = "Security"
+showcontent = true

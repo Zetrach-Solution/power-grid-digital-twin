@@ -3,8 +3,8 @@
 -- restore.sh, with psql and ON_ERROR_STOP. A failed check ends the entrypoint: the container exits and never replaces the live copy.
 -- The container's environment gives the database's name, the number of TABLE entries in the dump's table of contents, and the CI role's
 -- password, which psql binds as a quoted literal (:'name') and never prints. The warehouse of record (the profile record) runs this file
--- too, between record_hba.sh and record_check.sql, and passes no CI role's password: over TCP it admits dbt_runner alone, so the CI role
--- is left without one there, and its database without the copy's mark below: the record is a warehouse, not the development copy.
+-- too, between record_hba.sh and record_check.sql, and passes no CI role's password: over TCP it admits dbt_runner, pgdt_migrator and
+-- pgdt_engine alone (record_hba.sh), so the CI role is left without one there, and its database without the copy's mark below: the record is a warehouse, not the development copy.
 \getenv db PGDT_DEV_DB_NAME
 \getenv toc_tables PGDT_TOC_TABLES
 \getenv ci_password PGDT_CI_RO_PASSWORD

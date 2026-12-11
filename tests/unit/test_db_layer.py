@@ -210,7 +210,7 @@ def test_the_real_repository_net_is_not_empty_in_any_scanned_directory():
     assert (root / "docker-compose.yml") in files
     found, _bad = d.scan_superuser()
     ledger = d.read_ledger(d.SU_LEDGER)
-    assert len(found) >= 7 and set(found) == set(ledger), (len(found), len(ledger))        # a floor, not a count: it falls as files are converted
+    assert len(found) >= 6 and set(found) == set(ledger), (len(found), len(ledger))        # a floor, not a count: it falls as files are converted
 
 
 def test_the_repository_matches_its_superuser_baseline():

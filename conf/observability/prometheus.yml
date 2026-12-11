@@ -1,0 +1,35 @@
+# The one metrics store (decision 0058): Prometheus 3 of the data platform account pgdt-svc on the ESI server, the unit pgdt-prometheus.service
+# of conf/deploy/host_tasks.yaml svc_host_services, which gives it the flags this file cannot hold: --web.listen-address=127.0.0.1:19090,
+# --web.enable-otlp-receiver (the gateway collector, conf/observability/otelcol-gateway.yaml, writes to /api/v1/otlp), the retention of
+# 35 days or 10 GB, whichever comes first, and --web.config.file, the basic-auth file the host setting PGDT_PROMETHEUS_WEB_CONFIG names
+# (the loopback is shared by every account of the host; conf/observability/web-config.template.yml). Checked by
+# tests/unit/test_observability_config.py, and by `promtool check config` where promtool is installed.
+#
+# The unit links this file and rules.yaml into the folder of that web config file and starts Prometheus on the link, so a relative path here
+# is read in that folder: rules.yaml (the link) and client.password (the account's own password for the store, beside the web config,
+# mode 0600; RUNBOOK, "Observability on ESI (decision 0058)").
+global:
+  scrape_interval: 60s
+  evaluation_interval: 60s
+
+# OTLP: the resource attributes kept by the collectors' allowlist become labels. service.name becomes `job` by Prometheus's own rule; the
+# environment and the audience are promoted here (as deployment_environment_name and pgdt_audience).
+otlp:
+  promote_resource_attributes: [deployment.environment.name, pgdt.audience]
+
+storage:
+  tsdb:
+    out_of_order_time_window: 30m          # OTLP's batches may arrive a little out of order
+
+rule_files: [rules.yaml]
+
+scrape_configs:
+  - job_name: prometheus                   # the store itself, through its own login
+    basic_auth:
+      username: pgdt
+      password_file: client.password
+    static_configs:
+      - targets: ['127.0.0.1:19090']
+  - job_name: otelcol                      # the gateway collector's own telemetry
+    static_configs:
+      - targets: ['127.0.0.1:18888']

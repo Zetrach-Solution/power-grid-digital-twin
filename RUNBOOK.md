@@ -15,10 +15,33 @@ restores the clone; those changes reach main in a pull request, from a worktree 
 whose only change is the generation stamp of `docs/key_numbers.json` writes no patch. A kept patch shows as the check
 `pipeline.hand_back` in `warn` on `GET /v1/checks`, naming the patch.
 
-The commands are the fallback, run by hand in a checkout when Airflow is not available:
+**The estimate's login (migrate_080, decision 0075).** The `estimate` task runs `persist_stage2_fy2024.py` as `pgdt_engine`, a login
+role that reads what the estimate reads, writes the estimate, its run records and the two run-registry logs, creates nothing and joins
+no layer role. Its command line alone sets `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>"
+ALLOW_DB_WRITE=1`; every task's environment pins the first two empty. The path is the host setting `PGDT_ENGINE_DSN_FILE` of
+`pgdt-svc`'s host env file: a file outside the repository, mode 600, whose first line is the role's DSN with no password
+(`host=127.0.0.1 port=15432 dbname=<warehouse> user=pgdt_engine`); the password is in the account's `~/.pgpass`. `dt/db` reads the
+file and refuses docker exec for the role, a DSN with a password, or a DSN of another user. With the setting unset, a run with
+`estimate` true fails at that task, naming it. The run logs `as pgdt_engine (dsn)`. The superuser route (break-glass access:
+`DT_DB_SUPERUSER=1`, logged; decision 0064) is not the estimate's route, not even when the role's setup is unfinished: a run that
+cannot connect as `pgdt_engine` stops, and the setup below is finished first. To set it up, once, in this order:
+
+1. `[Lead]` In the Airflow worker's environment on `pgdt-svc`, `command -v psql` names a client: persist loads through psql's `\copy`,
+   and `dt/db`'s DSN route runs the local client. Without one, stop here.
+2. `[Lead]` Write the DSN file and the pgpass line, and set `PGDT_ENGINE_DSN_FILE=` to the file's path in `pgdt-svc`'s host env file.
+3. `[Lead]` As `pgdt-svc`, `~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles`: the one step
+   that admits `pgdt_migrator` and `pgdt_engine` over TCP together ("Migrations through Flyway"). Run there already, it changes nothing;
+   a record restored from now on has both lines from `db/dev_database_init/record_hba.sh`.
+4. `[Lead]` Apply migration 080 by the release step ("Migrations through Flyway"), with no estimate or load running, then
+   `ALTER ROLE pgdt_engine PASSWORD ...` from the secret.
+5. `[Lead]` `python governance/check_role_grants.py --container pgdt-db`: the `engine` probes pass (they are skipped until 080 is applied).
+6. `[Lead]` The next run with `estimate` true, after a restore point, logs `as pgdt_engine (dsn)` and ends green.
+
+The commands are the fallback, run by hand in a checkout when Airflow is not available. Step 1 runs as `pgdt_engine` there too,
+over the same DSN file:
 
 ```bash
-DT_DB_CONTAINER=pgdt-db ALLOW_DB_WRITE=1 \
+DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>" ALLOW_DB_WRITE=1 \
   python pipelines/persist_stage2_fy2024.py     # 1. estimate -> single source of truth
 DT_DB_CONTAINER=pgdt-db python pipelines/sync_canonical.py   # 2. project to canonical
 DT_DB_CONTAINER=pgdt-db python dt/validate/publish_capture.py  # 2b. published capture % (validation side, after 2)
@@ -263,31 +286,11 @@ That does not remove the file; a stale file is still cleared with `--break-stale
 
 Reading needs no lock. The tests and checkers that touch the database are isolated by construction: each
 uses a name carrying a per-process token, inside a transaction it rolls back, so two copies running at once
-both pass. Tools that take the lock: the flow loaders, `db/apply_migrations.py --apply` and `--repair`, and
-`ingest_official_syscapa.py --apply`. Four writers belong to the estimation scientist and the validator
+both pass. Tools that take the lock: the flow loaders and `ingest_official_syscapa.py --apply`. Four writers belong to the estimation scientist and the validator
 (`build_canonical_roster.py`, `compute_pv_regional_fy2024.py`, `persist_stage2_fy2024.py` and
 `apply_h0_registry.py`) and do not take it yet, so a run of one of them is not excluded by the lock: check
 the lock by hand first. A scan in `tests/unit/test_db_lock_writers.py` fails if any other script guards a
 write with `ALLOW_DB_WRITE` and does not take the lock.
-
-### Realigning migration checksums after a reviewed edit (`--repair`, 2026-12-03)
-
-An applied migration may be edited only where no statement changes (a comment, the text of a message), with a line per version in
-`db/checksum_repairs.txt` (`version|old_sha16|new_sha16|reason`). Until the recorded digests are realigned, `--verify` lists those
-versions as *repair pending* and exits 1. After the pull request merges, the Lead runs, from a checkout of `main` at the merge or later,
-on the development database only:
-
-```bash
-python -m dt.db.lock --status                                     # FREE
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --verify   # exit 1: tampering none, repair pending for the ledger's versions
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --repair   # one transaction; refuses everything if any line does not hold
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --verify   # exit 0
-```
-
-`--repair` moves a digest only where the database records the line's old value and the file hashes to its new one; it takes the
-lock as `--apply` does. Other copies need no step of their
-own: the development copy on ESI, the drill copy and any rehearsal copy carry the repaired rows from their next restore of a dump
-taken after the repair. A copy restored from an older dump shows *repair pending* again, and the same `--repair` on it clears it.
 
 ### Contract runs: two slots (2026-11-04)
 
@@ -568,7 +571,8 @@ decodes a key it reads that way by the console's code page.
 5. Compare the migrations the restored database records with the manifest and with this repository
    (`DT_PUB_CONTAINER=<the restored container> python db/pub/apply_pub.py --verify`). Migration
    `migrate_pub_003` is not re-applied to a restored copy: later migrations moved tables it names, so it
-   fails there. A migration newer than the archive is applied next with `apply_pub.py --apply`.
+   fails there. A migration newer than the archive is applied next by Flyway (`db/flyway/migrate.py --target pub migrate`,
+   "Migrations through Flyway").
    A recorded hash counts as equal when it is the file's sha256 with LF or with CRLF line ends (a database
    built from a Windows checkout records the CRLF one); the drill and `--verify` share that rule
    (`apply_pub.recorded_form`), and the drill notes the form. Any other hash is a failure.
@@ -589,18 +593,8 @@ up to 24 hours (02:50). The archives and the sealed warehouse copies sit on the 
 archive also leaves the host, encrypted, to the project lead's OneDrive: the WSL off-site copy, kind `pub` ("Off-site copy
 (OneDrive)").
 
-**Rehearsing a pending migration on the drill copy.** `python db/pub/restore_drill.py --rehearse-pending`
-does the drill above and then, if the restore came back whole, rehearses on `pgdt_pub_drill` the migrations
-written after the archive (a recovery's next step, and the rehearsal a live apply of a new `migrate_pub_*`
-needs before the Lead's GO): `apply_pub.py --apply` with `DT_PUB_CONTAINER=pgdt_pub_drill`; the same apply a
-second time, which must apply nothing, and each file run again on its own, which its guard may refuse, with the
-drill copy's catalogue, grants, row counts and migration records unchanged after both; `apply_pub.py --verify`;
-and the migration's own checks when it has them (`db/pub/rehearse_pub_NNN.sql` beside it, and the API
-statements that read what it made, listed in the script's `API_READS`), in one transaction that is rolled back.
-It ends with each applied file's sha256, of the bytes on disk (what `apply_pub` records when it runs from that
-checkout) and of the LF bytes the git blob holds, and with the live command, which it prints and does not run.
-The running `pgdt_pub` is only read, in read-only sessions. Exit 0 and a last line `restore drill and rehearsal
-clean` is a clean rehearsal; any `FAIL:` line, or the line `live command: none, the rehearsal FAILED`, is not.
+The drill applies no migration: one written after the archive is a note, and Flyway applies it ("Migrations through Flyway"). Only
+`--rehearse-handover`, by hand, has Flyway apply them, to the throwaway copy ("Rehearse pgdt_pub's handover").
 
 
 ## The Keycloak backup (2026-11-27)
@@ -651,15 +645,16 @@ other service. Warehouse archives made before 2026-12-10, on OneDrive and in the
 `proprietary` until retention removes them (#728); a restore of one brings the schema back, so it runs `pg_restore` with
 `--exclude-schema=proprietary`.
 
-**What runs.** Two timers run `db/archive_warehouse.py offsite` (the code is `db/archive_offsite.py`; the backups' entry point
+**What runs.** Three timers run `db/archive_warehouse.py offsite` (the code is `db/archive_offsite.py`; the backups' entry point
 takes it, so it adds no runnable script) at 04:00, each for the kinds its host holds, named by `PGDT_OFFSITE_KINDS` in that host's
-env file, with rclone, the standard tool for copying to cloud storage. **Each kind has exactly one writer on the remote**, so neither
-run prunes the other's copies (a kind not named is neither copied nor pruned):
+env file, with rclone, the standard tool for copying to cloud storage. **Each kind has exactly one writer in each remote folder**, so no
+run prunes another's copies (a kind not named is neither copied nor pruned):
 
 | timer | kinds (`PGDT_OFFSITE_KINDS`) | runs after |
 |---|---|---|
 | `pgdt-offsite-backup` of `pgdt-svc` on ESI (`conf/deploy/host_tasks.yaml`, svc_host_timers; "The data platform on ESI"), from `~/pgdt/repo` with the rclone of `~/.local/bin` | `warehouse,airflow`: the warehouse of record and Airflow's metadata database | that account's Airflow database backup (03:15, a 30-minute limit) |
-| `pgdt-offsite-backup-wsl` of the Ubuntu (WSL) account (wsl_timers), from the WSL clone | `pub,keycloak`: the publication database and the members' site Keycloak | the seal (02:30) and the publication backup (02:50) |
+| `pgdt-prd-offsite-backup` of `pgdt-prd` on ESI (prd_host_timers; "Production on ESI"), from `~/pgdt/repo` with the rclone of `~/.local/bin`, into its own `PGDT_OFFSITE_FOLDER`; it pings `pgdt-offsite-backup-prd` | `pub,keycloak`: the production publication database and the production Keycloak | that account's publication backup (02:50, a 3-hour limit) |
+| `pgdt-offsite-backup-wsl` of the Ubuntu (WSL) account (wsl_timers), from the WSL clone; it retires with the Windows exit (#744) and pings `pgdt-offsite-backup-wsl` until then | `pub,keycloak`: the publication database and the members' site Keycloak | the seal (02:30) and the publication backup (02:50) |
 
 The frozen Windows warehouse's archives (`pgdt-warehouse-backup-wsl`) are copied by neither: the kind `warehouse` is ESI's (an
 accepted risk, "The nightly backup"). First each run asks rclone what the remote
@@ -685,8 +680,8 @@ counts towards the storage used (Microsoft, "What is Microsoft cloud storage?");
 version (`--onedrive-no-versions`), since OneDrive's versions count against the quota too (rclone's OneDrive page, "Versions"). On a
 backend without such a flag the run says that its deletions may land in its trash, and the free-space refusal still holds. An archive already on the remote with the same size and hash is not sent again. A refusal or a
 failure of one kind does not stop the others; the run exits 1, naming each kind and step (`pub (encryption)`, `warehouse
-(space)`; a refusal before any kind is `the preflight`), and the unit is failed. The WSL run sends that text in a `/fail` ping to
-`pgdt-offsite-backup-wsl` (`--healthcheck`); the ESI unit pings `pgdt-offsite-backup-svc` from the unit, a `/fail` without that text. The reason is in
+(space)`; a refusal before any kind is `the preflight`), and the unit is failed. The ESI units ping `pgdt-offsite-backup-svc` and
+`pgdt-offsite-backup-prd` from the unit, a `/fail` without that text; the WSL run pings `pgdt-offsite-backup-wsl` itself (`--healthcheck`), until #744. The reason is in
 `archive_offsite.log`, in `DT_BACKUP_DIR` on WSL and in `~/pgdt/logs` on ESI, and in the unit's journal. The rclone configuration (the remote and its OAuth token) is the
 file `PGDT_RCLONE_CONFIG_FILE` names; the program never prints it, and rclone's error text is cut to its last line with the
 configuration's values and anything token-like taken out. Under Linux the file must belong to the account that runs the timer and
@@ -852,19 +847,25 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-members-api` | the same run | 300 s, 600 s | `GET <origin>/api/v1/copy` (the API path of the deploy-time probe, `promote.py` `API_PROBE_PATH`) answered 200 within 10 s: the proxy, the API and its read of `pgdt_pub` answered |
 | `pgdt-docker-engine` | the same run | 300 s, 600 s | `docker info` exited 0 within 20 s |
 | `pgdt-pub-database` | the same run | 300 s, 600 s | `docker exec pgdt_pub pg_isready` (the container, role and database of `db/pub/apply_pub.py`) exited 0 within 20 s: `pgdt_pub` accepts connections. No credential is used |
-| the three daily checks of the host jobs pinged from outside the job (`pgdt-pub-backup-wsl`, `pgdt-seal-backups` and `pgdt-retention`) | the job's last step, once the job runs `liveness_ping.py <name>` | 1 day, 1 to 1.5 h | the job finished |
-| `pgdt-keycloak-backup-wsl` | `db/archive_keycloak.py lan --healthcheck keycloak-backup-wsl`, the systemd user timer `pgdt-keycloak-backup-wsl` of the Ubuntu (WSL) account (01:45), through `liveness_ping.ping`; no wrapper | 1 day, 1 h | start at the beginning; then the members' site Keycloak archive is in place in the WSL account's own `DT_KEYCLOAK_BACKUP_DIR`, opens with the key and the retention ran, or a `/fail` ping whose body names the step (the reason is in `archive_keycloak.log` there; "The Keycloak backup") |
-| `pgdt-offsite-backup-wsl` | `db/archive_warehouse.py offsite --healthcheck offsite-backup-wsl`, the WSL timer `pgdt-offsite-backup-wsl` (04:00), through `liveness_ping.ping`; no wrapper | 1 day, 3.5 h (past the unit's 3-hour limit) | start at the beginning; then the newest encrypted archive of each kind it copies (`pub` and `keycloak`, its `PGDT_OFFSITE_KINDS`) is on the OneDrive remote and verified, or a `/fail` ping whose body names each kind and step that failed (the reason is in `archive_offsite.log` in `DT_BACKUP_DIR`; "Off-site copy (OneDrive)") |
-| `pgdt-warehouse-backup-svc`, `pgdt-airflow-db-backup-svc`, `pgdt-offsite-backup-svc` | the units of the systemd user timers `pgdt-warehouse-backup` (02:00), `pgdt-airflow-db-backup` (03:15) and `pgdt-offsite-backup` (04:00) of the ESI account `pgdt-svc`: `liveness_ping.py <key> start` (`ExecStartPre`), then success or `fail` by `$SERVICE_RESULT` (`ExecStopPost`), as `pgdt-pub-backup-wsl` | 1 day, 1 h (the off-site copy 3.5 h) | the backup of record (the warehouse, Airflow's metadata database, the off-site copy of the kinds `warehouse` and `airflow`) began and ended clean; a `/fail` carries no reason, which is in its log in `~/pgdt/logs`. The URL files are a hand copy ("The record upgrade, as `pgdt-svc`") |
+| the two daily checks of the host jobs pinged from outside the job (`pgdt-seal-backups` and `pgdt-retention`) | the job's last step, once the job runs `liveness_ping.py <name>` | 1 day, 1 to 1.5 h | the job finished |
+| `pgdt-warehouse-backup-svc`, `pgdt-airflow-db-backup-svc`, `pgdt-offsite-backup-svc` | the units of the systemd user timers `pgdt-warehouse-backup` (02:00), `pgdt-airflow-db-backup` (03:15) and `pgdt-offsite-backup` (04:00) of the ESI account `pgdt-svc`: `liveness_ping.py <key> start` (`ExecStartPre`), then success or `fail` by `$SERVICE_RESULT` (`ExecStopPost`) | 1 day, 1 h (the off-site copy 3.5 h) | the backup of record (the warehouse, Airflow's metadata database, the off-site copy of the kinds `warehouse` and `airflow`) began and ended clean; a `/fail` carries no reason, which is in its log in `~/pgdt/logs`. The URL files are a hand copy ("The record upgrade, as `pgdt-svc`") |
 | `pgdt-warehouse-pitr-check-svc` | the same, from `pgdt-warehouse-pitr-check` (hourly at :20) of `pgdt-svc` | 1 hour, 2 h | `pgbackrest check` and the freshness judge (`check_backup_fresh.py --pgbackrest`) passed: the newest backup is at most 26 h old, the newest full at most 8 days, and WAL archiving works. It carries the outcome of the full, diff and incr backups, which have no check of their own, so a failed or missing backup of any type shows here. While the full backup runs, the unit skips `pgbackrest check` (one journal line) and stays green |
 | `pgdt-restore-drill-svc` | the same, from `pgdt-restore-drill` (the first Sunday 06:00) | 35 days (the longest gap between first Sundays), 10 h (past the unit's 8-hour limit) | the monthly point-in-time restore began and ended clean; the journal has the RTO and RPO |
 | `pgdt-verify` | `liveness_ping.py verify`, the last task (`ping_alive`) of the Airflow DAG `pgdt_verify`, 05:00 daily in Ubuntu | 1 day, 2 h | the night's contracts, golden check and `verify.py` all passed. The task reads its URL file under the state folder the host setting `PGDT_DAG_STATE_DIR` names, which every DAG task gets as `PGDT_STATE_DIR` (`orchestration/pgdt_pins.py`) |
 | `pgdt-check-results` | `liveness_ping.py check-results`, the last task (`ping_alive`) of the Airflow DAG `pgdt_check_results` of `pgdt-svc`, 04:00 daily | 1 day, 1 h | the freshness producer ran and its rows are in the landing folder (docs/runbook/airflow_wsl.md, "Run `pgdt_check_results`") |
+| `pgdt-keycloak-backup-prd`, `pgdt-pub-backup-prd`, `pgdt-offsite-backup-prd` | the units of the systemd user timers `pgdt-prd-keycloak-backup` (01:45), `pgdt-prd-pub-backup` (02:50) and `pgdt-prd-offsite-backup` (04:00) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h (the publication backup and the off-site copy 3.5 h, past their units' 3-hour limit) | the production Keycloak's backup, the backup of `pgdt_pub_prd`, or the off-site copy of the kinds `pub` and `keycloak`, began and ended clean; a `/fail` carries no reason, which is in `archive_keycloak.log` or `archive_offsite.log` in `~/pgdt/logs`, or the publication backup's journal. Until `pgdt-prd` has its remote (#468), `pgdt-offsite-backup-prd` stays red: the run stops at its preflight. The URL files are in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`. One of the three is created at this change's first `--apply`, the other two when #468 makes `pgdt-prd` the serving site or at #744, whichever comes first, when the WSL checks whose slots they take are deleted (The free plan's limit, below) |
 | `pgdt-check-results-prd` | the unit of the systemd user timer `pgdt-prd-check-results` (04:30) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h | the restore check of `pgdt_pub_prd` passed, and its rows and every file of the landing folder are in its `metadata.check_result` ("Production on ESI", "Check results"); the URL file is in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR` |
 | `pgdt-watchdog-databases`, `-exposure` | `governance/watchdog.py`, from `PGDT_DatabaseWatchdog` (declared in `host_tasks.yaml`, registered since 2026-11-27; "The database watchdog") | 600 s, 1,200 s | that check of the watchdog found nothing; a `/fail` ping carries what it found |
 
 Adding a row to the table does not add the ping line to the job; until the job
 has it, its check stays silent and alerts.
+
+The production account `pgdt-prd` has no state folder either. After each `--apply`
+that creates one of its checks, the Lead copies its URL file (`keycloak-backup-prd`,
+`pub-backup-prd`, `offsite-backup-prd`, `check-results-prd`), as `<key>.url` with
+mode 0600, into the folder its `PGDT_HEALTHCHECKS_DIR` names, as for `pgdt-svc`
+("The record upgrade, as `pgdt-svc`"). Until a file is there, its unit logs
+`no url file` and runs on.
 
 **The free plan's limit.** The account is on Healthchecks' free plan, 20 checks
 (`ACCOUNT_CHECK_LIMIT`), and the project spends nothing extra. Since
@@ -875,12 +876,52 @@ alone covers the full, diff and incr backups. **Retired checks**:
 `pgdt-warehouse-backup-wsl` (the frozen Windows warehouse's backup: that copy is
 read-only since T0, 2026-12-04, and archived; the record's backup is
 `pgdt-warehouse-backup-svc`) and `pgdt-airflow-db-backup-wsl` (its WSL timer is
-disabled; `pgdt-airflow-db-backup-svc` watches the job). Their WSL timers and
-units are left as they are; a run's `--healthcheck` with a retired name is logged
-as `failed` and sends nothing. `healthchecks_sync.py` creates and updates checks
-but never deletes one, so after the merge the Lead deletes three checks by hand
-in Healthchecks: `pgdt-warehouse-backup-wsl`, `pgdt-airflow-db-backup-wsl` and the
-paused `pgdt-frozen-exposure`.
+disabled; `pgdt-airflow-db-backup-svc` watches the job). A run's ping with a
+retired name (`liveness_ping.RETIRED`) is logged as `failed` and sends nothing.
+**Checks kept while the WSL backups guard the serving site**: `pgdt-pub-backup-wsl`,
+`pgdt-keycloak-backup-wsl` and `pgdt-offsite-backup-wsl` are outside `CHECKS` but
+still pinged (`liveness_ping.WSL_UNTIL_EXIT`): their WSL timers are enabled and back
+up the members' site's `pgdt_pub` and `lan` Keycloak, and deleting a check a live
+backup of the serving site pings would hide that backup's failure. Their three slots
+go to `pgdt-prd`'s checks (#809) when #468 makes `pgdt-prd` the serving site, or at
+#744 (decision 0070), whichever comes first: from then the WSL backups protect a
+standby, and their checks give way, so the serving site is watched at every point.
+
+**The count.** `CHECKS` declares 20: 16 that exist and the four `-prd` checks
+(`pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd`, `pgdt-offsite-backup-prd`,
+`pgdt-check-results-prd`). The account holds those 16 and the three `-wsl` checks,
+19, so one slot is free and three are missing: deleting the three `-wsl` checks is
+all it takes, and no fourth check has to go. The plan (`healthchecks_sync.py` with no
+`--apply`) says what the account holds in its last line, `would create N and the
+account already holds M`.
+
+`healthchecks_sync.py` creates and updates checks but never deletes one, so the
+Lead frees the slots by hand in Healthchecks, **before** the sync:
+
+1. After this change merges, run the plan. `pgdt-warehouse-backup-wsl`,
+   `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure` may already be
+   deleted: `already holds 19` with all 16 others `unchanged` says they are gone.
+   Delete any that remain, then run `healthchecks_sync.py --apply`. It creates the
+   first `-prd` check in `CHECKS` order (`pgdt-pub-backup-prd`) in the free slot, and
+   the other three end `failed (HTTP 403 ...)`, a line that names this paragraph.
+   Copy the created check's URL file into `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`; the
+   units of the other three log `no url file` and run on unwatched.
+2. When #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first:
+   delete `pgdt-pub-backup-wsl`, `pgdt-keycloak-backup-wsl` and
+   `pgdt-offsite-backup-wsl`, run `healthchecks_sync.py --apply` again (the account
+   then holds 20 of 20), and copy the three new URL files into `pgdt-prd`'s
+   `PGDT_HEALTHCHECKS_DIR`. The same change moves the three names of
+   `WSL_UNTIL_EXIT` to `RETIRED` in `liveness_ping.py`, so the WSL timers, if they
+   still run, send nothing.
+
+**The next free slots** come only at #744, with the jobs that end with the Windows
+host: `pgdt-seal-backups` (`PGDT_SealBackups`, a Windows task that seals the frozen
+Windows warehouse's archives on `D:`; nothing on ESI takes its place), the two
+`pgdt-watchdog-*` checks (`PGDT_DatabaseWatchdog`, a Windows task watching the frozen
+warehouse on 5432 and the Windows host's exposure) and `pgdt-host-liveness` (the WSL
+timer). #468 frees none: every check in `CHECKS` is pinged by a job that still runs
+after it (`PGDT_LivenessPing` keeps probing the members' origin; `pgdt-prd`'s own
+availability ping is written disabled until it has checks, `prd_host_timers`).
 
 **Why the availability checks (2026-11-26).** Docker Desktop stopped some time
 before 02:00. The members' site, staging and both databases were down for about
@@ -1116,6 +1157,14 @@ Every push to main builds `pgdt-api` and `pgdt-web` from that commit, once, on t
 - The build inputs beyond the checkout: `python conf/deploy/image_digests.py prepare --glyphs <folder> [--github-output <file>]` makes dbt's environment when missing, the dataset definitions `dbt/target/datasets.json` that `pgdt-api` copies and the glyph folder `pgdt-web` takes as the build context `glyphs`, and prints `datasets=` and `glyphs=` lines (appended to the file when given). It needs no Docker and no `PGDT_IMAGE_RECORDS`; `build` makes the same inputs with the same function, and the hosted build of decision 0051's GHCR slice calls it (#497).
 - Never remove a recorded image: `python conf/deploy/image_digests.py keep` lists every recorded digest, and a prune (`docker image prune -a`, `docker system prune -a`, a retention job) must leave each of them. A recorded image that is gone stops the next run for that commit and any bundle made from the record.
 - Staging runs these images on every merge (previous section; decision 0051, slice 3). The members' site runs them from its next `grid` promotion: the production record carries the commit's digests and the deploy step pins them (next section, decision 0051, slice 5).
+
+## Changelog fragments (2026-12-11)
+
+**Writing a fragment.** A pull request that changes `data-platform` or `grid` records its change as a changelog fragment, never as a line under `## [Unreleased]` of `docs/changelog/<product>.md` (decision 0072). The file is `changelog.d/<product>/<issue>.<type>.md`, the type one of `added`, `changed`, `deprecated`, `removed`, `fixed` and `security`; towncrier adds `.1`, `.2` when the issue already has one. Make it with `.venv/bin/towncrier create --config changelog.d/<product>/towncrier.toml <issue>.<type>.md --content "..."`, or write the file by hand. Its text is one bullet's, without the leading `- `, in the house style of the released entries: a bold lead sentence, then the issue and the decision in parentheses, then plain sentences; lines after the first are not indented (towncrier indents them). `.venv/bin/towncrier build --draft --version next --config changelog.d/<product>/towncrier.toml` shows the pending entry and writes nothing; it needs `--version` because the products are not Python packages. The `estimate` changelog still takes its entries under `[Unreleased]` until slice 2 of #772.
+
+**Building a release entry.** In the release's last pull request, `.venv/bin/towncrier build --config changelog.d/<product>/towncrier.toml --version X.Y.Z --yes` writes the entry under the marker `<!-- towncrier release notes start -->`, newest first, with the heading `## [<product>-X.Y.Z] - <date>` that `conf/deploy/promote.py` looks for, and `git rm`s the fragments it used. Then replace the line `<summary: ...>` under the heading with the entry's summary: what a user sees differently, the baseline, the scope and the numbers (decision 0026 point 5), and check the sections read as one entry.
+
+**The fixed sentence.** While contract C42 is PENDING, each `data-platform` and `grid` entry carries the sentence that the mesh-to-substation allocation is unchanged. It comes from the template `changelog.d/release_entry.md.j2`, under the summary line; never type it. It leaves the template in the pull request that ends C42's PENDING state (`dt/foundation/area_allocation.py`, `PENDING_ENDS`).
 
 ## Incident issues (2026-12-11)
 
@@ -1467,7 +1516,7 @@ it is put in place, and a file it replaces is kept beside it as `<file>.before_<
 
 | timer | when | what |
 |---|---|---|
-| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`; never a volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
+| `pgdt-docker-hygiene.timer` | daily 04:30 Tokyo time, up to 30 minutes later | `python3 -m orchestration.docker_hygiene`: dangling images and the named images nothing keeps, each older than 24 hours, then `docker buildx prune --max-used-space 20gb`, then a report of dangling anonymous volumes older than 24 hours, which fails the unit when it lists any; it never removes a volume, never `--all`, so no recorded image goes ("Images are built once per merge"; the keep list: "Runner pool on ESI") |
 | `pgdt-disk-budget.timer` | daily 05:30 Tokyo time | `install_user_env.sh --disk-budget`: `du` of `~/pgdt` and of Docker's data root (inside rootless Docker's user namespace, where every file can be read) against `PGDT_DISK_BUDGET_GB`, 500 GB by default; over it, the unit fails |
 | `systemd-tmpfiles-clean.timer` | daily | the retention in `~/.config/user-tmpfiles.d/pgdt.conf`: `~/pgdt/setup` 14 days, `~/pgdt/logs` 30 days, by age; `~/pgdt/repo` has none |
 | `systemd-tmpfiles-clean.timer` (role `svc` only) | daily | Airflow's task logs, `~/airflow-pgdt/logs` of `pgdt-svc`: files older than 30 days are removed, the folder is kept; Airflow writes one file per task try and removes none |
@@ -1632,12 +1681,17 @@ them). The keep list is derived on every run, never typed: `pgdt-runner:latest` 
 `pgdt-postgis-h3` image, the pinned base images), every digest `python conf/deploy/image_digests.py keep` lists when `PGDT_IMAGE_RECORDS`
 names a folder on the account, and every digest of the staging and production deploy logs (`~/pgdt/staging/deploys.jsonl`,
 `~/pgdt/production/deploys.jsonl`). A source it cannot read keeps every named image and fails the unit (`systemctl --user --failed`).
-**Volumes are excluded**: it never names a volume, never runs `docker system prune` or `--volumes`, so the development database's data is
-never in reach. Each image removed or kept is one line in the journal, with its size; a dry run changes nothing:
+**Volumes are excluded**: it never removes a volume, never runs `docker volume rm`, `docker volume prune`, `docker system prune` or `--volumes`,
+so the development database's data is never in reach. Its last step only reports: `docker volume ls --filter dangling=true` and `docker volume
+inspect` list the dangling anonymous volumes (Docker's 64-hex name; a named volume is never listed) older than 24 hours, one line each with its
+size when the account can read its folder, and one line with their count and total size; when it lists any, the unit fails
+(`systemctl --user --failed`). Such a volume is a throwaway's, left by a `docker rm` without `-v` or a `docker run` without `--rm`: fix that
+job, then a person reads the report and deletes the listed volumes by name, `docker volume rm <name>`, as batch A was deleted on 2026-12-11.
+Each image removed or kept is one line in the journal; a dry run changes nothing:
 
 ```bash
 cd ~/pgdt/repo && DOCKER_HOST=unix://$XDG_RUNTIME_DIR/docker.sock python3 -s -E -m orchestration.docker_hygiene --docker ~/bin/docker --dry-run
-journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove and build cache lines
+journalctl --user -u pgdt-docker-hygiene.service -n 60          # the last run: keep, remove, build cache and volume report lines
 ```
 
 To install it after a pull request that changes the unit: `python -I ~/pgdt/repo/governance/host_tasks.py checkout --target clone --role <role> --to <tag>` ("The clone of an ESI account"), then
@@ -1831,7 +1885,9 @@ gates. The Lead session does small issues itself; agent jobs are for long, Linux
 **Start one.** Add the label `agent:work` to an issue, as the project lead or through `governance/as_app.py` (the agents App); a label
 added by anyone else starts nothing. When the
 task reads the development database, add `agent:db` first: only the `agent:work` event starts a run. By hand, for the database route:
-`python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`. The form `.github/ISSUE_TEMPLATE/agent_work.yml` is the
+`python governance/as_app.py -- gh workflow run claude_db.yml -f issue=<n>`. Nothing holds or releases a job on GitHub's "blocked by"
+(decision 0066, the dependency gate): label an issue only once its last prerequisite has closed as completed, and a hold comment
+from before 2026-12-09 (`pgdt-agent-job-hold`) promises a release that no workflow performs any longer. The form `.github/ISSUE_TEMPLATE/agent_work.yml` is the
 recommended shape of the body, never a rule.
 
 **Revise one.** As the project lead or the agents App, write a comment that begins `@claude`, then what to change, on the agent pull
@@ -2086,6 +2142,10 @@ or, once it is certain nothing mounts it and its content is wanted, pass `--reus
 and no invitation on either host, since an account made on one would be missing on the other. The way back for the move is to point
 the members back to the Windows site. After 14 days with the service levels met ("Service levels"), the Lead retires the Windows
 members' site; removing its volumes is a one-way door.
+
+**The cut-over is not done** (#468) until the four `-prd` checks, `pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd`,
+`pgdt-offsite-backup-prd` and `pgdt-check-results-prd`, exist in Healthchecks and each has pinged once: the deletes and the second
+`--apply` of "The outside dead-man switch (Healthchecks.io)", The free plan's limit, step 2, are part of it.
 
 **Check it.**
 
@@ -2400,7 +2460,9 @@ docker exec pgdt-db psql -h 127.0.0.1 -U postgres -d postgres -c 'select 1'   # 
 
 The two check lines: `pgdt-dev-db check passed: <n> tables, as the table of contents lists; the extensions; <n>
 rows in <the register>` and `pgdt-db record check passed: 14 row-security policies on substation_master and estimation_run; TCP admits
-dbt_runner alone, by scram-sha-256`.
+dbt_runner, pgdt_migrator and pgdt_engine alone, by scram-sha-256`. The 14 are the restored warehouse's; migrate_078's and migrate_080's
+policies come later, through Flyway. A record restored earlier printed `TCP admits dbt_runner alone` or `dbt_runner and pgdt_migrator
+alone`; the lines it lacks come from `record admit-tcp-roles` ("Migrations through Flyway").
 
 **Exact row counts of the five largest tables, equal on both sides.** On the Windows host (Git Bash, the warehouse's container in
 `DT_DB_CONTAINER`), the five largest tables of the allowed schemas become five count queries, `top5.sql` (table names only), which run there
@@ -2509,7 +2571,7 @@ by the tool, and a monthly restore drill that measures the recovery time (RTO) a
 named volume `pgdt-db-pgbackrest` on the same server, encrypted with the backups' key (`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host
 setting `PGDT_BACKUP_ENV_FILE` names, handed to the container by environment name only). It is **not** an off-site copy: a lost server
 loses it. The 7-Zip dump and its off-site copy ("Off-site copy (OneDrive)") stay as the off-site feed and the logical copy until E24;
-they are no longer the backup of record. Restic for the small stores is next; the glossary has the terms.
+they are no longer the backup of record. The small stores move to restic ("restic for the small stores", decision 0071); the glossary has the terms.
 
 **This change is written, not applied.** The merge changes no host. The Lead applies it on the development account first ("The
 rehearsal"), and only a clean rehearsal leads to the record.
@@ -2762,7 +2824,7 @@ volume mount and settings (`db/dev_database.py`, `docker-compose.yml`). The step
 The data platform of record (the warehouse, Airflow and its metadata database, their nightly backups and the
 off-site copy) runs on the **data platform account `pgdt-svc`** of the ESI server (to-do E13; "The cut-over", below): no sudo,
 linger on, its own rootless Docker, its clone `~/pgdt/repo`. Its units are `conf/deploy/host_tasks.yaml` `svc_host_timers` and `svc_host_services`, written by
-`install_user_env.sh --role svc` with the two housekeeping timers of "A user-space host (no sudo)". Each unit sets `DOCKER_HOST` to the
+`install_user_env.sh --role svc` with the two housekeeping timers of "A user-space host (no sudo)". Each unit that runs Docker sets `DOCKER_HOST` to the
 account's own socket; a host setting comes from the account's host env file (`~/.config/pgdt/host.env`), never from a unit's text.
 
 | unit | what | state after the installer |
@@ -2771,9 +2833,12 @@ account's own socket; a host setting comes from the account's host env file (`~/
 | `pgdt-airflow-db.service` | `docker run` of `pgdt_airflow_db` on `pgdt_airflow_data`; 127.0.0.1 at `PGDT_AIRFLOW_DB_PORT` (55434 unset); the password file `PGDT_AIRFLOW_DB_PASSWORD_FILE`, read only to make a new cluster | written; enabled below |
 | `pgdt-airflow.service` | `orchestration/wsl/start_airflow.sh`; the UI on 127.0.0.1 at `PGDT_AIRFLOW_API_PORT` | written; enabled below |
 | `pgdt-mlflow.service` | `orchestration/wsl/start_mlflow.sh` | written, never enabled |
+| `pgdt-prometheus.service`, `pgdt-otelcol.service` | the metrics store and its gateway collector, native binaries ("Observability on ESI (decision 0058)") | written; enabled by hand in that section |
 | `pgdt-warehouse-backup.timer` 02:00, `pgdt-airflow-db-backup.timer` 03:15, `pgdt-offsite-backup.timer` 04:00 | the WSL timers' commands, from this clone, logs in `~/pgdt/logs`; no Healthchecks ping | written and enabled: the backups of record and the off-site writer of the kinds `warehouse` and `airflow` ("The cut-over", below) |
 | `pgdt-warehouse-pitr-full.timer`, `-diff`, `-incr`, `-check` | pgBackRest's backups and the hourly check of the warehouse of record, `docker exec` in `pgdt-db` ("Point-in-time recovery of the warehouse (pgBackRest)"); no Healthchecks ping | written disabled; the Lead enables them after the first full backup |
 | `pgdt-restore-drill.timer`, the first Sunday 06:00 | `db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db`, a monthly restore to the end of the archive into `pgdt_wh_drill` | written disabled until the Lead has run it once |
+| `pgdt-airflow-db-restic.timer` 03:45 | `db/archive_warehouse.py restic airflow`: `pgdt_airflow_db`'s dump streamed into the restic repository `~/pgdt/backups/restic`, then `forget --keep-daily 7 --keep-monthly 12 --prune`; log `~/pgdt/logs/restic_airflow.log`; no Healthchecks ping | written disabled until the Lead's first run by hand ("restic for the small stores", below) |
+| `pgdt-restic-check.timer`, Sunday 05:00 | `db/archive_warehouse.py restic check`: `restic check --read-data-subset=10%`; log `~/pgdt/logs/restic_check.log`; no Healthchecks ping | written disabled, enabled with the backup above |
 
 **What an administrator does, once**: the account, then the lines `install_user_env.sh --role svc --check` prints (subordinate ids,
 linger).
@@ -2799,18 +2864,73 @@ the DAG `pgdt_dbt` then connects to 15432, the port the warehouse of record publ
 
 The installer puts 7-Zip 26.06 (`7zz`, from 7-Zip's own GitHub release `ip7z/7zip`, sha256 as GitHub publishes it for the asset
 `7z2606-linux-x64.tar.xz`) and rclone 1.75.2 (the `.deb` the WSL root installer pins, unpacked with `dpkg-deb -x`) into `~/.local/bin`,
-where the backup units find them on PATH.
+where the backup units find them on PATH, and restic (its release's `restic_<version>_linux_amd64.bz2`, sha256 from the release's
+`SHA256SUMS`) as `~/.local/bin/restic`, once its pin is filled in: while `RESTIC_VERSION` or `RESTIC_SHA256` is empty, the summary's
+`not done` names restic and nothing of it is installed.
 
 **Not done by these steps**: the warehouse itself ("Warehouse of record on ESI": `record restore`, then
 `systemctl --user enable --now pgdt-db.service`); the rclone configuration, which is the project lead's ("Off-site copy
 (OneDrive)"); the pgBackRest upgrade of the warehouse, its first full backup and the enabling of its timers and of the restore drill ("Point-in-time
-recovery of the warehouse (pgBackRest)").
+recovery of the warehouse (pgBackRest)"); the first restic run and the enabling of its two timers ("restic for the small stores", below).
 
 **Check it.** `systemctl --user list-timers 'pgdt-*'`, `systemctl --user --failed`, `journalctl --user -u pgdt-airflow.service -n 50`.
 
 **Undo.** `systemctl --user disable --now pgdt-airflow.service pgdt-airflow-db.service`; the unit files go with the next run's
 `.before_<stamp>` copies, or by `rm ~/.config/systemd/user/pgdt-*` and `systemctl --user daemon-reload`. The volumes are kept:
 `docker volume rm` of one is one-way.
+
+### restic for the small stores (decision 0071)
+
+restic backs up the small stores into one local repository per account, `~/pgdt/backups/restic`, with the backups' key
+(`BACKUP_ENCRYPT_PASSWORD` of the `.env` the host setting `PGDT_BACKUP_ENV_FILE` names, handed to restic as `RESTIC_PASSWORD` in its
+environment only). Each store is a kind; its snapshots hold one file, `<kind>.dump`, tagged `<kind>` (the glossary has restic
+repository, restic snapshot and forget policy). The pilot is Airflow's metadata database on `pgdt-svc`; the 7-Zip run of 03:15 stays the
+backup of record until two clean monthly drills, and the follow-up that retires its timer comes after them. Like the pgBackRest
+repository, this one is on the same server as the data: it is **not** an off-site copy.
+
+**The first run**, as `pgdt-svc`, the clone at a commit with this change and `install_user_env.sh --role svc` run (restic in
+`~/.local/bin`):
+
+```bash
+cd ~/pgdt/repo
+.venv/bin/python db/archive_warehouse.py restic airflow       # the first run makes the repository (restic init), then backs up and forgets
+.venv/bin/python db/archive_warehouse.py restic snapshots airflow             # time, id and bytes read of each snapshot, newest last
+.venv/bin/python governance/check_backup_fresh.py --restic airflow            # exit 0: the newest snapshot is under 26 h old
+.venv/bin/python db/pub/restore_drill.py --restic airflow                     # the drill, below; its last line says `clean`
+systemctl --user enable --now pgdt-airflow-db-restic.timer pgdt-restic-check.timer   # after the drill ended clean
+```
+
+Each run ends with one line, `ok: ...` or `FAILED: ...`, in its log under `~/pgdt/logs`. A failed run leaves its unit failed
+(`systemctl --user --failed`); the two units ping no Healthchecks check (the free plan's 20 are in use).
+
+**The drill.** `restore_drill.py --restic airflow` reads the newest snapshot, starts `pgdt_airflow_drill` from the running
+`pgdt_airflow_db`'s own image (labelled `pgdt.throwaway=true`, `--network none`, no published port, only its anonymous volume), streams
+`restic dump latest airflow.dump --tag airflow` into `pg_restore` there, counts the rows of every table on both sides (the running side
+in read-only sessions), prints the recovery time and the recovery point, and removes only its own labelled container with its volume.
+A missing table or more rows in the copy fails; fewer rows is a note, since Airflow writes all the time. Run it by hand once a month;
+record two clean runs in the follow-up issue that retires the Airflow store's 7-Zip timer.
+
+**A restore by hand**, never over the running database. Into a new throwaway, then look at it with the Lead before anything replaces
+anything:
+
+```bash
+. ~/pgdt/repo/conf/deploy/host_env.sh; env_file="$(pgdt_setting PGDT_BACKUP_ENV_FILE)"
+export RESTIC_PASSWORD="$(sed -n 's/^BACKUP_ENCRYPT_PASSWORD=//p' "$env_file")"      # never printed
+IMAGE="$(docker inspect --format '{{.Config.Image}}' pgdt_airflow_db)"
+docker run -d --name pgdt_airflow_restore --label pgdt.throwaway=true --network none -e POSTGRES_USER=airflow -e POSTGRES_DB=airflow \
+  -e POSTGRES_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_hex(16))')" "$IMAGE"
+~/.local/bin/restic --repo ~/pgdt/backups/restic snapshots --tag airflow                 # pick a snapshot id, or take `latest`
+~/.local/bin/restic --repo ~/pgdt/backups/restic dump <id> airflow.dump --tag airflow \
+  | docker exec -i pgdt_airflow_restore pg_restore -U airflow -d airflow --exit-on-error
+unset RESTIC_PASSWORD
+```
+
+**Integrity.** `pgdt-restic-check` runs `restic check --read-data-subset=10%` each Sunday: the repository's structure, and a tenth of
+its data read back. A failure there is a stop: run `restic check --read-data` by hand (all of it), and do not forget or prune until it
+passes.
+
+**Not here**: the publication database and Keycloak on `pgdt-prd` (slice 2), removing any 7-Zip writer, the off-site copy (E24) and
+key escrow (E19).
 
 ### The cut-over (to-do E13)
 
@@ -2847,7 +2967,9 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   pgBackRest check unit `warehouse-pitr-check-svc` (which carries the outcome of the full, diff and incr backups) and the drill
   `restore-drill-svc`, from URL files the Lead copies into the account ("The record upgrade, as `pgdt-svc`").
   `airflow-db-backup-wsl` and `warehouse-backup-wsl` are retired from `CHECKS` (the free plan's limit; "The outside dead-man
-  switch") and deleted by hand; `offsite-backup-wsl` keeps its WSL sender.
+  switch") and deleted by hand. `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl` are outside `CHECKS` but still
+  pinged by their live WSL timers; when #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first, their slots go
+  to `pgdt-prd`'s `pub-backup-prd`, `keycloak-backup-prd` and `offsite-backup-prd` (#809).
 - **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
 
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the
@@ -2875,6 +2997,65 @@ off-site copy's 3-hour limit):
 timers, then enable the WSL Airflow database timer), `PGDT_OFFSITE_KINDS` emptied on WSL, `airflow-db-backup-wsl` back in `CHECKS` and created by `--apply`, and this
 pull request reverted, pins included. After writes on the record, the undo is a one-way door ("Warehouse of record on ESI",
 Clearing the slot).
+
+## Observability on ESI (decision 0058)
+
+The one metrics store (decision 0058, to-do E28): Prometheus 3 of `pgdt-svc` keeps the host's metrics and the members' API's request
+metrics for 35 days or 10 GB, whichever comes first, and evaluates the rules of `conf/observability/rules.yaml`. A gateway collector
+(OpenTelemetry Collector Contrib) in the same account takes OTLP on a Unix socket and the host's own metrics, and writes them to the
+store's OTLP receiver. There is no Alertmanager: Healthchecks.io stays the only alert channel, and a firing alert is read from the
+store's `ALERTS` series (slice 4 of E28 bridges it to Healthchecks through `orchestration/availability_ping.py`).
+
+| unit | listens on | runs | memory |
+|---|---|---|---|
+| `pgdt-prometheus.service` | `127.0.0.1:19090`, behind a login | `~/.local/lib/pgdt/prometheus/prometheus`, `conf/observability/prometheus.yml`, data in `~/pgdt/prometheus` | `MemoryMax=1G` |
+| `pgdt-otelcol.service` | the socket `$XDG_RUNTIME_DIR/pgdt-otel/otlp.sock` (folder mode 0700); its own telemetry on `127.0.0.1:18888` | `~/.local/lib/pgdt/otelcol-contrib/otelcol-contrib`, `conf/observability/otelcol-gateway.yaml` | `MemoryMax=256M` |
+
+Both are written by `install_user_env.sh --role svc` and never enabled by it. The installer unpacks both binaries only from pinned
+releases whose sha256 it checks, and a release with no pinned version and checksum in its table is a `not done` line: nothing is installed.
+
+**The login.** The loopback is shared by every account of the server, so the store asks every caller for one login: a person, the
+store's scrape of itself, and the collector. Make the password and its bcrypt hash **off the server**, for example
+`htpasswd -nbBC 10 "" '<password>' | tr -d ':\n'` or Python's `bcrypt.hashpw`. Then, as `pgdt-svc`, put the web config file and
+the password beside each other, outside every git repository, and name the web config file in the host env file:
+
+```bash
+install -d -m 700 ~/.config/pgdt/prometheus
+install -m 600 ~/pgdt/repo/conf/observability/web-config.template.yml ~/.config/pgdt/prometheus/web-config.yml   # then the hash in place of the placeholder
+install -m 600 /dev/null ~/.config/pgdt/prometheus/client.password                                             # then the password, one line
+echo "PGDT_PROMETHEUS_WEB_CONFIG=$HOME/.config/pgdt/prometheus/web-config.yml" >> ~/.config/pgdt/host.env
+```
+
+The store's unit links `prometheus.yml` and `rules.yaml` of the clone into that folder at each start, so the relative
+`client.password` of `prometheus.yml` is read there. The collector's unit reads `client.password` into the collector's environment,
+never onto its command line. Neither unit starts without its file.
+
+**Setup**, as `pgdt-svc`, with the clone at a release that holds this section:
+
+```bash
+bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # Prometheus and otelcol-contrib into ~/.local/lib/pgdt, the units written
+systemctl --user enable --now pgdt-prometheus.service pgdt-otelcol.service
+```
+
+**Accept it** when `ss -ltn` shows no new listener beyond `127.0.0.1`, `curl -u pgdt -s -o /dev/null -w '%{http_code}\n'
+http://127.0.0.1:19090/-/ready` answers 200, every `up` is 1, and a stopped collector (`systemctl --user stop pgdt-otelcol.service`)
+fires `PgdtTargetDown` (`up == 0`) within about 10 minutes. Record the result in the pull request's thread.
+
+**Read it** from a workstation: `ssh -L 19090:127.0.0.1:19090 <pgdt-svc on ESI>`, then `http://localhost:19090` with the login.
+
+**The rules** (`conf/observability/rules.yaml`): group `pgdt-platform-esi`, a filesystem 90 % full or more, available memory under 10 %,
+and any scrape target down, each for 10 minutes; group `pgdt-slo-members`, the members' API's 5xx ratio and p95 from
+`http_server_request_duration_seconds` without `/healthz` and `/v1/export/*`, the fast burn of objective 1 of "Service levels"
+(14.4 times the budget over 1 hour and 5 minutes, at least 20 requests in the hour) and a p95 over 250 ms for 15 minutes (objective 2).
+Every alert's label `check` names the Healthchecks check slice 4 pings. After a change to the rules, `systemctl --user reload
+pgdt-prometheus.service` once the clone is at the change.
+
+**Not yet**: the agent collectors of `pgdt-prd`, `pgdt-stg` and the personal account, the ACL that opens the socket's folder to them, and
+the API's `OTEL_EXPORTER_OTLP_ENDPOINT` (slice 3); Grafana (slice 2); the bridge to Healthchecks, after which the hand-run latency sample
+of "Service levels" leaves this file (slice 4).
+
+**Retire** with decision 0058: the two units and `conf/observability/` leave in one pull request, then `systemctl --user disable --now`
+both and remove `~/pgdt/prometheus` (one-way: the series are gone).
 
 ## The service account pgdt (2026-12-01)
 
@@ -3040,6 +3221,28 @@ instead of `docker exec psql -U postgres`: psycopg for `text`/`rows`/`frame`, an
 the psql client for `psql`. The client has to exist, or every psql-based module
 stops. Installing it and setting passwords are the project lead's to do (IWA-74).
 
+**Layer roles (decision 0065, `db/migrate_078_layer_roles.sql`).** A login role holds
+its privileges through its layer's NOLOGIN group role, which it joins with
+`INHERIT TRUE`, and holds no table privilege of its own:
+
+| Layer role | Member | Holds |
+|---|---|---|
+| `pgdt_ingest` | `pgdt_platform` | what migrate_018 and its successors granted the platform engineer |
+| `pgdt_read` | `pgdt_ci_ro` | what migrate_072 granted the read-only role |
+| `pgdt_service_ro` | none | the serve layer (migrate_016) |
+
+The row-level policies on the two row-secured tables (the run register and the
+distribution register) name the layer role, and apply to its member. What a login role owns stays its
+own (the tables `pgdt_platform` created in `public_data`, `raw_data` and `staging`).
+So do its attributes (`default_transaction_read_only`, its connection limit, NOINHERIT
+on `pgdt_ci_ro`) and `pgdt_platform`'s EXECUTE on `public_data.refresh_input_coverage()`.
+A grant whose grantor is another role, and a default privilege `FOR ROLE pgdt_platform`
+or `FOR ROLE postgres`, cannot be moved by `pgdt_migrator`: the migration's closing
+notices list them, with the statements for the operator to run as that role or a
+superuser. Until they are run, `check_role_grants.py --container` reports the grants
+that are left as a FAIL ("holds no direct table privilege"). Grant a new privilege
+for these login roles to the layer role, never to the login role.
+
 **What the roles stop, and what they do not.** They stop accidents: an agent
 writing a table that is not its own, because the
 session happened to hold the superuser. They do not stop a determined agent.
@@ -3137,18 +3340,17 @@ DSN on the first line of the file the environment variable `PGDT_CI_RO_DSN_FILE`
 to `DT_DSN` or to `docker exec`: an unset variable, a missing or empty file, a DSN with a password in it, a user other than
 `pgdt_ci_ro` or a write opt-in (`ALLOW_DB_WRITE`, `DT_DB_SUPERUSER`) stops the process and says why.
 
+Since migrate_078 the reads are held by the layer role `pgdt_read`, which `pgdt_ci_ro` joins with `INHERIT TRUE` (the role itself is
+NOINHERIT, so it inherits only through that grant). The policies `p_run_pgdt_read_read` and `p_sub_pgdt_read_read` replace
+`p_run_pgdt_ci_ro_read` and `p_sub_pgdt_ci_ro_read`. The login role keeps `default_transaction_read_only`, its connection limit and its
+password. "Per-role database login" above has the layer roles.
+
 The one-time steps, in this order:
 
-1. **The Lead applies the migration** on `pgdt-db`, when no estimate is running (`CREATE POLICY` locks
-   `lab_data.estimation_run` and `lab_data.substation_master`; the file waits at most 10 s for them):
-
-   ```bash
-   DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --status   # 072 is the only line not applied
-   DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --apply
-   ```
-
-   It refuses any other server, creates the role if it is missing (the CI job's role made by hand from the draft of [Zetrach-Solution/power-grid-dt-history#1756](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1756)
-   is kept, with its password), and checks the result before the ledger row is written: if a check fails, nothing is applied.
+1. **The migration is applied** on `pgdt-db`: 072 is Flyway's baseline for the warehouse, applied on the warehouse of record before
+   Flyway took over ("Migrations through Flyway"). A database built from `db/` gets it with the rest. It refuses any other server,
+   creates the role if it is missing (the CI job's role made by hand from the draft of [Zetrach-Solution/power-grid-dt-history#1756](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1756)
+   is kept, with its password), and checks the result before it ends: if a check fails, nothing is applied.
 2. **The project lead sets the password**, if the role has none yet, in an interactive prompt so it never passes through a
    command line, a chat or an agent: `docker exec -it "$PGDT_DB" psql -U postgres -d lab_database -c "\password pgdt_ci_ro"`.
    They write it to the pgpass file of each account that connects (`%APPDATA%\postgresql\pgpass.conf` on Windows,
@@ -3166,6 +3368,16 @@ The one-time steps, in this order:
 **Undo.** Unset `DT_DB_ROLE` in the sessions (they are back on their earlier route), then the reversal in the header of
 migrate_072, run by the Lead.
 
+### The estimate's role (pgdt_engine, migrate_080)
+
+`pgdt_engine` takes the read-only role's route and writes: a session asks for it with `DT_DB_ROLE=pgdt_engine`, and `dt/db` then
+connects over the DSN on the first line of the file the environment variable `PGDT_ENGINE_DSN_FILE` names, and over nothing else,
+with the same refusals (an unset variable, a missing or empty file, a DSN with a password, a user other than `pgdt_engine`;
+`DT_DSN` and `docker exec` are never used). Its session is not read-only, and a write still needs `ALLOW_DB_WRITE=1`, as on every
+route. Only `pgdt_pipeline`'s `estimate` task, and the same step run by hand, set it; every other task pins `DT_DB_ROLE` and
+`PGDT_ENGINE_DSN_FILE` empty. What the role may read and write, and its one-time setup, are in "The pipeline", "The estimate's
+login". The superuser is break-glass access for the estimate as for everything else.
+
 ## Migrations through Flyway
 
 `db/flyway/migrate.py` is the one entry point to Flyway, for the warehouse and for pgdt_pub (decision 0064).
@@ -3179,17 +3391,33 @@ bash ~/pgdt/repo/orchestration/host/install_user_env.sh --role svc     # install
 ~/pgdt/repo/.venv/bin/python -I ~/pgdt/repo/governance/host_tasks.py migrate
 ```
 
-`migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator` over the DSN file the host setting `PGDT_MIGRATOR_DSN_FILE`
-names (the operator's part, #552, makes the role and the file). It refuses a DSN that does not connect to 127.0.0.1, and holds the
-database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting `PGDT_DAG_STATE_DIR`, and the advisory
-lock on the warehouse) from the first step to the last. A failed step stops the release with exit 1; nothing retries it. pgdt_pub's
-release step, in `pgdt-prd`, is a later slice: until then `--target pub` is run by hand.
+`migrate` runs `validate`, then `migrate`, then `info`, as `pgdt_migrator`, on each target the host declares, in this order:
+
+| target | when | DSN file (host setting) | Flyway configuration |
+|---|---|---|---|
+| `warehouse` | always | `PGDT_MIGRATOR_DSN_FILE` (the operator's part of #552 makes the role and the file) | `db/flyway/warehouse.toml` |
+| `pub` (pgdt_pub) | when the setting is set | `PGDT_PUB_MIGRATOR_DSN_FILE` (the operator's one-time pgdt_pub baseline makes the role and the file) | `db/flyway/pub.toml` |
+
+It prints the target list first. Every declared target's DSN is read and checked before any target is migrated, so a wrong pub DSN
+stops the step (exit 2) before the warehouse is touched. It calls `migrate.py` with `--release`, whose `validate` adds
+`-ignoreMigrationPatterns=*:pending` (`release_flags` in `migrate.py`): the files the release is about to apply are pending, and
+Flyway's `validate` counts a pending file as an error otherwise. Nothing else is admitted, on either target. It refuses a DSN that does
+not connect to 127.0.0.1, and holds the database write lock (`dt/db/lock.py`: the file in `PGDT_STATE_DIR`, else in the host setting
+`PGDT_DAG_STATE_DIR`, and the advisory lock on the database being migrated) from a target's first step to its last, then releases it
+before the next target. A failed step stops the release with exit 1, naming its target (`failed: flyway <step> on <target> ...`, then
+`the release's migration stopped at <target>; not run: ...`); no later target runs, and nothing retries it.
+
+**The pub target before its baseline.** Set `PGDT_PUB_MIGRATOR_DSN_FILE` on a host only after that host's pgdt_pub has had the operator's
+one-time handover and baseline: `db/flyway/handover_pub.sql` as the administrative role in one transaction, then
+`migrate.py --target pub baseline` at `pub.toml`'s baseline, after reading the newest applied version in `metadata.schema_migrations`
+again (below). That is a separate operator issue (kind/operator), which the Lead files for each live host once #832 is merged. Until then
+the setting stays unset there, and the release step migrates the warehouse alone. Rehearse it first (below).
 
 - **Reading `info`**: one row per version. `Success` is applied (the release log shows each with its date), `Pending` is a file above
   the newest applied version that `migrate` has not applied, and `Baseline` is the baseline row. On PostgreSQL a file that fails is
   rolled back with its history row in one transaction, so after a failed `migrate` it is still `Pending`.
-- **A failed `validate`** means an applied file and its recorded checksum or name no longer agree, or an applied version is missing
-  from `db/`. `migrate` was not run. Do not run `repair` from the release: find the commit that changed or removed the applied file
+- **A failed `validate`** means an applied file and its recorded checksum or name no longer agree, an applied version is missing
+  from `db/`, or the history records a version newer than any file in the release. `migrate` was not run. Do not run `repair` from the release: find the commit that changed or removed the applied file
   (`git log -- db/<file>`) and revert it in a pull request (a change to the schema is a new migration), then release again.
 
 The operator calls the same file by hand:
@@ -3202,6 +3430,7 @@ The module has no `__main__` guard (the entry-point ratchet admits no new runnab
 
 - `info` lists what Flyway knows of the target: the history table `metadata.flyway_schema_history`, and the pending files.
 - `validate` checks the applied entries against the files and the file names (`validateMigrationNaming`), and changes nothing.
+  Called by hand, without `--release`, it also reports each pending file as an error.
 - `migrate` applies the pending files in version order, each in one transaction. It never runs out of order, and `clean` is disabled.
 - `baseline` writes the baseline entry (072 for the warehouse, 011 for pgdt_pub) once. It is the operator's, by hand, and
   `baselineOnMigrate` is off: see `operator_478.md`.
@@ -3220,19 +3449,50 @@ is not `pgdt_pub`. It copies only the files above the baseline into a
 temporary folder and points Flyway there, so `db/pub`, `db/rollback` and `db/rehearsal` are never read as warehouse migrations.
 A migration above the baseline has no psql meta-command, no superuser statement, no `BEGIN` or `COMMIT`, and a file that needs
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
-checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
+checks all of it. Flyway is the only route that applies a migration. 013 and 014 (the incident of 2026-07-28 and its reversal) are
+below the warehouse's baseline, so Flyway is never handed them; contract C26 holds that. `db/pub/apply_pub.py` is the pgdt_pub library
+the loaders share, with a read-only `--status` and `--verify`; it applies nothing. `db/rehearsal/migration_rehearsal.sh VERSION`
+rehearses a file above the baseline on a throwaway copy of the touched tables; the release's own sequence is rehearsed below.
+
+**Admit `pgdt_migrator` and `pgdt_engine` in `pg_hba.conf` (#552, #807).** `record_hba.sh` wrote `pgdt-db`'s `pg_hba.conf` at the
+record's first start, when it admitted only `dbt_runner` over TCP, so Flyway's connection as `pgdt_migrator` and the estimate's as
+`pgdt_engine` are rejected. Both roles are admitted together, in one step. After `handover_warehouse.sql` and before the first Flyway
+command, as `pgdt-svc`:
+
+```bash
+~/pgdt/repo/.venv/bin/python ~/pgdt/repo/db/archive_warehouse.py record admit-tcp-roles
+```
+
+It inserts each of `record_hba.sh`'s lines the file lacks, `host all pgdt_migrator all scram-sha-256` and `host all pgdt_engine all
+scram-sha-256` (the scope of `dbt_runner`'s line), before `host all all all reject` in that order, runs `SELECT pg_reload_conf()`, and
+reads the file back through `pg_hba_file_rules` with `record_check.sql`'s own rule; its statements take dt/db's logged superuser route
+(`~/pgdt/logs/db_superuser.jsonl` unless `DT_AUDIT_LOG_DIR` or `PGDT_STATE_DIR` names another folder). A line for `pgdt_engine` before
+migration 080 makes the role is valid and admits nothing. A second run changes nothing; a read-back that fails puts the old file back.
+A record restored from now on has the lines from `record_hba.sh`. Undo: the docstring of `admit_tcp_roles` (`db/dev_database.py`). The
+rehearsal below runs the same function on its copy, at the same point.
 
 **Rehearse the handover.** Before #552 runs on the warehouse of record, rehearse it by hand on a pgBackRest restore, as `pgdt-svc`:
 `python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db --rehearse-handover`. A physical restore keeps the
 warehouse's `system_identifier`, so `handover_warehouse.sql` and the migrations' pins accept the copy; a pg_dump copy cannot rehearse
 it. After the monthly drill's checks come back clean, the same run applies `handover_warehouse.sql` to the throwaway `pgdt_wh_drill`
-in one transaction, gives `pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
+in one transaction, admits `pgdt_migrator` and `pgdt_engine` in the copy's `pg_hba.conf` with `record admit-tcp-roles`'s own function, gives
+`pgdt_migrator` a random password there only (never printed or put on a command line), then runs the
 official Flyway image, pinned by digest in `restore_drill.py` (`FLYWAY_DIGEST`, the version of `install_user_env.sh`), inside the
-copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, `migrate`
-(every file above it), `info`, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
+copy's own network namespace against 127.0.0.1, with no network and no port: `info`, `baseline` at the toml's baseline, then the
+release step's own sequence with its own flags (`release_flags`): `validate`, `migrate` (every file above it) and `info`; then a second
+`migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a
 view that keeps its old rows and shows the new versions. It prints what `pgdt_migrator` owns per schema, the versions applied and the
 seconds per step. Any failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes
 the flag. Run #552 on production only after a clean rehearsal from the same checkout.
+
+**Rehearse pgdt_pub's handover.** Before the operator baselines pgdt_pub on a host, rehearse it there by hand, on the newest archive, as
+the account that takes that host's pgdt_pub backups: `python db/pub/restore_drill.py --rehearse-handover`. After the publication
+database's drill comes back whole, the same run applies `handover_pub.sql` to the throwaway `pgdt_pub_drill` in one transaction as the
+administrative role, gives `pgdt_migrator` a random password there only, and runs the same pinned Flyway image in the copy's network
+namespace, with `db/flyway/pub.toml` and the files above its baseline: `info`, `baseline`, the release's `validate`, `migrate` and `info`
+with the release's flags, and a second `migrate` that must apply nothing. It then checks that `metadata.schema_migrations` is a view that
+keeps its old rows and shows the new `pub_NNN` versions. The copy is a fresh server of the archive's image, so there is no `pg_hba.conf`
+step. A failure is a `FAIL:` line naming the step, and the copy is removed either way. The drill's timer never passes the flag.
 
 ## Things that cost someone an afternoon
 

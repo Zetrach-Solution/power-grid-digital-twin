@@ -235,7 +235,7 @@ class World:
         self.env.update({k: v for k, v in env.items() if v is not None})
         for k in [k for k, v in env.items() if v is None]:
             self.env.pop(k, None)
-        return oc.main(["--log", str(self.root / "archive_offsite.log"), "--healthcheck", "offsite-backup-wsl", *argv], environ=self.env)
+        return oc.main(["--log", str(self.root / "archive_offsite.log"), "--healthcheck", "offsite-backup-prd", *argv], environ=self.env)
 
 
 @pytest.fixture
@@ -249,7 +249,7 @@ def test_missing_settings_are_refused_together_before_rclone_is_called(world, ca
     out = capsys.readouterr().err
     for name in (oc.REMOTE_SETTING, oc.CONFIG_SETTING, "DT_PUB_BACKUP_DIR"):
         assert f"{name} is not set" in out
-    assert world.calls() == [] and world.pings == [("offsite-backup-wsl", "start", ""), ("offsite-backup-wsl", "fail", "exit 1: the preflight")]
+    assert world.calls() == [] and world.pings == [("offsite-backup-prd", "start", ""), ("offsite-backup-prd", "fail", "exit 1: the preflight")]
 
 
 @pytest.mark.parametrize("name, value, why", [
@@ -318,7 +318,7 @@ def test_a_night_copies_the_newest_encrypted_archive_of_each_kind_and_nothing_el
     assert not [a for a in every_arg if "md5" in a.lower()], "OneDrive offers no MD5; the hash is the one the remote offers"
     assert all(c[:2] == ["--config", str(world.config)] for c in world.calls())
     assert world.remote("warehouse") == [WAREHOUSE_NEW] and world.remote("airflow") == [AIRFLOW]
-    assert world.pings == [("offsite-backup-wsl", "start", ""), ("offsite-backup-wsl", "", "")]
+    assert world.pings == [("offsite-backup-prd", "start", ""), ("offsite-backup-prd", "", "")]
     out = capsys.readouterr()
     assert SECRET_ACCESS not in out.out + out.err and SECRET_REFRESH not in out.out + out.err
     assert "copies verified by size and quickxor; deletions skip its recycle bin" in out.out
@@ -331,7 +331,7 @@ def test_a_plain_archive_is_refused_and_the_other_kinds_still_go(world, capsys):
     assert world.run() == 1
     assert "pgdt_pub_20261201_035000.7z is refused: its header is packed without AES" in capsys.readouterr().err
     assert [pathlib.Path(c[0]).name for c in world.commands("copyto")] == [KEYCLOAK, WAREHOUSE_NEW, AIRFLOW]
-    assert world.remote("pub") == [] and world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: pub (encryption)")
+    assert world.remote("pub") == [] and world.pings[-1] == ("offsite-backup-prd", "fail", "exit 1: pub (encryption)")
 
 
 def test_a_kind_with_no_archive_or_no_folder_fails_by_name(world, capsys):
@@ -339,7 +339,7 @@ def test_a_kind_with_no_archive_or_no_folder_fails_by_name(world, capsys):
     assert world.run(DT_PUB_BACKUP_DIR=str(world.root / "absent")) == 1
     err = capsys.readouterr().err
     assert "no Keycloak backup archive (*.7z)" in err and "cannot be read" in err
-    assert world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: keycloak (archive), pub (folder)")
+    assert world.pings[-1] == ("offsite-backup-prd", "fail", "exit 1: keycloak (archive), pub (folder)")
     assert world.remote("warehouse") == [WAREHOUSE_NEW]
 
 
@@ -352,7 +352,7 @@ def test_an_upload_that_would_not_fit_with_the_margin_is_refused_and_nothing_is_
     assert ("under the margin" in err) if about.get("total") or about.get("free") else ("states no free space" in err)
     assert world.commands("copyto") == [] and world.commands("deletefile") == []
     assert len(world.remote("warehouse")) == 3
-    assert world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: keycloak (space), warehouse (space), pub (space), airflow (space)")
+    assert world.pings[-1] == ("offsite-backup-prd", "fail", "exit 1: keycloak (space), warehouse (space), pub (space), airflow (space)")
 
 
 def test_older_copies_are_pruned_to_the_newest_n_only_after_the_new_copy_verified(world):
@@ -386,7 +386,7 @@ def test_a_host_copies_only_the_kinds_it_names_and_leaves_the_others_alone(world
     assert len(world.remote("pub")) == 4 and world.remote("keycloak") == [] and world.commands("deletefile") == []
     assert not [c for c in world.calls() if any("/pub" in a or "/keycloak" in a for a in c)]
     assert "ok: the newest archive of each of the 2 kinds is on onedrive:pgdt_offsite, verified" in capsys.readouterr().out
-    assert world.pings[-1] == ("offsite-backup-wsl", "", "")
+    assert world.pings[-1] == ("offsite-backup-prd", "", "")
 
 
 @pytest.mark.parametrize("value", ["", " , "])
@@ -399,7 +399,7 @@ def test_a_kind_that_is_not_one_is_refused_before_rclone_is_called(world, capsys
     assert world.run(**{oc.KINDS_SETTING: "warehouse,research", "DT_PUB_BACKUP_DIR": None}) == 1
     err = capsys.readouterr().err
     assert f"{oc.KINDS_SETTING} names research, not a kind" in err and "DT_PUB_BACKUP_DIR is not set" not in err
-    assert world.calls() == [] and world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: the preflight")
+    assert world.calls() == [] and world.pings[-1] == ("offsite-backup-prd", "fail", "exit 1: the preflight")
 
 
 def test_a_copy_that_does_not_verify_is_removed_and_no_older_copy_is_deleted(world, capsys):
@@ -449,7 +449,7 @@ def test_a_remote_that_offers_no_hash_is_refused_before_anything_is_copied(world
     assert world.run() == 1
     assert "offers no hash" in capsys.readouterr().err
     assert [c[2] for c in world.calls()] == ["version", "listremotes", "backend"]
-    assert len(world.remote("warehouse")) == 4 and world.pings[-1] == ("offsite-backup-wsl", "fail", "exit 1: the preflight")
+    assert len(world.remote("warehouse")) == 4 and world.pings[-1] == ("offsite-backup-prd", "fail", "exit 1: the preflight")
 
 
 @pytest.mark.parametrize("scenario, why", [
@@ -530,7 +530,7 @@ def test_in_storage_mode_a_night_over_every_kind_issues_no_deleting_command(worl
     out = capsys.readouterr().out
     assert "retention: by the storage's policy; this run deletes nothing" in out
     assert out.count("retention: by the storage's policy") == 5 and "deleted" not in out.replace("deletes nothing", "")
-    assert world.pings[-1] == ("offsite-backup-wsl", "", "")
+    assert world.pings[-1] == ("offsite-backup-prd", "", "")
 
 
 def test_in_storage_mode_a_copy_that_does_not_verify_fails_by_name_and_nothing_is_deleted(world, capsys):

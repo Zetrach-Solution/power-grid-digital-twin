@@ -13,8 +13,9 @@ service. `docs/ARCHITECTURE.md` lists this as obstacle number one.
 
 This module offers both routes behind one surface:
 
-    DT_DB_ROLE=pgdt_ci_ro -> the driver, connected to the read-only role's DSN, read from the file the environment
-                    variable PGDT_CI_RO_DSN_FILE names (`read_only_dsn()`); never DT_DSN, never docker exec
+    DT_DB_ROLE a role of DSN_FILE_ROLES -> the driver, connected to that role's DSN, read from the file its environment variable
+                    names (`read_only_dsn()`): pgdt_ci_ro, the read-only role, from PGDT_CI_RO_DSN_FILE; pgdt_engine, the
+                    estimate's writer, from PGDT_ENGINE_DSN_FILE. Never DT_DSN, never docker exec
     DT_DSN set   -> the driver (psycopg's libpq binding), connected to that DSN; no subprocess
     otherwise    -> docker exec psql as the default role `pgdt_platform` (not the superuser:
                     `user()`, `DT_DB_ROLE`, `DT_DB_SUPERUSER=1`)
@@ -107,6 +108,12 @@ ROLES = ("pgdt_platform", "pgdt_estimation")
 # DT_DB_ROLE=pgdt_ci_ro and then connects over the DSN in the file the environment variable below names, and over nothing else.
 READ_ONLY_ROLE = "pgdt_ci_ro"
 READ_ONLY_DSN_SETTING = "PGDT_CI_RO_DSN_FILE"
+# The estimate's writer (db/migrate_080_engine_role.sql): pipelines/persist_stage2_fy2024.py as pgdt_pipeline's estimate task runs it.
+ENGINE_ROLE = "pgdt_engine"
+ENGINE_DSN_SETTING = "PGDT_ENGINE_DSN_FILE"
+# The login roles that connect only over the DSN in a file, {role: the environment variable that names the file}: with DT_DB_ROLE set to one
+# of them, dsn() is that DSN and docker exec is refused. One route for all of them, `read_only_dsn()`.
+DSN_FILE_ROLES = {READ_ONLY_ROLE: READ_ONLY_DSN_SETTING, ENGINE_ROLE: ENGINE_DSN_SETTING}
 SUPERUSER_ENV = "DT_DB_SUPERUSER"
 SUPERUSER_LOG = ("logs", "db_superuser.jsonl")
 _logged_superuser: set[str] = set()
@@ -143,20 +150,27 @@ def read_only() -> bool:
     return os.environ.get("DT_DB_ROLE") == READ_ONLY_ROLE
 
 
+def dsn_file_role() -> str | None:
+    """The role of DSN_FILE_ROLES this session asked for with DT_DB_ROLE, or None."""
+    role = os.environ.get("DT_DB_ROLE") or ""
+    return role if role in DSN_FILE_ROLES else None
+
+
 def read_only_dsn(setting: str = READ_ONLY_DSN_SETTING, role: str = READ_ONLY_ROLE) -> str:
     """The DSN of `role` (the read-only role by default): the first line of the file the environment variable `setting` names
-    (PGDT_CI_RO_DSN_FILE by default). Anything else stops the process.
+    (PGDT_CI_RO_DSN_FILE by default). Anything else stops the process. The one reader of a role's DSN file, whatever the role: dsn() calls it
+    for every role of DSN_FILE_ROLES (the read-only role, and pgdt_engine, which writes), and db/flyway/migrate.py and governance/host_tasks.py
+    with the migration role's setting and name. The name is the read-only role's, which came first.
 
-    The variable is the session's own (the CI job's, a read-only agent session's); no host env file is read here. There is no fallback, to
-    DT_DSN or to docker exec: either could be the superuser, and a session that asked for the read-only role must not end up holding more.
-    So the process stops, naming the reason, when (for the read-only role) a write opt-in is set, when the variable is unset, when the file is
-    missing, unreadable or empty, when its first line is not a libpq connection string, when it carries a password (the password is in the
-    account's pgpass file, never in a DSN), or when its user is not `role`. The DSN itself is never printed. db/flyway/migrate.py calls it with
-    the migration role's setting and name."""
+    The variable is the session's own (the CI job's, a read-only agent session's, the estimate task's); no host env file is read here. There is no
+    fallback, to DT_DSN or to docker exec: either could be the superuser, and a session that asked for a role must not end up holding more.
+    So the process stops, naming the reason, when (for the read-only role alone) a write opt-in is set, when the variable is unset, when the file
+    is missing, unreadable or empty, when its first line is not a libpq connection string, when it carries a password (the password is in the
+    account's pgpass file, never in a DSN), or when its user is not `role`. The DSN itself is never printed."""
     import psycopg
     from psycopg.conninfo import conninfo_to_dict
 
-    asked = f"DT_DB_ROLE={role}" if role == READ_ONLY_ROLE else setting
+    asked = f"DT_DB_ROLE={role}" if role in DSN_FILE_ROLES else setting
     if role == READ_ONLY_ROLE and _writing():
         sys.exit(
             f"[FATAL] {asked} is the read-only role, and a write opt-in ({' or '.join(WRITE_OPT_INS)}) is set. Refusing."
@@ -207,9 +221,11 @@ def no_database() -> bool:
 
 
 def dsn() -> str | None:
-    """libpq connection string, or None to use docker exec. With DT_DB_ROLE=pgdt_ci_ro, the read-only role's (`read_only_dsn`), whatever DT_DSN says."""
-    if read_only():
-        return read_only_dsn()
+    """libpq connection string, or None to use docker exec. With DT_DB_ROLE set to a role of DSN_FILE_ROLES, that role's, from its file
+    (`read_only_dsn`), whatever DT_DSN says."""
+    role = dsn_file_role()
+    if role:
+        return read_only_dsn(DSN_FILE_ROLES[role], role)
     return os.environ.get("DT_DSN") or None
 
 
@@ -272,9 +288,9 @@ def user() -> str:
         _log_superuser(container())
         return SUPERUSER
     role = os.environ.get("DT_DB_ROLE") or DEFAULT_USER
-    if role == READ_ONLY_ROLE:
+    if role in DSN_FILE_ROLES:
         sys.exit(
-            f"[FATAL] DT_DB_ROLE={READ_ONLY_ROLE} connects only over the DSN in the file {READ_ONLY_DSN_SETTING} names, never through docker exec."
+            f"[FATAL] DT_DB_ROLE={role} connects only over the DSN in the file {DSN_FILE_ROLES[role]} names, never through docker exec."
         )
     if role not in ROLES:
         sys.exit(
@@ -734,11 +750,10 @@ def copy_from_csv(table_and_columns: Query, path: "str | os.PathLike[str]") -> s
 def describe() -> dict[str, str | None]:
     """Which route is in use — for logs and for the run registry."""
     on_dsn = dsn() is not None
-    if read_only():
-        role: str | None = READ_ONLY_ROLE
-    elif on_dsn:
-        role = None
-    else:
+    role: str | None = (
+        dsn_file_role()
+    )  # a DSN-file role; else None on DT_DSN (its user is the DSN's), the docker exec role otherwise
+    if role is None and not on_dsn:
         role = "superuser" if os.environ.get(SUPERUSER_ENV) == "1" else user()
     return {
         "route": "dsn" if on_dsn else "docker exec",

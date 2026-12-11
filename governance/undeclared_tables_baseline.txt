@@ -57,7 +57,6 @@ lab_database.lab_data.v_estimation_features                      estimation
 lab_database.metadata.access_log                                 platform
 lab_database.metadata.column_catalog                             data_engineer
 lab_database.metadata.raw_ingestion                              data_engineer
-lab_database.metadata.schema_migrations                          platform
 lab_database.metadata.source_catalog                             data_engineer
 lab_database.metadata.table_catalog                              platform
 lab_database.metadata.table_doc                                  platform

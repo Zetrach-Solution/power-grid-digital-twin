@@ -7,6 +7,12 @@
     python conf/deploy/image_digests.py pin --sha SHA        # the env-file lines that pin a stack to that commit's images by digest
     python conf/deploy/image_digests.py keep                 # every recorded digest, one per line: what no prune may remove
     python conf/deploy/image_digests.py prepare --glyphs DIR [--github-output FILE]   # the build inputs beyond the checkout; no Docker, no record folder
+    python conf/deploy/image_digests.py published --sha SHA --api DIGEST --web DIGEST --out FILE [--run URL] [--summary FILE]   # the GHCR record; no record folder
+
+The GHCR record (#497; decision 0051, slice 7). The workflow's hosted `publish` job pushes pgdt-api and pgdt-web to REGISTRY, tagged by the commit, attests
+their build provenance (GitHub artifact attestations) and writes `published`'s record, `image-digests.json`: the commit, and for each image its repository, its
+manifest digest and the reference `<repository>@<digest>` a stack pins. It is the run's artifact `image-digests`, which a later job downloads by run id with
+its own job token; `read_published` checks it. The host records below stay until the Windows staging and promotion retire (#803 and #799 slice 2).
 
 Where. One JSON file per commit, `<sha>.json`, in the folder PGDT_IMAGE_RECORDS names: a folder of the host, outside the repository, set in the environment of the
 runner that builds and of whoever reads. There is no default, so a record never lands in a guessed place. A record is written once: a second write for the same commit that
@@ -25,8 +31,8 @@ each time: the pin resolves to the same ID, and compose renders the committed `i
 
 Supply chain. The same record carries two more sections, added so that every older reader ignores them (schema 1 is unchanged; a record written before them still holds).
 `provenance` says how the images were made: the commit, the workflow, its run id, attempt and URL, the runner, the base images each Dockerfile names (each pinned by
-digest: `build` refuses a FROM that is not) and the sha256 of each lock file as committed. GitHub's artifact attestations are not used: GitHub's documentation did not
-confirm them for a private repository on this account's plan, so the record holds the facts instead. `supply_chain` holds, for each image of the record, an SPDX JSON
+digest: `build` refuses a FROM that is not) and the sha256 of each lock file as committed. The host build is not attested; the GHCR images are (above).
+`supply_chain` holds, for each image of the record, an SPDX JSON
 SBOM made by syft from `docker save` of the image and grype's findings for that SBOM, both in the folder `<commit>/` beside `<commit>.json` (a subfolder, so `read_all`
 never takes them for records), each named with its sha256, and the counts by severity, all and with a fix available. syft and grype are release binaries the workflow
 fetches at an exact version and checks against a pinned sha256.
@@ -77,6 +83,11 @@ BY_DIGEST = re.compile(r"\S+@sha256:[0-9a-f]{64}")
 # the runner's own variables (GitHub sets them in every job); read into the provenance, never a value of a person
 RUN_VARS = {"workflow": "GITHUB_WORKFLOW_REF", "run_id": "GITHUB_RUN_ID", "run_attempt": "GITHUB_RUN_ATTEMPT", "event": "GITHUB_EVENT_NAME"}
 RUNNER_VARS = {"name": "RUNNER_NAME", "os": "RUNNER_OS", "arch": "RUNNER_ARCH"}
+# the GHCR record: the registry namespace (lower case, as GHCR requires; the workflow's REGISTRY), the images pushed, the run artifact and its one file
+REGISTRY = "ghcr.io/zetrach-solution"
+PUBLISHED = ("pgdt-api", "pgdt-web")
+PUBLISHED_ARTIFACT = "image-digests"
+PUBLISHED_FILE = "image-digests.json"
 
 
 class RecordError(Exception):
@@ -340,6 +351,61 @@ def summary(rec, already=False, fail_on="none") -> str:
     else:
         lines += ["", f"Threshold: `{fail_on}` with a fix available. " + ("**Stopped**: " + "; ".join(stops) if stops else "Not reached.")]
     lines += [f"The SBOMs and the findings are in the folder `{rec['commit']}/` beside the record, and in the run's artifact.", ""]
+    return NL.join(lines)
+
+
+# ---- the GHCR record: what the hosted job pushed, read by a later job from the run's artifact (no docker, no record folder) ---------------------------------------------
+
+def published_problems(rec) -> list[str]:
+    """What is wrong with a GHCR record; empty when nothing is."""
+    if not isinstance(rec, dict):
+        return ["the record is not a JSON object"]
+    out = [] if rec.get("schema") == SCHEMA else [f"schema is not {SCHEMA}"]
+    if not COMMIT.fullmatch(str(rec.get("commit", ""))):
+        out.append("commit is not a full 40-character commit")
+    images = rec.get("images")
+    if not isinstance(images, dict) or set(images) != set(PUBLISHED):
+        return out + [f"images does not name exactly {list(PUBLISHED)}"]
+    for name in PUBLISHED:
+        e = images[name]
+        if not isinstance(e, dict) or e.get("image") != f"{REGISTRY}/{name}":
+            out.append(f"{name}: image is not {REGISTRY}/{name}")
+        elif not DIGEST.fullmatch(str(e.get("digest", ""))):
+            out.append(f"{name}: digest is not sha256:<64 hex>")
+        elif e.get("ref") != f"{e['image']}@{e['digest']}":
+            out.append(f"{name}: ref is not <image>@<digest>")
+    return out
+
+
+def published_record(sha, digests, run_url="") -> dict:
+    """The GHCR record of one commit from the digests build-push-action reported (name -> sha256:...). Refused when it does not hold."""
+    rec = {"schema": SCHEMA, "commit": sha, "run": run_url,
+           "images": {n: {"image": f"{REGISTRY}/{n}", "digest": digests.get(n, ""), "ref": f"{REGISTRY}/{n}@{digests.get(n, '')}"} for n in PUBLISHED}}
+    bad = published_problems(rec)
+    if bad:
+        raise RecordError("the GHCR record does not hold: " + "; ".join(bad))
+    return rec
+
+
+def read_published(path, sha) -> dict:
+    """The GHCR record a later job downloaded, checked, and checked to be this commit's: a deploy never takes the digests of another commit."""
+    try:
+        rec = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise RecordError(f"{pathlib.Path(path).name} cannot be read: {e}") from None
+    bad = published_problems(rec)
+    if bad:
+        raise RecordError(f"{pathlib.Path(path).name}: " + "; ".join(bad))
+    if rec["commit"] != sha:
+        raise RecordError(f"{pathlib.Path(path).name} records the commit {rec['commit'][:10]}, not {str(sha)[:10]}")
+    return rec
+
+
+def published_summary(rec) -> str:
+    lines = [f"### Published to GHCR: {rec['commit'][:10]}", "", "| image | digest | reference |", "|---|---|---|"]
+    lines += [f"| {n} | `{e['digest']}` | `{e['ref']}` |" for n, e in rec["images"].items()]
+    lines += ["", f"The record is `{PUBLISHED_FILE}` in this run's artifact `{PUBLISHED_ARTIFACT}`. "
+              f"`gh attestation verify oci://<reference> --repo <this repository>` checks an image's build provenance.", ""]
     return NL.join(lines)
 
 
@@ -707,8 +773,25 @@ def main(argv=None) -> int:
     p = sub.add_parser("prepare")
     p.add_argument("--glyphs", required=True, help="the folder the glyph files are made in, or reused from")
     p.add_argument("--github-output", default="", help="a file the two lines are appended to ($GITHUB_OUTPUT)")
+    g = sub.add_parser("published")
+    g.add_argument("--sha", required=True)
+    g.add_argument("--api", required=True, help="the manifest digest build-push-action reported for pgdt-api")
+    g.add_argument("--web", required=True, help="the manifest digest build-push-action reported for pgdt-web")
+    g.add_argument("--out", required=True, help=f"the file the record is written to ({PUBLISHED_FILE}, uploaded as the artifact {PUBLISHED_ARTIFACT})")
+    g.add_argument("--run", default="", help="the workflow run's URL, kept in the record")
+    g.add_argument("--summary", default="", help="a file the table is appended to (the job summary)")
     a = ap.parse_args(argv)
     try:
+        if a.cmd == "published":
+            rec = published_record(a.sha, {"pgdt-api": a.api, "pgdt-web": a.web}, a.run)
+            out = pathlib.Path(a.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes((json.dumps(rec, indent=1, sort_keys=True) + NL).encode("utf-8"))
+            if a.summary:
+                with open(a.summary, "a", encoding="utf-8") as f:
+                    f.write(published_summary(rec))
+            log(f"recorded {out.name}: " + ", ".join(e["ref"] for e in rec["images"].values()))
+            return 0
         if a.cmd == "prepare":
             lines = [f"{k}={v}" for k, v in prepare_inputs(a.glyphs).items()]
             print(NL.join(lines), flush=True)

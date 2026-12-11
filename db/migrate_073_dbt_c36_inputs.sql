@@ -151,9 +151,13 @@ BEGIN
     RAISE EXCEPTION 'migrate_073: dbt_runner can read tables on the validation firewall: %', bad;
   END IF;
 
-  -- and still no USAGE on the schemas it must not touch (a schema a migration opened by name is left out: lab_data since 047, by SELECT on three relations)
+  -- and still no USAGE on the schemas it must not touch (a schema a migration opened by name is left out: lab_data since 047, by SELECT on three relations).
+  -- A schema that does not exist grants nothing: the warehouse of record has no proprietary since the NDA data left (#728), and has_schema_privilege
+  -- raises on a missing name, so the CASE asks it only of a schema that exists (#552)
   SELECT string_agg(s, ', ') INTO bad FROM (VALUES ('validation'), ('proprietary'), ('raw_data'), ('lab_data')) v(s)
-   WHERE s NOT IN ('lab_data') AND (has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE'));
+   WHERE s NOT IN ('lab_data')
+     AND CASE WHEN to_regnamespace(s) IS NULL THEN false
+              ELSE has_schema_privilege('dbt_runner', s, 'USAGE') OR has_schema_privilege('dbt_runner', s, 'CREATE') END;
   IF bad IS NOT NULL THEN
     RAISE EXCEPTION 'migrate_073: dbt_runner has a privilege on a schema it must not touch: %', bad;
   END IF;

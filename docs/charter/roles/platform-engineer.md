@@ -52,7 +52,7 @@ estimation scientist or as items of `docs/ROADMAP.md`.
 
 ## 6. Definition of done
 
-- **A migration**: applied through `db/apply_migrations.py` and recorded; its header
+- **A migration**: applied by Flyway (`db/flyway/migrate.py`, the release step) and recorded in its history; its header
   says how to reverse it; the contracts pass; `governance/golden.py --check` is
   bit-exact.
 - **A batch of the DAO migration**: each converted module leaves both debt ledgers;

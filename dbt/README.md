@@ -195,3 +195,13 @@ The charter limits what dbt writes; the grants limit what it reads.
    The migration takes its table list from `grants.yml` and ends by asserting the `no_access`
    schemas yield no privilege (`has_schema_privilege(...)` false).
    Revoke the PUBLIC default on `dbt_dev` and `dbt_prod` too, so no other role reads a model built there by accident.
+
+   **The layer role.** Since `db/migrate_079_transform_layer.sql` (decision 0065) the privileges
+   `grants.yml` lists are held by `pgdt_transform`, the transform layer's NOLOGIN group role
+   (`layer_role` in the file), and not by `dbt_runner` itself. `dbt_runner` joins it `WITH INHERIT TRUE`,
+   so it reads through the layer role without `SET ROLE` although it is NOINHERIT, and it is the
+   layer role's only member. What stays on `dbt_runner`: ownership of `dbt_dev` and `dbt_prod` (and of
+   every model built there), the login, the connection limit, the statement timeout and the row policy
+   of migration 048. What dbt may read is unchanged: the migration compares everything `dbt_runner`
+   can do before and after the move, and asserts that it can read exactly what `grants.yml` declares.
+   A later grant for dbt goes to `pgdt_transform`, never to `dbt_runner`.

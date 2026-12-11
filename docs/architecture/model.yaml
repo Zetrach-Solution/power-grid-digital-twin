@@ -303,8 +303,8 @@ environments:
                 description: "release_up.sh lan up: compose.lan.yaml, env/lan.env"}
   prod_release: {name: Release images by digest, tag: "Container: pgdt-web, pgdt-api", status: planned, slice: 4,
                  description: "the digest staging served, never rebuilt"}
-  migration_step: {name: Migration step, tag: "apply_migrations.py, apply_pub.py", status: planned, slice: 6,
-                   description: versioned; expand only; ledger with sha256}
+  migration_step: {name: Migration step, tag: "Flyway: db/flyway/migrate.py", slice: 6,
+                   description: versioned; expand only; Flyway's history}
   prod_pub: {name: "Prod's own pgdt_pub", tag: restored from the sealed snapshot, shape: cylinder, status: planned, slice: 8,
              description: "cost: a second copy, a restore per release"}
 
@@ -544,14 +544,16 @@ deployment:
 host_jobs:
   # The four ESI timers pgdt-warehouse-pitr-* (decision 0062) run on the account pgdt-svc, not on the Windows host, so they are listed in
   # `tasks` and add nothing to the drawn line. The check unit, the restore drill and pgdt-svc's three backups each ping their own -svc check;
-  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). The WSL warehouse and
-  # Airflow database backups' checks are retired (the free plan's check limit).
+  # the full, diff and incr backups ping none, their outcome judged by the check unit (warehouse-pitr-check-svc). pgdt-prd's Keycloak and
+  # publication backups and its off-site copy ping their own -prd checks, which take the -wsl checks' slots when #468 makes pgdt-prd the
+  # serving site or at #744, whichever comes first. Until then the WSL Keycloak, publication and off-site timers ping their -wsl checks,
+  # kept outside CHECKS; the WSL warehouse and Airflow database backups' checks are retired (the free plan's check limit).
   backups:
     line: "seal 02:30; backups, WSL timers 01:45, 02:00, 02:50, 03:15"
     tasks: [PGDT_SealBackups, Keycloak backup WSL timer, warehouse backup WSL timer, pub backup WSL timer, Airflow database backup WSL timer,
             off-site copy WSL timer, pgdt-warehouse-pitr-full (ESI), pgdt-warehouse-pitr-diff (ESI), pgdt-warehouse-pitr-incr (ESI),
             pgdt-warehouse-pitr-check (ESI)]
-    checks: [keycloak-backup-wsl, seal-backups, pub-backup-wsl, offsite-backup-wsl,
+    checks: [keycloak-backup-prd, seal-backups, pub-backup-prd, offsite-backup-prd,
              warehouse-backup-svc, airflow-db-backup-svc, offsite-backup-svc, warehouse-pitr-check-svc, restore-drill-svc]
   housekeeping:
     line: "retention 03:40"
@@ -682,7 +684,8 @@ concerns:
       - {path: db/dev_database_init/, extends: db/archive_warehouse.py}
       - {path: db/e13_freeze.py, extends: db/archive_warehouse.py}
       - {path: db/pgbackrest/, decision: "0062"}
-    owns: "one encrypted, verified archive per store per night, its off-site copy (db/archive_offsite.py: the newest encrypted archive of each store to the project lead's OneDrive with rclone, the ruling of 2026-12-01, decision 0054), the development database on ESI (db/dev_database.py with its init files db/dev_database_init/, reached only as `archive_warehouse.py devdb`: the warehouse's allowed schemas dumped by archive_warehouse.py's own dump, restored into a checked container on the ESI server), the Windows warehouse's freeze at T0 when the warehouse of record moves to ESI (db/e13_freeze.py, reached only as `archive_warehouse.py freeze`, to-do E13: read-only by default, dbt_runner NOLOGIN, undone exactly), and WAL archiving and point-in-time recovery of the warehouse of record on ESI with pgBackRest (db/pgbackrest/: the image layer and its configuration, decision 0062; the container is swapped by `archive_warehouse.py record upgrade` and put back with --undo; the repository is a local named volume, retention is the tool's own, and the nightly 7-Zip dump stays as the off-site feed), and the drill that restores it (db/pub/restore_drill.py: the publication database's archive, with --keycloak a Keycloak PostgreSQL archive, and with --pgbackrest a point-in-time restore of the warehouse of record, each into a labelled throwaway; db/archive_warehouse.py also takes Airflow's metadata database, the container pgdt_airflow_db); governance/check_backup_fresh.py judges freshness; the gateway Keycloak's backup (db/archive_keycloak.py, admitted by decision 0052), encrypted with the backups' key, nightly for the members' site by the WSL timer pgdt-keycloak-backup-wsl and by hand before a gateway change, both under one retention (decision 0053, amending 0052 point 6)"
+      - {path: db/restic_store.py, decision: "0071"}
+    owns: "one encrypted, verified archive per store per night, its off-site copy (db/archive_offsite.py: the newest encrypted archive of each store to the project lead's OneDrive with rclone, the ruling of 2026-12-01, decision 0054), the development database on ESI (db/dev_database.py with its init files db/dev_database_init/, reached only as `archive_warehouse.py devdb`: the warehouse's allowed schemas dumped by archive_warehouse.py's own dump, restored into a checked container on the ESI server), the Windows warehouse's freeze at T0 when the warehouse of record moves to ESI (db/e13_freeze.py, reached only as `archive_warehouse.py freeze`, to-do E13: read-only by default, dbt_runner NOLOGIN, undone exactly), and WAL archiving and point-in-time recovery of the warehouse of record on ESI with pgBackRest (db/pgbackrest/: the image layer and its configuration, decision 0062; the container is swapped by `archive_warehouse.py record upgrade` and put back with --undo; the repository is a local named volume, retention is the tool's own, and the nightly 7-Zip dump stays as the off-site feed), restic for the small stores (db/restic_store.py, decision 0071: one local repository per account, ~/pgdt/backups/restic, each store's dump streamed in by `archive_warehouse.py restic <kind>`, the tool's own forget policy and a weekly `check`; piloted on Airflow's metadata database), and the drill that restores it (db/pub/restore_drill.py: the publication database's archive, with --keycloak a Keycloak PostgreSQL archive, with --pgbackrest a point-in-time restore of the warehouse of record, and with --restic a small store's newest restic snapshot, each into a labelled throwaway; db/archive_warehouse.py also takes Airflow's metadata database, the container pgdt_airflow_db); governance/check_backup_fresh.py judges freshness; the gateway Keycloak's backup (db/archive_keycloak.py, admitted by decision 0052), encrypted with the backups' key, nightly for the members' site by the WSL timer pgdt-keycloak-backup-wsl and by hand before a gateway change, both under one retention (decision 0053, amending 0052 point 6)"
     check: auto
     allow:
       - path: db/pub/make_snapshot.py
@@ -921,8 +924,8 @@ concerns:
       ring: trial
       replaces: [governance/watchdog.py]
       row: "E28"
-    canonical: [{path: docs/decisions/0058-a-metrics-store-for-diagnosis.md, decision: "0058"}, {path: dt/api/telemetry.py, decision: "0058"}]
-    owns: "OpenTelemetry to the one Prometheus store (decision 0058): the API's request metrics in dt/api/telemetry.py (OTLP over HTTP, off unless OTEL_EXPORTER_OTLP_ENDPOINT is set, the attribute allowlist applied in the SDK), and the collectors and the store under conf/observability/, which arrives in a later slice and joins the canonical entries when it lands; OTLP over a Unix socket to a gateway collector, an attribute allowlist in each account; Grafana is allowed as the diagnosis surface, and nothing else reads the store for a verdict: the SLO verdict stays a metadata.check_result row and Healthchecks.io the only alert channel"
+    canonical: [{path: docs/decisions/0058-a-metrics-store-for-diagnosis.md, decision: "0058"}, {path: dt/api/telemetry.py, decision: "0058"}, {path: conf/observability/, decision: "0058"}]
+    owns: "OpenTelemetry to the one Prometheus store (decision 0058): the API's request metrics in dt/api/telemetry.py (OTLP over HTTP, off unless OTEL_EXPORTER_OTLP_ENDPOINT is set, the attribute allowlist applied in the SDK), and the store and its gateway collector under conf/observability/ (Prometheus's configuration and rules, the collector's, the web config's template), run by the units pgdt-prometheus and pgdt-otelcol of the data platform account pgdt-svc; OTLP over a Unix socket to the gateway collector, an attribute allowlist in each account; Grafana is allowed as the diagnosis surface, and nothing else reads the store for a verdict: the SLO verdict stays a metadata.check_result row and Healthchecks.io the only alert channel"
     check: manual
     allow: []
     elsewhere:
@@ -1057,9 +1060,9 @@ concerns:
     target:
       tool: "Flyway"
       ring: trial
-      replaces: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py]      # decision 0064: a CI job applies them as pgdt_migrator
+      replaces: none      # decision 0064: a CI job applies them as pgdt_migrator; the hand-written runners retired with #553
       row: "S2"
-    canonical: [db/apply_migrations.py, db/migration_txn.py, db/pub/apply_pub.py, {path: db/flyway/, decision: "0064"}]
+    canonical: [{path: db/flyway/, decision: "0064"}]
     owns: "the ordered, transactional application of the migrations of the warehouse and of pgdt_pub"
     check: manual
     allow: []
@@ -1244,21 +1247,23 @@ names:
     readers: >-
       Material for the professor is composed in Japanese (decision 0025): the professor is a reader, not a name in the system.
     # Records never rewritten for a name; the scan does not count them (NAMING_EXEMPT in governance/lint_ratchet.py, with any archive folder).
-    paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "contracts/CHANGELOG.md",
-            "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
+    paths: ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**", "docs/decisions/**", "docs/changelog/**", "changelog.d/**",
+            "contracts/CHANGELOG.md", "docs/incidents.md", "docs/knowledge/**", "output/**", "artifacts/**", "data/**"]
   new:
     # Names that do not exist yet and enter here before code or a document uses them. Fields: name; kind; note. The name is never renamed;
     # an entry moves to the section that holds it once the object exists everywhere.
     - {name: pgdt_migrator, kind: database role,
        note: "the migration role of decision 0064: it applies merged migrations from a GitHub Actions job and owns the application schemas; not a superuser, with CREATEROLE"}
     - {name: pgdt_engine, kind: database role,
-       note: "the production engine's own login role of decision 0065: no rights on validation or the examiner statistics, except TEPCO's rows it calibrates on, through a row-level policy; joins no layer role"}
+       note: "the published estimate's own login role (decision 0065, as 0075 amends it; db/migrate_080): reads the relations its code reads, writes lab_data.estimated_demand, lab_data.estimation_run and the two run-registry logs, creates nothing; all-rows policies where row security needs one; joins no layer role; connects over the DSN in PGDT_ENGINE_DSN_FILE"}
     - {name: pgdt_ingest, kind: database role,
        note: "the ingest layer's NOLOGIN group role of decision 0065; member: pgdt_platform"}
     - {name: pgdt_transform, kind: database role,
        note: "the transform layer's NOLOGIN group role of decision 0065; member: dbt_runner"}
     - {name: pgdt_read, kind: database role,
        note: "the read-only layer's NOLOGIN group role of decision 0065; member: pgdt_ci_ro"}
+    - {name: changelog.d, kind: folder,
+       note: "the changelog fragments of decision 0072, one folder per product (changelog.d/<product>/) with its towncrier.toml, and the release entry's template"}
   forbidden:
     # Names that appear nowhere in the tree, in any case: not in a file, not in a path, not here (the project lead's ruling of 2026-12-03, before
     # the publication freeze). Each is held as its length in characters and the sha256 of its lowercase UTF-8 text; governance/lint_ratchet.py

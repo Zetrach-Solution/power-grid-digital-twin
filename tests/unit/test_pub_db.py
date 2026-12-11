@@ -245,23 +245,18 @@ def test_the_apply_tool_serves_only_a_container_named_pgdt_pub_and_orders_the_ve
     assert [apply_pub.version_of(p) for p in apply_pub.files()] == ["pub_001", "pub_002", "pub_003", "pub_004", "pub_005", "pub_006", "pub_007", "pub_008", "pub_009", "pub_010", "pub_011", "pub_012"]
 
 
-def test_apply_refuses_without_the_opt_in_before_it_reaches_the_container(monkeypatch):
+def test_the_library_applies_nothing_flyway_does(monkeypatch):
+    # #553: --apply and the recording of a version left with the hand-written runners; the report reads only
+    assert not hasattr(apply_pub, "migration_input")
     monkeypatch.setenv("DT_PUB_CONTAINER", "pgdt_pub_rehearsal")
-    monkeypatch.delenv("ALLOW_DB_WRITE", raising=False)
     monkeypatch.setattr(apply_pub, "psql", lambda *a, **k: pytest.fail("the container was reached"))
-    with pytest.raises(SystemExit, match="ALLOW_DB_WRITE"):
-        apply_pub.main(["--apply"])
-    monkeypatch.setenv("ALLOW_DB_WRITE", "0")
-    with pytest.raises(SystemExit, match="ALLOW_DB_WRITE"):
-        apply_pub.main(["--apply"])
+    with pytest.raises(SystemExit):
+        apply_pub.main(["--apply"])                                    # argparse refuses an option it no longer has
+    monkeypatch.setattr(apply_pub, "applied", lambda name: {})        # nothing recorded: every file is "not applied", and none is run
+    assert apply_pub.main(["--status"]) == 0
 
 
-def test_each_migration_runs_with_its_own_record_in_one_transaction_so_a_failure_leaves_neither(monkeypatch):
-    path = apply_pub.files()[1]
-    raw = apply_pub.migration_input(path)
-    assert raw.startswith(path.read_bytes())
-    tail = raw[len(path.read_bytes()):].decode("utf-8")
-    assert tail.strip().startswith("INSERT INTO metadata.schema_migrations") and "'pub_002'" in tail and apply_pub.sha256(path) in tail
+def test_psql_runs_stdin_in_one_transaction_only_when_asked(monkeypatch):
     seen = []
 
     class Done:

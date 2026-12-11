@@ -16,14 +16,53 @@ exp_estimation, the estimate included, except appending its run registrations
 (APPENDS, below). Reading truth is allowed.
 
 Each probe is (what, expect, sql). "ok" passes when the statement succeeds;
-"denied" passes only on "permission denied", so a probe that breaks for any other
-reason fails. Every statement runs inside BEGIN ... ROLLBACK and leaves nothing.
+"denied" passes only on "permission denied", or on "must be owner of" for a statement
+only an owner may run (COMMENT ON), so a probe that breaks for any other reason fails.
+Every statement runs inside BEGIN ... ROLLBACK and leaves nothing.
+
+pgdt_engine (db/migrate_080) is the estimate's own login: its probes run only once the
+role exists, and are skipped, loudly, until then.
 """
 
 import re
 import uuid
 
+from psycopg import sql as _sql
+
+# The estimates schema by the one constant that writes its physical name (dt/db/client.py): the engine's probes below name it through this.
+from dt.db.client import ESTIMATES_SCHEMA as ESTIMATES
+
+
+def _on_estimates(template):
+    """One probe on the estimates schema: each `{s}` in `template` is ESTIMATES, composed as a quoted identifier by psycopg.sql."""
+    return _sql.SQL(template).format(s=_sql.Identifier(ESTIMATES)).as_string(None)
+
+
 EST, PLAT = "pgdt_estimation", "pgdt_platform"
+CI_RO = "pgdt_ci_ro"
+# The published estimate's login (db/migrate_080): reads what the estimate reads, writes the estimate, its run records and the run registry,
+# creates nothing, and joins no layer role. It exists once migrate_080 is applied; until then its probes are skipped, loudly, as the grid's are.
+ENGINE = "pgdt_engine"
+ENGINE_PRESENT_SQL = "SELECT to_regrole('pgdt_engine') IS NOT NULL"
+
+# Decision 0065: a login role holds its privileges through its layer's NOLOGIN group role, which it joins with INHERIT (db/migrate_078). The
+# login role itself holds no table privilege of its own; what it owns is its own, and is not a grant.
+LAYERS = {PLAT: "pgdt_ingest", CI_RO: "pgdt_read"}
+
+
+# Every relation and column on which a login role of LAYERS holds a privilege granted to it directly rather than through its layer role:
+# 'role:schema.table' or 'role:schema.table.column' per object, space-separated, or '' when clean. An owner's own entries are its rights, not
+# grants, and are not listed. A role that does not exist is an error, never an empty answer. A constant: the roles are LAYERS' keys, and a
+# test holds the two equal.
+DIRECT_GRANTS_SQL = """SELECT coalesce(string_agg(DISTINCT obj, ' ' ORDER BY obj), '') FROM (
+        SELECT x.grantee::regrole::text || ':' || n.nspname || '.' || c.relname AS obj
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) x
+         WHERE x.grantee IN ('pgdt_platform'::regrole, 'pgdt_ci_ro'::regrole) AND x.grantee <> c.relowner
+        UNION ALL
+        SELECT x.grantee::regrole::text || ':' || n.nspname || '.' || c.relname || '.' || a.attname
+          FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(a.attacl) x
+         WHERE x.grantee IN ('pgdt_platform'::regrole, 'pgdt_ci_ro'::regrole) AND x.grantee <> c.relowner
+           AND a.attnum > 0 AND NOT a.attisdropped) s"""
 
 # The schemas each role reads. A grant says a role may read a table; row-level
 # security can still show it no rows at all, without an error. On 2026-09-11 both
@@ -34,6 +73,8 @@ READS = {
     EST: ("canonical", "grid", "lab_data", "public_data", "validation"),
     PLAT: ("canonical", "grid", "lab_data", "metadata", "public_data", "raw_data", "release",
            "staging", "validation"),
+    # the row-secured tables it reads (estimation_run, substation_master) are in the estimates schema; it reads canonical and public_data too
+    ENGINE: (ESTIMATES,),
 }
 
 # The only writes outside exp_estimation a role may hold: INSERT, and nothing else,
@@ -49,12 +90,26 @@ APPENDS = {EST: ("lab_data.run_registration", "lab_data.run_input")}
 # writer, and stray_writes_sql() below already lists any other writer in every schema.
 # Probes name their columns and never SELECT *: after an h3-pg rollback SELECT * on grid.cell_500m
 # fails outright (db/Dockerfile).
-GRID_PRESENT_SQL = "SELECT to_regclass('grid.cell_500m') IS NOT NULL AND to_regclass('grid.crosswalk_substation') IS NOT NULL"
+# It reads the catalogue, never to_regclass(): to_regclass needs USAGE on the schema, so a role that does not read the grid (pgdt_engine)
+# got "permission denied for schema grid" there, and the agent side stopped before any of its probes ran (#559, 2026-12-11).
+GRID_PRESENT_SQL = ("SELECT count(*) = 2 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = 'grid' AND c.relname IN ('cell_500m', 'crosswalk_substation')")
 _GRID_REF = re.compile(r"\bgrid\.")
 
 
 def needs_grid(sql):
     return bool(_GRID_REF.search(sql))
+
+
+# The research schema exp_estimation is not created on the ESI warehouse of record; it lives on the frozen copy (RUNBOOK, "Freezing the
+# Windows warehouse"). A probe that names it is skipped, loudly, where the schema is absent, as the grid's are (#842). The catalogue again,
+# so that no role needs USAGE to ask.
+EXP_PRESENT_SQL = "SELECT count(*) = 1 FROM pg_catalog.pg_namespace n WHERE n.nspname = 'exp_estimation'"
+_EXP_REF = re.compile(r"\bexp_estimation\.")
+
+
+def needs_exp(sql):
+    return bool(_EXP_REF.search(sql))
 
 
 GRID_PROBES = [
@@ -182,6 +237,32 @@ PROBES = {
         ("cannot promote a champion", "denied",
          "INSERT INTO lab_data.champion SELECT * FROM lab_data.champion WHERE false;"),
     ],
+    ENGINE: [
+        # the roster, not canonical.substation_pv: migrate_070's header lists every code reader of that name, and a probe is not one
+        ("reads an input of the estimate", "ok",
+         "SELECT count(*) FROM (SELECT 1 FROM canonical.haihen_roster LIMIT 1) s;"),
+        ("reads the register through its row policy", "ok",
+         _on_estimates("SELECT count(*) FROM (SELECT 1 FROM {s}.substation_master LIMIT 1) s;")),
+        ("deletes from the estimate", "ok",
+         _on_estimates("DELETE FROM {s}.estimated_demand WHERE false;")),
+        ("inserts into the estimate", "ok",
+         _on_estimates("INSERT INTO {s}.estimated_demand SELECT * FROM {s}.estimated_demand WHERE false;")),
+        ("appends a run registration", "ok",
+         _on_estimates("INSERT INTO {s}.run_registration SELECT * FROM {s}.run_registration WHERE false;")),
+        ("writes a run record", "ok",
+         _on_estimates("UPDATE {s}.estimation_run SET notes = notes WHERE false;")),
+        # tables, not views: an insert into a view that cannot be updated fails for that reason before any privilege is checked
+        ("cannot write canonical", "denied",
+         "INSERT INTO canonical.correction_log SELECT * FROM canonical.correction_log WHERE false;"),
+        ("cannot write public_data", "denied",
+         "INSERT INTO public_data.area_demand_by_voltage SELECT * FROM public_data.area_demand_by_voltage WHERE false;"),
+        ("cannot create a table in the estimates schema", "denied",
+         _on_estimates("CREATE TABLE {s}._probe(x int);")),
+        ("cannot comment on the estimate (only its owner can)", "denied",
+         _on_estimates("COMMENT ON TABLE {s}.estimated_demand IS 'probe';")),
+        ("cannot promote a champion", "denied",
+         _on_estimates("INSERT INTO {s}.champion SELECT * FROM {s}.champion WHERE false;")),
+    ],
 }
 
 for _role in (EST, PLAT):
@@ -190,5 +271,5 @@ for _role in (EST, PLAT):
 # Every probe that creates a table names it `_probe`, and two sessions running the checkers at once would
 # contend for that one name. Each process gets its own, so two runs cannot collide (IWA-150, criterion 1).
 PROBE = "_probe_" + uuid.uuid4().hex[:8]
-for _role in (EST, PLAT):
+for _role in (EST, PLAT, ENGINE):
     PROBES[_role] = [(what, expect, sql.replace("._probe", "." + PROBE)) for what, expect, sql in PROBES[_role]]

@@ -200,8 +200,12 @@ wsl_timers:
   publication backup:
     schedule: daily 02:50, Persistent=true (a missed run starts when the account's systemd next runs)
     command: db/pub/archive_pub.py, the WSL clone's copy, with the Healthchecks start and end pings in the unit (ExecStartPre, ExecStopPost)
-    healthchecks: [pub-backup-wsl]
+    healthchecks: []
     enabled: true
+    # Its check pub-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while this
+    # timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd the
+    # serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' pub-backup-prd (RUNBOOK, "The
+    # outside dead-man switch (Healthchecks.io)", The free plan's limit).
     units:
       pgdt-pub-backup-wsl.service: |
         [Unit]
@@ -267,8 +271,12 @@ wsl_timers:
   Keycloak backup:
     schedule: daily 01:45, Persistent=true (a missed run starts when the account's systemd next runs)
     command: db/archive_keycloak.py lan, the WSL clone's copy, pinging the check itself (--healthcheck)
-    healthchecks: [keycloak-backup-wsl]
+    healthchecks: []
     enabled: true
+    # Its check keycloak-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # this timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd
+    # the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' keycloak-backup-prd (RUNBOOK,
+    # "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # The WSL account's DT_KEYCLOAK_BACKUP_DIR is a folder of its own, never the Windows account's (which holds the backups taken by hand
     # before a gateway change). The helper container is named by each run's own start second. A run signs in to the admin API of the one
     # Keycloak container and removes its cached session when it ends; 01:45 and its 15-minute limit end it before the warehouse backup's 02:00.
@@ -345,16 +353,19 @@ wsl_timers:
   off-site copy:
     schedule: daily 04:00, Persistent=true (a missed run starts when the account's systemd next runs)
     command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, pinging the check itself (--healthcheck)
-    healthchecks: [offsite-backup-wsl]
+    healthchecks: []
     enabled: true
+    # Its check offsite-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # this timer copies the serving site's backups (liveness_ping.WSL_UNTIL_EXIT): a live copy's failure must still alarm. When #468 makes
+    # pgdt-prd the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' offsite-backup-prd
+    # (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # Since to-do E13's cut-over the kinds are split by host, each kind with one writer on the remote: this account's host env file sets
     # PGDT_OFFSITE_KINDS=pub,keycloak, and svc_host_timers' off-site copy copies warehouse and airflow.
     # The newest encrypted archive of each backup above goes to the project lead's OneDrive (the ruling of 2026-12-01, gap S4, decision 0054;
     # RUNBOOK, "Off-site copy (OneDrive)"). 04:00 follows the seal (02:30) and the last backup (the Airflow database's, 03:15, ended by its
     # 30-minute limit). The script reads the backup folders and its own settings from the account's host env file through dt/paths.py, as
     # the backups do, so the unit sets only the state folder, where the ping URL file is. It writes nothing locally but its log, beside the
-    # warehouse backup's. The 3-hour limit is the first night's upload of every kind whole over a slow line; the check's grace is longer
-    # (orchestration/healthchecks_sync.py GRACE), so a killed run alarms as a failed one.
+    # warehouse backup's. The 3-hour limit is the first night's upload of every kind whole over a slow line.
     units:
       pgdt-offsite-backup-wsl.service: |
         [Unit]
@@ -419,19 +430,20 @@ wsl_timers:
 user_host_timers:
   Docker hygiene:
     schedule: daily 04:30 Tokyo time, up to 30 minutes later at random, Persistent=true
-    command: python3 -m orchestration.docker_hygiene (orchestration/docker_hygiene/prune.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); dangling images and named images nothing keeps, each older than 24 hours, then the build cache down to 20 GB
+    command: python3 -m orchestration.docker_hygiene (orchestration/docker_hygiene/prune.py), the clone ~/pgdt/repo's copy, with the host's own Python 3 (standard library only); dangling images and named images nothing keeps, each older than 24 hours, then the build cache down to 20 GB, then a report (no removal) of dangling anonymous volumes older than 24 hours
     healthchecks: []
     enabled: true
     # The retention of the account's Docker stores, one line per image removed or kept in the unit's journal. A named image goes only when no
     # container uses it and the keep list does not name it: the runner image's latest and prev, every image and digest the compose files,
     # Dockerfiles and these units name (the development database's image among them), every recorded digest of RUNBOOK, "Images are built
     # once per merge", which no prune may remove, and every digest of a staging or production deploy log. A source it cannot read keeps
-    # every named image and fails the unit. Never a volume, never `system prune`, never --all or --force. --max-used-space is buildx's budget
-    # for the build cache (it replaced --keep-storage).
+    # every named image and fails the unit. Never a volume, never `system prune`, never --all or --force: the dangling anonymous volumes
+    # older than 24 hours (a throwaway removed without --rm or rm -v) are only reported, and a report that lists any fails the unit, so a
+    # person reads it and deletes them. --max-used-space is buildx's budget for the build cache (it replaced --keep-storage).
     units:
       pgdt-docker-hygiene.service: |
         [Unit]
-        Description=PGDT Docker hygiene: dangling and unkept named images older than 24 hours removed, the build cache down to 20 GB
+        Description=PGDT Docker hygiene: dangling and unkept named images older than 24 hours removed, the build cache down to 20 GB, stale anonymous volumes reported
         After=docker.service
 
         [Service]
@@ -655,7 +667,7 @@ user_host_services:
 # same change; the WSL warehouse backup stays, for the frozen Windows copy. The four pgdt-warehouse-pitr timers (pgBackRest, decision
 # 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
 # one run by hand. Each backup unit, the pgBackRest check unit and the drill unit pings its Healthchecks check (the `-svc` checks of
-# orchestration/healthchecks_sync.py) as pgdt-pub-backup-wsl does: start before the run (ExecStartPre, `-` so a failed ping never stops it),
+# orchestration/healthchecks_sync.py) from its unit: start before the run (ExecStartPre, `-` so a failed ping never stops it),
 # then success or fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). Each job class has its own check, so a success of one job
 # never clears another job's failure: the three backups, the pgBackRest repository (warehouse-pitr-check-svc) and the drill
 # (restore-drill-svc). The full, diff and incr backups ping nothing: their outcome is monitored, not each run. The hourly check unit's
@@ -941,18 +953,84 @@ svc_host_timers:
 
         [Install]
         WantedBy=timers.target
+  Airflow database restic backup:
+    schedule: daily 03:45 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py restic airflow (db/restic_store.py, decision 0071), the clone ~/pgdt/repo's copy; pg_dump of pgdt_airflow_db streamed into the account's restic repository ~/pgdt/backups/restic, then forget --keep-daily 7 --keep-monthly 12 --prune; the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
+    healthchecks: []
+    enabled: false
+    # The pilot of restic for the small stores, beside the 7-Zip run of 03:15 (whose 30-minute limit ends it before 03:45), which stays the
+    # backup of record until two clean monthly drills (RUNBOOK, "restic for the small stores"). Written disabled: the Lead enables it after the
+    # first run by hand, which makes the repository. No Healthchecks check of its own: the free plan's 20 are all in use, and a failed run
+    # ends the unit failed, which `systemctl --user --failed` and the next `check_backup_fresh.py --restic airflow` show.
+    units:
+      pgdt-airflow-db-restic.service: |
+        [Unit]
+        Description=PGDT Airflow metadata database into the restic repository (writes only ~/pgdt/backups/restic)
+        After=docker.service pgdt-airflow-db.service
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py restic airflow --log %h/pgdt/logs/restic_airflow.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=30min
+      pgdt-airflow-db-restic.timer: |
+        [Unit]
+        Description=PGDT Airflow metadata database into the restic repository, daily 03:45 Tokyo time
+
+        [Timer]
+        OnCalendar=*-*-* 03:45:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=10s
+
+        [Install]
+        WantedBy=timers.target
+  restic check:
+    schedule: weekly, Sunday 05:00 Tokyo time, Persistent=true
+    command: db/archive_warehouse.py restic check (db/restic_store.py, decision 0071), the clone ~/pgdt/repo's copy; restic check --read-data-subset=10% of the account's restic repository
+    healthchecks: []
+    enabled: false
+    # The repository's own integrity check: its structure, and a tenth of its data read back and verified each week. Written disabled with
+    # the backup above, and with no Healthchecks check for the same reason; a failed check ends the unit failed.
+    units:
+      pgdt-restic-check.service: |
+        [Unit]
+        Description=PGDT restic repository check, a tenth of the data read back (reads only ~/pgdt/backups/restic)
+
+        [Service]
+        Type=oneshot
+        WorkingDirectory=%h/pgdt/repo
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py restic check --log %h/pgdt/logs/restic_check.log
+        Nice=10
+        IOSchedulingClass=idle
+        TimeoutStartSec=6h
+      pgdt-restic-check.timer: |
+        [Unit]
+        Description=PGDT restic repository check, Sunday 05:00 Tokyo time
+
+        [Timer]
+        OnCalendar=Sun *-*-* 05:00:00 Asia/Tokyo
+        Persistent=true
+        AccuracySec=1min
+
+        [Install]
+        WantedBy=timers.target
 
 # Long-running services of the data platform account pgdt-svc: each unit's text whole, with no placeholder, as user_host_services. The installer
 # writes each file and reloads systemd, and never enables or starts one (RUNBOOK, "The data platform on ESI", has the step for each).
-# pgdt-mlflow.service is written and never enabled: MLflow on this account waits for its own decision.
+# pgdt-mlflow.service is written and never enabled: MLflow on this account waits for its own decision. The metrics store and the gateway
+# collector (decision 0058, E28) are written disabled too: the operator enables them once their binaries and the web config file are in place.
 svc_host_services:
   warehouse of record:
     command: docker start -a pgdt-db, the container `archive_warehouse.py record restore` made on this account (db/dev_database.py, the profile record; the warehouse's allowed schemas, all but the withheld archive and exp_estimation, on 127.0.0.1:15432 and the docker network pgdt-svc); docker stop on stop (RUNBOOK, "Warehouse of record on ESI")
     # The container has no restart policy: this unit is what starts it after a restart of the server. No run of db/dev_database.py stops,
     # replaces or swaps it, and this unit neither makes nor removes it: the profile record is the container's one definition (its port,
     # network, volume and server settings). The stop allows the warehouse's own 15 minutes (docker-compose.yml, stop_grace_period) for the
-    # shutdown checkpoint of 16 GB of shared buffers. Code reaches it with `docker exec` (dt/db); dbt, over TCP as dbt_runner alone, on
-    # 127.0.0.1:15432.
+    # shutdown checkpoint of 16 GB of shared buffers. Code reaches it with `docker exec` (dt/db); over TCP on 127.0.0.1:15432, dbt as
+    # dbt_runner, Flyway as pgdt_migrator and the published estimate as pgdt_engine (db/migrate_080), and no other role.
     units:
       pgdt-db.service: |
         [Unit]
@@ -1043,6 +1121,55 @@ svc_host_services:
 
         [Install]
         WantedBy=default.target
+  metrics store:
+    command: Prometheus 3 (~/.local/lib/pgdt/prometheus, install_user_env.sh --role svc) with conf/observability/prometheus.yml and rules.yaml, on 127.0.0.1:19090 behind the login of the host setting PGDT_PROMETHEUS_WEB_CONFIG's file, its OTLP receiver on, its data in ~/pgdt/prometheus for 35 days or 10 GB (decision 0058); written, enabled by hand
+    # Native binaries, no container: neither unit needs Docker. The start links prometheus.yml and rules.yaml of the clone into the web config
+    # file's folder, so that the relative client.password of prometheus.yml (the store's scrape of itself) is read there, and a reload
+    # (SIGHUP) reads the clone's rules again. A missing web config file stops the start: the store never runs without its login. `$$` is
+    # systemd's literal dollar: the shell expands those. RUNBOOK, "Observability on ESI (decision 0058)".
+    units:
+      pgdt-prometheus.service: |
+        [Unit]
+        Description=PGDT metrics store: Prometheus on 127.0.0.1:19090 behind a login, its OTLP receiver on, 35 days or 10 GB (decision 0058)
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        ExecStartPre=/bin/bash -c '. conf/deploy/host_env.sh; web="$$(pgdt_setting PGDT_PROMETHEUS_WEB_CONFIG)"; if [ ! -f "$$web" ]; then echo "pgdt-prometheus: the host setting PGDT_PROMETHEUS_WEB_CONFIG names no file" >&2; exit 1; fi; dir="$$(dirname "$$web")"; ln -sfn %h/pgdt/repo/conf/observability/prometheus.yml "$$dir/prometheus.yml"; ln -sfn %h/pgdt/repo/conf/observability/rules.yaml "$$dir/rules.yaml"; mkdir -p %h/pgdt/prometheus'
+        ExecStart=/bin/bash -c '. conf/deploy/host_env.sh; web="$$(pgdt_setting PGDT_PROMETHEUS_WEB_CONFIG)"; exec %h/.local/lib/pgdt/prometheus/prometheus --config.file="$$(dirname "$$web")/prometheus.yml" --web.config.file="$$web" --web.listen-address=127.0.0.1:19090 --web.enable-otlp-receiver --storage.tsdb.path=%h/pgdt/prometheus --storage.tsdb.retention.time=35d --storage.tsdb.retention.size=10GB'
+        ExecReload=/bin/kill -HUP $MAINPID
+        MemoryMax=1G
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=120
+
+        [Install]
+        WantedBy=default.target
+  gateway collector:
+    command: OpenTelemetry Collector Contrib (~/.local/lib/pgdt/otelcol-contrib, install_user_env.sh --role svc) with conf/observability/otelcol-gateway.yaml; OTLP on the Unix socket %t/pgdt-otel/otlp.sock, the host's metrics, both to the metrics store; its own telemetry on 127.0.0.1:18888 (decision 0058); written, enabled by hand
+    # The socket's folder is made mode 0700 before each start, and a socket a killed run left is removed; the ACL that opens it to the agent
+    # collectors of the other accounts is slice 3's. The password for the store is read from client.password beside the web config file into
+    # the collector's environment, never onto its command line.
+    units:
+      pgdt-otelcol.service: |
+        [Unit]
+        Description=PGDT gateway collector: OTLP on a Unix socket and the host's metrics, to the metrics store on 127.0.0.1:19090 (decision 0058)
+        After=pgdt-prometheus.service
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/pgdt/repo
+        ExecStartPre=/bin/mkdir -p %t/pgdt-otel
+        ExecStartPre=/bin/chmod 0700 %t/pgdt-otel
+        ExecStartPre=/bin/rm -f %t/pgdt-otel/otlp.sock
+        ExecStart=/bin/bash -c '. conf/deploy/host_env.sh; web="$$(pgdt_setting PGDT_PROMETHEUS_WEB_CONFIG)"; secret="$$(dirname "$$web")/client.password"; if [ -z "$$web" ] || [ ! -f "$$secret" ]; then echo "pgdt-otelcol: no client.password beside the file the host setting PGDT_PROMETHEUS_WEB_CONFIG names" >&2; exit 1; fi; PGDT_PROMETHEUS_PASSWORD="$$(head -n 1 "$$secret")"; export PGDT_PROMETHEUS_PASSWORD XDG_RUNTIME_DIR=%t; exec %h/.local/lib/pgdt/otelcol-contrib/otelcol-contrib --config=%h/pgdt/repo/conf/observability/otelcol-gateway.yaml'
+        MemoryMax=256M
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=30
+
+        [Install]
+        WantedBy=default.target
 
 # The production account pgdt-prd of the user-space host (to-do E21b, RUNBOOK "Production on ESI"): the members' site, a second copy of staging's
 # units above under the production profile of conf/deploy/staging_deploy.py (--environment production), plus Keycloak on its own PostgreSQL. A
@@ -1051,15 +1178,16 @@ svc_host_services:
 # systemd's, each unit's DOCKER_HOST set. A program that needs a host setting reads it from the account's host env file itself (dt/paths.py).
 # The backups are those of the WSL timers of the same names, run against this account's containers into this account's folders; 7-Zip is 7zz
 # and rclone that of ~/.local/bin (install_user_env.sh --role prd), on the PATH environment.d gives the account's systemd. This account's host
-# env file sets PGDT_OFFSITE_KINDS=pub,keycloak and a PGDT_OFFSITE_FOLDER of its own, so each kind keeps one writer in each folder. No
-# Healthchecks check pings them yet: the account has no state folder for the ping URLs. The availability ping is written disabled until the
+# env file sets PGDT_OFFSITE_KINDS=pub,keycloak and a PGDT_OFFSITE_FOLDER of its own, so each kind keeps one writer in each folder. Each
+# backup, the off-site copy and the check results unit pings its own Healthchecks check from the unit (ExecStartPre, then ExecStopPost by
+# $SERVICE_RESULT), its URL file read from the folder the host setting PGDT_HEALTHCHECKS_DIR names. The availability ping is written disabled until the
 # checks of its own exist (orchestration/healthchecks_sync.py); until then the Windows task PGDT_LivenessPing probes the members' origin.
 # The monthly restore drill is written disabled until the Lead has run it once by hand.
 prd_host_timers:
   Keycloak backup:
     schedule: daily 01:45 Tokyo time, Persistent=true
     command: db/archive_keycloak.py prd, the clone ~/pgdt/repo's copy; the stack is the identity conf/gateway/env/prd.env, its containers found by the compose labels the two Keycloak units carry; the folder (DT_KEYCLOAK_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
-    healthchecks: []
+    healthchecks: [keycloak-backup-prd]
     enabled: true
     # pg_dump of Keycloak's database (KC_DB postgres) and the admin API export, by docker exec into pgdt-prd-kcdb and pgdt-prd-keycloak.
     units:
@@ -1072,7 +1200,9 @@ prd_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py keycloak-backup-prd start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_keycloak.py prd --log %h/pgdt/logs/archive_keycloak.log
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py keycloak-backup-prd; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py keycloak-backup-prd fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=15min
@@ -1090,7 +1220,7 @@ prd_host_timers:
   publication backup:
     schedule: daily 02:50 Tokyo time, Persistent=true
     command: db/pub/archive_pub.py on pgdt_pub_prd, the clone ~/pgdt/repo's copy; the folder (DT_PUB_BACKUP_DIR) and the key's .env (PGDT_BACKUP_ENV_FILE) from the account's host env file
-    healthchecks: []
+    healthchecks: [pub-backup-prd]
     enabled: true
     # The served release's publication database: the container pgdt_pub_prd (archive_pub.py refuses a container not named pgdt_pub*).
     units:
@@ -1104,7 +1234,9 @@ prd_host_timers:
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
         Environment=DT_PUB_CONTAINER=pgdt_pub_prd
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-prd start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/archive_pub.py
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-prd; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py pub-backup-prd fail; fi; exit 0'
         Nice=10
         IOSchedulingClass=idle
         TimeoutStartSec=3h
@@ -1122,7 +1254,7 @@ prd_host_timers:
   off-site copy:
     schedule: daily 04:00 Tokyo time, Persistent=true
     command: db/archive_warehouse.py offsite (db/archive_offsite.py), the clone ~/pgdt/repo's copy, with rclone of ~/.local/bin to the remote the host settings PGDT_OFFSITE_REMOTE and PGDT_RCLONE_CONFIG_FILE name; the kinds pub and keycloak (PGDT_OFFSITE_KINDS)
-    healthchecks: []
+    healthchecks: [offsite-backup-prd]
     enabled: true
     units:
       pgdt-prd-offsite-backup.service: |
@@ -1135,7 +1267,9 @@ prd_host_timers:
         Type=oneshot
         WorkingDirectory=%h/pgdt/repo
         Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStartPre=-%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-prd start
         ExecStart=%h/pgdt/repo/.venv/bin/python db/archive_warehouse.py offsite --log %h/pgdt/logs/archive_offsite.log
+        ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" = success ]; then %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-prd; else %h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py offsite-backup-prd fail; fi; exit 0'
         TimeoutStartSec=3h
       pgdt-prd-offsite-backup.timer: |
         [Unit]

@@ -153,7 +153,8 @@ def _run(args, steps):
         dump.write_bytes(data)
         print(f"1. dumped {DATABASE} from {source}: {len(data):,} bytes")
         steps.append(("dump", "pass", f"dumped {len(data):,} bytes", None))
-        subprocess.run(["docker", "rm", "-f", THROWAWAY], capture_output=True)       # only our own throwaway, by name
+        # -v: the image declares VOLUME /var/lib/postgresql/data, and a `docker rm -f` without it keeps that anonymous volume even of a --rm container
+        subprocess.run(["docker", "rm", "-f", "-v", THROWAWAY], capture_output=True)  # only our own throwaway, by name
         # No network and no published port: every command reaches the copy through docker exec and docker cp, over the container's local socket, which
         # the image leaves open to its own user. The image refuses to start without a password, so it gets a random one that nothing uses.
         run(["docker", "run", "-d", "--rm", "--name", THROWAWAY, "--network", "none", "-e", f"POSTGRES_PASSWORD={secrets.token_hex(16)}",
@@ -202,7 +203,7 @@ def _run(args, steps):
                          f"{len(published)} published, {len(stored)} stored; missing {len(missing)}, differing {len(differing)}, extra {len(extra)}", run_id))
             return 1 if (missing or differing or extra) else 0
         finally:
-            subprocess.run(["docker", "rm", "-f", THROWAWAY], capture_output=True)
+            subprocess.run(["docker", "rm", "-f", "-v", THROWAWAY], capture_output=True)
 
 
 if __name__ == "__main__":

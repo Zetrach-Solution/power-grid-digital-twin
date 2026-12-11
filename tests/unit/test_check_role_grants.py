@@ -9,13 +9,14 @@ lab_data.substation_master as empty that way, while every grant check passed. Th
 the negative control, is the rehearsal recorded on IWA-86.
 """
 import pathlib
+import re
 import sys
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / "governance"))
 import check_role_grants as c  # noqa: E402
-from role_probes import EST, PLAT, READS  # noqa: E402
+from role_probes import CI_RO, DIRECT_GRANTS_SQL, ENGINE, EST, LAYERS, PLAT, READS  # noqa: E402
 
 KV = "host=localhost port=5432 dbname=lab_database user=pgdt_estimation"
 
@@ -86,11 +87,22 @@ def test_estimation_probes_follow_decision_0003():
     ("ok", 0, "", True), ("ok", 1, "ERROR:  syntax error", False),
     ("denied", 1, "ERROR:  permission denied for table t", True), ("denied", 0, "", False),
     ("denied", 1, "ERROR:  relation does not exist", False), ("denied", 1, "", False),
+    ("denied", 1, "ERROR:  must be owner of table estimated_demand", True),          # COMMENT ON by a role that does not own the table
+    ("denied", 1, 'ERROR:  role "pgdt_engine" does not exist', False),
 ])
 def test_a_probe_is_judged_by_its_expectation(expect, rc, out, ok):
     seen = []
     c.judge(lambda passed, what, detail="": seen.append(passed), "p", expect, rc, out)
     assert seen == [ok]
+
+
+def test_the_engines_probes_take_its_identity_and_are_skipped_only_while_it_is_absent():
+    engine = [(what, sql) for what, _, sql in c.PROBES if sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert len(engine) == len(c.ROLE_PROBES[ENGINE]) and all(what.startswith("engine ") for what, _ in engine)
+    for _, sql in engine:
+        assert c.engine_absent(sql, present=False) and not c.engine_absent(sql, present=True)
+    others = [sql for _, _, sql in c.PROBES if not sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert others and not any(c.engine_absent(sql, present=False) for sql in others)      # the other roles' probes are never skipped for it
 
 
 def _fake_run(tables, total, visible):
@@ -162,3 +174,147 @@ def test_the_statement_is_closed_before_rollback(sql):
     assert text.startswith("BEGIN; ") and text.endswith("; ROLLBACK;")
     body = text[len("BEGIN; "):-len(" ROLLBACK;")]
     assert body.endswith(";") and not body.endswith(";;") and body.count(";") == 1
+
+
+# ---- the layer roles (decision 0065, migrate_078) -------------------------------------------------------------------------------------
+
+
+def test_each_login_role_has_the_layer_role_of_decision_0065():
+    assert LAYERS == {PLAT: "pgdt_ingest", CI_RO: "pgdt_read"}
+    assert EST not in LAYERS                                   # the research lane's role joins no layer role
+
+
+def test_the_direct_grant_query_reads_table_and_column_grants_of_the_login_roles_and_leaves_out_what_they_own():
+    sql = DIRECT_GRANTS_SQL
+    assert "aclexplode(c.relacl)" in sql and "aclexplode(a.attacl)" in sql
+    roles = ", ".join(f"'{r}'::regrole" for r in LAYERS)                # an unknown role is an error, never an empty answer
+    assert sql.count(f"x.grantee IN ({roles})") == 2
+    assert sql.count("x.grantee <> c.relowner") == 2
+    assert sql.count("x.grantee::regrole::text || ':' ||") == 2
+    assert "coalesce(string_agg(DISTINCT obj, ' ' ORDER BY obj), '')" in sql
+
+
+def _layer_run(member, direct):
+    """A stand-in for the superuser's run(sql): pg_has_role answers from `member`, the direct-grant query with `direct`."""
+    def run(sql):
+        if sql.startswith("SELECT pg_has_role"):
+            return member[sql.split("'")[1]]
+        assert sql == DIRECT_GRANTS_SQL + ";"
+        return direct
+    return run
+
+
+def _report():
+    seen = []
+    return seen, (lambda ok, what, detail="": seen.append((ok, what, detail)))
+
+
+def test_a_login_role_with_its_layer_and_no_direct_grant_passes():
+    seen, report = _report()
+    c.layer_coverage(_layer_run({PLAT: (0, "t"), CI_RO: (0, "t")}, (0, "")), report)
+    assert len(seen) == 4 and all(ok for ok, _, _ in seen)
+
+
+def test_a_direct_grant_left_on_a_login_role_fails_and_is_named_for_that_role_only():
+    seen, report = _report()
+    c.layer_coverage(_layer_run({PLAT: (0, "t"), CI_RO: (0, "t")},
+                                (0, f"{CI_RO}:metadata.raw_ingestion.status {CI_RO}:public_data.some_table")), report)
+    failed = [(what, detail) for ok, what, detail in seen if not ok]
+    assert failed == [(f"{CI_RO} holds no direct table privilege: all of it comes through pgdt_read",
+                       "metadata.raw_ingestion.status public_data.some_table")]
+
+
+@pytest.mark.parametrize("answer", [(0, "f"), (1, 'ERROR:  role "pgdt_read" does not exist')])
+def test_a_login_role_outside_its_layer_or_a_missing_layer_fails(answer):
+    seen, report = _report()
+    c.layer_coverage(_layer_run({PLAT: (0, "t"), CI_RO: answer}, (0, "")), report)
+    assert [what for ok, what, _ in seen if not ok] == [f"{CI_RO} inherits the privileges of its layer role pgdt_read"]
+
+
+def test_a_direct_grant_query_that_errors_fails_for_both_roles():
+    seen, report = _report()
+    c.layer_coverage(_layer_run({PLAT: (0, "t"), CI_RO: (0, "t")}, (1, 'ERROR:  role "pgdt_ci_ro" does not exist')), report)
+    assert [what for ok, what, _ in seen if not ok] == [f"{PLAT} holds no direct table privilege: all of it comes through pgdt_ingest",
+                                                        f"{CI_RO} holds no direct table privilege: all of it comes through pgdt_read"]
+
+
+# ---- the agent side as a role that does not read the grid, over a DSN (#559) --------------------------------------------------------
+
+
+def test_the_grid_check_reads_only_the_catalogue():
+    """to_regclass needs USAGE on the schema: as pgdt_engine it raised "permission denied for schema grid" and stopped the agent side."""
+    sql = c.GRID_PRESENT_SQL
+    assert "to_regclass" not in sql
+    assert "pg_catalog.pg_class" in sql and "pg_catalog.pg_namespace" in sql
+    assert "n.nspname = 'grid'" in sql and "'cell_500m'" in sql and "'crosswalk_substation'" in sql
+    assert sql.startswith("SELECT count(*) = 2 ")
+
+
+# ---- exp_estimation, absent on the ESI warehouse of record (#842) ---------------------------------------------------------------------
+
+EXP_REASON = "the schema exp_estimation does not exist on this database"
+EXP_PROBES = {"estimation creates, writes and drops a table in exp_estimation", "platform cannot create tables in exp_estimation",
+              "platform sees a table estimation created"}
+
+
+def _skipped(probes, exp_present):
+    return {what: c.skip_reason(sql, grid_present=True, exp_present=exp_present) for what, _, sql in probes}
+
+
+def test_without_exp_estimation_its_three_probes_are_skipped_and_say_why_on_the_superuser_side():
+    reasons = _skipped(c.PROBES, exp_present=False)
+    assert {what for what, why in reasons.items() if why} == EXP_PROBES          # and no other probe
+    assert all(reasons[what] == EXP_REASON for what in EXP_PROBES)
+
+
+@pytest.mark.parametrize("role,mine", [(EST, {"creates, writes and drops a table in exp_estimation"}),
+                                       (PLAT, {"cannot create tables in exp_estimation"}), (ENGINE, set())])
+def test_without_exp_estimation_the_agent_side_skips_its_own_probes_that_name_it_and_no_other(role, mine):
+    reasons = _skipped(c.ROLE_PROBES[role], exp_present=False)
+    assert {what for what, why in reasons.items() if why} == mine
+    assert all(reasons[what] == EXP_REASON for what in mine)
+
+
+def test_with_exp_estimation_every_probe_runs():
+    assert not any(_skipped(c.PROBES, exp_present=True).values())
+    for role in (EST, PLAT, ENGINE):
+        assert not any(_skipped(c.ROLE_PROBES[role], exp_present=True).values())
+
+
+def test_the_grid_and_engine_skips_are_unchanged():
+    grid = [sql for _, _, sql in c.PROBES if "grid." in sql]
+    assert grid and all(c.skip_reason(sql, False, True) == "the grid schema is not applied yet: migrate_026/027" for sql in grid)
+    engine = [sql for _, _, sql in c.PROBES if sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert all(c.skip_reason(sql, True, True, engine_present=False) == f"the role {ENGINE} does not exist yet: migrate_080" for sql in engine)
+
+
+def test_the_exp_estimation_check_reads_only_the_catalogue():
+    sql = c.EXP_PRESENT_SQL
+    assert "to_regnamespace" not in sql and "to_regclass" not in sql and "information_schema" not in sql
+    assert "FROM pg_catalog.pg_namespace" in sql and "n.nspname = 'exp_estimation'" in sql
+    assert sql.startswith("SELECT count(*) = 1 ")
+    assert set(re.findall(r"\b(\w+)\.\w+", sql.replace("n.nspname", ""))) == {"pg_catalog"}
+
+
+def test_run_drops_the_notices_of_a_command_moved_to_stdin(monkeypatch):
+    """A non-ASCII probe goes to psql on stdin with -1, so BEGIN and ROLLBACK nest; the two warnings are not the probe's answer."""
+    import subprocess
+
+    from dt import db
+
+    def fake_psql(args, **kw):
+        out = (c.JA + "\n").encode("utf-8")
+        err = ("\n".join(c.NESTED_TRANSACTION_NOTICES) + "\n").encode("utf-8")
+        return subprocess.CompletedProcess(args, 0, out, err)
+
+    monkeypatch.setattr(db, "psql", fake_psql)
+    assert c.run(c.JA_SQL) == (0, c.JA)
+
+
+def test_run_keeps_an_error_the_probe_is_judged_by(monkeypatch):
+    import subprocess
+
+    from dt import db
+
+    monkeypatch.setattr(db, "psql", lambda args, **kw: subprocess.CompletedProcess(args, 1, b"", b"ERROR:  permission denied for table x\n"))
+    assert c.run("SELECT 1 FROM x;") == (1, "ERROR:  permission denied for table x")

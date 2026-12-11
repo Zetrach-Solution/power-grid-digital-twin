@@ -10,8 +10,10 @@ Everything below is bash, run as `pgdt-svc` (`sudo -iu pgdt-svc`, then `export X
 - **Every step that writes sets `DT_DB_SUPERUSER=1` next to `ALLOW_DB_WRITE=1`** (decision 0023, the least-privilege default of `dt/db`):
 
   ```bash
-  ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --apply
+  ALLOW_DB_WRITE=1 DT_DB_SUPERUSER=1 DT_DB_CONTAINER=pgdt-db python <the step's script> <its arguments>
   ```
+
+  A migration is not such a step: Flyway applies it as `pgdt_migrator` in the release step (RUNBOOK, "Migrations through Flyway").
 
   Without the opt-in a session that reaches the database by `docker exec` is `pgdt_platform`, which cannot run a migration, create a table or touch the reload tables beyond its pinned grants, and the first write step fails with a permission error that names this variable. The opt-in is **logged**: one line per process in `$PGDT_STATE_DIR/logs/db_superuser.jsonl`, written before the first statement; if the line cannot be written the process stops instead of running unlogged. Reads need no opt-in. Check before the window that the opt-in can be logged: `DT_DB_SUPERUSER=1 python -c "from dt import db; print(db.text('SELECT current_user'))"` prints `postgres` and the log has a new line; stop if it exits non-zero or prints another role (`PGDT_STATE_DIR` unset or not writable).
 - **Stopping the record.** `CHECKPOINT;` through `psql`, then `systemctl --user stop pgdt-db.service` (it allows 900 s; never shorten it), and the container's log (`docker logs pgdt-db --tail 20`) must say "database system is shut down" before anything else touches the volume. If the line does not appear within the 900 s, do not remove the container and do not kill it: read the log and ask. **Never `docker compose down -v`**: the data volume holds 73 GB and is slow to restore.

@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Probe what each agent role can and cannot do, and leave nothing behind.
 
-The roles are pgdt_estimation and pgdt_platform (db/migrate_018_agent_roles.sql).
+The roles are pgdt_estimation and pgdt_platform (db/migrate_018_agent_roles.sql), and
+pgdt_engine, the published estimate's login (db/migrate_080_engine_role.sql), whose
+probes are skipped, loudly, while the role does not exist. A probe that names the grid schema or
+exp_estimation is skipped, loudly, on a database without that schema (the ESI warehouse of
+record has no exp_estimation, #842); a skip is never counted as a pass.
 One checker, two sides, one list of probes (governance/role_probes.py), so the two
 sides cannot come to assert different things:
 
@@ -24,7 +28,7 @@ sides cannot come to assert different things:
                     its first query when there is no psql client on PATH.
 
 Two kinds of evidence on the superuser side:
-  coverage   has_table_privilege over every table. Estimation reads everything in
+  coverage   has_table_privilege over every table, and the catalogue's grants. Estimation reads everything in
              canonical, lab_data, public_data and validation, with nothing withheld
              (decision 0003), and no write privilege on any table outside
              exp_estimation except INSERT on the two run-registry logs
@@ -32,6 +36,9 @@ Two kinds of evidence on the superuser side:
              privilege to anyone but its owner (IWA-100, migrate_024): lab_data's
              default privileges give every new view the warehouse roles' table writes, so
              each migration that creates a view there must revoke them.
+             pgdt_platform and pgdt_ci_ro inherit their layer roles (pgdt_ingest,
+             pgdt_read; decision 0065, migrate_078) and hold no table or column
+             privilege directly: all of it comes through the layer role.
   behaviour  real statements: each role's own probes from governance/role_probes.py,
              which the agent side runs too, and the two probes that need both roles.
 
@@ -61,11 +68,17 @@ sys.path.insert(0, str(_R))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from role_probes import (  # noqa: E402
     APPENDS,
+    DIRECT_GRANTS_SQL,
+    ENGINE,
+    ENGINE_PRESENT_SQL,
     EST,
+    EXP_PRESENT_SQL,
     GRID_PRESENT_SQL,
+    LAYERS,
     PLAT,
     PROBE,
     READS,
+    needs_exp,
     needs_grid,
     stray_writes_sql,
 )
@@ -74,7 +87,7 @@ from role_probes import PROBES as ROLE_PROBES
 # Decision 0003: estimation reads these four schemas, nothing withheld. A sealed
 # set, if one is ruled, is withheld row by row, so it does not appear here.
 READ_SCHEMAS = READS[EST]
-SHORT = {EST: "estimation", PLAT: "platform"}
+SHORT = {EST: "estimation", PLAT: "platform", ENGINE: "engine"}
 
 # Japanese text through both routes of the agent's session (IWA-84). CI and the superuser side only take the docker route, where a non-ASCII
 # command always worked. On the DSN route psql's command line arrived in cp932 and every such query failed, and no gate walked that path.
@@ -121,9 +134,24 @@ def hidden_rows(run, role, schemas):
             bad.append((t, seen if rc2 == 0 else "error", total if rc1 == 0 else "error"))
     return bad, len(tables)
 
+
+def layer_coverage(run, report):
+    """Decision 0065 (db/migrate_078): each login role of LAYERS inherits its layer role, and holds no table or column privilege directly.
+
+    `run(sql)` executes as the superuser and returns (returncode, output); a role that does not exist makes the query fail, and that fails the
+    check. A grant the migration could not move (its grantor is another role) shows here until the operator moves it.
+    """
+    rc_direct, direct = run(DIRECT_GRANTS_SQL + ";")
+    for role, layer in LAYERS.items():
+        rc, out = run(f"SELECT pg_has_role('{role}', '{layer}', 'USAGE');")
+        report(rc == 0 and out == "t", f"{role} inherits the privileges of its layer role {layer}", "" if rc == 0 and out == "t" else out[:160])
+        held = " ".join(o.split(":", 1)[1] for o in direct.split() if o.startswith(role + ":")) if rc_direct == 0 else direct
+        report(rc_direct == 0 and held == "", f"{role} holds no direct table privilege: all of it comes through {layer}", held[:300])
+
+
 # Each role's own probes, taken as that role; then the two that need both roles.
 PROBES = [(f"{SHORT[role]} {what}", expect, f"SET ROLE {role}; {sql}")
-          for role in (EST, PLAT) for what, expect, sql in ROLE_PROBES[role]] + [
+          for role in (EST, PLAT, ENGINE) for what, expect, sql in ROLE_PROBES[role]] + [
     ("platform sees a table estimation created", "ok",
      f"SET ROLE {EST}; CREATE TABLE exp_estimation._probe(x int); RESET ROLE; "
      f"SET ROLE {PLAT}; SELECT * FROM exp_estimation._probe;"),
@@ -176,6 +204,11 @@ def wrapped(sql):
     return f"BEGIN; {sql.strip().rstrip(';').rstrip()}; ROLLBACK;"
 
 
+# What psql prints when dt.db moves a non-ASCII command to stdin: it runs that script with -1 (dt/db/client.py, _command_to_stdin), so
+# wrapped()'s BEGIN and ROLLBACK nest inside psql's own transaction. Notices about the wrapping, never a result: run() drops them.
+NESTED_TRANSACTION_NOTICES = ("WARNING:  there is already a transaction in progress", "WARNING:  there is no transaction in progress")
+
+
 def run(sql):
     """One statement inside BEGIN ... ROLLBACK through dt.db's psql route: (returncode, stdout and stderr).
 
@@ -184,7 +217,8 @@ def run(sql):
     from dt import db as _db
     p = _db.psql(["-q", "-v", "ON_ERROR_STOP=1", "-tAc", wrapped(sql)], capture_output=True)
     out = (p.stdout + p.stderr).decode("utf-8", "replace")
-    out = "\n".join(l for l in out.splitlines() if l.strip() not in ("BEGIN", "ROLLBACK", "SET", "RESET"))
+    out = "\n".join(l for l in out.splitlines()
+                    if l.strip() not in ("BEGIN", "ROLLBACK", "SET", "RESET") and l.strip() not in NESTED_TRANSACTION_NOTICES)
     return p.returncode, out.strip()
 
 
@@ -200,14 +234,33 @@ def reporter():
     return report, fails
 
 
+DENIALS = ("permission denied", "must be owner of")   # the second: a statement only an owner may run (COMMENT ON)
+
+
 def judge(report, what, expect, rc, out):
-    """A probe's verdict: "ok" holds when it succeeded, "denied" only on "permission denied"."""
+    """A probe's verdict: "ok" holds when it succeeded, "denied" only on a refusal of DENIALS."""
     last = out.splitlines()[-1][:160] if out else ""
     if expect == "ok":
         report(rc == 0, what, "" if rc == 0 else last)
     else:
-        report(rc != 0 and "permission denied" in out, what,
-               "succeeded" if rc == 0 else ("" if "permission denied" in out else "wrong error: " + last))
+        refused = any(d in out for d in DENIALS)
+        report(rc != 0 and refused, what, "succeeded" if rc == 0 else ("" if refused else "wrong error: " + last))
+
+
+def engine_absent(sql, present):
+    """True for a probe that takes pgdt_engine's identity while the role does not exist yet (migrate_080 not applied): skipped, never passed."""
+    return not present and f"SET ROLE {ENGINE};" in sql
+
+
+def skip_reason(sql, grid_present, exp_present, engine_present=True):
+    """Why a probe cannot run on this database, or None when it runs. Both sides print it as SKIP; a skipped probe is never a pass."""
+    if needs_grid(sql) and not grid_present:
+        return "the grid schema is not applied yet: migrate_026/027"
+    if needs_exp(sql) and not exp_present:
+        return "the schema exp_estimation does not exist on this database"
+    if engine_absent(sql, engine_present):
+        return f"the role {ENGINE} does not exist yet: migrate_080"
+    return None
 
 
 def summary(fails):
@@ -240,9 +293,11 @@ def agent_main():
         stray = _db.text(stray_writes_sql(role))         # the same query the superuser side runs
         report(stray == "", "writes nothing outside exp_estimation but appending run registrations", stray[:300])
     grid_present = _db.text(GRID_PRESENT_SQL).strip() == "t"
+    exp_present = _db.text(EXP_PRESENT_SQL).strip() == "t"
     for what, expect, sql in ROLE_PROBES[role]:
-        if needs_grid(sql) and not grid_present:
-            print(f"  SKIP  {what} (the grid schema is not applied yet: migrate_026/027)")
+        why = skip_reason(sql, grid_present, exp_present)
+        if why:
+            print(f"  SKIP  {what} ({why})")
             continue
         rc, out = run(sql)
         judge(report, what, expect, rc, out)
@@ -291,9 +346,16 @@ def superuser_main(container):
           AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE');""")
     report(rc == 0 and out == "", "no lab_data view grants a write privilege beyond its owner "
            "(IWA-100; a migration that creates a view must revoke them, as migrate_024 does)", out[:300])
+    layer_coverage(run, report)
+
+    rce, oute = run(ENGINE_PRESENT_SQL)
+    engine_present = rce == 0 and oute.strip() == "t"
 
     print("=== row visibility (row-level security, IWA-86)")
-    for role in (EST, PLAT):
+    for role in (EST, PLAT, ENGINE):
+        if role == ENGINE and not engine_present:
+            print(f"  SKIP  {role} sees every row it reads (the role does not exist yet: migrate_080)")
+            continue
         bad, n = hidden_rows(run, role, READS[role])
         report(not bad, f"{role} sees every row of the {n} row-secured table(s) it reads",
                "; ".join(f"{t}: {v} of {tot} rows visible" for t, v, tot in bad))
@@ -301,9 +363,12 @@ def superuser_main(container):
     print("=== behaviour (each probe inside BEGIN ... ROLLBACK)")
     rcg, outg = run(GRID_PRESENT_SQL)
     grid_present = rcg == 0 and outg.strip() == "t"
+    rcx, outx = run(EXP_PRESENT_SQL)
+    exp_present = rcx == 0 and outx.strip() == "t"
     for what, expect, sql in PROBES:
-        if needs_grid(sql) and not grid_present:
-            print(f"  SKIP  {what} (the grid schema is not applied yet: migrate_026/027)")
+        why = skip_reason(sql, grid_present, exp_present, engine_present)
+        if why:
+            print(f"  SKIP  {what} ({why})")
             continue
         rc, out = run(sql)
         judge(report, what, expect, rc, out)

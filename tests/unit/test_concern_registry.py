@@ -40,6 +40,13 @@ def test_every_signature_belongs_to_a_scanned_concern_and_every_delegated_concer
     assert {"C16a", "C20", "C43", "C44"} <= contracts
 
 
+def test_the_telemetry_concerns_canonical_list_grew_by_its_decision_record():
+    """E28 slice 1 (#482): conf/observability/ is a canonical entry of the concern telemetry, admitted by decision 0058, whose record exists."""
+    entry = next(e for e in cr.load(REPO)["telemetry"]["canonical"] if isinstance(e, dict) and e["path"] == "conf/observability/")
+    assert entry["decision"] == "0058" and (REPO / "conf" / "observability").is_dir()
+    assert list((REPO / "docs" / "decisions").glob("0058-*.md"))
+
+
 def test_the_self_test_bites():
     ok, lines = cr.self_test()
     assert ok, lines

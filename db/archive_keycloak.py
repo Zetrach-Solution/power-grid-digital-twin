@@ -9,11 +9,11 @@
     python db/archive_keycloak.py <stack> --log <file>      # also append every line it prints to <file> (for a run with no console)
     python db/archive_keycloak.py <stack> --healthcheck <name>   # also ping that Healthchecks check: start, then success or fail by the exit code
 
-The scheduled run is the systemd user timer pgdt-keycloak-backup-wsl of conf/deploy/host_tasks.yaml (wsl_timers): `lan --log
-<DT_KEYCLOAK_BACKUP_DIR>/archive_keycloak.log --healthcheck keycloak-backup-wsl`, nightly at 01:45 from the WSL clone into the Ubuntu
-account's own DT_KEYCLOAK_BACKUP_DIR; on ESI, the production account's timer pgdt-prd-keycloak-backup (prd_host_timers) runs `prd` the
-same way into its own folder. A backup by hand before a gateway change
-is the same command without the last two options, into the same folder, encrypted the same way and counted by the same retention
+The scheduled runs: on ESI, the production account's timer pgdt-prd-keycloak-backup of conf/deploy/host_tasks.yaml (prd_host_timers) runs
+`prd --log ~/pgdt/logs/archive_keycloak.log` nightly at 01:45 into its own folder, and its unit pings the check keycloak-backup-prd (start,
+then success or fail by the unit's result). The WSL timer pgdt-keycloak-backup-wsl (wsl_timers, until #744) runs `lan` into the Ubuntu
+account's own DT_KEYCLOAK_BACKUP_DIR with --healthcheck keycloak-backup-wsl, a check kept while it backs up the serving site (liveness_ping.WSL_UNTIL_EXIT). A backup by
+hand before a gateway change is the same command without --log and --healthcheck, into the same folder, encrypted the same way and counted by the same retention
 (decision 0053, which amends 0052 point 6).
 
 <stack> is a committed identity of conf/gateway/env/ (drill, lan, members, prd, staging). Its file names the compose project, the Keycloak
@@ -70,7 +70,7 @@ and KEEP_MONTHS 12) over this stack's archives <stack>-<stamp>.7z, by the time e
 the newest 12 months; every other one is removed. A backup taken by hand counts as one of them, so a pre-change copy that must outlive
 the week is copied elsewhere. A failing night never removes an older archive, because the retention runs only after the new one is in place.
 
-The dead-man ping. With --healthcheck <name> (a file key of orchestration/healthchecks_sync.py CHECKS; the WSL timer gives keycloak-backup-wsl)
+The dead-man ping. With --healthcheck <name> (a file key of orchestration/healthchecks_sync.py CHECKS; no scheduled unit gives a live one: pgdt-prd's unit pings its own)
 the run pings that check through archive_warehouse.pinger, which calls orchestration/liveness_ping.py's ping, the one ping function:
 `start` before anything else, then a success ping after the `ok:` line or a `fail` ping after the FAILED line. The fail ping's body
 is the exit code and the step, never the failure text. The ping's result is logged and never changes the exit code. --check sends
@@ -295,7 +295,7 @@ def copy_file_store(s, folder, stamp, log):
                 f"the tar of the volume {s['volume']} through the read-only mount of {helper} (docker cp {helper}:{DATA})", stdout=f)
     finally:
         try:
-            run(["docker", "rm", "-f", helper], TIMEOUT["docker rm"], f"docker rm of the helper {helper}")
+            run(["docker", "rm", "-f", "-v", helper], TIMEOUT["docker rm"], f"docker rm of the helper {helper}")
         except Failure as e:
             log(f"warning: {e}; remove it with docker rm -f {helper}", err=True)
     try:

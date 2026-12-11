@@ -35,9 +35,10 @@ def test_it_can_be_rehearsed_in_a_rolled_back_transaction_and_runs_in_one():
     assert migration_txn.plan(SQL) == "single"
 
 
-def test_no_other_file_claims_the_number_and_it_is_the_newest():
+def test_no_other_file_claims_the_number():
+    # Unique, not newest: a test that pins the newest number breaks on the next migration (#760, 078).
     numbers = [int(re.match(r"migrate_(\d+)_", p.name).group(1)) for p in (REPO / "db").glob("migrate_*.sql")]
-    assert numbers.count(77) == 1 and max(numbers) == 77
+    assert numbers.count(77) == 1
 
 
 def test_the_committed_file_is_lf_and_has_no_placeholder():

@@ -6,7 +6,7 @@ gives; a red task skips the ones after it.
 
 1. **sync_clone**: `orchestration/wsl/sync_clone.sh` under the clone's lock (orchestration/pgdt_pins.py), as in pgdt_verify, so the pipeline never runs
    stale code.
-2. **estimate**: `ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py`, which replaces the published estimate. It runs only when the run's param
+2. **estimate**: `ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py` as pgdt_engine (see "Which writes are unlocked"), which replaces the published estimate. It runs only when the run's param
    `estimate` is true; the default is false, and then the task is skipped (exit 99) and the run re-projects the estimate already stored. Take and
    verify a restore point first (RUNBOOK, "Taking a restore point"): the script replaces the published baseline.
 3. **sync_canonical**: `pipelines/sync_canonical.py`, the projection to canonical. It runs whether `estimate` ran or was skipped.
@@ -57,8 +57,12 @@ task of pgdt_dbt that connects (RUNBOOK, "The database lock"): a gate, a loader 
 not wait. persist_stage2_fy2024.py then takes the lock itself while it writes.
 
 **Which writes are unlocked.** Every task's environment is pgdt_pins.ENV: `pgdt-db`, DT_DSN, ALLOW_DB_WRITE, DT_DB_SUPERUSER and BASH_ENV empty,
-PGDT_STATE_DIR pinned; and PGDT_PUB_DSN_RO empty. ALLOW_DB_WRITE=1 is set on the command line of persist_stage2_fy2024.py alone, as the
-runbook runs it; every other script runs as it runs by hand.
+DT_DB_ROLE and PGDT_ENGINE_DSN_FILE empty, PGDT_STATE_DIR pinned; and PGDT_PUB_DSN_RO empty. The estimate task alone sets three of them, on
+the command line of persist_stage2_fy2024.py: `DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="<path>" ALLOW_DB_WRITE=1`. The script then runs as
+the login role pgdt_engine (db/migrate_080), which writes the estimate, its run records and the run registry and nothing else, over the DSN in
+the file the host setting `PGDT_ENGINE_DSN_FILE` names (no password in it: the password is in the account's pgpass file); dt/db refuses docker
+exec for that role. With the setting unset and `estimate` true, the task refuses before the lock, naming the setting; with `estimate` false it
+skips as before. Every other script runs as it runs by hand.
 
 **The publication database's DSN** is read by the key_numbers task itself, at run time, from a file by path: the host setting
 `PGDT_PUB_DSN_RO_FILE` of dt/paths.py, from the environment or the host env file, a file outside the repository with mode 600 whose first
@@ -170,10 +174,17 @@ def script(name, write=False):
     return f'{CHECK_LOCK}; "{PYTHON}" {name}' if write else f'"{PYTHON}" {name}'
 
 
+# The estimate's login (db/migrate_080): pgdt_engine, over the DSN in a file by path, the host setting PGDT_ENGINE_DSN_FILE (dt/db/client.py,
+# DSN_FILE_ROLES). Read when the DAG file is parsed, as PUB_DSN_FILE is; the file itself is read by dt/db in the estimate's own process.
+ENGINE_DSN_FILE = paths.setting("PGDT_ENGINE_DSN_FILE", required=False) or ""
+PERSIST_AS_ENGINE = f'{CHECK_LOCK}; DT_DB_ROLE=pgdt_engine PGDT_ENGINE_DSN_FILE="{ENGINE_DSN_FILE}" ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
+NO_ENGINE_DSN = (
+    "echo \"refusing to run: the host setting PGDT_ENGINE_DSN_FILE (the file that holds pgdt_engine's DSN) is not set, in the environment "
+    'or in the host env file (conf/deploy/host.env.template)" >&2; exit 1'
+)
 ESTIMATE_BODY = (
     f'if [ "{ESTIMATE}" != 1 ]; then echo "estimate is false (the default): the stored estimate is kept, and this run re-projects it"; '
-    f"exit {SKIPPED}; fi; "
-    f'{CHECK_LOCK}; ALLOW_DB_WRITE=1 "{PYTHON}" pipelines/persist_stage2_fy2024.py'
+    f"exit {SKIPPED}; fi; " + (PERSIST_AS_ENGINE if ENGINE_DSN_FILE else NO_ENGINE_DSN)
 )
 
 # Whether the clone's tracked changes are the generation stamp alone (the docstring's task 10): the stamp of docs/key_numbers.json at the clone's

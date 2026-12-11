@@ -7,8 +7,14 @@ One run, in order:
   1. dangling images (no tag and no digest name) older than GRACE_S: `docker image prune --force --filter until=24h`, never `--all`;
   2. named images that nothing keeps, each older than GRACE_S: `docker image rm` of its names, never `--force`, so Docker itself also refuses an
      image a container still uses;
-  3. the build cache down to BUILD_CACHE_CAP: `docker buildx prune --force --max-used-space`.
-It never names a volume, a container or `system prune`: the development database's data is a volume of this account, and no step here may reach it.
+  3. the build cache down to BUILD_CACHE_CAP: `docker buildx prune --force --max-used-space`;
+  4. a report, and only a report, of the dangling anonymous volumes older than GRACE_S (stale_volumes): `docker volume ls --quiet --filter
+     dangling=true` and `docker volume inspect`, both read-only. Anonymous is Docker's 64-hex name; a named volume is never listed. When it lists
+     any, it prints each and one line with their count and total size (when the host can read their folders) and the run exits 1, so the unit
+     fails and shows in `systemctl --user --failed`. A person reads the report and deletes them (RUNBOOK, "Runner pool on ESI"); the leak itself
+     is fixed where the throwaway is made (`docker run --rm`, `docker rm -v`).
+It never removes a volume and never names a container or `system prune`: the development database's data is a volume of this account, and no step
+here may reach it. The only calls that name `volume` are the two read-only ones of VOLUME_READS.
 
 The keep list (keep_list) is derived on every run, never typed here, and an image is kept when any of these names it:
   - a container of this account, running or stopped, uses it;
@@ -80,7 +86,9 @@ RECORDS_ENV = "PGDT_IMAGE_RECORDS"        # conf/deploy/image_digests.py ENV_NAM
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 IMAGE_LINE = re.compile(r"^\s*image:\s*([^\s#]+)", re.M)
 TIME = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)?$")
-NEVER = ("volume", "--volumes", "system")  # no docker call of this module names one of these words (a test holds it)
+NEVER = ("volume", "--volumes", "system")  # no docker call of this module names one of these words but VOLUME_READS (a test holds it)
+VOLUME_READS = (("volume", "ls"), ("volume", "inspect"))  # the report's read-only calls; no `volume rm` or `volume prune` is ever run
+ANONYMOUS = re.compile(r"[0-9a-f]{64}")   # the name Docker gives an anonymous volume
 
 
 class HygieneError(Exception):
@@ -211,6 +219,36 @@ def decide(images, in_use, refs, digests, now, grace=GRACE_S) -> list[tuple[str,
     return out
 
 
+def stale_volumes(volumes, now, grace=GRACE_S) -> list[dict]:
+    """The volumes the report lists, of the dangling ones `docker volume inspect` gave: an anonymous (64-hex) name and older than the grace. A named
+    volume is never listed; a time that cannot be read counts as new. Pure."""
+    out = []
+    for v in volumes:
+        born = seconds(v.get("CreatedAt"))
+        if ANONYMOUS.fullmatch(str(v.get("Name") or "")) and born is not None and now - born >= grace:
+            out.append(v)
+    return out
+
+
+def folder_bytes(path) -> int | None:
+    """The bytes of the files under a volume's folder (its Mountpoint), or None when any part cannot be read: in rootless Docker a database's files
+    belong to a user of the user namespace, which this account cannot read from outside it. Reads only."""
+    if not path or not os.path.isdir(path):
+        return None
+    total = 0
+
+    def fail(e):
+        raise e
+
+    try:
+        for top, _, names in os.walk(path, onerror=fail):
+            for name in names:
+                total += os.lstat(os.path.join(top, name)).st_size
+    except OSError:
+        return None
+    return total
+
+
 # ---- docker --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 class Docker:
@@ -221,7 +259,8 @@ class Docker:
         self._environ = dict(os.environ if environ is None else environ)
 
     def _run(self, args, timeout=600):
-        if any(word in NEVER for word in args):
+        words = args[2:] if tuple(args[:2]) in VOLUME_READS else args
+        if any(word in NEVER for word in words):
             raise HygieneError(f"refused: docker {' '.join(args)} names a volume or the system prune")
         return self._run_fn([self.exe, *args], capture_output=True, text=True, env=self._environ, timeout=timeout)
 
@@ -261,6 +300,11 @@ class Docker:
     def prune_build_cache(self) -> str:
         out = self._ok(["buildx", "prune", "--force", "--max-used-space", BUILD_CACHE_CAP], "docker buildx prune", timeout=3600)
         return (out.strip().splitlines() or ["nothing"])[-1]
+
+    def dangling_volumes(self) -> list[dict]:
+        """`docker volume inspect` of every volume no container, running or stopped, is on. Reads only."""
+        names = sorted(set(self._ok(["volume", "ls", "--quiet", "--filter", "dangling=true"], "docker volume ls").split()))
+        return json.loads(self._ok(["volume", "inspect", *names], "docker volume inspect")) if names else []
 
 
 # ---- the run ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -313,7 +357,30 @@ def run(docker, environ, home, now, dry_run=False, root=ROOT) -> int:
     except HygieneError as e:
         failures += 1
         log(f"error: {e}")
+    try:
+        failures += report_volumes(docker, now)
+    except HygieneError as e:
+        failures += 1
+        log(f"error: {e}")
     return 1 if failures else 0
+
+
+def report_volumes(docker, now) -> int:
+    """Step 4: list the dangling anonymous volumes older than the grace, with one line of their count and total size; remove none. 1 when it
+    listed any, so the run exits 1 and the unit fails; 0 otherwise."""
+    stale = stale_volumes(docker.dangling_volumes(), now)
+    if not stale:
+        log(f"volumes: no dangling anonymous volume older than {GRACE_S // 3600} h")
+        return 0
+    sizes = []
+    for v in stale:
+        sizes.append(folder_bytes(v.get("Mountpoint")))
+        log(f"stale volume {v['Name']} created {v.get('CreatedAt')}: " + (f"{sizes[-1] / 1e9:.2f} GB" if sizes[-1] is not None else "size unknown"))
+    known = [s for s in sizes if s is not None]
+    size = (f"{sum(known) / 1e9:.2f} GB" + (f" ({len(sizes) - len(known)} of unknown size)" if len(known) < len(sizes) else "")) if known else "size unknown"
+    log(f"volumes: {len(stale)} dangling anonymous volumes older than {GRACE_S // 3600} h, {size}; none removed: a person deletes them after "
+        "reading this report (RUNBOOK, \"Runner pool on ESI\")")
+    return 1
 
 
 def parse(argv):

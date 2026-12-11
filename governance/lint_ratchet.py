@@ -490,8 +490,9 @@ def compare_entry_points_to_base(current, base):
 # (--ratchet-down) and the section is held to the base branch's. A file the section does not list is at 0, so a new file may carry none.
 # Not counted:
 #   NAMING_EXEMPT     records that are never rewritten (applied migrations and their rollback SQL, sha256-pinned once applied, so a change is a new
-#                     migration, which names the live schema until stage 3; decision records, changelogs, incidents; docs/knowledge, the archive of
-#                     what was true then), generated output, data, and this scanner and its test, which spell the names on purpose;
+#                     migration, which names the live schema until stage 3; decision records, changelogs and their fragments, incidents;
+#                     docs/knowledge, the archive of what was true then), generated output, data, and this scanner and its test, which
+#                     spell the names on purpose;
 #                     any `archive` folder (is_history);
 #   the registry      the lines of the section `names` of NAMING_REGISTRY: the one place the retired names are written down on purpose;
 #   the alias map     the lines between NAMING_ALIAS_BEGIN and NAMING_ALIAS_END in NAMING_ALIASES (stage 2): the one place code maps each
@@ -506,7 +507,8 @@ NAMING_REGISTRY = "docs/architecture/model.yaml"
 NAMING_ALIASES = "dt/db/retired_names.py"
 NAMING_ALIAS_BEGIN, NAMING_ALIAS_END = "# naming-aliases-begin", "# naming-aliases-end"
 NAMING_EXEMPT = ["db/migrate_*.sql", "db/pub/migrate_pub_*.sql", "db/rollback/**",                 # applied migrations and their rollbacks
-                 "docs/decisions/**", "docs/changelog/**", "contracts/CHANGELOG.md", "docs/incidents.md", "docs/knowledge/**",   # records
+                 "docs/decisions/**", "docs/changelog/**", "changelog.d/**", "contracts/CHANGELOG.md",           # records
+                 "docs/incidents.md", "docs/knowledge/**",
                  "output/**", "artifacts/**", "data/**",                                             # generated output, data
                  "governance/lint_ratchet.py", "tests/unit/test_lint_ratchet.py", "governance/lint_baseline.json"]   # the scanner, its test, its counts
 NAMING_SAMPLES_YES = (("-d " + "lab_" + "database", 1),
@@ -625,9 +627,8 @@ def check_alias_map(root=None):
 # inside a longer identifier too. The registry (the section `names` of docs/architecture/model.yaml, `forbidden`) holds the same pairs, and
 # tests/unit/test_lint_ratchet.py holds the two equal. A host's own copy of the name lives in its host settings, never here.
 #
-# Applied migrations are no exception: an edit of one that changes no statement (a comment, the text of a message) lands with its line in
-# db/checksum_repairs.txt, and db/apply_migrations.py --repair realigns the digest metadata.schema_migrations records, so --verify does not
-# read the edit as tampering.
+# Applied migrations are no exception: the name left them in comment and message edits. Flyway reads only the files above its baseline
+# (db/flyway/migrate.py) and validates their checksums, so a file it has applied changes only through a new migration.
 FORBIDDEN_NAMES = ((7, "e925f18c750f324da52c8c586d718147359121abafbf46330fb532b337aa7ca3"),
                    (2, "51a52fb060853a06649581b16db033ac31ad1e87bd6f3673dadbcc51a6a108db"),
                    (2, "b11c4c945e46a5dbde14f3b066b995f9ce10a0d50937c49a4001de10c6cbb577"))

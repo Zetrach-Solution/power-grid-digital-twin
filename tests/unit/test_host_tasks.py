@@ -97,8 +97,8 @@ def test_the_smoke_import_covers_every_script_the_jobs_run():
 def test_every_healthchecks_check_is_pinged_by_a_declared_task_or_timer_or_is_pending():
     d = ht.load(DECLARED)
     checks = ht.check_names()
-    assert {"warehouse-backup-svc", "pub-backup-wsl", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
-    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl"} & checks                    # retired: the free plan's limit
+    assert {"warehouse-backup-svc", "pub-backup-prd", "t0", "members-site"} <= checks and "warehouse-backup" not in checks
+    assert not {"warehouse-backup-wsl", "airflow-db-backup-wsl", "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"} & checks  # out of CHECKS: the free plan's limit
     pinged = ({k for t in d["tasks"].values() for k in t.get("healthchecks", [])} | {k for t in d["wsl_timers"].values() for k in t["healthchecks"]}
               | {k for s in ht.HOST_TIMER_SECTIONS for t in d[s].values() for k in t["healthchecks"]})
     assert pinged <= checks, sorted(pinged - checks)
@@ -235,7 +235,7 @@ def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accoun
 
 def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_free_time():
     """The members' site Keycloak backup is the WSL timer pgdt-keycloak-backup-wsl (lane G, step 4; its Windows task retired on 2026-12-01):
-    the stack the freshness check judges, its own Healthchecks check and log, a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
+    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is outside CHECKS, #809, and still pinged until #468 or #744), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
     a Windows placeholder), and a window of its own: a run signs in to the one Keycloak container's admin API and removes the cached session
     when it ends, and its time limit ends it before the warehouse backup's 02:00."""
     sys.path.insert(0, str(ROOT / "db"))
@@ -248,8 +248,8 @@ def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert f"db/archive_keycloak.py {fresh.KEYCLOAK_STACK} --log " in exec_line and fresh.KEYCLOAK_STACK in kb.stacks()
     assert ht.unit_scripts(service) == ["db/archive_keycloak.py"] and "PGDT_KeycloakBackup" not in d["tasks"]
-    assert timer_entry["healthchecks"] == ["keycloak-backup-wsl"]
-    assert re.findall(r"--healthcheck (\S+)", exec_line) == timer_entry["healthchecks"]
+    assert timer_entry["healthchecks"] == [] and "keycloak-backup-wsl" not in ht.check_names()
+    assert re.findall(r"--healthcheck (\S+)", exec_line) == ["keycloak-backup-wsl"]
     assert "--log ${DT_KEYCLOAK_BACKUP_DIR}/archive_keycloak.log" in exec_line
     assert "Environment=DT_KEYCLOAK_BACKUP_DIR=${DT_KEYCLOAK_BACKUP_DIR}" in service
     assert not set(ht.PLACEHOLDER.findall(service)) & ht.WINDOWS_VARIABLES
@@ -298,15 +298,14 @@ def _committed(path):
     return r.stdout if r.returncode == 0 else (ROOT / path).read_bytes()
 
 
-def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_own_check():
+def test_the_off_site_copy_runs_after_every_backup_and_the_seal():
     """The off-site copy is the WSL timer pgdt-offsite-backup-wsl (gap S4, the ruling of 2026-12-01; since to-do E13's cut-over for the kinds
     pub and keycloak, the ESI timer pgdt-offsite-backup of svc_host_timers copying warehouse and airflow): db/archive_warehouse.py offsite
-    (db/archive_offsite.py) from the clone, pinging its own check itself (no second sender in the unit), at 04:00, after the seal (02:30) and after the last backup's start and time limit
-    (the Airflow database's, 03:15 and 30 minutes). It reads its folders and settings through dt/paths.py, so the unit sets the state folder
-    alone and never a backup folder (check_backup_fresh.TWINS lists the writers of those). Its time limit is under the check's grace, so a
-    killed run is a failed ping, not a late one; and it renders in the system form, as the service account's."""
+    (db/archive_offsite.py) from the clone, at 04:00, after the seal (02:30) and after the last backup's start and time limit
+    (the Airflow database's, 03:15 and 30 minutes). Its check offsite-backup-wsl is outside CHECKS (#809) and the unit still pings
+    it until #468 or #744. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
+    (check_backup_fresh.TWINS lists the writers of those); and it renders in the system form, as the service account's."""
     import check_backup_fresh as fresh
-    hs = _load_checks_module()
     d = ht.load(DECLARED)
     entry = d["wsl_timers"]["off-site copy"]
     service = entry["units"]["pgdt-offsite-backup-wsl.service"]
@@ -314,7 +313,8 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_ow
     exec_line = next(ln for ln in service.splitlines() if ln.startswith("ExecStart="))
     assert ht.unit_scripts(service) == ["db/archive_warehouse.py"] and exec_line.split("db/archive_warehouse.py ", 1)[1].startswith("offsite ")
     assert entry["enabled"] is True and d[ht.SVC_HOST_SECTION]["off-site copy"]["enabled"] is True          # split by kind, one writer each
-    assert entry["healthchecks"] == ["offsite-backup-wsl"] == re.findall(r"--healthcheck (\S+)", exec_line)
+    assert entry["healthchecks"] == [] and re.findall(r"--healthcheck (\S+)", exec_line) == ["offsite-backup-wsl"]
+    assert "offsite-backup-wsl" not in ht.check_names()
     assert "ExecStartPre" not in service and "ExecStopPost" not in service, "the script pings itself; a ping in the unit would be a second sender"
     assert ht.unit_environment(service) == ["PGDT_STATE_DIR"]
     assert not {s for _, s, _ in fresh.TWINS} & set(ht.unit_environment(service))
@@ -324,9 +324,36 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal_and_pings_its_ow
     airflow = d["wsl_timers"]["Airflow database backup"]["units"]
     assert "OnCalendar=*-*-* 03:15:00 Asia/Tokyo" in airflow["pgdt-airflow-db-backup-wsl.timer"]
     assert "TimeoutStartSec=30min" in airflow["pgdt-airflow-db-backup-wsl.service"], "03:15 and 30 minutes end before 04:00"
-    assert "TimeoutStartSec=3h" in service and hs.GRACE["offsite-backup-wsl"] > 3 * 3600
+    assert "TimeoutStartSec=3h" in service
     system = ht.system_text("pgdt-offsite-backup-wsl.service", service)
     assert "User=pgdt" in system and "WorkingDirectory=/var/lib/pgdt/repo" in system and "%h" not in system
+
+
+PRD_PINGED = {"Keycloak backup": "keycloak-backup-prd", "publication backup": "pub-backup-prd", "off-site copy": "offsite-backup-prd"}
+
+
+def test_each_backup_and_the_off_site_copy_of_pgdt_prd_pings_its_own_check_from_its_unit():
+    """#809: every prd_host_timers entry whose command is a backup or the off-site copy names exactly one check, a key of CHECKS, and its
+    .service pings that key in the `-svc` form: start before the run (ExecStartPre, `-` so a failed ping never stops it), then success or
+    fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). One check per job, so a success of one never clears another's failure;
+    the grace of the 3-hour units is past their limit, so a killed run alarms as a failed one."""
+    hs = _load_checks_module()
+    d = ht.load(DECLARED)
+    feeds = {name for name, e in d["prd_host_timers"].items()
+             if re.search(r"db/(archive_\w+|pub/archive_pub)\.py", e["command"].split(",")[0])}
+    assert feeds == set(PRD_PINGED)
+    for name, key in PRD_PINGED.items():
+        entry = d["prd_host_timers"][name]
+        assert entry["healthchecks"] == [key] and key in hs.CHECKS, name
+        service = next(text for unit, text in entry["units"].items() if unit.endswith(".service"))
+        py = "%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py"
+        assert f"ExecStartPre=-{py} {key} start" in service.splitlines(), name
+        assert (f"ExecStopPost=/bin/sh -c 'if [ \"$SERVICE_RESULT\" = success ]; then {py} {key}; else {py} {key} fail; fi; exit 0'"
+                in service.splitlines()), name
+        assert "--healthcheck" not in service, "the unit pings; a --healthcheck would be a second sender"
+        if "TimeoutStartSec=3h" in service:
+            assert hs.grace(86400, key) > 3 * 3600, name
+    assert len(set(PRD_PINGED.values())) == len(PRD_PINGED)
 
 
 def _load_checks_module():
@@ -1122,7 +1149,8 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
                                                                                    "pgdt-offsite-backup.timer"]
     assert {name: t["enabled"] for name, t in d[ht.SVC_HOST_SECTION].items()} == {
         "warehouse backup": True, "Airflow database backup": True, "off-site copy": True, "warehouse PITR full": False,
-        "warehouse PITR differential": False, "warehouse PITR incremental": False, "warehouse PITR check": False, "restore drill": False}
+        "warehouse PITR differential": False, "warehouse PITR incremental": False, "warehouse PITR check": False, "restore drill": False,
+        "Airflow database restic backup": False, "restic check": False}
     assert set(ht.user_host_units(d, None)) == set(ht.user_host_units(d, "user")) | set(svc) | set(ht.user_host_units(d, "prd"))
 
 
@@ -1258,6 +1286,24 @@ def test_the_svc_pitr_timers_and_the_monthly_drill_are_rendered_and_declared_dis
     assert "OnCalendar=Sun *-*-01..07 06:00:00 Asia/Tokyo\n" in drill["pgdt-restore-drill.timer"] and "Nice=" not in drill["pgdt-restore-drill.service"]
     assert "ExecStart=%h/pgdt/repo/.venv/bin/python db/pub/restore_drill.py --pgbackrest pgdt-warehouse --container pgdt-db\n" in drill["pgdt-restore-drill.service"]
     assert "TimeoutStartSec=8h\n" in drill["pgdt-restore-drill.service"]
+
+
+def test_the_metrics_store_and_its_gateway_collector_are_the_role_svcs_last_services_and_render_as_declared(monkeypatch, capsys):
+    """Decision 0058 (E28 slice 1): the units pgdt-prometheus and pgdt-otelcol, of pgdt-svc alone, written and never enabled by the installer
+    (a service of a services section has no `enabled`: RUNBOOK, "Observability on ESI (decision 0058)", enables them by hand). Their
+    configuration is conf/observability/, read from the clone; tests/unit/test_observability_config.py holds its content."""
+    d = ht.load(DECLARED)
+    svc = ht.user_host_units(d, "svc")
+    assert list(svc)[-2:] == ["pgdt-prometheus.service", "pgdt-otelcol.service"]
+    for role in ("user", "prd"):
+        assert not {"pgdt-prometheus.service", "pgdt-otelcol.service"} & set(ht.user_host_units(d, role)), role
+    for name, unit in (("metrics store", "pgdt-prometheus.service"), ("gateway collector", "pgdt-otelcol.service")):
+        assert set(d[ht.SVC_HOST_SERVICES][name]) == ht.SERVICE_FIELDS, name
+        rc, out = _run(monkeypatch, capsys, ["render", unit])
+        assert rc == 0 and out == d[ht.SVC_HOST_SERVICES][name]["units"][unit], unit
+        for path in re.findall(r"%h/pgdt/repo/(conf/observability/[\w.-]+)", out):
+            assert (ROOT / path).is_file(), path
+    assert "--config=%h/pgdt/repo/conf/observability/otelcol-gateway.yaml" in svc["pgdt-otelcol.service"][1]
 
 
 @pytest.mark.parametrize("change, message", [
@@ -2151,7 +2197,7 @@ def test_migrate_runs_each_flyway_step_through_migrate_py_and_its_launcher_reach
     for step in ("validate", "migrate", "info"):
         argv = ht.migrate_argv(step, python="py", root=pathlib.Path("/r"))
         assert argv[:3] == ["py", "-I", "-c"] and argv[4] == str(pathlib.Path("/r", "db", "flyway"))
-        assert argv[5:] == ["--target", "warehouse", step]
+        assert argv[5:] == ["--target", "warehouse", "--release", step]        # migrate.py's release_flags: validate admits pending (#552)
     assert ht.MIGRATE_STEPS == ("validate", "migrate", "info")
     for other in ("repair", "clean", "baseline"):
         with pytest.raises(ValueError):
@@ -2162,8 +2208,24 @@ def test_migrate_runs_each_flyway_step_through_migrate_py_and_its_launcher_reach
     (stub / "migrate.py").write_text("def main(argv):\n    print(' '.join(argv))\n    return 3\n", encoding="utf-8")
     argv = ht.migrate_argv("info", python=sys.executable, root=tmp_path)
     r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
-    assert argv[4] == str(stub) and r.returncode == 3 and r.stdout.strip() == "--target warehouse info", r.stderr
+    assert argv[4] == str(stub) and r.returncode == 3 and r.stdout.strip() == "--target warehouse --release info", r.stderr
     assert "def main(" in (ROOT / "db" / "flyway" / "migrate.py").read_text(encoding="utf-8")
+
+
+def test_the_releases_steps_reach_flyway_with_migrate_pys_release_flags(monkeypatch):
+    # #552's production run of 2026-12-11 stopped at the release's validate on the pending 073 to 080; the release admits pending, nothing else.
+    spec = importlib.util.spec_from_file_location("flyway_migrate_for_release", ROOT / "db" / "flyway" / "migrate.py")
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+    ran = []
+    monkeypatch.setattr(migrate, "connection", lambda target: ("jdbc:postgresql://127.0.0.1:5432/w", "pgdt_migrator"))
+    monkeypatch.setattr(migrate.shutil, "which", lambda name: "/usr/bin/flyway")
+    monkeypatch.setattr(migrate.subprocess, "run", lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0))
+    for step in ht.MIGRATE_STEPS:
+        assert migrate.main(ht.migrate_argv(step)[5:]) == 0
+    flags = {argv[-1]: [a for a in argv if a.startswith("-ignoreMigrationPatterns")] for argv in ran}
+    assert flags == {"validate": list(migrate.release_flags("validate")), "migrate": [], "info": []}
+    assert flags["validate"] == ["-ignoreMigrationPatterns=*:pending"]
 
 
 def test_migrate_env_names_the_dsn_file_drops_every_other_route_and_finds_the_accounts_flyway(tmp_path):
@@ -2214,7 +2276,7 @@ def test_migrate_runs_validate_migrate_info_under_the_lock_and_stops_at_the_firs
     assert lock.calls[0] == ("acquire", dsn, None) and lock.calls[-1] == ("release", "token")   # the advisory lock on that database
     assert ht.os.environ["DT_DB_ROLE"] == "pgdt_ci_ro" and "DT_DSN" not in ht.os.environ        # the process's own route is back
     if fail_at:
-        assert said[-1].startswith(f"failed: flyway {fail_at} exited 1") and "nothing retries" in said[-1]
+        assert said[-1].startswith(f"failed: flyway {fail_at} on warehouse exited 1") and "nothing retries" in said[-1]
 
 
 def test_migrate_runs_nothing_when_the_lock_is_held():
@@ -2251,3 +2313,104 @@ def test_migrate_refuses_a_dsn_that_is_not_this_hosts_loopback(monkeypatch, tmp_
     f.write_text("host=127.0.0.1 port=5432 dbname=w user=postgres\n", encoding="utf-8")
     with pytest.raises(SystemExit):                                                    # dt/db's reader: not the migration role
         ht.migrator_dsn(f)
+
+
+# ---- migrate: every target the host declares, pgdt_pub after the warehouse (#832)
+
+
+def _flyway_migrate():
+    spec = importlib.util.spec_from_file_location("flyway_migrate_for_targets", ROOT / "db" / "flyway" / "migrate.py")
+    migrate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migrate)
+    return migrate
+
+
+def test_the_release_targets_are_migrate_pys_targets_with_their_settings_warehouse_first():
+    migrate = _flyway_migrate()
+    assert list(ht.MIGRATE_TARGETS) == ["warehouse", "pub"] and ht.REQUIRED_TARGET == "warehouse"
+    assert ht.MIGRATE_TARGETS == {t: migrate.TARGETS[t]["setting"] for t in ht.MIGRATE_TARGETS}
+    assert ht.MIGRATOR_SETTING == "PGDT_MIGRATOR_DSN_FILE"
+    with pytest.raises(ValueError):
+        ht.migrate_argv("info", target="dbt")
+
+
+def test_the_target_list_follows_the_host_setting():
+    settings = {"PGDT_MIGRATOR_DSN_FILE": "/k/wh", "PGDT_PUB_MIGRATOR_DSN_FILE": "/k/pub"}
+    assert ht.migrate_targets(settings.get) == [("warehouse", "/k/wh"), ("pub", "/k/pub")]
+    assert ht.migrate_targets({"PGDT_MIGRATOR_DSN_FILE": "/k/wh", "PGDT_PUB_MIGRATOR_DSN_FILE": ""}.get) == [("warehouse", "/k/wh")]
+    assert ht.migrate_targets({"PGDT_MIGRATOR_DSN_FILE": "/k/wh"}.get) == [("warehouse", "/k/wh")]
+    with pytest.raises(ht.Refused, match="PGDT_MIGRATOR_DSN_FILE is not set"):                  # the warehouse is never optional
+        ht.migrate_targets({"PGDT_PUB_MIGRATOR_DSN_FILE": "/k/pub"}.get)
+
+
+def test_the_pub_run_uses_pub_toml_and_the_same_release_flags(monkeypatch, tmp_path):
+    migrate = _flyway_migrate()
+    for step in ht.MIGRATE_STEPS:
+        assert ht.migrate_argv(step, target="pub")[5:] == ["--target", "pub", "--release", step]
+    env = ht.migrate_env("/k/pub", environ={"PATH": "/usr/bin"}, home=tmp_path, target="pub")
+    assert env["PGDT_PUB_MIGRATOR_DSN_FILE"] == "/k/pub" and "PGDT_MIGRATOR_DSN_FILE" not in env
+    ran, targets = [], []
+    monkeypatch.setattr(migrate, "connection", lambda target: targets.append(target) or ("jdbc:postgresql://127.0.0.1:5432/pgdt_pub", "pgdt_migrator"))
+    monkeypatch.setattr(migrate.shutil, "which", lambda name: "/usr/bin/flyway")
+    monkeypatch.setattr(migrate.subprocess, "run", lambda a, **k: ran.append(a) or types.SimpleNamespace(returncode=0))
+    for target in ht.MIGRATE_TARGETS:
+        for step in ht.MIGRATE_STEPS:
+            assert migrate.main(ht.migrate_argv(step, target=target)[5:]) == 0
+    assert targets == ["warehouse"] * 3 + ["pub"] * 3
+    configs = [next(a for a in argv if a.startswith("-configFiles=")) for argv in ran]
+    assert configs == [f"-configFiles={migrate.TARGETS['warehouse']['config']}"] * 3 + [f"-configFiles={migrate.TARGETS['pub']['config']}"] * 3
+    assert migrate.TARGETS["pub"]["config"].name == "pub.toml"
+    flags = [(argv[-1], [a for a in argv if a.startswith("-ignoreMigrationPatterns")]) for argv in ran]
+    assert flags[:3] == flags[3:] == [(s, list(migrate.release_flags(s))) for s in ht.MIGRATE_STEPS]
+
+
+def _migrate_both(monkeypatch, tmp_path, fail=None, refuse=None):
+    """migrate_main with both targets declared; `fail` is (target, step) whose Flyway run exits 1, `refuse` a target whose DSN is refused."""
+    _no_settings(monkeypatch, tmp_path)
+    monkeypatch.setenv("PGDT_MIGRATOR_DSN_FILE", "/k/wh")
+    monkeypatch.setenv("PGDT_PUB_MIGRATOR_DSN_FILE", "/k/pub")
+    monkeypatch.setenv("PGDT_STATE_DIR", str(tmp_path))
+
+    def dsn(dsn_file, target="warehouse"):
+        if target == refuse:
+            raise ht.Refused(f"the DSN of {target} is not this host's")
+        return f"host=127.0.0.1 port=5432 dbname={target} user=pgdt_migrator"
+
+    monkeypatch.setattr(ht, "migrator_dsn", dsn)
+    lock, ran = _Lock(), []
+
+    def run(argv, env):
+        target = argv[argv.index("--target") + 1]
+        ran.append((target, argv[-1]))
+        assert env[ht.MIGRATE_TARGETS[target]] == {"warehouse": "/k/wh", "pub": "/k/pub"}[target]
+        return 1 if (target, argv[-1]) == fail else 0
+
+    return ht.migrate_main(None, lock=lock, run=run), ran, lock
+
+
+def test_migrate_runs_every_declared_target_in_order_each_under_its_own_lock(monkeypatch, tmp_path, capsys):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path)
+    steps = list(ht.MIGRATE_STEPS)
+    assert rc == 0 and ran == [("warehouse", s) for s in steps] + [("pub", s) for s in steps]
+    acquired = [c[1] for c in lock.calls if c[0] == "acquire"]
+    assert acquired == ["host=127.0.0.1 port=5432 dbname=warehouse user=pgdt_migrator", "host=127.0.0.1 port=5432 dbname=pub user=pgdt_migrator"]
+    assert [c[0] for c in lock.calls] == ["acquire", "release", "acquire", "release"]
+    out = capsys.readouterr().out
+    assert "release migration targets, in order: warehouse, pub" in out and "migrated warehouse:" in out and "migrated pub:" in out
+
+
+@pytest.mark.parametrize("fail", [("warehouse", "validate"), ("warehouse", "info"), ("pub", "migrate")])
+def test_a_failure_on_one_target_stops_the_step_and_names_the_target(monkeypatch, tmp_path, capsys, fail):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path, fail=fail)
+    assert rc == 1 and ran[-1] == fail
+    out = capsys.readouterr().out
+    assert f"failed: flyway {fail[1]} on {fail[0]} exited 1" in out and f"the release's migration stopped at {fail[0]}" in out
+    if fail[0] == "warehouse":
+        assert not [t for t, _ in ran if t == "pub"] and "not run: pub" in out
+    assert lock.calls[-1] == ("release", "token")
+
+
+def test_a_refused_pub_dsn_stops_the_step_before_any_target_is_migrated(monkeypatch, tmp_path, capsys):
+    rc, ran, lock = _migrate_both(monkeypatch, tmp_path, refuse="pub")
+    assert rc == 2 and ran == [] and lock.calls == []
+    assert "refused: the DSN of pub is not this host's" in capsys.readouterr().out

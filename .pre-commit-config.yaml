@@ -3,6 +3,12 @@
 # version, and they need no network. ruff gets the staged files (--force-exclude keeps pyproject.toml's exclude lists in force for named files);
 # mypy checks the `files` of [tool.mypy], not the staged files, so a type error surfaces at the commit.
 #   .venv/Scripts/python.exe -m pre-commit install
+# The manual stage is the fast checks of a change: the agent job's end-of-run check (.github/onloop/agent_job.prompt.md, rule 7) and anyone's
+# pre-push check. It runs ruff, mypy, the tests the change reaches (CI's own selection, `--changed-from`), the contracts that read no database and,
+# when web/ changed, the web checks, on the committed change against origin/main:
+#   .venv/bin/python -m pre-commit run --hook-stage manual --from-ref origin/main --to-ref HEAD
+# Every hook runs the `python` on PATH: run it with the venv's bin (Scripts on Windows) first on PATH. pytest and the contracts run as the gate
+# `unit tests (no database)` runs them, without the DT_DB*, DT_DSN* and PG* variables (PGDT_CPUS, the worker count, stays); the caller's shell keeps them.
 repos:
   - repo: local
     hooks:
@@ -25,3 +31,33 @@ repos:
         types: [python]
         require_serial: true
         pass_filenames: false
+      - id: pytest-changed
+        name: pytest, the tests the change reaches (no database)
+        entry: >-
+          bash -c 'for v in $(compgen -v); do case "$v" in PGDT_CPUS) ;; DT_DB*|DT_DSN*|PG*) unset "$v" ;; esac; done;
+          exec python -m pytest tests -q -p no:cacheprovider --changed-from "${PRE_COMMIT_FROM_REF:-origin/main}" ${PGDT_CPUS:+-n "$PGDT_CPUS"}' --
+        language: system
+        stages: [manual]
+        pass_filenames: false
+        always_run: true
+        require_serial: true
+      - id: contracts-no-db
+        name: contracts that read no database
+        entry: >-
+          bash -c 'for v in $(compgen -v); do case "$v" in PGDT_CPUS) ;; DT_DB*|DT_DSN*|PG*) unset "$v" ;; esac; done;
+          exec python governance/check_contracts.py --no-db' --
+        language: system
+        stages: [manual]
+        pass_filenames: false
+        always_run: true
+        require_serial: true
+      - id: web-checks
+        name: web typecheck and unit tests
+        entry: >-
+          bash -c '{ [ -d web/node_modules ] || npm --prefix web ci --no-audit --no-fund; } &&
+          npm --prefix web run typecheck && npm --prefix web test' --
+        language: system
+        stages: [manual]
+        files: ^web/
+        pass_filenames: false
+        require_serial: true

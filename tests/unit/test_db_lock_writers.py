@@ -21,7 +21,6 @@ from dt.db import lock  # noqa: E402
 # tool name recorded in the lock -> (file, a marker that appears at the first database write)
 WRITERS = {
     "ingest_official_syscapa": ("dt/ingest/ingest_official_syscapa.py", "_db.psql([\"-v\", \"ON_ERROR_STOP=1\", \"-q\"]"),
-    "apply_migrations": ("db/apply_migrations.py", "for v, f, s, b in todo:"),
     "e13_freeze": ("db/e13_freeze.py", "client.text(composed("),
     "ingest_flow_measured_fy2024": ("dt/ingest/ingest_flow_measured_fy2024.py", "_exists = psql("),
     "ingest_flow_measured_rest": ("dt/ingest/ingest_flow_measured_rest.py", "for util,(pat,tag,prov,url) in REGIONS.items():"),
@@ -31,7 +30,7 @@ WRITERS = {
     "rebuild_mesh_1km": ("dt/grid/rebuild_mesh_1km.py", "rc, out = writer(script)"),
     "build_canonical_roster": ("dt/foundation/build_canonical_roster.py", "return psql(sql)"),
     "compute_pv_regional_fy2024": ("dt/foundation/compute_pv_regional_fy2024.py", "input=sql.encode(\"utf-8\"), strict=True"),
-    "persist_stage2_fy2024": ("pipelines/persist_stage2_fy2024.py", "ddl = (pathlib.Path(ROOT)"),
+    "persist_stage2_fy2024": ("pipelines/persist_stage2_fy2024.py", "regs = register_all(regions, prefix, table, db, register, pending)"),
 }
 
 
