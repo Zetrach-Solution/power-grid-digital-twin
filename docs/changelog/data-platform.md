@@ -10,6 +10,40 @@ Pending changes are fragments in changelog.d/data-platform/; see them with townc
 
 <!-- towncrier release notes start -->
 
+## [data-platform-0.6.6] - 2026-12-11
+
+The fifth finding of the Flyway handover rehearsal is fixed: the release step's validate admits the pending migrations it is about to apply, and the rehearsal now runs the release's own validate, migrate and info. Each merge publishes pgdt-api and pgdt-web to GHCR, attested; pgdt-prd's backups ping their own dead-man checks.
+The mesh-to-substation allocation is unchanged in this release; the within-utility-area rule ([Zetrach-Solution/power-grid-dt-history#1240](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1240)) is not yet applied.
+
+### Added
+- **Each merge to main publishes `pgdt-api` and `pgdt-web` to GHCR** (#497; decision 0051, slice 7). A new job, `publish`, in
+  `build_images.yml` runs on a GitHub-hosted runner. It builds both images with `docker/build-push-action` and pushes them to
+  `ghcr.io/zetrach-solution/`, tagged by the commit, then attests each digest with `actions/attest-build-provenance`. It
+  uploads the record `image-digests.json` (the commit, each image, its digest and its `@sha256:` reference) as the run artifact
+  `image-digests`; `image_digests.py published` writes the record and `read_published` checks it. The packages are public: images
+  carry code and metadata only, never data assets. The Windows build and its host records stay until the Windows staging deploy
+  and the promotion record retire (#803, #799 slice 2).
+
+### Changed
+- **`pgdt-prd`'s Keycloak backup, publication backup and off-site copy ping their own Healthchecks checks** (#809, E19 slice 2).
+  `pub-backup-prd`, `keycloak-backup-prd` and `offsite-backup-prd` are declared in `CHECKS`, which stays at 20, in place of
+  `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl`. Each unit pings start, then success or fail by its result. The
+  three WSL timers back up the serving site until #468 makes `pgdt-prd` the serving site or #744 (decision 0070), whichever comes
+  first, and keep pinging their checks until then (`liveness_ping.WSL_UNTIL_EXIT`). The account holds 19 of 20, so the first
+  `--apply` creates one of the four `-prd` checks and answers 403 for the other three, naming the RUNBOOK step that frees a slot;
+  deleting the three `-wsl` checks makes room for them. The members' site cut-over (#468) is not done until all four exist and have
+  pinged once. RUNBOOK, "The outside dead-man switch (Healthchecks.io)", "Off-site copy (OneDrive)" and "Production on ESI".
+
+### Fixed
+- **The release step's Flyway `validate` admits the pending migrations it is about to apply, and nothing else** (#552).
+  The production run of 2026-12-11 stopped at the release step after the baseline; nothing was applied: `governance/host_tasks.py
+  migrate` ran `validate` before `migrate`, and Flyway's `validate` counts each pending file (073 to 080) as an error unless
+  `ignoreMigrationPatterns` admits it. The release now calls `db/flyway/migrate.py` with `--release`, which adds
+  `-ignoreMigrationPatterns=*:pending` to `validate` only (`release_flags`); missing, ignored, failed and future migrations stay
+  errors, `migrate`'s own `validateOnMigrate` is unchanged, and the toml files are unchanged, so an operator's own `validate` still
+  reports pending files. The handover rehearsal (`db/pub/restore_drill.py --rehearse-handover`) had never run `validate`; it now
+  runs the release's `validate`, `migrate` and `info` after the baseline with the same `release_flags`, so it fails where the
+  release would. RUNBOOK, "Migrations through Flyway".
 ## [data-platform-0.6.5] - 2026-12-11
 
 The fourth finding of the Flyway handover rehearsal is fixed: migrations 073 and 079 no longer stop on a warehouse without a schema they only check is out of reach. One step admits the TCP roles, now including the estimate task's own role `pgdt_engine`; every tool the host installer downloads is pinned by sha256; the fast checks run as pre-commit's manual stage.
