@@ -20,8 +20,9 @@ import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 DAG_FILE = REPO / "orchestration" / "dags" / "pgdt_pipeline.py"
-ORDER = ["sync_clone", "estimate", "sync_canonical", "publish_capture", "pgdt_dbt", "monthly_blend", "key_numbers", "claims_accounts", "check_contracts",
-         "hand_back"]
+ORDER = ["sync_clone", "station_levels", "estimate", "sync_canonical", "publish_capture", "pgdt_dbt", "monthly_blend", "key_numbers", "claims_accounts",
+         "check_contracts", "hand_back"]
+LEVELS = "-m dt.calib.p0_phantom_lf"         # station_levels runs a module, as a new task must (test_dag_files.py)
 SCRIPTS = {                                   # RUNBOOK.md, "The pipeline": each step's command
     "estimate": "pipelines/persist_stage2_fy2024.py",
     "sync_canonical": "pipelines/sync_canonical.py",
@@ -147,6 +148,8 @@ def test_each_task_runs_the_runbooks_command_and_the_runbook_lists_them_in_the_s
     block = re.search(r"^## The pipeline\n.*?```bash\n(.*?)```", (REPO / "RUNBOOK.md").read_text(encoding="utf-8"), re.S | re.M).group(1)
     listed = re.findall(r"python ([\w/]+\.py)", block)
     assert listed == list(SCRIPTS.values())                       # the fallback commands are the DAG's, in its order
+    assert f'"{module.PYTHON}" {LEVELS}' in tasks["station_levels"].kw["bash_command"]
+    assert block.index(f"python {LEVELS}") < block.index(SCRIPTS["estimate"])       # the level file first, in the fallback too
     dbt_line = block.index("pgdt_dbt")
     assert block.index("publish_capture.py") < dbt_line < block.index("stage2_monthly_blend.py")
 
@@ -208,8 +211,33 @@ def test_the_estimate_is_a_param_that_defaults_to_skipped(dag):
     assert param.default is False and param.kw["type"] == "boolean" and "restore point" in param.kw["description"]
     assert tasks["estimate"].kw["skip_on_exit_code"] == module.SKIPPED == 99
     assert tasks["sync_canonical"].kw["trigger_rule"] == "none_failed"     # runs after a skipped estimate, never after a failed one
-    for task_id in ORDER[3:-1]:
+    for task_id in ["station_levels", "estimate", *ORDER[ORDER.index("sync_canonical") + 1:-1]]:
         assert tasks[task_id].trigger_rule == "all_success", task_id
+
+
+def test_the_level_file_is_built_before_the_estimate_and_skipped_with_it(dag):
+    """#846: the estimate's level file is not tracked, so the run builds it on its own host, before the estimate reads it."""
+    module, tasks = dag
+    assert ("sync_clone", "station_levels") in _Task.edges and ("station_levels", "estimate") in _Task.edges
+    assert [b for a, b in _Task.edges if a == "station_levels"] == ["estimate"]      # nothing bypasses it on the way to the estimate
+    assert [a for a, b in _Task.edges if b == "estimate"] == ["station_levels"]
+    t = tasks["station_levels"]
+    assert t.kw["skip_on_exit_code"] == module.SKIPPED and t.trigger_rule == "all_success"   # a red build stops the estimate
+    cmd = t.kw["bash_command"]
+    assert cmd.index(f"exit {module.SKIPPED}") < cmd.index(LEVELS) and "--check" not in cmd
+    assert '"artifacts/out/station_levels_v6.csv"' in (REPO / "dt" / "registry" / "fingerprint.py").read_text(encoding="utf-8")
+    assert (REPO / "dt" / "calib" / "p0_phantom_lf.py").is_file() and (REPO / "dt" / "calib" / "__init__.py").is_file()   # -m finds it
+
+
+def test_the_level_build_names_the_run_in_the_derived_record(dag):
+    from dt.registry import derived
+
+    _, tasks = dag
+    env = tasks["station_levels"].kw["env"]
+    assert env[derived.RUN_ID_ENV] == "{{ run_id }}" and _render(env[derived.RUN_ID_ENV], True) == "manual__test"
+    for task_id, t in tasks.items():
+        if task_id != "station_levels" and t.kind == "BashOperator":
+            assert derived.RUN_ID_ENV not in t.kw["env"], task_id
 
 
 def test_the_hand_back_is_the_runs_teardown_and_no_task_runs_after_a_failure_as_all_done(dag):
@@ -236,7 +264,7 @@ def _effective_leaves(tasks):
 def test_the_run_is_judged_by_check_contracts_so_a_red_task_makes_it_red(dag):
     _, tasks = dag
     assert _effective_leaves(tasks) == {"check_contracts"}
-    # Airflow fails the run when any judged leaf is failed or upstream_failed. Every task 2 to 8 is upstream of check_contracts with all_success
+    # Airflow fails the run when any judged leaf is failed or upstream_failed. Every task 2 to 9 is upstream of check_contracts with all_success
     # (sync_canonical none_failed), so one red task leaves it red or upstream_failed; the hand-back, which still runs, is not judged.
     tasks["hand_back"].on_failure_fail_dagrun = True
     assert _effective_leaves(tasks) == {"hand_back"}             # why the default stays: a judged teardown would be the only leaf again
@@ -267,7 +295,7 @@ def test_the_targets_are_pinned_and_only_the_estimate_is_given_the_write_opt_in(
         assert merged["DT_DB_CONTAINER"] == "pgdt-db" and merged["PGDT_STATE_DIR"] == "/srv/pgdt_state", t.task_id
         assert "DT_PUB_CONTAINER" not in t.kw["env"] and "DT_PUB_CONTAINER" not in t.kw["env"]["WSLENV"].split(":"), t.task_id
         assert t.kw["append_env"] is True and t.kw["execution_timeout"].total_seconds() > 0, t.task_id
-        if t.task_id != "estimate":
+        if t.task_id not in ("station_levels", "estimate"):
             assert t.kw["skip_on_exit_code"] is None, t.task_id
         cmd = t.kw["bash_command"]
         assert cmd.count("ALLOW_DB_WRITE=1") == writes.get(t.task_id, 0), t.task_id
@@ -542,6 +570,16 @@ def test_the_estimate_is_skipped_by_default_and_run_with_the_opt_in_when_asked(m
     r, calls = _run(monkeypatch, tmp_path, "estimate", estimate=True)
     assert r.returncode == 0, r.stderr
     assert calls == ["ALLOW_DB_WRITE= -m dt.db.lock --status", "ALLOW_DB_WRITE=1 pipelines/persist_stage2_fy2024.py"]
+
+
+@pytest.mark.skipif(BASH is None, reason="no POSIX bash on this host")
+def test_the_level_file_is_skipped_by_default_and_built_without_the_write_opt_in_when_asked(monkeypatch, tmp_path):
+    r, calls = _run(monkeypatch, tmp_path, "station_levels")
+    assert r.returncode == 99 and calls == [] and "the level file is not rebuilt" in r.stdout, r.stderr
+    r, calls = _run(monkeypatch, tmp_path, "station_levels", estimate=True)
+    assert r.returncode == 0 and calls == [f"ALLOW_DB_WRITE= {LEVELS}"], r.stderr
+    r, calls = _run(monkeypatch, tmp_path, "station_levels", estimate=True, SCRIPT_RC="1")
+    assert r.returncode == 1 and calls == [f"ALLOW_DB_WRITE= {LEVELS}"]          # a failed build fails the task
 
 
 @pytest.mark.skipif(BASH is None, reason="no POSIX bash on this host")
