@@ -161,7 +161,9 @@ def test_the_dependency_summary_step_reads_both_locks_and_flags_the_risky_change
     assert deps["env"]["LOCK"] == "web/package-lock.json" and "GH_TOKEN" in deps["env"]
     run = deps["run"]
     assert 'rest_raw "contents/$1?ref=$2"' in run and '"$base"' in run and '"$HEAD_SHA"' in run and "could not be read at $2: no review" in run
-    assert "--argjson cap 300 -f .github/scripts/lock_summary.jq" in run and '>> "$t/prompt.txt"' in run
+    # the bindings the program reads, and nothing else: $b and $h (each file as a one-item array) and $cap
+    assert 'jq -r -n --slurpfile b "$t/lock_base.json" --slurpfile h "$t/lock_head.json" --argjson cap 300 -f .github/scripts/lock_summary.jq' in run
+    assert '>> "$t/prompt.txt"' in run
     jq = (ROOT / ".github" / "scripts" / "lock_summary.jq").read_text(encoding="utf-8")
     assert 'startswith("https://registry.npmjs.org/")' in jq and "integrity changed without a version change" in jq
     assert "$un[:$cap]" in jq and "more unflagged changes left out" in jq and "($fl[] | .line)" in jq      # the flagged ones are never capped
@@ -223,12 +225,21 @@ def test_the_lock_summary_rule_on_fixtures():
     assert lock_summary({}, HEAD_LOCK, 300)[0] == "5 packages added, removed or changed; 1 flagged"       # an added lock: every package is new
 
 
-@pytest.mark.skipif(shutil.which("jq") is None, reason="jq is not installed here (it is on GitHub's ubuntu-latest runners)")
-def test_the_lock_summary_jq_program_matches_the_rule(tmp_path):
-    for name, data in (("b.json", BASE_LOCK), ("h.json", HEAD_LOCK)):
-        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
-    for cap in (300, 1):
-        out = subprocess.run(["jq", "-r", "-n", "--slurpfile", "b", str(tmp_path / "b.json"), "--slurpfile", "h", str(tmp_path / "h.json"),
-                              "--argjson", "cap", str(cap), "-f", str(ROOT / ".github" / "scripts" / "lock_summary.jq")],
-                             capture_output=True, text=True, check=True).stdout
-        assert out.splitlines() == lock_summary(BASE_LOCK, HEAD_LOCK, cap)
+def _run_lock_summary_jq(tmp_path, base, head, cap):
+    """The real program: the jq CLI with the workflow's bindings, else libjq through the PyPI jq package (--slurpfile binds each file as a one-item array)."""
+    program = ROOT / ".github" / "scripts" / "lock_summary.jq"
+    if shutil.which("jq"):
+        (tmp_path / "b.json").write_text(json.dumps(base), encoding="utf-8")
+        (tmp_path / "h.json").write_text(json.dumps(head), encoding="utf-8")
+        r = subprocess.run(["jq", "-r", "-n", "--slurpfile", "b", str(tmp_path / "b.json"), "--slurpfile", "h", str(tmp_path / "h.json"),
+                            "--argjson", "cap", str(cap), "-f", str(program)], capture_output=True, text=True)
+        assert r.returncode == 0, f"jq exited {r.returncode}: {r.stderr}"
+        return r.stdout.splitlines()
+    libjq = pytest.importorskip("jq", reason="neither the jq CLI (GitHub's ubuntu-latest runners have it) nor the jq package is installed")
+    return libjq.compile(program.read_text(encoding="utf-8"), args={"b": [base], "h": [head], "cap": cap}).input_value(None).all()
+
+
+@pytest.mark.parametrize("base,head", [(BASE_LOCK, HEAD_LOCK), ({}, HEAD_LOCK), (BASE_LOCK, {}), (BASE_LOCK, BASE_LOCK), ({"lockfileVersion": 1}, HEAD_LOCK)])
+def test_the_lock_summary_jq_program_matches_the_rule(tmp_path, base, head):
+    for cap in (300, 1, 0):
+        assert _run_lock_summary_jq(tmp_path, base, head, cap) == lock_summary(base, head, cap)
