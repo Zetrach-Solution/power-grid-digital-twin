@@ -6,6 +6,11 @@ carries a version in its name.
 
 ## [Unreleased]
 
+### Fixed
+- **`handover_warehouse.sql` casts `pg_default_acl.defaclobjtype` to text in its final check** (#552). `text || "char"` is
+  ambiguous on PostgreSQL 16, so the rehearsal on the restored copy stopped there; production was untouched. The drill now prints
+  psql's ERROR lines before the tail of its output.
+
 ## [data-platform-0.6.2] - 2026-12-11
 
 The warehouse's handover rehearsal pins the Flyway image by digest, so it can run; CI refuses an unpinned image.

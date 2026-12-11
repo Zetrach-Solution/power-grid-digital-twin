@@ -852,13 +852,20 @@ def flyway_pinned():
     return re.fullmatch(r"[0-9a-f]{64}", FLYWAY_DIGEST) is not None
 
 
+def error_first(err, tail=600):
+    """psql's ERROR lines first, then the tail: a long statement echoed after the error must never push the error itself out of the message
+    (2026-12-11, #552: the rehearsal printed the last 600 characters and the ERROR line was cut off)."""
+    errors = [line for line in err.splitlines() if "ERROR:" in line or line.startswith("HINT:")][:4]
+    return ("\n".join(errors) + "\n...\n" + err[-tail:]) if errors else err[-tail:]
+
+
 def wh_write(sql, what, secret=None, env=None):
     """Run `sql` in the drill copy, and only there, as the server's role in one transaction (psql_run with write, -1, ON_ERROR_STOP): the one session of this
     drill that may write. `env` reaches psql by name only. A failure stops the drill naming `what`; `secret` is blanked from what is printed."""
     code, out, err = psql_run(WH_DRILL, sql.encode("utf-8"), single_transaction=True, user=dd.SUPERUSER, database=dd.DEFAULT_DB, timeout=WH_TIMEOUT["sql"],
                               write=True, env=env)
     if code != 0:
-        sys.exit(f"{what} failed on {WH_DRILL} (exit {code}): " + (err.replace(secret, "***") if secret else err)[-600:])
+        sys.exit(f"{what} failed on {WH_DRILL} (exit {code}): " + error_first(err.replace(secret, "***") if secret else err))
     return out
 
 
