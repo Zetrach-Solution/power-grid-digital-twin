@@ -289,6 +289,17 @@ def test_a_deploy_label_planted_among_the_real_workflows_is_reported(tmp_path):
                      "(runs-on ['deploy-staging', 'self-hosted'])"], found
 
 
+def test_a_pull_request_job_that_selects_the_svc_deploy_runner_is_refused(tmp_path):
+    """The runner of the ESI account pgdt-svc deploys that account (decision 0073): no job a pull request reaches may select it."""
+    found = _findings_for(tmp_path, """\
+        d:
+          runs-on: [self-hosted, linux, pgdt-svc]
+          steps: [{run: echo hi}]
+    """)
+    assert found == [".github/workflows/planted.yml job d: a pull request reaches it and it selects the deploy label pgdt-svc "
+                     "(runs-on ['linux', 'pgdt-svc', 'self-hosted'])"], found
+
+
 @pytest.mark.parametrize("body", [
     pytest.param("""\
         a:
