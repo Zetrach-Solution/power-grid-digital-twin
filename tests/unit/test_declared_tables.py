@@ -121,6 +121,20 @@ def test_the_out_of_scope_relations_are_left_out_with_their_reason():
     assert sum(left.values()) == 6 and left[dtb.WHY_EVALUATION] == 1 and left[dtb.WHY_PARTITION] == 1 and left[dtb.WHY_EXTENSION] == 1
 
 
+def test_the_migration_ledger_is_left_out_and_its_neighbours_are_not():
+    # #552: Flyway's history, the pre-Flyway ledger and the view over both are the release tool's, by exact name; another metadata relation stays in scope
+    ledger = [row("metadata", "flyway_schema_history"), row("metadata", "schema_migrations_before_flyway"), row("metadata", "schema_migrations", kind="v")]
+    kept, left, _ = dtb.lab_catalogue(ledger + [row("metadata", "dataset_owner"), row("metadata", "flyway_schema_history_copy")])
+    assert left == {dtb.WHY_LEDGER: 3}
+    assert {rel.split(".", 1)[1] for rel in kept} == {"metadata.dataset_owner", "metadata.flyway_schema_history_copy"}
+    assert dtb.out_of_scope("staging", name="schema_migrations") is None          # the name alone, in another schema, is in scope
+
+
+def test_the_baseline_no_longer_lists_the_migration_ledger():
+    text = (REPO / "governance" / "undeclared_tables_baseline.txt").read_text(encoding="utf-8")
+    assert not any(line.split()[0].endswith(".metadata.schema_migrations") for line in text.splitlines() if line.strip() and not line.startswith("#"))
+
+
 def test_a_new_schema_is_in_scope_without_anyone_listing_it():
     lab, _, _ = dtb.lab_catalogue([row("tenant_a", "scenario")])
     assert lab == {f"{LAB}.tenant_a.scenario"}
