@@ -10,10 +10,10 @@ PowerShell that would register a task as declared. The shape is governance/runne
     python -I governance/host_tasks.py render --units                             # prints the bash that installs every WSL unit (run in WSL)
     python -I governance/host_tasks.py render --system-units                      # ... the same units, and the services, as the service account's system units
     python -I governance/host_tasks.py checkout --to <commit>                     # moves the jobs checkout to a merged commit, with its venv and a smoke import
-    python -I governance/host_tasks.py checkout --back                            # undoes the last recorded move
+    python -I governance/host_tasks.py checkout --back                            # undoes the last recorded move (jobs and ops checkouts)
     python -I governance/host_tasks.py checkout --show                            # where the jobs checkout is, and the recorded moves (read-only)
     python -I governance/host_tasks.py checkout --target ops --to <commit>        # the same for the ops checkout, a clone of pgdt-ops (--back, --show too)
-    python -I governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>   # ~/pgdt/repo of an ESI account, at a release tag (Linux only; --back, --show too)
+    python -I governance/host_tasks.py checkout --target clone --role user|svc|prd --to <tag>   # ~/pgdt/repo of an ESI account, at a release tag (Linux only; --show too)
     python -I governance/host_tasks.py migrate                                    # the release's Flyway step on each database this account owns
 
 No mode registers, changes or runs a task or a unit: `compare` reads XML and files, `render` prints text, `checkout` moves one folder, `migrate`
@@ -93,8 +93,8 @@ checkout    Moves the jobs checkout (the host setting PGDT_JOBS_CHECKOUT), the c
             change or untracked file. Then `git checkout --detach <tag>`, orchestration/wsl/install_linux_env.sh --env, and an import, in the
             clone's .venv, of every repository script the role's units run (user_host_units, unit_scripts); any failure puts the previous
             commit back (and its environments) and exits 1. One JSON line per run goes to ~/pgdt/logs/clone_checkout.jsonl (time, role, from,
-            to, tag, outcome); `--back` and `--show` read it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of
-            the newest successful line is pinned and that script moves nothing. The fetch is the account's own timer pgdt-clone-fetch.
+            to, tag, outcome); `--show` reads it. orchestration/wsl/sync_clone.sh reads it too: a clone detached at the commit of the newest
+            successful line is pinned and that script moves nothing. No `--back`: a rollback is promote.yml `rollback`'s deploy job (decision 0073).
 migrate     The release's migration step (decision 0064), run by pgdt-svc after `checkout --target clone` and install_user_env.sh. For each target the
             host declares (MIGRATE_TARGETS, in order: the warehouse always, over the DSN file the host setting PGDT_MIGRATOR_DSN_FILE names;
             pgdt_pub when the host setting PGDT_PUB_MIGRATOR_DSN_FILE is set), db/flyway/migrate.py --target <target> --release runs `validate`
@@ -1190,16 +1190,12 @@ def prepare_clone(checkout, role, run=_run):
     return said
 
 
-def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run, now=None):
-    """Move the clone `target` of an ESI account to `ref` and record it. `ref` is a release tag (`tag` true: it must be a conf/deploy/promote.py
-    TAG, known to the clone, its commit on origin/main) or, for --back, a commit on origin/main. (entry, lines to print), as move()."""
+def move_clone(target, role, ref, record_file, prepare=None, run=_run, now=None):
+    """Move the clone `target` of an ESI account to the release tag `ref` (a conf/deploy/promote.py TAG, known to the clone, its commit on
+    origin/main) and record it. (entry, lines to print), as move(). Windows is refused first, before anything is read; clone_main checked `role`."""
     target = pathlib.Path(target)
-    if os.name == "nt":
-        raise Refused("the clone of an ESI account is a Linux folder: this does not run on Windows")
-    if role not in HOST_ROLES:
-        raise Refused(f"role {role!r} is not one of {', '.join(HOST_ROLES)}")
-    if not target.is_dir():
-        raise Refused(f"there is no clone at {target}")
+    if os.name == "nt" or not target.is_dir():
+        raise Refused("the clone of an ESI account is a Linux folder: this does not run on Windows" if os.name == "nt" else f"there is no clone at {target}")
     rc, toplevel = _git(target, "rev-parse", "--show-toplevel", run=run)
     if rc != 0 or not _same_path(toplevel, target):
         raise Refused(f"{target} is not a git clone of its own")
@@ -1208,15 +1204,10 @@ def move_clone(target, role, ref, record_file, tag=True, prepare=None, run=_run,
         name = _origins()["CLONE_ORIGIN_NAME"]
         raise Refused(f"the origin of {target} is not github.com/{name}; re-point it first: "
                       f"git -C {target} remote set-url origin git@github.com:{name}.git")
-    if tag and not _promote().TAG.fullmatch(ref or ""):
+    if not _promote().TAG.fullmatch(ref or ""):
         raise Refused(f"{ref!r} is not a release tag name (conf/deploy/promote.py TAG: grid-X.Y.Z or data-platform-X.Y.Z)")
-    sha = _on_main(target, f"refs/tags/{ref}" if tag else ref, run,
-                   f"git -C {target} fetch --tags origin" if tag else f"git -C {target} fetch origin")
+    sha = _on_main(target, f"refs/tags/{ref}", run, f"git -C {target} fetch --tags origin")
     previous = _clean_head(target, "clone", run)
-    if not tag:
-        rc, tags = _git(target, "tag", "--points-at", sha, run=run)
-        names = [t for t in tags.split() if _promote().TAG.fullmatch(t)] if rc == 0 else []
-        ref = names[-1] if names else None
     if prepare is None:
         def prepare(checkout):
             return prepare_clone(checkout, role, run=run)
@@ -1321,18 +1312,14 @@ def clone_main(a):
     if a.show:
         print("\n".join(show(target, record_file, label="clone")))
         return 0
-    if not a.role:
-        print("refused: --role user|svc|prd is needed to move the clone")
+    if a.back or not a.role:
+        print("refused: the clone has no --back: a rollback is promote.yml rollback's deploy job (decision 0073)" if a.back else "refused: --role user|svc|prd is needed to move the clone")
         return 2
     if not shutil.which("git"):
         print("cannot move: git is not on PATH")
         return 2
     try:
-        if a.back:
-            ref, tag = back_target(read_records(record_file)), False
-        else:
-            ref, tag = a.to, True
-        entry, said = move_clone(target, a.role, ref, record_file, tag=tag)
+        entry, said = move_clone(target, a.role, a.to, record_file)
     except Refused as e:
         print(f"refused: {e}")
         return 2
@@ -1559,7 +1546,7 @@ def main(argv=None):
     k.add_argument("--role", choices=tuple(HOST_ROLES), help="with --target clone: the account's role, whose units' scripts are imported")
     which = k.add_mutually_exclusive_group(required=True)
     which.add_argument("--to", metavar="COMMIT", help="a commit on that repository's origin/main: a sha, or a release tag (with --target clone, a release tag only)")
-    which.add_argument("--back", action="store_true", help="the commit the newest successful move came from")
+    which.add_argument("--back", action="store_true", help="the commit the newest successful move came from (not for --target clone)")
     which.add_argument("--show", action="store_true", help="where the checkout is, and the recorded moves")
     sub.add_parser("migrate", help="the release's migration step: flyway validate, migrate and info on each declared target (the warehouse; "
                                    "pgdt_pub when PGDT_PUB_MIGRATOR_DSN_FILE is set), over 127.0.0.1, under the database write lock")

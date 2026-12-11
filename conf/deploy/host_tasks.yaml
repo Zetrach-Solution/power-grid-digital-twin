@@ -497,34 +497,6 @@ user_host_timers:
 
         [Install]
         WantedBy=timers.target
-  clone fetch:
-    schedule: hourly, Persistent=true
-    command: git -C ~/pgdt/repo fetch --prune --tags origin; it never moves the checkout (governance/host_tasks.py checkout --target clone does, RUNBOOK, "The clone of an ESI account"); written, disabled until the account's read-only deploy key is in place
-    healthchecks: []
-    enabled: false
-    # Only the clone's remote-tracking refs and tags change, so a release tag the Lead names is already there when `checkout --target clone
-    # --to <tag>` runs, and `checkout` can tell whether its commit is on origin/main. Enabled by hand once the origin is GitHub's and the key
-    # reads it (`systemctl --user enable --now pgdt-clone-fetch.timer`).
-    units:
-      pgdt-clone-fetch.service: |
-        [Unit]
-        Description=PGDT clone fetch: the clone's branches and release tags from origin; the checkout is never moved
-
-        [Service]
-        Type=oneshot
-        ExecStart=/usr/bin/git -C %h/pgdt/repo fetch --prune --tags origin
-        Nice=10
-        TimeoutStartSec=300
-      pgdt-clone-fetch.timer: |
-        [Unit]
-        Description=PGDT clone fetch, hourly
-
-        [Timer]
-        OnCalendar=hourly
-        Persistent=true
-
-        [Install]
-        WantedBy=timers.target
 
 # Long-running systemd user services of the user-space host: each unit's text whole, as user_host_timers above, with no placeholder. The
 # installer writes each file and reloads systemd, and never enables or starts a service: each one's RUNBOOK section has that step, run by
@@ -1167,6 +1139,32 @@ svc_host_services:
         Restart=on-failure
         RestartSec=30
         TimeoutStopSec=30
+
+        [Install]
+        WantedBy=default.target
+  deploy runner:
+    command: actions/runner's runsvc.sh from ~/actions-runner, the GitHub Actions runner registered under this account with the label pgdt-svc (decision 0073); it takes promote.yml's deploy-svc job alone; written, enabled by hand after registration
+    # The runner reaches GitHub outbound only (HTTPS long poll); nothing listens. That poll, with GitHub's 24-hour queue for a job no runner
+    # has taken, is the polling half of the deploy: a job queued while the runner is down runs when it returns. It updates itself (GitHub's default). Its job-started hook,
+    # ACTIONS_RUNNER_HOOK_JOB_STARTED in ~/actions-runner/.env, is orchestration/host/deploy_runner_hook.sh of the clone: it fails every job
+    # but promote.yml on main of this repository, whatever a workflow file says. The runner group restricts it to that workflow too.
+    # KillMode=process and SIGTERM let a running job end its step, as GitHub's own svc.sh unit does.
+    units:
+      pgdt-svc-runner.service: |
+        [Unit]
+        Description=PGDT deploy runner of pgdt-svc: GitHub Actions runner, label pgdt-svc, promote.yml's deploy job only (decision 0073)
+        After=network-online.target
+
+        [Service]
+        Type=simple
+        WorkingDirectory=%h/actions-runner
+        Environment=DOCKER_HOST=unix://%t/docker.sock
+        ExecStart=%h/actions-runner/runsvc.sh
+        KillMode=process
+        KillSignal=SIGTERM
+        Restart=on-failure
+        RestartSec=30
+        TimeoutStopSec=5min
 
         [Install]
         WantedBy=default.target

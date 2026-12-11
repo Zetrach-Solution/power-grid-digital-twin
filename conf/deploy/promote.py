@@ -13,14 +13,14 @@ records of decision 0051, slice 2 (`conf/deploy/image_digests.py`, the folder PG
 What it records and what it does not do. The members' site (8443) is the stack `pgdt_gateway_lan` on this host, started from a checkout of the release tag by
 `conf/gateway/release_up.sh lan up` (compose.lan.yaml and env/lan.env; decision 0051, slice 1) with the operator's secrets file, which pins pgdt-api and pgdt-web by
 digest. A GitHub job holds no secrets file, and the deploy is the Lead's step until the gated job of slice 4 (SO-10 B), so this script never changes the site: it
-records the promotion, prints the exact host steps for the deploy, and records the result when `finish` is run. A recorded grid success needs the members' site to
+records the promotion, prints the exact host steps for the deploy (data-platform: promote.yml's deploy-svc, decision 0073), and records the result when `finish` is run. A recorded grid success needs the members' site to
 answer the RUNBOOK's availability probe; any other finish says "not probed" in its status.
 
 The digests (decision 0051, slice 5). A grid production record carries the pgdt-api and pgdt-web digests it deployed, in its payload (`images`). `promote` reads them
 from the image record of the tag's commit, which the build workflow wrote when that commit merged; a commit with no record is refused, and so is a grid promotion
 where PGDT_IMAGE_RECORDS is unset. `rollback` copies the digests of its target record, never builds and never asks for a value: it refuses a target that carries
 none, and, when PGDT_IMAGE_RECORDS is set, a target whose digests are not the ones the image record of its commit names. A data-platform record carries no digests:
-the data console is served by hand from its changelog entry, not from these images.
+pgdt-svc's clone is moved to its tag (decision 0073), not served from these images.
 
 The fallback for records made before digests. grid-0.6.0 was promoted on 2026-11-24 from a bundle built by hand, before the records carried digests, and its commit
 has no image record. A rollback to such a record is refused unless it is asked for by tag (`--by-tag`, the workflow input `by_tag`): then it records `by_tag: true`
@@ -324,8 +324,8 @@ def deploy_steps(plan, deployment_id):
         return steps + ["Probe it (RUNBOOK.md, Service levels): both availability URLs answer 200.",
                         finish + " (success is recorded only when the probe answers)."]
     return [
-        f"Serve {tag} of the data console the way its changelog entry says (docs/changelog/data-platform.md, `## [{tag}]`).",
-        finish + ".",
+        f"pgdt-svc's deploy job (promote.yml deploy-svc, decision 0073; the Lead's companion pull request adds it) puts its clone at {tag} and records the outcome.",
+        f"Only when that job recorded none (RUNBOOK, \"Deploying to an ESI account\"): {finish}.",
     ]
 
 
@@ -513,6 +513,9 @@ def summary(lines):
 
 def record(gh, plan, run_url):
     deployment_id = gh.create_deployment(plan, run_url)
+    if os.environ.get("GITHUB_OUTPUT"):                   # the step's outputs, which promote.yml's deploy-svc reads (decision 0073)
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.write(f"deployment_id={deployment_id}\nproduct={plan['product']}\ntag={plan['tag']}\n")
     gh.set_status(deployment_id, "in_progress", f"{plan['action']} of {plan['tag']} recorded; deploy step on the host", run_url)
     lines = [f"## {plan['action']} {plan['tag']} ({plan['sha']})", "", f"Recorded deployment {deployment_id} in `{ENVIRONMENT}`, status in_progress.", ""]
     if plan["action"] == "rollback":

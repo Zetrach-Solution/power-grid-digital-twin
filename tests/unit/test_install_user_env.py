@@ -366,8 +366,7 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
         if unit.endswith(".timer"):
             assert unit[:-len(".timer")] + ".service" in HOST_UNITS, unit
             timer = dict(parsed["Timer"])
-            when = r"hourly" if unit == "pgdt-clone-fetch.timer" else r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo"
-            assert timer["Persistent"] == "true" and re.fullmatch(when, timer["OnCalendar"]), unit
+            assert timer["Persistent"] == "true" and re.fullmatch(r"\*-\*-\* \d\d:\d\d:00 Asia/Tokyo", timer["OnCalendar"]), unit
             assert parsed["Install"] == [("WantedBy", "timers.target")], unit
         elif unit in SERVICE_UNITS:                                      # a long-running service: restarted on failure, enabled by hand
             service = parsed["Service"]
@@ -379,19 +378,20 @@ def test_the_script_installs_exactly_the_declared_units_and_each_parses():
             assert ("Type", "oneshot") in service and [v for k, v in service if k == "ExecStart"], unit
             assert "Install" not in parsed, unit                        # a service runs from its timer alone
     for name, timer in DECLARED[ht.USER_HOST_SECTION].items():
-        assert timer["enabled"] is (name != "clone fetch") and timer["healthchecks"] == [], name
+        assert timer["enabled"] is True and timer["healthchecks"] == [], name
 
 
-def test_the_clone_fetch_timer_is_written_disabled_and_only_fetches():
-    """pgdt-clone-fetch: hourly `git fetch --prune --tags origin` of ~/pgdt/repo, niced, limited to 300 s; written for every role, enabled by
-    hand (RUNBOOK), so the installer never enables it and the unit never moves the checkout."""
-    service = _sections(HOST_UNITS["pgdt-clone-fetch.service"])["Service"]
-    assert [v for k, v in service if k == "ExecStart"] == ["/usr/bin/git -C %h/pgdt/repo fetch --prune --tags origin"]
-    assert ("Nice", "10") in service and ("TimeoutStartSec", "300") in service and ("Type", "oneshot") in service
-    assert "pgdt-clone-fetch.timer" not in ht.enabled_host_timers(DECLARED, "user")
-    for role in ht.HOST_ROLES:
-        assert {"pgdt-clone-fetch.service", "pgdt-clone-fetch.timer"} <= set(_role_list("ROLE_UNITS", role)), role
-        assert "pgdt-clone-fetch.timer" not in _role_list("ROLE_TIMERS", role), role
+def test_the_svc_deploy_runner_is_a_service_of_svc_alone_and_no_timer_deploys_or_fetches():
+    """Decision 0073: the runner is a long-running service of runsvc.sh with the account's rootless Docker, installed by svc alone. Its
+    outbound long poll and GitHub's job queue are the polling half of the deploy, so no timer of any role deploys or fetches (the deploy
+    job's own step fetches)."""
+    svc = ht.user_host_units(DECLARED, "svc")
+    runner = _sections(svc["pgdt-svc-runner.service"][1])["Service"]
+    assert [v for k, v in runner if k == "ExecStart"] == ["%h/actions-runner/runsvc.sh"]
+    assert ("Environment", "DOCKER_HOST=unix://%t/docker.sock") in runner and ("Restart", "on-failure") in runner
+    for role in ("user", "prd"):
+        assert "pgdt-svc-runner.service" not in ht.user_host_units(DECLARED, role), role
+    assert not [u for role in ht.HOST_ROLES for u in _role_list("ROLE_UNITS", role) if "fetch" in u or "reconcile" in u or "deploy" in u]
 
 
 def test_the_origin_the_installer_accepts_is_the_one_checkout_clone_accepts():

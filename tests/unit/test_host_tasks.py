@@ -1138,7 +1138,7 @@ def test_render_prints_a_service_account_unit_as_declared_and_the_role_svc_enabl
     svc_host_services. Airflow and MLflow run there alone: the WSL host declares no unit of theirs (decision 0070)."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[:6] == list(ht.user_host_units(d, "user"))[:6]
+    assert list(svc)[:4] == list(ht.user_host_units(d, "user"))[:4]
     assert {"pgdt-db.service", "pgdt-airflow-db.service", "pgdt-airflow.service", "pgdt-mlflow.service"} <= set(svc)
     for unit, (_, text) in svc.items():
         rc, out = _run(monkeypatch, capsys, ["render", unit])
@@ -1161,10 +1161,9 @@ def test_the_role_prd_has_the_housekeeping_timers_then_its_backups_and_its_five_
     Every one of its own units is named pgdt-prd-*, so no unit of another account's role is installed or replaced by it."""
     d = ht.load(DECLARED)
     prd = ht.user_host_units(d, "prd")
-    housekeeping = list(d[ht.USER_HOST_SECTION]["Docker hygiene"]["units"]) + list(d[ht.USER_HOST_SECTION]["disk budget"]["units"]) \
-        + list(d[ht.USER_HOST_SECTION]["clone fetch"]["units"])
-    assert list(prd)[:6] == housekeeping
-    own = list(prd)[6:]
+    housekeeping = list(d[ht.USER_HOST_SECTION]["Docker hygiene"]["units"]) + list(d[ht.USER_HOST_SECTION]["disk budget"]["units"])
+    assert list(prd)[:4] == housekeeping
+    own = list(prd)[4:]
     assert own and all(u.startswith("pgdt-prd-") for u in own)
     assert not set(own) & (set(ht.user_host_units(d, "user")) | set(ht.user_host_units(d, "svc")))
     assert {"pgdt-prd-pubdb.service", "pgdt-prd-api.service", "pgdt-prd-web.service", "pgdt-prd-kcdb.service", "pgdt-prd-keycloak.service"} <= set(prd)
@@ -1294,7 +1293,7 @@ def test_the_metrics_store_and_its_gateway_collector_are_the_role_svcs_last_serv
     configuration is conf/observability/, read from the clone; tests/unit/test_observability_config.py holds its content."""
     d = ht.load(DECLARED)
     svc = ht.user_host_units(d, "svc")
-    assert list(svc)[-2:] == ["pgdt-prometheus.service", "pgdt-otelcol.service"]
+    assert list(svc)[-3:] == ["pgdt-prometheus.service", "pgdt-otelcol.service", "pgdt-svc-runner.service"]   # then the deploy runner (decision 0073)
     for role in ("user", "prd"):
         assert not {"pgdt-prometheus.service", "pgdt-otelcol.service"} & set(ht.user_host_units(d, role)), role
     for name, unit in (("metrics store", "pgdt-prometheus.service"), ("gateway collector", "pgdt-otelcol.service")):
@@ -1995,8 +1994,8 @@ def clone(tmp_path):
     return {"path": path, "record": tmp_path / "home" / "pgdt" / "logs" / "clone_checkout.jsonl", "c1": c1, "c2": c2, "c3": c3}
 
 
-def _move(c, ref, role="svc", prepare=None, tag=True):
-    return ht.move_clone(c["path"], role, ref, c["record"], tag=tag, prepare=prepare or _smoke_standin())
+def _move(c, ref, role="svc", prepare=None):
+    return ht.move_clone(c["path"], role, ref, c["record"], prepare=prepare or _smoke_standin())
 
 
 @pytest.mark.parametrize("url", [GITHUB_SSH, f"git@github.com:{ht.CLONE_ORIGIN_NAME}", f"https://github.com/{ht.CLONE_ORIGIN_NAME}.git",
@@ -2062,8 +2061,8 @@ def test_a_missing_folder_and_a_folder_that_is_no_clone_of_its_own_are_refused(c
     plain.mkdir(parents=True)
     with pytest.raises(ht.Refused, match="not a git clone of its own"):
         ht.move_clone(plain, "svc", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
-    with pytest.raises(ht.Refused, match="role"):
-        ht.move_clone(clone["path"], "root", "data-platform-0.1.0", clone["record"], prepare=_smoke_standin())
+    with pytest.raises(SystemExit):                                                    # a role is one of HOST_ROLES, by the command line
+        ht.main(["checkout", "--target", "clone", "--role", "root", "--to", "data-platform-0.1.0"])
 
 
 def test_the_clone_is_refused_on_windows_and_nothing_changes(clone, monkeypatch, capsys):
@@ -2086,20 +2085,6 @@ def test_a_move_detaches_at_the_tags_commit_and_records_one_json_line_per_run(cl
     assert re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}.[0-9]{2}.[0-9]{2}Z", records[0]["time"]) and entry["time"] == records[0]["time"]
 
 
-def test_back_moves_to_the_commit_the_newest_move_came_from_and_records_it_with_its_tag(clone):
-    _move(clone, "data-platform-0.1.0")
-    _move(clone, "data-platform-0.2.0")
-    back = ht.back_target(ht.read_records(clone["record"]))
-    assert back == clone["c1"]
-    entry, _ = _move(clone, back, tag=False)
-    assert _head(clone["path"]) == clone["c1"] and entry["tag"] == "data-platform-0.1.0"
-    assert ht.back_target(ht.read_records(clone["record"])) == clone["c2"]            # back again goes to where it was
-    _move(clone, clone["c2"], tag=False)
-    assert ht.read_records(clone["record"])[-1]["tag"] == "data-platform-0.2.0"
-    with pytest.raises(ht.Refused, match="not on origin/main"):
-        _move(clone, clone["c3"], tag=False)
-
-
 def test_a_failed_environment_or_import_puts_the_previous_commit_back_and_records_it(clone):
     _move(clone, "data-platform-0.1.0")
     prepare = _smoke_standin(fail_on={"two"})
@@ -2109,8 +2094,6 @@ def test_a_failed_environment_or_import_puts_the_previous_commit_back_and_record
     last = ht.read_records(clone["record"])[-1]
     assert (last["role"], last["from"], last["to"], last["tag"], last["outcome"]) == ("svc", clone["c1"], clone["c2"], "data-platform-0.2.0", "failed, restored")
     assert "at two" in last["detail"]
-    with pytest.raises(ht.Refused, match="nothing to go back from|no earlier"):
-        ht.back_target(ht.read_records(clone["record"])[-1:])                              # a failed move is not the one --back undoes
     with pytest.raises(ht.MoveFailed, match="failed too"):
         _move(clone, "data-platform-0.2.0", prepare=_smoke_standin(fail_on={"one", "two"}))
     assert ht.read_records(clone["record"])[-1]["outcome"] == "failed, not restored"
@@ -2156,7 +2139,7 @@ def test_every_script_each_roles_units_run_in_this_repository_is_found_for_the_i
         assert all((ht.ROOT / s).is_file() for s in scripts), role
 
 
-def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(clone, tmp_path, monkeypatch, capsys):
+def test_the_command_line_moves_and_shows_the_clone_with_its_own_record_and_has_no_back(clone, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(pathlib.Path, "home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: [f"prepared for {role}"])
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
@@ -2166,7 +2149,9 @@ def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(cl
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
     assert rc == 0 and "prepared for svc" in out and f"from {clone['c2']} to {clone['c1']} (tag data-platform-0.1.0)" in out, out
     assert clone["record"].is_file() and _head(clone["path"]) == clone["c1"]
-    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--back"])   # a rollback is a redeploy (decision 0073)
+    assert rc == 2 and "promote.yml rollback's deploy job" in out and _head(clone["path"]) == clone["c1"], out
+    rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.2.0"])
     assert rc == 0 and _head(clone["path"]) == clone["c2"], out
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--show"])
     assert rc == 0 and "2 recorded moves" in out and f"{clone['c1'][:10]} -> {clone['c2'][:10]}  moved" in out
@@ -2175,6 +2160,39 @@ def test_the_command_line_moves_backs_and_shows_the_clone_with_its_own_record(cl
     monkeypatch.setattr(ht, "prepare_clone", lambda checkout, role, run=None: (_ for _ in ()).throw(ht.MoveFailed("import failed")))
     rc, out = _run(monkeypatch, capsys, ["checkout", "--target", "clone", "--role", "svc", "--to", "data-platform-0.1.0"])
     assert rc == 1 and out.startswith("failed:") and _head(clone["path"]) == clone["c2"]
+
+
+# ---- the job-started hook of an ESI account's deploy runner (decision 0073)
+
+
+HOOK = ROOT / "orchestration" / "host" / "deploy_runner_hook.sh"
+PROMOTE_ON_MAIN = {"GITHUB_REPOSITORY": ht.CLONE_ORIGIN_NAME, "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+                   "GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/promote.yml@refs/heads/main"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the hook runs on the ESI account's Linux")
+@pytest.mark.parametrize("change, said", [
+    ({}, None),
+    ({"GITHUB_EVENT_NAME": "workflow_run"}, None),
+    ({"GITHUB_EVENT_NAME": "pull_request"}, "the event is 'pull_request'"),
+    ({"GITHUB_EVENT_NAME": "push"}, "the event"),
+    ({"GITHUB_REPOSITORY": "someone/power-grid-digital-twin"}, "the repository"),
+    ({"GITHUB_REF": "refs/heads/feature"}, "the ref"),
+    ({"GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/gates.yml@refs/heads/main"}, "the workflow"),
+    ({"GITHUB_WORKFLOW_REF": f"{ht.CLONE_ORIGIN_NAME}/.github/workflows/promote.yml@refs/heads/feature"}, "the workflow"),
+    ({"GITHUB_WORKFLOW_REF": None}, "the workflow"),
+])
+def test_the_runners_hook_accepts_promote_on_main_alone(change, said):
+    env = {k: v for k, v in {**PROMOTE_ON_MAIN, **change, "PATH": "/usr/bin:/bin"}.items() if v is not None}
+    r = subprocess.run(["bash", str(HOOK)], env=env, capture_output=True, text=True, timeout=30)
+    if said is None:
+        assert r.returncode == 0 and "accepted" in r.stdout, r.stderr
+    else:
+        assert r.returncode != 0 and said in r.stderr and "refused" in r.stderr, (r.returncode, r.stderr)
+
+
+def test_the_hooks_repository_is_the_clones_origin():
+    assert re.search(r"^REPOSITORY=" + re.escape(ht.CLONE_ORIGIN_NAME) + "$", HOOK.read_text(encoding="utf-8"), re.M)
 
 
 def test_every_oncalendar_weekday_range_runs_forwards():
