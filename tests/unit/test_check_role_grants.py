@@ -9,6 +9,7 @@ lab_data.substation_master as empty that way, while every grant check passed. Th
 the negative control, is the rehearsal recorded on IWA-86.
 """
 import pathlib
+import re
 import sys
 
 import pytest
@@ -247,6 +248,52 @@ def test_the_grid_check_reads_only_the_catalogue():
     assert "pg_catalog.pg_class" in sql and "pg_catalog.pg_namespace" in sql
     assert "n.nspname = 'grid'" in sql and "'cell_500m'" in sql and "'crosswalk_substation'" in sql
     assert sql.startswith("SELECT count(*) = 2 ")
+
+
+# ---- exp_estimation, absent on the ESI warehouse of record (#842) ---------------------------------------------------------------------
+
+EXP_REASON = "the schema exp_estimation does not exist on this database"
+EXP_PROBES = {"estimation creates, writes and drops a table in exp_estimation", "platform cannot create tables in exp_estimation",
+              "platform sees a table estimation created"}
+
+
+def _skipped(probes, exp_present):
+    return {what: c.skip_reason(sql, grid_present=True, exp_present=exp_present) for what, _, sql in probes}
+
+
+def test_without_exp_estimation_its_three_probes_are_skipped_and_say_why_on_the_superuser_side():
+    reasons = _skipped(c.PROBES, exp_present=False)
+    assert {what for what, why in reasons.items() if why} == EXP_PROBES          # and no other probe
+    assert all(reasons[what] == EXP_REASON for what in EXP_PROBES)
+
+
+@pytest.mark.parametrize("role,mine", [(EST, {"creates, writes and drops a table in exp_estimation"}),
+                                       (PLAT, {"cannot create tables in exp_estimation"}), (ENGINE, set())])
+def test_without_exp_estimation_the_agent_side_skips_its_own_probes_that_name_it_and_no_other(role, mine):
+    reasons = _skipped(c.ROLE_PROBES[role], exp_present=False)
+    assert {what for what, why in reasons.items() if why} == mine
+    assert all(reasons[what] == EXP_REASON for what in mine)
+
+
+def test_with_exp_estimation_every_probe_runs():
+    assert not any(_skipped(c.PROBES, exp_present=True).values())
+    for role in (EST, PLAT, ENGINE):
+        assert not any(_skipped(c.ROLE_PROBES[role], exp_present=True).values())
+
+
+def test_the_grid_and_engine_skips_are_unchanged():
+    grid = [sql for _, _, sql in c.PROBES if "grid." in sql]
+    assert grid and all(c.skip_reason(sql, False, True) == "the grid schema is not applied yet: migrate_026/027" for sql in grid)
+    engine = [sql for _, _, sql in c.PROBES if sql.startswith(f"SET ROLE {ENGINE}; ")]
+    assert all(c.skip_reason(sql, True, True, engine_present=False) == f"the role {ENGINE} does not exist yet: migrate_080" for sql in engine)
+
+
+def test_the_exp_estimation_check_reads_only_the_catalogue():
+    sql = c.EXP_PRESENT_SQL
+    assert "to_regnamespace" not in sql and "to_regclass" not in sql and "information_schema" not in sql
+    assert "FROM pg_catalog.pg_namespace" in sql and "n.nspname = 'exp_estimation'" in sql
+    assert sql.startswith("SELECT count(*) = 1 ")
+    assert set(re.findall(r"\b(\w+)\.\w+", sql.replace("n.nspname", ""))) == {"pg_catalog"}
 
 
 def test_run_drops_the_notices_of_a_command_moved_to_stdin(monkeypatch):
