@@ -88,7 +88,7 @@ def test_publish_is_a_workflow_run_workflow_of_both_agent_workflows_and_neither_
     get = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@"))["with"]
     assert get["run-id"] == "${{ github.event.workflow_run.id }}" and get["github-token"] == "${{ github.token }}"
     # Every step after the artifact's lookup runs only when the triggering run made one: a run with no agent job ends green.
-    assert job["steps"][0]["id"] == "artifact" and all(s["if"] == "steps.artifact.outputs.found == 'true'" for s in job["steps"][1:])
+    assert job["steps"][0]["id"] == "artifact" and all(s["if"].startswith("steps.artifact.outputs.found == 'true'") for s in job["steps"][1:])
     for name in ("claude.yml", "claude_db.yml"):
         text = (WF / name).read_text(encoding="utf-8")
         assert "publish" not in _load(name)["jobs"] and "claude_publish.yml" not in str(_load(name)["jobs"]), name
@@ -112,7 +112,7 @@ def test_admit_records_the_number_and_the_revision_flag_from_the_event_before_th
     # The model's jobs write no revision flag: result.json holds the number (cross-checked) and the pull request's text.
     for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
         bundle = next(s for s in _load(name)["jobs"][job]["steps"] if "result.json" in str(s.get("run", "")))["run"]
-        assert "'{number: $n, title: $t, body: $b}'" in bundle and "revision" not in bundle, name
+        assert "'{number: $n, title: $t, body: $b, no_commit: $nc, final: $f}'" in bundle and "revision" not in bundle, name
 
 
 def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_from_result_json():
@@ -129,9 +129,10 @@ def test_publish_reads_its_number_and_revision_from_the_admit_artifact_never_fro
     assert "'.number' \"$A/result.json\"" not in run and "'.revision' \"$A/result.json\"" not in run
     assert "names another issue than admit's" in run                         # a number of the model's that differs is refused
     readers = [s for s in steps if "N" in (s.get("env") or {})]
-    assert [s.get("id") for s in readers] == ["check", None]                  # the check step, then the push step
+    assert [s.get("id") for s in readers] == ["check", None, "no_commit"]     # the check step, the push step, and the no-commit branch
     for s in readers:
-        assert s["env"]["N"] == "${{ steps.result.outputs.number }}" and s["env"]["REVISION"] == "${{ steps.result.outputs.revision }}"
+        assert s["env"]["N"] == "${{ steps.result.outputs.number }}"
+        assert s["env"].get("REVISION", "${{ steps.result.outputs.revision }}") == "${{ steps.result.outputs.revision }}"
     push = readers[-1]["run"]
     assert ".number" not in push and ".revision" not in push                  # the push step takes only the title and body from result.json
     assert "inputs." not in str(_load("claude_publish.yml"))
@@ -182,3 +183,42 @@ def test_publish_rebases_onto_main_when_main_moved_and_checks_what_it_pushes():
     # The rebase runs no hook and commits as the bot (governance/publish_rebase.py, tested on a temporary repository in test_publish_rebase.py).
     src = (ROOT / "governance" / "publish_rebase.py").read_text(encoding="utf-8")
     assert '"core.hooksPath=/dev/null"' in src and "328700928+pgdt-agents[bot]@users.noreply.github.com" in src
+
+
+def test_a_run_that_made_no_commit_fails_on_its_issue_and_loses_agent_work():
+    """Issue #756: a run with no commit comments on its issue as the agents App, removes `agent:work` and fails, where it happened."""
+    nc_if = "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'true'"
+    # The model's jobs mark the run and keep the final message; they mint no token (test above), so publish does the writing.
+    for name, job in (("claude.yml", "agent"), ("claude_db.yml", "work")):
+        steps = _load(name)["jobs"][job]["steps"]
+        assert _action(name, job)["id"] == "claude"
+        bundle = next(s for s in steps if "result.json" in str(s.get("run", "")))
+        assert bundle["env"]["EXEC_FILE"] == "${{ steps.claude.outputs.execution_file }}", name
+        run = bundle["run"]
+        assert 'count="$(git rev-list --count "${BASE_SHA}..HEAD")"' in run and 'if [ "$count" -eq 0 ]; then' in run, name
+        assert "jq -r '.[-1].result // \"\" | tostring | .[-1500:]'" in run, name                # the last element's result, last 1,500 characters
+        assert "${EXEC_FILE:-$RUNNER_TEMP/claude-execution-output.json}" in run, name
+    steps = _load("claude_publish.yml")["jobs"]["publish"]["steps"]
+    at = {s.get("id"): i for i, s in enumerate(steps)}
+    # No bundle, or the marker: either way nothing is published.
+    result = steps[at["result"]]["run"]
+    assert "[ ! -s \"$A/work.bundle\" ] || jq -e '.no_commit == true'" in result and 'echo "no_commit=${nc}"' in result
+    for i in ("check", "app"):
+        assert steps[at[i]]["if"] == "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'false'", i
+    push = next(s for s in steps if "git push origin" in str(s.get("run", "")))
+    assert push["if"] == "steps.artifact.outputs.found == 'true' && steps.result.outputs.no_commit == 'false'"
+    # The no-commit branch: an issues-only token of the agents App, by the same pin and App id as the push's token.
+    app, token = steps[at["app"]], steps[at["app_issue"]]
+    assert at["result"] < at["app_issue"] < at["no_commit"] and token["if"] == nc_if
+    assert token["uses"] == app["uses"] and token["with"]["app-id"] == app["with"]["app-id"]
+    assert {k for k in token["with"] if k.startswith("permission-")} == {"permission-issues"} and token["with"]["permission-issues"] == "write"
+    step = steps[at["no_commit"]]
+    assert step["if"] == nc_if and step["env"]["GH_TOKEN"] == "${{ steps.app_issue.outputs.token }}"
+    run = step["run"]
+    assert run.startswith("set -euo pipefail\n") and "${{" not in run
+    assert 'url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}"' in run and ".[-1500:]" in run
+    assert "No commit: read the result, fix the body, re-label." in run
+    assert 'scan("`+")' in run                                                             # a fence longer than any backtick run: no mention notifies
+    assert 'gh api "repos/${GITHUB_REPOSITORY}/issues/${N}/comments"' in run
+    assert 'gh api -X DELETE "repos/${GITHUB_REPOSITORY}/issues/${N}/labels/agent%3Awork"' in run
+    assert run.rstrip().endswith("exit 1")                                                 # the run concludes failure
