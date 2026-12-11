@@ -136,3 +136,75 @@ def test_without_the_role_the_routes_are_as_before(session, monkeypatch):
     assert client.dsn() == SUPER_DSN and not client.read_only()
     monkeypatch.delenv("DT_DSN")
     assert client.dsn() is None
+
+
+# ---- pgdt_engine, the estimate's writer (db/migrate_080_engine_role.sql): the same route, its own file, and it may write
+
+ENGINE_DSN = "host=127.0.0.1 port=15432 dbname=lab_database user=pgdt_engine"
+
+
+@pytest.fixture
+def engine(session, monkeypatch):
+    """The session fixture, asking for pgdt_engine instead; its DSN-file variable unset until a test sets it."""
+    monkeypatch.setenv("DT_DB_ROLE", client.ENGINE_ROLE)
+    monkeypatch.delenv(client.ENGINE_DSN_SETTING, raising=False)
+    return session
+
+
+def test_the_dsn_file_roles_are_the_read_only_role_and_the_engine_and_neither_is_a_docker_role():
+    assert client.DSN_FILE_ROLES == {"pgdt_ci_ro": "PGDT_CI_RO_DSN_FILE", "pgdt_engine": "PGDT_ENGINE_DSN_FILE"}
+    assert not set(client.DSN_FILE_ROLES) & set(client.ROLES)
+    sql = (REPO / "db" / "migrate_080_engine_role.sql").read_text(encoding="utf-8")
+    assert f"CREATE ROLE {client.ENGINE_ROLE} LOGIN" in sql
+
+
+def test_the_engine_connects_over_its_own_file_and_never_dt_dsn_or_the_read_only_file(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("PGDT_CI_RO_DSN_FILE", str(_dsn_file(tmp_path, RO_DSN)))       # the read-only role's file is not the engine's
+    f = tmp_path / "pgdt_engine.dsn"
+    f.write_text(ENGINE_DSN + "\n", encoding="utf-8")
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
+    assert client.dsn() == ENGINE_DSN
+    assert client.text("SELECT 1") == "1" and engine == [ENGINE_DSN]
+    assert client.describe() == {"route": "dsn", "container": None, "role": "pgdt_engine", "database": "lab_database"}
+
+
+def test_the_engine_with_its_file_unset_stops_naming_the_setting_and_never_falls_back(engine, monkeypatch, tmp_path):
+    monkeypatch.setenv("PGDT_CI_RO_DSN_FILE", str(_dsn_file(tmp_path, RO_DSN)))
+    with pytest.raises(SystemExit) as e:
+        client.text("SELECT 1")
+    assert "DT_DB_ROLE=pgdt_engine" in str(e.value) and "PGDT_ENGINE_DSN_FILE is not set" in str(e.value)
+    assert engine == []
+
+
+@pytest.mark.parametrize("content, why", [
+    (ENGINE_DSN + " password=stand-in", "carries a password"),
+    ("postgresql://pgdt_engine:stand-in@127.0.0.1:15432/lab_database", "carries a password"),
+    (RO_DSN, "not pgdt_engine"),
+    (SUPER_DSN, "not pgdt_engine"),
+])
+def test_the_engine_refuses_a_dsn_with_a_password_or_another_user(engine, monkeypatch, tmp_path, content, why):
+    f = tmp_path / "pgdt_engine.dsn"
+    f.write_text(content, encoding="utf-8")
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
+    with pytest.raises(SystemExit) as e:
+        client.text("SELECT 1")
+    assert why in str(e.value) and "stand-in" not in str(e.value) and engine == []
+
+
+def test_the_engine_may_write_where_the_read_only_role_may_not(engine, monkeypatch, tmp_path):
+    f = tmp_path / "pgdt_engine.dsn"
+    f.write_text(ENGINE_DSN, encoding="utf-8")
+    monkeypatch.setenv("PGDT_ENGINE_DSN_FILE", str(f))
+    monkeypatch.setenv("ALLOW_DB_WRITE", "1")                                               # the estimate task sets it beside DT_DB_ROLE
+    assert client.text("SELECT 1") == "1" and engine == [ENGINE_DSN]
+    monkeypatch.setenv("DT_DB_ROLE", client.READ_ONLY_ROLE)
+    monkeypatch.setenv("PGDT_CI_RO_DSN_FILE", str(_dsn_file(tmp_path, RO_DSN)))
+    with pytest.raises(SystemExit) as e:
+        client.text("SELECT 1")
+    assert "read-only role" in str(e.value)
+
+
+def test_the_engine_never_takes_the_docker_route(engine):
+    with pytest.raises(SystemExit) as e:
+        client.user()
+    assert "DT_DB_ROLE=pgdt_engine" in str(e.value) and "PGDT_ENGINE_DSN_FILE" in str(e.value) and "never through docker exec" in str(e.value)
