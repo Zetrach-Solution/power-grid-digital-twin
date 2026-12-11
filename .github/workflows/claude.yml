@@ -91,6 +91,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/setup-pgdt
+      # The pre-commit hooks (rule 7 of the agent prompt) call the `python` on PATH: the locked venv's, as in the ESI image.
+      - name: the locked venv first on PATH
+        run: echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
       - name: the task, the branch and the bot's identity
         id: task
         env:
