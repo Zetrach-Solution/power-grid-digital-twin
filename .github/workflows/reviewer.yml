@@ -81,11 +81,11 @@ jobs:
           echo "pull request #${pr} at ${HEAD_SHA}"
 
       # The diff and the changed paths come from the API, as data. The prompt is main's text, with the diff after it.
-      # The diff is built per file from pulls/{n}/files (paged, no size cap; the single .diff call is refused above GitHub's limit, #802). A path that main's
-      # .gitattributes marks linguist-generated (web/package-lock.json) is left out and named in the prompt with its line counts; it is main's .gitattributes,
-      # so a pull request cannot mark its own files out of the review. Any other file the API gives no patch for although lines changed (a text file too
-      # large for a patch) stops the review, as the single .diff call did: no file is hidden from it. A file with no patch and no changed lines (a binary,
-      # or a rename alone) is "not shown" in the diff.
+      # The diff is built per file from pulls/{n}/files (paged, 100 a page; the single .diff call is refused above GitHub's size limit, #802). That endpoint
+      # lists at most 3,000 files, so the step stops unless it listed every one of the pull request's changed_files. A path that main's .gitattributes marks
+      # linguist-generated (web/package-lock.json) is left out and named in the prompt with its line counts; it is main's .gitattributes, so a pull request
+      # cannot mark its own files out of the review. Any other file the API gives no patch for although lines changed (a text file too large for a patch)
+      # stops the review, as the single .diff call did. A file with no patch and no changed lines (a binary, or a rename alone) is "not shown" in the diff.
       - name: the diff (at most DIFF_LINES lines), the changed paths and the prompt
         id: diff
         if: ${{ steps.pr.outputs.pr != '' }}
@@ -97,6 +97,8 @@ jobs:
           . .github/scripts/github_rest.sh; rest_init "$GH_TOKEN"
           t="$RUNNER_TEMP/review"; mkdir -p "$t"
           rest_list "pulls/${PR}/files?per_page=100" '.' > "$t/pr_files.json" || { echo "::error::the diff of #${PR} could not be read (too large for the API, or a read failed): no review"; exit 1; }
+          changed="$(rest_get "pulls/${PR}" | jq -r .changed_files)"; listed="$(jq length "$t/pr_files.json")"
+          if [ "$listed" != "$changed" ]; then echo "::error::the files API listed ${listed} of ${changed} changed files: no review"; exit 1; fi
           jq '[.[] | .filename, (.previous_filename // empty)]' "$t/pr_files.json" > "$t/files.json"
           jq -j '.[] | .filename + "\u0000"' "$t/pr_files.json" | git check-attr -z --stdin linguist-generated | tr '\0' '\n' | paste -d '\t' - - - \
             | awk -F '\t' '$3 == "set" || $3 == "true" { print $1 }' | jq -R . | jq -s . > "$t/generated.json"

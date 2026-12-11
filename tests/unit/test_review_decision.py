@@ -140,6 +140,16 @@ def test_the_diff_is_built_per_file_without_the_generated_files():
     assert 'head -n "$DIFF_LINES"' in step and "[The diff was cut here: only the first part is shown" in step and 'echo "truncated=${DIFF_LINES}"' in step
 
 
+def test_the_review_stops_unless_the_files_api_listed_every_changed_file():
+    # The third review of PR #811: pulls/{n}/files lists at most 3,000 files however it is paged, and the rest would be left out unseen
+    text = (ROOT / ".github" / "workflows" / "reviewer.yml").read_text(encoding="utf-8")
+    step = next(s for s in yaml.safe_load(text)["jobs"]["review"]["steps"] if s.get("id") == "diff")["run"]
+    count = step.index('changed="$(rest_get "pulls/${PR}" | jq -r .changed_files)"; listed="$(jq length "$t/pr_files.json")"')
+    stop = step.index('if [ "$listed" != "$changed" ]; then echo "::error::the files API listed ${listed} of ${changed} changed files: no review"; exit 1; fi')
+    assert step.index('> "$t/pr_files.json"') < count < stop < step.index('> "$t/files.json"') < step.index('> "$t/full.diff"')
+    assert "no size cap" not in text and "no file is hidden" not in text
+
+
 def test_only_web_package_lock_is_marked_generated():
     # The lock is the dependency truth (the review of PR #811): the small locks stay in the review as diffs, and web/package-lock.json alone, too
     # large for the API's diff, is left out of it and summarised instead.
