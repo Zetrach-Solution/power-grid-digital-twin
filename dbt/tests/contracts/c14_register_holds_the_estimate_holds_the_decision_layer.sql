@@ -4,8 +4,8 @@
 -- C14's two other parts are not here: the decision layer equals the T1, T2 and T3 stations together (the tier is withheld from dbt's role, migrate_065),
 -- and no station is dropped for an empty name key (governance/empty_key_ledger.txt, judged in Python): tests/contracts/README.md, C14.
 with rungs as (
-    select (select count(*) from {{ source('lab_data', 'substation_master') }} where node_type = 'haihen') as register,
-           (select count(distinct utility || ':' || station_id) from {{ source('lab_data', 'estimated_demand_fy2024') }}) as estimate,
+    select (select count(*) from {{ source('estimates', 'substation_master') }} where node_type = 'haihen') as register,
+           (select count(distinct utility || ':' || station_id) from {{ source('estimates', 'estimated_demand_fy2024') }}) as estimate,
            (select count(distinct node_id) from {{ source('canonical_checks', 'v_demand_values') }}) as decision_layer
 )
 select register, estimate, decision_layer

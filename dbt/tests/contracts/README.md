@@ -83,10 +83,10 @@ runner.
 
 ## C10: the estimate table does not depend on the fiscal year
 
-`lab_data.estimated_demand` is the year-agnostic table behind the declared view `estimated_demand_fy2024` (migrate_008). It is partitioned by utility,
-and its hour is a `timestamptz`, so no year is baked into a table's name again. The tests read the system catalogue, which needs no grant on the table.
-dbt's role reads five relations of `lab_data`, and this table is not one of them, so it is not a declared source. The tests take its schema from the
-declared view and write its name.
+The estimate table, `estimated_demand`, is the year-agnostic table behind the declared view `estimated_demand_fy2024` (migrate_008). It is partitioned
+by utility, and its hour is a `timestamptz`, so no year is baked into a table's name again. The tests read the system catalogue, which needs no grant on
+the table. dbt's role is granted the declared view, not the table, so the table is not a declared source. The tests take its schema from the view, as
+the source `estimates` declares it, and write the table's name.
 
 | what holds | test file | fails (returns a row) when |
 |---|---|---|
@@ -100,7 +100,7 @@ estimate holds, and those are at least the stations of the decision layer.
 
 | what holds | test file | fails (returns a row) when |
 |---|---|---|
-| register ≥ estimate ≥ decision layer | `c14_register_holds_the_estimate_holds_the_decision_layer.sql` | not `register >= estimate >= decision_layer`, with `register` the rows of `lab_data.substation_master` with `node_type = 'haihen'`, `estimate` the distinct `utility \|\| ':' \|\| station_id` of `lab_data.estimated_demand_fy2024`, and `decision_layer` the distinct `node_id` of `canonical.v_demand_values` |
+| register ≥ estimate ≥ decision layer | `c14_register_holds_the_estimate_holds_the_decision_layer.sql` | not `register >= estimate >= decision_layer`, with `register` the rows of `source('estimates', 'substation_master')` with `node_type = 'haihen'`, `estimate` the distinct `utility \|\| ':' \|\| station_id` of `source('estimates', 'estimated_demand_fy2024')`, and `decision_layer` the distinct `node_id` of `canonical.v_demand_values` |
 
 Two parts of C14 have no test here, so C14 stays in the runner until each has a home:
 

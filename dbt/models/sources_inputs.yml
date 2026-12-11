@@ -34,7 +34,7 @@ sources:
           - name: utility
             description: "The utility area, as the register names it."
           - name: src_name
-            description: "The station's identifier in the register (lab_data.substation_master.station_id), for example HL_673."
+            description: "The station's identifier in the register (its column station_id), for example HL_673."
           - name: key
             description: "The station's identifier in the estimate (estimated_demand_fy2024.station_id), the engine's own key."
   - name: canonical_mesh
@@ -48,7 +48,7 @@ sources:
           - name: utility
             description: "The utility area, as the register names it."
           - name: station_id
-            description: "The station's identifier in the register (lab_data.substation_master.station_id)."
+            description: "The station's identifier in the register (its column station_id)."
           - name: mesh_1km
             description: "The station's 1 km mesh code, from its latitude and longitude."
           - name: mesh_500m
@@ -321,6 +321,18 @@ sources:
         description: "The reconciled version of the same estimate, kept for comparison. It is not a validation claim."
       - name: substation_master
         description: "The laboratory's register of distribution substations."
+  - name: estimates
+    schema: lab_data
+    description: >
+      The estimate and the register as the contract tests of tests/contracts read them (C10, C14): two relations of the warehouse's estimates schema,
+      declared under the name of their role. The source above declares the same two for the models and the older tests, whose SQL is pinned.
+      Read only; dbt never writes this schema (dbt/grants.yml, migration 047).
+    meta: {grant_migration: "047"}
+    tables:
+      - name: estimated_demand_fy2024
+        description: "The estimated hourly net flow, total demand and PV of each distribution substation for FY2024, one row per station and hour, as the engine wrote it."
+      - name: substation_master
+        description: "The register of distribution substations."
   - name: canonical_checks
     schema: canonical
     description: "Read only. dbt never writes this schema. Three relations of canonical that only dbt tests read, not catalogue entries: what the checks of the decision layer moved from governance/check_contracts.py count and compare. Two are views a migration made so that dbt_runner reads the columns those tests need and nothing more of the table behind them."
