@@ -12,8 +12,9 @@
 --     other (db/init/09_rls_policies.sql, migrate_021, migrate_048 and migrate_072 make them; a test holds this list to those files), and
 --     row security enabled on both tables. The tables are found by their names, whatever their schema is called, as check.sql finds the
 --     register;
---   * pg_hba.conf as record_hba.sh wrote it, read back through pg_hba_file_rules: no line in error; over TCP only dbt_runner by
---     scram-sha-256, then a line rejecting every other role from every address.
+--   * pg_hba.conf as record_hba.sh wrote it, read back through pg_hba_file_rules: no line in error; over TCP only dbt_runner and
+--     pgdt_migrator, each by scram-sha-256, then a line rejecting every other role from every address. The CTE hba is that rule whole:
+--     db/dev_database.py (hba_rule_sql) runs the same text after `record migrator-hba` and in the handover rehearsal, so keep it self-contained.
 \getenv db PGDT_DEV_DB_NAME
 \getenv runner_password PGDT_DBT_RUNNER_PASSWORD
 
@@ -53,14 +54,25 @@ WITH expected(tablename, policyname) AS (
                               AND has_database_privilege(a.oid, current_database(), 'CONNECT')) AS can_login
     FROM pg_authid a WHERE a.rolname = 'dbt_runner'
 ), hba AS (
-    SELECT count(*) FILTER (WHERE error IS NOT NULL) AS errors,
-           count(*) FILTER (WHERE type <> 'local'
-                              AND NOT (user_name = ARRAY['dbt_runner'] AND auth_method = 'scram-sha-256')
-                              AND NOT (user_name = ARRAY['all'] AND auth_method = 'reject')) AS other,
-           max(line_number) FILTER (WHERE type <> 'local' AND user_name = ARRAY['dbt_runner']) AS runner,
-           min(line_number) FILTER (WHERE type <> 'local' AND user_name = ARRAY['all'] AND auth_method = 'reject'
-                                      AND database = ARRAY['all'] AND address = 'all') AS reject
-    FROM pg_hba_file_rules
+    SELECT concat_ws('; ',
+               CASE WHEN errors > 0 THEN format('pg_hba.conf has %s lines in error', errors) END,
+               CASE WHEN other > 0 THEN format('pg_hba.conf admits TCP for another role or by another method in %s lines', other) END,
+               CASE WHEN reject IS NULL THEN 'pg_hba.conf has no line rejecting every other TCP connection' END,
+               CASE WHEN runner IS NULL OR runner > reject THEN 'pg_hba.conf has no scram-sha-256 line for dbt_runner before the reject' END,
+               CASE WHEN migrator IS NULL OR migrator > reject THEN 'pg_hba.conf has no scram-sha-256 line for pgdt_migrator before the reject' END
+           ) AS problems
+    FROM (
+        SELECT count(*) FILTER (WHERE error IS NOT NULL) AS errors,
+               count(*) FILTER (WHERE type <> 'local'
+                                  AND NOT (user_name = ARRAY['dbt_runner'] AND auth_method = 'scram-sha-256')
+                                  AND NOT (user_name = ARRAY['pgdt_migrator'] AND auth_method = 'scram-sha-256')
+                                  AND NOT (user_name = ARRAY['all'] AND auth_method = 'reject')) AS other,
+               max(line_number) FILTER (WHERE type <> 'local' AND user_name = ARRAY['dbt_runner']) AS runner,
+               max(line_number) FILTER (WHERE type <> 'local' AND user_name = ARRAY['pgdt_migrator']) AS migrator,
+               min(line_number) FILTER (WHERE type <> 'local' AND user_name = ARRAY['all'] AND auth_method = 'reject'
+                                          AND database = ARRAY['all'] AND address = 'all') AS reject
+        FROM pg_hba_file_rules
+    ) rules
 )
 SELECT (SELECT count(*) FROM present) AS policies,
        concat_ws('; ',
@@ -70,10 +82,7 @@ SELECT (SELECT count(*) FROM present) AS policies,
                 THEN format('row security is on for %s of %s tables named substation_master or estimation_run, not 2 of 2', secured.enabled, secured.tables) END,
            CASE WHEN runner.can_login <> 1
                 THEN 'dbt_runner cannot log in to the database (LOGIN, a SCRAM password, no expiry, a connection limit other than 0, CONNECT)' END,
-           CASE WHEN hba.errors > 0 THEN format('pg_hba.conf has %s lines in error', hba.errors) END,
-           CASE WHEN hba.other > 0 THEN format('pg_hba.conf admits TCP for another role or by another method in %s lines', hba.other) END,
-           CASE WHEN hba.reject IS NULL THEN 'pg_hba.conf has no line rejecting every other TCP connection' END,
-           CASE WHEN hba.runner IS NULL OR hba.runner > hba.reject THEN 'pg_hba.conf has no scram-sha-256 line for dbt_runner before the reject' END
+           nullif(hba.problems, '')
        ) AS problems
 FROM missing, extra, secured, runner, hba
 \gset
@@ -81,7 +90,7 @@ FROM missing, extra, secured, runner, hba
 SELECT :'problems' = '' AS passed
 \gset
 \if :passed
-\echo pgdt-db record check passed: :policies row-security policies on substation_master and estimation_run; TCP admits dbt_runner alone, by scram-sha-256
+\echo pgdt-db record check passed: :policies row-security policies on substation_master and estimation_run; TCP admits dbt_runner and pgdt_migrator alone, by scram-sha-256
 \else
 \echo pgdt-db record check failed: :problems
 DO $$ BEGIN RAISE EXCEPTION 'pgdt-db record check failed'; END $$;

@@ -14,6 +14,12 @@ carries a version in its name.
   and `install_user_env.sh --role svc` gains their install step. The two binaries are not pinned yet, so the step installs nothing;
   RUNBOOK, "Observability on ESI (decision 0058)".
 
+### Fixed
+- **The warehouse of record's `pg_hba.conf` admits `pgdt_migrator` over TCP** (#552). The rehearsal's Flyway was rejected by the
+  record's `pg_hba.conf`, and production would have been too. `record_hba.sh` now writes `host all pgdt_migrator all scram-sha-256`
+  before the reject, and `record_check.sql` accepts that line alone. `archive_warehouse.py record migrator-hba` adds it to the running
+  `pgdt-db`; the rehearsal runs the same step after the handover and before Flyway.
+
 ## [data-platform-0.6.3] - 2026-12-11
 
 The Flyway handover script's final check casts a 'char' column to text, the one error the rehearsal found; the drill now prints psql's ERROR line first.
