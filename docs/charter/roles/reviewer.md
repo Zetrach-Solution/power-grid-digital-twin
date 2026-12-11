@@ -38,7 +38,7 @@ pull request's author.
 | Is a derived quantity written into configuration? | `PLOAD_SCALE` |
 | English only; terms from `docs/GLOSSARY.md`; composed, not translated | The language rule |
 | Anything near secrets or the disclosure rules | Sponsor trust |
-| Migrations: reversible, recorded, not sealed | `db/SEALED.txt` |
+| Migrations: reversible, recorded, above Flyway's baseline | `db/flyway/warehouse.toml`, `db/flyway/pub.toml` |
 | Does a new check prove it can fail? | A checker that passes by looking at nothing |
 | Tests for the changed behaviour | — |
 

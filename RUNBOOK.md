@@ -286,31 +286,11 @@ That does not remove the file; a stale file is still cleared with `--break-stale
 
 Reading needs no lock. The tests and checkers that touch the database are isolated by construction: each
 uses a name carrying a per-process token, inside a transaction it rolls back, so two copies running at once
-both pass. Tools that take the lock: the flow loaders, `db/apply_migrations.py --apply` and `--repair`, and
-`ingest_official_syscapa.py --apply`. Four writers belong to the estimation scientist and the validator
+both pass. Tools that take the lock: the flow loaders and `ingest_official_syscapa.py --apply`. Four writers belong to the estimation scientist and the validator
 (`build_canonical_roster.py`, `compute_pv_regional_fy2024.py`, `persist_stage2_fy2024.py` and
 `apply_h0_registry.py`) and do not take it yet, so a run of one of them is not excluded by the lock: check
 the lock by hand first. A scan in `tests/unit/test_db_lock_writers.py` fails if any other script guards a
 write with `ALLOW_DB_WRITE` and does not take the lock.
-
-### Realigning migration checksums after a reviewed edit (`--repair`, 2026-12-03)
-
-An applied migration may be edited only where no statement changes (a comment, the text of a message), with a line per version in
-`db/checksum_repairs.txt` (`version|old_sha16|new_sha16|reason`). Until the recorded digests are realigned, `--verify` lists those
-versions as *repair pending* and exits 1. After the pull request merges, the Lead runs, from a checkout of `main` at the merge or later,
-on the development database only:
-
-```bash
-python -m dt.db.lock --status                                     # FREE
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --verify   # exit 1: tampering none, repair pending for the ledger's versions
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --repair   # one transaction; refuses everything if any line does not hold
-DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --verify   # exit 0
-```
-
-`--repair` moves a digest only where the database records the line's old value and the file hashes to its new one; it takes the
-lock as `--apply` does. Other copies need no step of their
-own: the development copy on ESI, the drill copy and any rehearsal copy carry the repaired rows from their next restore of a dump
-taken after the repair. A copy restored from an older dump shows *repair pending* again, and the same `--repair` on it clears it.
 
 ### Contract runs: two slots (2026-11-04)
 
@@ -591,7 +571,8 @@ decodes a key it reads that way by the console's code page.
 5. Compare the migrations the restored database records with the manifest and with this repository
    (`DT_PUB_CONTAINER=<the restored container> python db/pub/apply_pub.py --verify`). Migration
    `migrate_pub_003` is not re-applied to a restored copy: later migrations moved tables it names, so it
-   fails there. A migration newer than the archive is applied next with `apply_pub.py --apply`.
+   fails there. A migration newer than the archive is applied next by Flyway (`db/flyway/migrate.py --target pub migrate`,
+   "Migrations through Flyway").
    A recorded hash counts as equal when it is the file's sha256 with LF or with CRLF line ends (a database
    built from a Windows checkout records the CRLF one); the drill and `--verify` share that rule
    (`apply_pub.recorded_form`), and the drill notes the form. Any other hash is a failure.
@@ -612,18 +593,7 @@ up to 24 hours (02:50). The archives and the sealed warehouse copies sit on the 
 archive also leaves the host, encrypted, to the project lead's OneDrive: the WSL off-site copy, kind `pub` ("Off-site copy
 (OneDrive)").
 
-**Rehearsing a pending migration on the drill copy.** `python db/pub/restore_drill.py --rehearse-pending`
-does the drill above and then, if the restore came back whole, rehearses on `pgdt_pub_drill` the migrations
-written after the archive (a recovery's next step, and the rehearsal a live apply of a new `migrate_pub_*`
-needs before the Lead's GO): `apply_pub.py --apply` with `DT_PUB_CONTAINER=pgdt_pub_drill`; the same apply a
-second time, which must apply nothing, and each file run again on its own, which its guard may refuse, with the
-drill copy's catalogue, grants, row counts and migration records unchanged after both; `apply_pub.py --verify`;
-and the migration's own checks when it has them (`db/pub/rehearse_pub_NNN.sql` beside it, and the API
-statements that read what it made, listed in the script's `API_READS`), in one transaction that is rolled back.
-It ends with each applied file's sha256, of the bytes on disk (what `apply_pub` records when it runs from that
-checkout) and of the LF bytes the git blob holds, and with the live command, which it prints and does not run.
-The running `pgdt_pub` is only read, in read-only sessions. Exit 0 and a last line `restore drill and rehearsal
-clean` is a clean rehearsal; any `FAIL:` line, or the line `live command: none, the rehearsal FAILED`, is not.
+The drill applies no migration: one written after the archive is a note, and Flyway applies it ("Migrations through Flyway").
 
 
 ## The Keycloak backup (2026-11-27)
@@ -3317,16 +3287,10 @@ password. "Per-role database login" above has the layer roles.
 
 The one-time steps, in this order:
 
-1. **The Lead applies the migration** on `pgdt-db`, when no estimate is running (`CREATE POLICY` locks
-   `lab_data.estimation_run` and `lab_data.substation_master`; the file waits at most 10 s for them):
-
-   ```bash
-   DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --status   # 072 is the only line not applied
-   DT_DB_CONTAINER=pgdt-db python db/apply_migrations.py --apply
-   ```
-
-   It refuses any other server, creates the role if it is missing (the CI job's role made by hand from the draft of [Zetrach-Solution/power-grid-dt-history#1756](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1756)
-   is kept, with its password), and checks the result before the ledger row is written: if a check fails, nothing is applied.
+1. **The migration is applied** on `pgdt-db`: 072 is Flyway's baseline for the warehouse, applied on the warehouse of record before
+   Flyway took over ("Migrations through Flyway"). A database built from `db/` gets it with the rest. It refuses any other server,
+   creates the role if it is missing (the CI job's role made by hand from the draft of [Zetrach-Solution/power-grid-dt-history#1756](https://github.com/Zetrach-Solution/power-grid-dt-history/issues/1756)
+   is kept, with its password), and checks the result before it ends: if a check fails, nothing is applied.
 2. **The project lead sets the password**, if the role has none yet, in an interactive prompt so it never passes through a
    command line, a chat or an agent: `docker exec -it "$PGDT_DB" psql -U postgres -d lab_database -c "\password pgdt_ci_ro"`.
    They write it to the pgpass file of each account that connects (`%APPDATA%\postgresql\pgpass.conf` on Windows,
@@ -3411,7 +3375,10 @@ is not `pgdt_pub`. It copies only the files above the baseline into a
 temporary folder and points Flyway there, so `db/pub`, `db/rollback` and `db/rehearsal` are never read as warehouse migrations.
 A migration above the baseline has no psql meta-command, no superuser statement, no `BEGIN` or `COMMIT`, and a file that needs
 `CREATE INDEX CONCURRENTLY` has a Flyway script configuration file beside it (`<file>.sql.conf`); `tests/unit/test_flyway_config.py`
-checks all of it. The sections on `apply_migrations.py` stay as they are until the old runners retire (slice 5).
+checks all of it. Flyway is the only route that applies a migration. 013 and 014 (the incident of 2026-07-28 and its reversal) are
+below the warehouse's baseline, so Flyway is never handed them; contract C26 holds that. `db/pub/apply_pub.py` is the pgdt_pub library
+the loaders share, with a read-only `--status` and `--verify`; it applies nothing. `db/rehearsal/migration_rehearsal.sh VERSION`
+rehearses a file above the baseline on a throwaway copy of the touched tables; the release's own sequence is rehearsed below.
 
 **Admit `pgdt_migrator` and `pgdt_engine` in `pg_hba.conf` (#552, #807).** `record_hba.sh` wrote `pgdt-db`'s `pg_hba.conf` at the
 record's first start, when it admitted only `dbt_runner` over TCP, so Flyway's connection as `pgdt_migrator` and the estimate's as

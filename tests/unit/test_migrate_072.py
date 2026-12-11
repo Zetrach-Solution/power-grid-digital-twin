@@ -123,8 +123,8 @@ def test_the_closing_assertions_check_the_role_on_the_server():
         assert f"'{schema}'" in tail, schema
 
 
-def test_the_header_says_how_it_is_applied_and_reversed_and_names_no_secret():
+def test_the_header_says_how_the_role_is_reached_and_reversed_and_names_no_secret():
     head = re.sub(r"\s*\n--\s*", " ", SQL[:SQL.index("DO $$")])                                # the header as one line of prose
-    assert "python db/apply_migrations.py --apply" in head and "PGDT_CI_RO_DSN_FILE" in head
+    assert "PGDT_CI_RO_DSN_FILE" in head                                                         # 072 is Flyway's baseline: no runner applies it again
     assert "DROP OWNED BY pgdt_ci_ro;  DROP ROLE pgdt_ci_ro;" in head and "WHERE version = '072'" in head
     assert not re.search(r"password\s*=|PASSWORD\s+'", SQL, re.I)

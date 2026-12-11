@@ -240,7 +240,7 @@ def test_the_drill_writes_only_its_own_container_reads_the_running_one_read_only
             assert apply_pub.READ_ONLY_OPTIONS in cmd and "-1" not in cmd and "-q" not in cmd
     assert docker.calls[-1][0] == ["docker", "rm", "-f", "-v", d.DRILL]
     assert "   note: pub_011: in this repository, not in the archive: a recovery applies it next" in out
-    assert "apply_pub.py --apply" not in out and docker.drill == archived()          # #553: a pending migration is a note, never applied here
+    assert "--apply" not in out and docker.drill == archived()                        # #553: a pending migration is a note, never applied here
     assert re.search(r"restore drill clean: 5 rows in 1 tables", out)
 
 

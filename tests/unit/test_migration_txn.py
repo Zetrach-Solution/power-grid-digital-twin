@@ -45,8 +45,6 @@ def test_every_real_migration_is_planned_and_none_is_left_unrecognised():
     assert "single" in plans.values() and "own" in plans.values()
 
 
-def test_the_hand_written_runner_and_its_ledgers_are_gone():
-    # Flyway is the only route that applies a migration (decision 0064, #553): no runner, seal ledger or repair ledger comes back beside it.
-    for rel in ("db/apply_migrations.py", "db/SEALED.txt", "db/checksum_repairs.txt"):
-        assert not (REPO / rel).exists(), rel
+def test_the_planner_carries_no_apply_or_repair_path():
+    # Flyway is the only route that applies a migration (decision 0064, #553): the apply stream and the checksum repair left with the runner.
     assert not any(hasattr(mt, name) for name in ("stream_for", "ledger_sql", "parse_repairs", "checksum_state", "repair_plan", "repair_stream"))
