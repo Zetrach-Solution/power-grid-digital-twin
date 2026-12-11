@@ -202,9 +202,10 @@ wsl_timers:
     command: db/pub/archive_pub.py, the WSL clone's copy, with the Healthchecks start and end pings in the unit (ExecStartPre, ExecStopPost)
     healthchecks: []
     enabled: true
-    # Its check pub-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until this
-    # timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. Its slot then goes
-    # to prd_host_timers' pub-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
+    # Its check pub-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while this
+    # timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd the
+    # serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' pub-backup-prd (RUNBOOK, "The
+    # outside dead-man switch (Healthchecks.io)", The free plan's limit).
     units:
       pgdt-pub-backup-wsl.service: |
         [Unit]
@@ -272,9 +273,10 @@ wsl_timers:
     command: db/archive_keycloak.py lan, the WSL clone's copy, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check keycloak-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until
-    # this timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. Its slot then
-    # goes to prd_host_timers' keycloak-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
+    # Its check keycloak-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # this timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd
+    # the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' keycloak-backup-prd (RUNBOOK,
+    # "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # The WSL account's DT_KEYCLOAK_BACKUP_DIR is a folder of its own, never the Windows account's (which holds the backups taken by hand
     # before a gateway change). The helper container is named by each run's own start second. A run signs in to the admin API of the one
     # Keycloak container and removes its cached session when it ends; 01:45 and its 15-minute limit end it before the warehouse backup's 02:00.
@@ -353,9 +355,10 @@ wsl_timers:
     command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check offsite-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged until
-    # this timer retires with #744 (decision 0070; liveness_ping.WSL_UNTIL_EXIT): a live copy's failure must still alarm. Its slot then
-    # goes to prd_host_timers' offsite-backup-prd (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
+    # Its check offsite-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # this timer copies the serving site's backups (liveness_ping.WSL_UNTIL_EXIT): a live copy's failure must still alarm. When #468 makes
+    # pgdt-prd the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' offsite-backup-prd
+    # (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
     # Since to-do E13's cut-over the kinds are split by host, each kind with one writer on the remote: this account's host env file sets
     # PGDT_OFFSITE_KINDS=pub,keycloak, and svc_host_timers' off-site copy copies warehouse and airflow.
     # The newest encrypted archive of each backup above goes to the project lead's OneDrive (the ruling of 2026-12-01, gap S4, decision 0054;

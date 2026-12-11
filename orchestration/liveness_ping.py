@@ -26,7 +26,7 @@ The checks `members-site`, `members-api`, `docker-engine` and `pub-database` are
 first, and the two `watchdog-*` checks by `governance/watchdog.py`, which runs its checks first. `db/archive_warehouse.py --healthcheck <name>` calls
 `ping` itself: start, then success or fail by its exit code, and so do `db/archive_keycloak.py --healthcheck <name>` and
 `db/archive_warehouse.py offsite --healthcheck <name>`. The live WSL timers of the publication backup, the Keycloak backup and the off-site
-copy keep pinging their checks until the Windows exit (WSL_UNTIL_EXIT, #744): those checks stay on the account by hand, outside
+copy keep pinging their checks while they back up the serving site (WSL_UNTIL_EXIT, until #468 or #744): those checks stay on the account by hand, outside
 healthchecks_sync.py's CHECKS, so a failed backup still alarms. The disabled or frozen WSL timers still pass `--healthcheck` with a check
 of RETIRED (warehouse-backup-wsl, airflow-db-backup-wsl): neither is in NAMES, so `ping` answers `failed` without a call, the job logs that
 line and its exit code is its own.
@@ -56,9 +56,10 @@ NAMES = ("t0", "verify", "pub-backup-prd", "seal-backups",
          "check-results", "offsite-backup-prd",
          "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",
          "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")
-# Checks of live WSL timers (wsl_timers, enabled until the Windows exit, #744, decision 0070), outside orchestration/healthchecks_sync.py
-# CHECKS: the free plan's 20 slots are CHECKS', so these stay on the account by hand and are still pinged, and the -prd checks waiting
-# for their slots are answered 403 by the sync until the Lead deletes these after #744 (RUNBOOK, "The outside dead-man switch").
+# Checks of live WSL timers that back up the serving site (wsl_timers), outside orchestration/healthchecks_sync.py CHECKS: the free plan's
+# 20 slots are CHECKS', so these stay on the account by hand and are still pinged, and the -prd checks waiting for their slots are answered
+# 403 by the sync. When #468 makes pgdt-prd the serving site, or at #744 (decision 0070), whichever comes first, the Lead deletes these and
+# their names move to RETIRED (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit, step 2).
 WSL_UNTIL_EXIT = ("pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl")
 NAMES += WSL_UNTIL_EXIT
 # Checks retired from orchestration/healthchecks_sync.py CHECKS whose keys a disabled or frozen WSL unit still passes: never in NAMES, so

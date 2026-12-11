@@ -235,7 +235,7 @@ def test_the_airflow_database_backup_runs_from_its_wsl_timer_into_the_wsl_accoun
 
 def test_the_keycloak_backup_backs_up_the_stack_the_freshness_check_judges_at_a_free_time():
     """The members' site Keycloak backup is the WSL timer pgdt-keycloak-backup-wsl (lane G, step 4; its Windows task retired on 2026-12-01):
-    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is outside CHECKS, #809, and still pinged until #744), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
+    the stack the freshness check judges, its own log (its check keycloak-backup-wsl is outside CHECKS, #809, and still pinged until #468 or #744), a folder that is the WSL account's DT_KEYCLOAK_BACKUP_DIR (never
     a Windows placeholder), and a window of its own: a run signs in to the one Keycloak container's admin API and removes the cached session
     when it ends, and its time limit ends it before the warehouse backup's 02:00."""
     sys.path.insert(0, str(ROOT / "db"))
@@ -303,7 +303,7 @@ def test_the_off_site_copy_runs_after_every_backup_and_the_seal():
     pub and keycloak, the ESI timer pgdt-offsite-backup of svc_host_timers copying warehouse and airflow): db/archive_warehouse.py offsite
     (db/archive_offsite.py) from the clone, at 04:00, after the seal (02:30) and after the last backup's start and time limit
     (the Airflow database's, 03:15 and 30 minutes). Its check offsite-backup-wsl is outside CHECKS (#809) and the unit still pings
-    it until #744. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
+    it until #468 or #744. It reads its folders and settings through dt/paths.py, so the unit sets the state folder alone and never a backup folder
     (check_backup_fresh.TWINS lists the writers of those); and it renders in the system form, as the service account's."""
     import check_backup_fresh as fresh
     d = ht.load(DECLARED)

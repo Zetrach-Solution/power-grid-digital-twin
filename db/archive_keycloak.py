@@ -12,7 +12,7 @@
 The scheduled runs: on ESI, the production account's timer pgdt-prd-keycloak-backup of conf/deploy/host_tasks.yaml (prd_host_timers) runs
 `prd --log ~/pgdt/logs/archive_keycloak.log` nightly at 01:45 into its own folder, and its unit pings the check keycloak-backup-prd (start,
 then success or fail by the unit's result). The WSL timer pgdt-keycloak-backup-wsl (wsl_timers, until #744) runs `lan` into the Ubuntu
-account's own DT_KEYCLOAK_BACKUP_DIR with --healthcheck keycloak-backup-wsl, a check kept until then (liveness_ping.WSL_UNTIL_EXIT). A backup by
+account's own DT_KEYCLOAK_BACKUP_DIR with --healthcheck keycloak-backup-wsl, a check kept while it backs up the serving site (liveness_ping.WSL_UNTIL_EXIT). A backup by
 hand before a gateway change is the same command without --log and --healthcheck, into the same folder, encrypted the same way and counted by the same retention
 (decision 0053, which amends 0052 point 6).
 

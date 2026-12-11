@@ -23,10 +23,11 @@ HOST = "https://hc-ping.com/"
 class FakeApi:
     """The slice of the Healthchecks API the script uses: list checks, and upsert by name."""
 
-    def __init__(self, preset=None, fail_post=None, fail_list=None, fail_body=b""):
+    def __init__(self, preset=None, fail_post=None, fail_list=None, fail_body=b"", limit=None):
         self.checks = {c["name"]: c for c in (preset or [])}
         self.calls = []
         self.fail_post, self.fail_list, self.fail_body = fail_post, fail_list, fail_body
+        self.limit = limit  # when set, a create past this many checks is answered 403, as the account's plan does
 
     @contextlib.contextmanager
     def __call__(self, req, timeout):
@@ -42,6 +43,8 @@ class FakeApi:
             raise urllib.error.HTTPError(req.full_url, self.fail_post, "x", {}, io.BytesIO(self.fail_body))
         body = json.loads(req.data)
         had = body["name"] in self.checks
+        if not had and self.limit is not None and len(self.checks) >= self.limit:
+            raise urllib.error.HTTPError(req.full_url, 403, "x", {}, io.BytesIO(self.fail_body))
         self.checks[body["name"]] = {"name": body["name"], "timeout": body["timeout"], "grace": body["grace"],
                                      "ping_url": HOST + "uuid-" + body["name"]}
         yield self._resp(200 if had else 201, self.checks[body["name"]])
@@ -75,8 +78,8 @@ SVC_PERIOD_GRACE = {"warehouse-backup-svc": (86400, 3600), "airflow-db-backup-sv
 # pgdt-prd's backups and off-site copy (#809): (period, grace), the publication backup and the off-site copy past their units' 3-hour limit.
 PRD_PERIOD_GRACE = {"keycloak-backup-prd": (86400, 3600), "pub-backup-prd": (86400, 12600), "offsite-backup-prd": (86400, 12600)}
 # Out of the table (the free plan's limit): the per-run pgBackRest checks, the frozen Windows warehouse's backup and the disabled WSL Airflow
-# database backup, retired; and the three WSL backup and off-site checks, still pinged by their live timers until #744 (decision 0070) and
-# kept on the account by hand until then. healthchecks_sync never deletes a check; the Lead deletes each by hand.
+# database backup, retired; and the three WSL backup and off-site checks, still pinged by their live timers and kept on the account by
+# hand until #468 or #744 (decision 0070). healthchecks_sync never deletes a check; the Lead deletes each by hand.
 RETIRED = {"warehouse-pitr-full-svc", "warehouse-pitr-diff-svc", "warehouse-pitr-incr-svc", "warehouse-backup-wsl", "airflow-db-backup-wsl",
            "pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"}
 
@@ -93,7 +96,7 @@ def test_the_plan_lists_the_esi_accounts_checks_with_periods_read_from_their_tim
 
 def test_the_plan_lists_the_production_accounts_backup_checks_with_periods_read_from_their_timers(tmp_path):
     """Issue #809: pgdt-prd's Keycloak backup, publication backup and off-site copy each have a check, made room for by the WSL checks
-    that retire with #744; the plan would create them."""
+    that give way at #468 or #744; the plan would create them."""
     prd = set(PRD_PERIOD_GRACE)
     assert prd <= set(PLAN) and all(PLAN[k][0] == f"pgdt-{k}" for k in prd)
     assert {k: PLAN[k][1:3] for k in prd} == PRD_PERIOD_GRACE
@@ -266,6 +269,39 @@ def test_a_create_refused_at_the_limit_names_the_check_the_limit_and_the_declare
     assert "## The outside dead-man switch (Healthchecks.io)" in runbook and "**The free plan's limit.**" in runbook
     assert "limit 50 (as the API's answer states)" in line and f"CHECKS declares {declared};" in line and "more than the limit" not in line
     assert line.endswith("; the answer's body: {\"error\": \"checks limit exceeded\", \"limit\": 50})")
+
+
+def test_while_the_three_wsl_checks_stand_one_prd_check_fits_and_deleting_them_fits_the_rest(tmp_path):
+    """#809, as the Lead's plan found the account: the 16 other checks of CHECKS and the three -wsl checks, 19 of 20. The first --apply
+    creates the first -prd check in the free slot and is refused at the limit for the other three; once the three -wsl checks are deleted
+    (#468 or #744), the next --apply creates those three and the account holds 20 of 20: no fourth check has to go."""
+    prd = ["pub-backup-prd", "keycloak-backup-prd", "offsite-backup-prd", "check-results-prd"]
+    assert [k for k in hs.CHECKS if k.endswith("-prd")] == prd
+    st = state(tmp_path)
+    held = []
+    for k, (name, period, grace, _) in PLAN.items():
+        if k not in prd:
+            held.append({"name": name, "timeout": period, "grace": grace, "ping_url": HOST + "uuid-" + name})
+            url_file(tmp_path, k).write_text(HOST + "uuid-" + name + "\n", encoding="utf-8")
+    wsl = [{"name": f"pgdt-{k}", "timeout": 86400, "grace": 3600, "ping_url": HOST + f"uuid-{k}"} for k in lp_wsl()]
+    api = FakeApi(preset=held + wsl, limit=hs.ACCOUNT_CHECK_LIMIT)
+    assert len(held) == 16 and len(api.checks) == 19
+    plan_note = hs.sync(st, apply=False, opener=api)["*"]
+    assert "would create 4 and the account already holds 19: 23 exceeds" in plan_note
+    first = hs.sync(st, apply=True, opener=api)
+    assert first["pub-backup-prd"] == "created" and all(first[k].startswith("failed (HTTP 403: ") for k in prd[1:])
+    assert all(hs.RUNBOOK_LIMIT_STEP in first[k] for k in prd[1:]) and len(api.checks) == 20
+    for c in wsl:
+        del api.checks[c["name"]]                                       # the Lead's hand step 2
+    second = hs.sync(st, apply=True, opener=api)
+    assert {k: second[k] for k in prd} == {"pub-backup-prd": "unchanged", "keycloak-backup-prd": "created",
+                                           "offsite-backup-prd": "created", "check-results-prd": "created"}
+    assert len(api.checks) == hs.ACCOUNT_CHECK_LIMIT and all(v in ("unchanged", "created") for v in second.values())
+
+
+def lp_wsl():
+    import liveness_ping  # orchestration/ is on sys.path (above)
+    return liveness_ping.WSL_UNTIL_EXIT
 
 
 def test_a_rate_limit_is_not_read_as_the_check_limit_only_a_limit_key_or_limit_of_n_is(tmp_path):

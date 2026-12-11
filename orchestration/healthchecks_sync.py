@@ -37,9 +37,9 @@ The engine has one check, `docker-engine`, and the warehouse of record's backup 
 Retired from the table, its check deleted by hand (this program never deletes one): `warehouse-backup-wsl`, the frozen Windows warehouse's
 backup (frozen and read-only since T0, 2026-12-04), and `airflow-db-backup-wsl`, whose timer is disabled and whose job `airflow-db-backup-svc`
 watches. Outside the table but still on the account: `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl`, pinged by live WSL
-timers until the Windows exit (decision 0070, #744; liveness_ping.WSL_UNTIL_EXIT). Their slots are promised to `pub-backup-prd`,
-`keycloak-backup-prd` and `offsite-backup-prd`: until the Lead deletes them after #744, `--apply` answers 403 for those three, and the line
-names RUNBOOK_LIMIT_STEP. The four `-prd` checks are pinged by the production account pgdt-prd's units
+timers while those back up the serving site (liveness_ping.WSL_UNTIL_EXIT). The account holds those three and the table's other 16, 19 of
+20, so `--apply` creates the first of the four `-prd` checks and answers 403 for the other three, a line that names RUNBOOK_LIMIT_STEP,
+until the Lead deletes the three `-wsl` checks when #468 makes pgdt-prd the serving site or at #744 (decision 0070), whichever comes first. The four `-prd` checks are pinged by the production account pgdt-prd's units
 (prd_host_timers) the same way: `keycloak-backup-prd` by pgdt-prd-keycloak-backup, `pub-backup-prd` by pgdt-prd-pub-backup,
 `offsite-backup-prd` by pgdt-prd-offsite-backup and `check-results-prd` by pgdt-prd-check-results; their URL files go into that account's
 PGDT_HEALTHCHECKS_DIR. The table holds at most ACCOUNT_CHECK_LIMIT checks: with it, every slot of the free plan is used.

@@ -859,7 +859,7 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-restore-drill-svc` | the same, from `pgdt-restore-drill` (the first Sunday 06:00) | 35 days (the longest gap between first Sundays), 10 h (past the unit's 8-hour limit) | the monthly point-in-time restore began and ended clean; the journal has the RTO and RPO |
 | `pgdt-verify` | `liveness_ping.py verify`, the last task (`ping_alive`) of the Airflow DAG `pgdt_verify`, 05:00 daily in Ubuntu | 1 day, 2 h | the night's contracts, golden check and `verify.py` all passed. The task reads its URL file under the state folder the host setting `PGDT_DAG_STATE_DIR` names, which every DAG task gets as `PGDT_STATE_DIR` (`orchestration/pgdt_pins.py`) |
 | `pgdt-check-results` | `liveness_ping.py check-results`, the last task (`ping_alive`) of the Airflow DAG `pgdt_check_results` of `pgdt-svc`, 04:00 daily | 1 day, 1 h | the freshness producer ran and its rows are in the landing folder (docs/runbook/airflow_wsl.md, "Run `pgdt_check_results`") |
-| `pgdt-keycloak-backup-prd`, `pgdt-pub-backup-prd`, `pgdt-offsite-backup-prd` | the units of the systemd user timers `pgdt-prd-keycloak-backup` (01:45), `pgdt-prd-pub-backup` (02:50) and `pgdt-prd-offsite-backup` (04:00) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h (the publication backup and the off-site copy 3.5 h, past their units' 3-hour limit) | the production Keycloak's backup, the backup of `pgdt_pub_prd`, or the off-site copy of the kinds `pub` and `keycloak`, began and ended clean; a `/fail` carries no reason, which is in `archive_keycloak.log` or `archive_offsite.log` in `~/pgdt/logs`, or the publication backup's journal. Until `pgdt-prd` has its remote (#468), `pgdt-offsite-backup-prd` stays red: the run stops at its preflight. The URL files are in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`. The three checks are created only after #744, when the WSL checks whose slots they take are deleted (The free plan's limit, below) |
+| `pgdt-keycloak-backup-prd`, `pgdt-pub-backup-prd`, `pgdt-offsite-backup-prd` | the units of the systemd user timers `pgdt-prd-keycloak-backup` (01:45), `pgdt-prd-pub-backup` (02:50) and `pgdt-prd-offsite-backup` (04:00) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h (the publication backup and the off-site copy 3.5 h, past their units' 3-hour limit) | the production Keycloak's backup, the backup of `pgdt_pub_prd`, or the off-site copy of the kinds `pub` and `keycloak`, began and ended clean; a `/fail` carries no reason, which is in `archive_keycloak.log` or `archive_offsite.log` in `~/pgdt/logs`, or the publication backup's journal. Until `pgdt-prd` has its remote (#468), `pgdt-offsite-backup-prd` stays red: the run stops at its preflight. The URL files are in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`. One of the three is created at this change's first `--apply`, the other two when #468 makes `pgdt-prd` the serving site or at #744, whichever comes first, when the WSL checks whose slots they take are deleted (The free plan's limit, below) |
 | `pgdt-check-results-prd` | the unit of the systemd user timer `pgdt-prd-check-results` (04:30) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h | the restore check of `pgdt_pub_prd` passed, and its rows and every file of the landing folder are in its `metadata.check_result` ("Production on ESI", "Check results"); the URL file is in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR` |
 | `pgdt-watchdog-databases`, `-exposure` | `governance/watchdog.py`, from `PGDT_DatabaseWatchdog` (declared in `host_tasks.yaml`, registered since 2026-11-27; "The database watchdog") | 600 s, 1,200 s | that check of the watchdog found nothing; a `/fail` ping carries what it found |
 
@@ -884,28 +884,50 @@ read-only since T0, 2026-12-04, and archived; the record's backup is
 `pgdt-warehouse-backup-svc`) and `pgdt-airflow-db-backup-wsl` (its WSL timer is
 disabled; `pgdt-airflow-db-backup-svc` watches the job). A run's ping with a
 retired name (`liveness_ping.RETIRED`) is logged as `failed` and sends nothing.
-**Checks kept until the Windows exit**: `pgdt-pub-backup-wsl`,
+**Checks kept while the WSL backups guard the serving site**: `pgdt-pub-backup-wsl`,
 `pgdt-keycloak-backup-wsl` and `pgdt-offsite-backup-wsl` are outside `CHECKS` but
 still pinged (`liveness_ping.WSL_UNTIL_EXIT`): their WSL timers are enabled and back
-up the members' site's `pgdt_pub` and `lan` Keycloak until #744 (decision 0070), and
-deleting a check a live backup pings would hide that backup's failure. Their three
-slots are promised to `pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd` and
-`pgdt-offsite-backup-prd` (#809), which **wait for #744**: until then `--apply` answers
-HTTP 403 for those three, a line that names this paragraph, and `pgdt-prd`'s three
-units log `no url file` and run on unwatched.
+up the members' site's `pgdt_pub` and `lan` Keycloak, and deleting a check a live
+backup of the serving site pings would hide that backup's failure. Their three slots
+go to `pgdt-prd`'s checks (#809) when #468 makes `pgdt-prd` the serving site, or at
+#744 (decision 0070), whichever comes first: from then the WSL backups protect a
+standby, and their checks give way, so the serving site is watched at every point.
+
+**The count.** `CHECKS` declares 20: 16 that exist and the four `-prd` checks
+(`pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd`, `pgdt-offsite-backup-prd`,
+`pgdt-check-results-prd`). The account holds those 16 and the three `-wsl` checks,
+19, so one slot is free and three are missing: deleting the three `-wsl` checks is
+all it takes, and no fourth check has to go. The plan (`healthchecks_sync.py` with no
+`--apply`) says what the account holds in its last line, `would create N and the
+account already holds M`.
 
 `healthchecks_sync.py` creates and updates checks but never deletes one, so the
 Lead frees the slots by hand in Healthchecks, **before** the sync:
 
-1. After this change merges: delete `pgdt-warehouse-backup-wsl`,
-   `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure`, then run
-   `healthchecks_sync.py --apply`. Every check but the three `-prd` backup checks
-   ends `unchanged`, `created` or `updated`; those three end `failed (HTTP 403 ...)`.
-2. After #744 has disabled the WSL timers `pgdt-pub-backup-wsl`,
-   `pgdt-keycloak-backup-wsl` and `pgdt-offsite-backup-wsl`: delete their three
-   checks, run `healthchecks_sync.py --apply` again, and copy the three new URL files
-   into `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`. The same change removes
-   `WSL_UNTIL_EXIT` from `liveness_ping.py`.
+1. After this change merges, run the plan. `pgdt-warehouse-backup-wsl`,
+   `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure` may already be
+   deleted: `already holds 19` with all 16 others `unchanged` says they are gone.
+   Delete any that remain, then run `healthchecks_sync.py --apply`. It creates the
+   first `-prd` check in `CHECKS` order (`pgdt-pub-backup-prd`) in the free slot, and
+   the other three end `failed (HTTP 403 ...)`, a line that names this paragraph.
+   Copy the created check's URL file into `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`; the
+   units of the other three log `no url file` and run on unwatched.
+2. When #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first:
+   delete `pgdt-pub-backup-wsl`, `pgdt-keycloak-backup-wsl` and
+   `pgdt-offsite-backup-wsl`, run `healthchecks_sync.py --apply` again (the account
+   then holds 20 of 20), and copy the three new URL files into `pgdt-prd`'s
+   `PGDT_HEALTHCHECKS_DIR`. The same change moves the three names of
+   `WSL_UNTIL_EXIT` to `RETIRED` in `liveness_ping.py`, so the WSL timers, if they
+   still run, send nothing.
+
+**The next free slots** come only at #744, with the jobs that end with the Windows
+host: `pgdt-seal-backups` (`PGDT_SealBackups`, a Windows task that seals the frozen
+Windows warehouse's archives on `D:`; nothing on ESI takes its place), the two
+`pgdt-watchdog-*` checks (`PGDT_DatabaseWatchdog`, a Windows task watching the frozen
+warehouse on 5432 and the Windows host's exposure) and `pgdt-host-liveness` (the WSL
+timer). #468 frees none: every check in `CHECKS` is pinged by a job that still runs
+after it (`PGDT_LivenessPing` keeps probing the members' origin; `pgdt-prd`'s own
+availability ping is written disabled until it has checks, `prd_host_timers`).
 
 **Why the availability checks (2026-11-26).** Docker Desktop stopped some time
 before 02:00. The members' site, staging and both databases were down for about
@@ -2120,6 +2142,10 @@ and no invitation on either host, since an account made on one would be missing 
 the members back to the Windows site. After 14 days with the service levels met ("Service levels"), the Lead retires the Windows
 members' site; removing its volumes is a one-way door.
 
+**The cut-over is not done** (#468) until the four `-prd` checks, `pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd`,
+`pgdt-offsite-backup-prd` and `pgdt-check-results-prd`, exist in Healthchecks and each has pinged once: the deletes and the second
+`--apply` of "The outside dead-man switch (Healthchecks.io)", The free plan's limit, step 2, are part of it.
+
 **Check it.**
 
 ```bash
@@ -2881,8 +2907,8 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
   `restore-drill-svc`, from URL files the Lead copies into the account ("The record upgrade, as `pgdt-svc`").
   `airflow-db-backup-wsl` and `warehouse-backup-wsl` are retired from `CHECKS` (the free plan's limit; "The outside dead-man
   switch") and deleted by hand. `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl` are outside `CHECKS` but still
-  pinged by their live WSL timers until #744; their slots then go to `pgdt-prd`'s `pub-backup-prd`, `keycloak-backup-prd` and
-  `offsite-backup-prd` (#809), which wait for that.
+  pinged by their live WSL timers; when #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first, their slots go
+  to `pgdt-prd`'s `pub-backup-prd`, `keycloak-backup-prd` and `offsite-backup-prd` (#809).
 - **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
 
 **Applying it on the hosts**, after the merge, in this order, outside 01:45 to 07:00 Tokyo time (the night's backups and the

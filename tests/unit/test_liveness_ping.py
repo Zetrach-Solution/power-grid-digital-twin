@@ -158,8 +158,8 @@ def test_every_check_the_sync_script_makes_can_be_pinged_and_every_name_pinged_h
 
 
 def test_the_live_wsl_backups_keep_pinging_their_checks_until_the_windows_exit(tmp_path):
-    """#809: the WSL timers of the publication backup, the Keycloak backup and the off-site copy stay enabled until #744, so their checks are
-    still pinged (a failed backup must still alarm), outside CHECKS, whose 20 slots the -prd checks wait to take."""
+    """#809: the WSL timers of the publication backup, the Keycloak backup and the off-site copy back up the serving site until #468 or
+    #744, so their checks are still pinged (a failed backup must still alarm), outside CHECKS, whose 20 slots the -prd checks wait to take."""
     import healthchecks_sync as hs
     assert set(lp.WSL_UNTIL_EXIT) == {"pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl"}
     assert not set(lp.WSL_UNTIL_EXIT) & (set(hs.CHECKS) | set(lp.RETIRED))
