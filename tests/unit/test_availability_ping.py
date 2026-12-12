@@ -14,7 +14,7 @@ import pytest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "orchestration"))
 import availability_ping as ap  # noqa: E402
-import healthchecks_sync as hs  # noqa: E402
+import healthchecks_tf  # noqa: E402
 
 ORIGIN = "https://members.example:8443"
 ENV = {"PGDT_MEMBERS_ORIGIN": ORIGIN}
@@ -192,9 +192,8 @@ def test_the_certificate_is_checked_against_the_members_ca_when_one_is_named_and
 
 
 def test_the_four_checks_are_in_the_monitors_table_every_5_minutes_with_10_minutes_grace():
-    plan = hs.plan({k: hs.CHECKS[k] for k in ap.CHECKS})          # the periods from PGDT_LivenessPing's trigger, every PT5M
-    assert {k: v[:3] for k, v in plan.items()} == {k: (f"pgdt-{k}", 300, 600) for k in ("members-site", "members-api", "docker-engine", "pub-database")}
-    assert set(ap.CHECKS) <= set(hs.CHECKS) and set(ap.CHECKS).isdisjoint(hs.UPDATE_ONLY)
+    declared = healthchecks_tf.checks()                           # each period is PGDT_LivenessPing's trigger, every PT5M (test_healthchecks_tofu.py)
+    assert {k: declared[k][:3] for k in ap.CHECKS} == {k: (f"pgdt-{k}", 300, 600) for k in ("members-site", "members-api", "docker-engine", "pub-database")}
 
 
 # ---- the probe library: the HTTP status and the every-URL-200 probe the deploy scripts call ----

@@ -6,7 +6,7 @@ running system, so a view cannot drift from it silently:
   * every container and published port of the compose files that define the stacks (docker-compose.yml, conf/gateway/compose*.yaml and
     orchestration/lineage/docker-compose.yml, with the identity env files of conf/gateway/env/) is a deployment instance of the model, and
     the reverse; a compose file or identity that is deliberately not drawn is listed under `not_drawn` with its reason;
-  * every Healthchecks check of orchestration/healthchecks_sync.py belongs to a host job class of the model, and the reverse;
+  * every Healthchecks check of infra/terraform/healthchecks/main.tf belongs to a host job class of the model, and the reverse;
   * every decision status the title blocks cite is what the decision record says;
   * the views listed in diagrams/README.md are the model's views and the generator's, each with its .drawio, .svg and .png;
   * every element and relation of the model is drawn somewhere, and every committed .drawio and .svg equals a fresh render of the model;
@@ -21,6 +21,7 @@ import pathlib
 import re
 import xml.etree.ElementTree as ET
 
+import healthchecks_tf
 import pytest
 import yaml
 
@@ -221,7 +222,7 @@ def test_every_instance_names_model_containers_and_a_node():
 
 # ---------------------------------------------------------------- host jobs and decisions
 def test_host_job_classes_cover_every_healthchecks_check():
-    checks = _load("pgdt_healthchecks_sync", ROOT / "orchestration" / "healthchecks_sync.py").CHECKS
+    checks = healthchecks_tf.checks()
     named = [c for job in MODEL["host_jobs"].values() for c in job.get("checks", [])]
     assert len(named) == len(set(named)), "a check belongs to two host job classes"
     assert set(named) == set(checks), (f"checks with no host job class: {sorted(set(checks) - set(named))}; "

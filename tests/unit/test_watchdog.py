@@ -15,7 +15,7 @@ import types
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "governance"))
 sys.path.insert(0, str(ROOT / "orchestration"))
-import healthchecks_sync as hs  # noqa: E402
+import healthchecks_tf  # noqa: E402
 import liveness_ping as lp  # noqa: E402
 import watchdog as w  # noqa: E402
 
@@ -95,12 +95,13 @@ def test_each_check_pings_its_own_healthchecks_check_success_or_fail_with_the_re
 
 
 def test_every_check_has_a_healthchecks_check_that_can_be_pinged_and_the_engine_and_backup_have_none_here():
+    checks = healthchecks_tf.checks()
     for name in w.CHECKS:
         key = w.PING_PREFIX + name
-        assert key in lp.NAMES and key in hs.CHECKS, key
-    mine = {k: v for k, v in hs.CHECKS.items() if k.startswith(w.PING_PREFIX)}
-    assert hs.periods(mine) == {"watchdog-databases": 600, "watchdog-exposure": 600}       # PGDT_DatabaseWatchdog's trigger, every PT10M
-    assert {"docker-engine", "warehouse-backup-svc"} <= set(hs.CHECKS) and not {"watchdog-engine", "watchdog-backup"} & set(hs.CHECKS)
+        assert key in lp.NAMES and key in checks, key
+    mine = {k: v[1] for k, v in checks.items() if k.startswith(w.PING_PREFIX)}
+    assert mine == {"watchdog-databases": 600, "watchdog-exposure": 600}       # PGDT_DatabaseWatchdog's trigger, every PT10M
+    assert {"docker-engine", "warehouse-backup-svc"} <= set(checks) and not {"watchdog-engine", "watchdog-backup"} & set(checks)
 
 
 def test_a_fail_goes_to_the_fail_path_as_a_post_that_carries_the_reason(tmp_path):

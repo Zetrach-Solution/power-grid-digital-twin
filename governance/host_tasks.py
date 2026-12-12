@@ -127,7 +127,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DECLARED = ROOT / "conf" / "deploy" / "host_tasks.yaml"
-CHECKS_FILE = ROOT / "orchestration" / "healthchecks_sync.py"
+CHECKS_FILE = ROOT / "infra" / "terraform" / "healthchecks" / "main.tf"
 
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 PLACEHOLDER = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -284,10 +284,10 @@ def host_setting_names():
 
 
 def check_names():
-    """The Healthchecks file keys of orchestration/healthchecks_sync.py's CHECKS, read as text so that module's network code is never imported."""
+    """The Healthchecks file keys: the keys of local.checks in infra/terraform/healthchecks/main.tf, read as text (no HCL parser is locked)."""
     text = CHECKS_FILE.read_text(encoding="utf-8")
-    block = text.split("CHECKS = {", 1)[1].split("\n}\n", 1)[0]
-    return frozenset(re.findall(r'^\s{4}"([a-z0-9-]+)":', block, re.M))
+    block = text.split("\n  checks = {", 1)[1].split("\n  }\n", 1)[0]
+    return frozenset(re.findall(r'^\s{4}"([a-z0-9-]+)" = \{$', block, re.M))
 
 
 def load(path=DECLARED):
@@ -329,7 +329,7 @@ def load(path=DECLARED):
                 raise ValueError(f"{where}: an action has unknown fields {sorted(set(a) - {'command', 'arguments', 'working_directory'})}")
         hc = task.get("healthchecks", [])
         if not isinstance(hc, list):
-            raise ValueError(f"{where}: healthchecks must be a list of file keys of orchestration/healthchecks_sync.py CHECKS")
+            raise ValueError(f"{where}: healthchecks must be a list of file keys of local.checks in infra/terraform/healthchecks/main.tf")
         for f in task.get("installed_files", []) if isinstance(task.get("installed_files", []), list) else [None]:
             if not isinstance(f, dict) or set(f) != INSTALLED_FIELDS or not all(isinstance(f[k], str) for k in INSTALLED_FIELDS):
                 raise ValueError(f"{where}: installed_files must be a list, each with `installed` and `repository` and nothing else")
