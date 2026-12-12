@@ -4,6 +4,7 @@ The predicate itself is proved against the database by the contract's own self-t
 governance/check_contracts.py); these tests keep the source from losing the properties that make it bite.
 """
 import pathlib
+import re
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SRC = (REPO / "governance" / "check_contracts.py").read_text(encoding="utf-8")
@@ -38,6 +39,7 @@ def test_one_scan_answers_both_numbers_and_the_self_test_runs_that_same_statemen
 
 def test_it_sits_before_c32_and_the_documents_carry_the_new_count():
     assert SRC.index("# C30 ") < SRC.index("# C32-C33 ") < SRC.index("# C27 ")
-    assert "| contracts | 25 |" in (REPO / "README.md").read_text(encoding="utf-8")
+    # the count itself is C27's: it holds these mentions to the runner's own total, so it is read here, not typed
+    n = re.search(r"\|\s*contracts\s*\|\s*(\d+)\s*\|", (REPO / "README.md").read_text(encoding="utf-8")).group(1)
     claude = (REPO / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "25 contracts" in claude and "25 of them" in claude
+    assert f"{n} contracts" in claude and f"{n} of them" in claude

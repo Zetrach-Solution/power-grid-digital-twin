@@ -77,7 +77,7 @@ SPELLINGS = {
     "environment shell":    ("db/p.sh", "export PGUSER=postgres\npsql -d x\n", PGUSER),
     "environment yaml":     ("orchestration/p.yml", "env:\n  PGUSER: postgres\n", PGUSER),
     "environment dict":     ("governance/p.py", 'subprocess.run(["psql"], env={"PGUSER": "postgres"})\n', PGUSER),
-    "uri":                  ("governance/p.py", 'DSN = "postgresql://postgres@localhost:5432/lab_database"\n', URI),
+    "uri":                  ("governance/p.py", 'DSN = "postgresql://postgres@localhost:5432/warehouse"\n', URI),
     "uri with password":    ("governance/p.py", 'DSN = "postgres://postgres:secret@h/db"\n', URI),
     "conninfo string":      ("governance/p.py", 'DSN = "host=h port=5432 user=postgres dbname=x"\n', KEY),
     "keyword argument":     ("governance/p.py", 'c = psycopg.connect(host="h", user="postgres")\n', KEY),
