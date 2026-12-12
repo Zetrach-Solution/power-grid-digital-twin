@@ -171,6 +171,10 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       # No checkout: the account's clone is the code that deploys, and the move below moves it.
+      - name: the account's tools first on PATH
+        # uv, flyway and psql live in ~/.local/bin (install_user_env.sh). The runner's own PATH is the one it was registered with,
+        # which lacked it on 2026-12-12: install_linux_env.sh then found the system python3 3.10 and no uv, and the move failed closed.
+        run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: wait for the window and for no DAG run
         # Fails closed: a CLI call that fails, or prints no JSON, counts as busy, never as "no run".
         run: |

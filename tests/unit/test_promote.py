@@ -789,6 +789,12 @@ def test_only_the_record_job_writes_and_it_runs_in_the_production_environment():
     assert deploy["runs-on"] == ["self-hosted", "linux", "pgdt-svc"]
 
 
+def test_the_deploy_job_puts_the_accounts_tools_first_on_path():
+    # 2026-12-12: the runner kept the PATH it was registered with, without ~/.local/bin, so no uv was found and the move failed.
+    steps = workflow()["jobs"]["deploy-svc"]["steps"]
+    assert steps[0]["run"] == 'echo "$HOME/.local/bin" >> "$GITHUB_PATH"'
+
+
 def test_the_inputs_reach_the_script_through_the_environment_only():
     text = (ROOT / ".github" / "workflows" / "promote.yml").read_text(encoding="utf-8")
     for job in workflow()["jobs"].values():
