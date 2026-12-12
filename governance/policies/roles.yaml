@@ -83,10 +83,8 @@ paths:
   governance/:       {owner: platform}
   infra/:            {owner: platform}          # decision 0059: Terraform for the layers provisioned through an API (E38)
   governance/check_contracts.py:       {owner: platform, tier: full}
-  governance/db_migration_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/provenance_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/provenance_archive.txt: {owner: platform, tier: full}   # C21's list of archived-history commits: an added line accepts a run's provenance, so it gets a full review
-  governance/superuser_literal_debt.txt: {owner: platform, tier: full}   # a ratchet: an added line lets code through, so it gets a full review (Reviewer, Zetrach-Solution/power-grid-dt-history#187)
   governance/undeclared_tables_baseline.txt: {owner: platform, tier: full}   # C43's baseline (decision 0049): a ratchet that may only shrink, so a change to it gets a full review
   governance/lint_baseline.json:      {owner: platform, tier: full}   # a ratchet: raising the baseline lets CJK and versioned names through (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
   governance/lint_ratchet.py:         {owner: platform, tier: full}   # the ratchet's checker; a weakened check lets CJK through silently (Reviewer on Zetrach-Solution/power-grid-dt-history#686, 2026-10-20)
@@ -157,7 +155,7 @@ paths:
   .gitignore:        {owner: platform}
   .gitattributes:    {owner: platform}
   .git-blame-ignore-revs: {owner: platform}   # the formatting commits git blame skips ([tool.ruff.format] in pyproject.toml)
-  .pre-commit-config.yaml: {owner: platform}
+  .pre-commit-config.yaml: {owner: platform, tier: full}   # the pygrep hooks' exclude lists are a ratchet: an added path lets code through, so it gets a full review (#187, #869)
   .devcontainer/:    {owner: platform, tier: full}        # the agent sandbox: image, egress allowlist, start steps
   .env.example:      {owner: platform}
   docs/PRODUCTIONIZATION_PLAN.md: {owner: platform, tier: light, decide: "production design; not in charter §5"}

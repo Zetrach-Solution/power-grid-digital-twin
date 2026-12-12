@@ -233,7 +233,7 @@ reh_cp() {
 
 # reh_restore NAME FILE_IN_CONTAINER: load the data of a custom-format dump into a throwaway (the superuser there is the throwaway's
 # own). It lives here, and not in a script, because this file is the one place under db/rehearsal/ that may spell the superuser
-# (governance/superuser_literal_debt.txt is a ratchet: a file may leave it, never join it).
+# (the exclude list of the pre-commit hook no-superuser-literal, which only shrinks).
 reh_restore() {
   reh_name_ok "$1"
   "$REH_DOCKER" exec "$1" pg_restore -U postgres -d lab_database --data-only --disable-triggers "$2"

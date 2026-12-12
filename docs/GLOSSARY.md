@@ -378,7 +378,7 @@ around the metrics.
 | ドリフト | drift | A difference between two copies of a value that should be equal. Zero drift means they agree row by row |
 | 手打ち | typed by hand | A number written into a document or page by a person or an agent instead of being generated from `docs/key_numbers.json`. Forbidden for published figures |
 | 来歴 | provenance | Which code and which data produced a published figure |
-| 台帳(負債) | ledger | Here "ledger" *is* right: `db_migration_debt.txt` and friends record debts, and a debt list is a ledger |
+| 台帳(負債) | ledger | Here "ledger" *is* right: `provenance_debt.txt` and friends record debts, and a debt list is a ledger |
 | 本番 | production | |
 | 検証環境 | staging | |
 | 開示判定 | disclosure decision | Whether a slice may be handed to a given audience |
@@ -514,7 +514,7 @@ that is worth knowing before claiming novelty.
 | run registry, `governance/provenance_debt.txt` | model inventory; lineage | |
 | archived history; `governance/provenance_archive.txt` (C21, decision 0056) | archived repository; lineage across a re-rooted repository | The history before the public root of 2026-12-04, kept read-only and never pushed. The file lists the commits of it that published runs were made at, each with the root that superseded it. **Not** a debt ledger: that code exists, in the archive |
 | `docs/key_numbers.json` | single source of truth for published figures | |
-| debt ledgers as ratchets (C20) | baseline file with ratcheting | A checked-in list of known violations: a new entry fails the check, and the list may shrink and never grow. Android Lint and detekt baselines and Betterer work this way; SonarQube's "new code" quality gate applies the same rule by judging only the code changed since a reference point |
+| debt ledgers as ratchets (C21) | baseline file with ratcheting | A checked-in list of known violations: a new entry fails the check, and the list may shrink and never grow. Android Lint and detekt baselines and Betterer work this way; SonarQube's "new code" quality gate applies the same rule by judging only the code changed since a reference point |
 | deliberate deviation (decision 0059, point 6) | "Hold" ring of a technology radar; an ADR's considered options with a revisit trigger (MADR) | A mainstream choice known and declined for now, recorded with its reason and a measurable condition that reopens it. **Not** a gap or an oversight |
 | concern registry and C44 (2026-11-26) | paved road; architecture fitness function | One declared mechanism per concern, and a CI check that fails when a second one appears |
 | dbt scaffold macros, `dbt/macros/scaffold.sql` | golden path; dbt-codegen's `generate_model_yaml` and `generate_source` | They print the starting files of a new dbt model or declared source. Unlike codegen, the columns are arguments (the dbt role reads no table before its grant) and a missing description is refused |

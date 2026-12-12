@@ -35,6 +35,42 @@ repos:
         pass_filenames: false
         always_run: true
         require_serial: true
+      # The database layer's two pattern rules (pre-commit's pygrep; they replaced contract C20 and governance/db_layer.py, #869). They act on
+      # files, so on a pull request the gate's --from-ref/--to-ref shows them only the files it changes (pre-commit's standard behaviour: main is
+      # clean, and --all-files reads every file). A pattern reads comments and docstrings too: prose about the rule paraphrases ("a docker
+      # command line", "the superuser flag"); the pattern is never weakened to let it through.
+      # Only dt/db builds a docker command line in dt/ and pipelines/: dt/db resolves the target (fail-closed inside a frozen bundle), picks the
+      # DT_DSN route and gives the caller's role (migrate_018), and a file that starts docker itself bypasses all three. The word anywhere in a
+      # Python file, as a substring, as the syntax-tree rule it replaced read it.
+      - id: db-layer-docker
+        name: in dt/ and pipelines/, only dt/db names docker
+        entry: docker
+        language: pygrep
+        types: [python]
+        files: ^(dt|pipelines)/
+        exclude: ^dt/db/
+      # Nobody spells the postgres superuser as the connecting user (decision 0023): dt.db.client.user() gives pgdt_platform, and the superuser
+      # only with DT_DB_SUPERUSER=1, logged. One alternative per spelling: the short flag (spaced, glued or split into list items), the long
+      # flag, PGUSER (a shell line, YAML, a dict key), a URI with the superuser as its user, user=/username= (a connection string, a keyword
+      # argument, a dict key), and os.environ["PGUSER"]. --multiline lets a list split over lines match; the left edges keep POSTGRES_USER,
+      # postgres_ro and prose words out. Not read: tests/ (they plant it), docs/ and dt/db. The exclude list holds the files that are superuser
+      # by nature and only shrinks: server tuning needs ALTER SYSTEM (db/tuning.py), the compose healthcheck is pg_isready, the stop script
+      # runs CHECKPOINT (governance/safe_start_docker.ps1), and the restore rehearsal (db/rehearsal/, #188) uses the superuser of a throwaway
+      # container only, one labelled pgdt.throwaway with no network.
+      - id: no-superuser-literal
+        name: nobody spells the postgres superuser by hand (decision 0023)
+        entry: >-
+          (?x)
+          (?<![\w-])-U[\s"',]*postgres\b
+          | (?<!\w)--username[=\s"',]+postgres\b
+          | (?<!\w)PGUSER["']?\s*[=:]\s*["']?postgres\b
+          | postgres(?:ql)?://postgres\b[^@\s/]*@
+          | (?<!\w)(?:user|username)["']?\s*[=:]\s*["']?postgres\b
+          | \[\s*["'](?:user|username|PGUSER)["']\s*\]\s*=\s*["']postgres\b
+        language: pygrep
+        args: [--multiline]
+        files: ^((dt|pipelines|governance|db|orchestration|\.github)/.*\.(py|ps1|sh|ya?ml|bat|cmd|env|toml|cfg|ini|conf|json)|docker-compose\.yml)$
+        exclude: ^(dt/db/|db/tuning\.py$|docker-compose\.yml$|governance/safe_start_docker\.ps1$|db/rehearsal/lib\.sh$|db/rehearsal/restore_rehearsal\.sh$)
       - id: pytest-changed
         name: pytest, the tests the change reaches (no database)
         entry: >-

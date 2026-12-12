@@ -429,45 +429,6 @@ check("C16b self-contained: the required inputs are tracked; the tracked data fi
          + (f"{_df_here} of {len(_df_private)} files present, {sum(1 for pin, _ in _df_private.values() if pin)} pinned ones hash-equal"
             if _df_here else f"absent ({len(_df_private)} files not checked: a clone without it)"))
 
-# C20 ★The layer rule: inside dt/, only dt/db touches the database directly (Phase 3, 2026-08-01)
-#   Why: 92 files spelled `docker exec ... psql` by hand, and the fail-closed resolution of the target was copied 26 times. A safety
-#   rule in 26 places is a rule fixed in 25 and leaking in one. With it gathered in dt/db, this **keeps a new layer from going the same
-#   way**. The old code under analysis/ switches over as Phase 4 moves it into dt/, so only dt/ is looked at here.
-#   ★Only code is judged. A plain substring match also caught the comments explaining "moved to the DAO" (the first version did);
-#     like the extraction rule of C18 (retired 2026-12-02) tripping on prose, **a checker's own matching must be checked against
-#     evidence**.
-#   ★2026-08-01 Phase 4b: a ratchet. Phase 3 built dt/db and Phase 4 moved 75 files into dt/, but they do not use the DAO yet.
-#     Loosening the contract to "dt/db and everything else" here would let the layer rot quietly, the very state this rebuild set
-#     out to end. So a ledger (governance/db_migration_debt.txt) holds them, under the rule that **a file may leave it but never
-#     enter it**. Delete the line once the file is converted; the ledger only shrinks.
-#   ★2026-09-12 (IWA-111): the scan covers pipelines/ as well as dt/. Outside it, five
-#     pipelines/ scripts ran their own docker exec as postgres, bypassing dt/db's target
-#     resolution, the DSN route and the per-agent roles, and no ledger listed them.
-#     The rule moved to governance/db_layer.py so that unit tests can plant a raw call
-#     and watch it fail. Two things are stricter than before: only dt/db itself is
-#     exempt (any directory named db used to be), and a file that does not parse
-#     fails the contract instead of being skipped.
-sys.path.insert(0, str(_root/"governance"))
-import db_layer as _dbl
-
-_raw, _unparsable = _dbl.scan(_root)
-_new, _gone = _dbl.ratchet(_raw, _dbl.read_ledger(_root/"governance"/"db_migration_debt.txt"))
-#   2026-10-08 (Zetrach-Solution/power-grid-dt-history#183, decision 0023): the second half of the rule. A file that spells `-U postgres`
-#   itself skips the least-privilege default of dt.db.client.user(). The scan reaches governance/,
-#   db/, orchestration/ and .github/ as well, and its ledger
-#   (governance/superuser_literal_debt.txt) is a shrink-only baseline like the first one.
-_su, _su_unparsable = _dbl.scan_superuser(_root)
-_su_new, _su_gone = _dbl.ratchet(_su, _dbl.read_ledger(_root/"governance"/"superuser_literal_debt.txt"))
-check("C20 layer rule: in dt/ and pipelines/, only dt/db reaches the database, and nobody spells the superuser by hand (both ledgers only shrink)",
-      not _new and not _gone and not _unparsable and not _su_new and not _su_gone and not _su_unparsable,
-      (f"new raw database access, not on the ledger: {_new} " if _new else "")
-      + (f"on the ledger but converted, delete the line: {_gone} " if _gone else "")
-      + (f"could not parse, so not checked: {_unparsable} " if _unparsable else "")
-      + (f"new hand-written superuser, not on governance/superuser_literal_debt.txt (take the role from dt.db.client.user()): {_su_new} " if _su_new else "")
-      + (f"on the superuser baseline but converted, delete the line: {_su_gone} " if _su_gone else "")
-      + (f"could not parse for the superuser scan: {_su_unparsable}" if _su_unparsable else "")
-      or f"{len(_raw)} files reach the database directly and {len(_su)} spell the superuser, as the ledgers list (none added)")
-
 # C21 ★Where the provenance lives: the code that made each published run is in this repository (Phase 5, 2026-08-01)
 #   Why: on 2026-07-31 the published estimates in the database turned out not to be reproducible from this repository. The commits
 #   their provenance records (5751d25 and others) **were not in this repository's history**: values made by the old pipeline, before
@@ -500,7 +461,7 @@ for _rid, _sha, _pub in _rows:
                               capture_output=True).returncode == 0
     if not _seen[_sha]:
         (_orphan_pub if _pub == "t" else _orphan_any).append(f"{_rid}@{_sha}")
-#   The known absences sit on a ledger (governance/provenance_debt.txt), the same ratchet as C20. The ten v5R runs were published
+#   The known absences sit on a ledger (governance/provenance_debt.txt), a shrink-only baseline. The ten v5R runs were published
 #   by the code from before the migration; regenerating them would move published figures, so that is the professor's decision.
 #   **A run may leave the ledger but never enter it.**
 _pdebt_file = _root/"governance"/"provenance_debt.txt"

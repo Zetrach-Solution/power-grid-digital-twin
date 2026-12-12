@@ -11,11 +11,8 @@ Counts here are measured, not remembered; re-measure before trusting them.
 
 ### 1. Finish moving the database access onto `dt/db`
 
-```
-governance/db_migration_debt.txt          17 modules   (62 before IWA-62, 39 after it; 13 in dt/ + 4 in pipelines/ after IWA-111)
-```
-
-No module hardcodes the container name any more; `tests/unit/test_no_hardcoded_db_target.py` keeps it so.
+No module under `dt/` or `pipelines/` builds its own docker command line any more (the last left on
+2026-12-03); the pre-commit hook `db-layer-docker` keeps it so. No module hardcodes the container name any more; `tests/unit/test_no_hardcoded_db_target.py` keeps it so.
 
 **2026-09-11, IWA-62:** `dt/ingest` (21) and `dt/publish` (2) are off both
 ledgers. What was left belonged to other roles. Estimation moved `dt/calib` and
@@ -35,8 +32,6 @@ writing to the wrong database is `DT_DB_CONTAINER`. The 44 modules that once nam
 the container did not read it: pointed at another database, they still opened the
 development one. None is left, and a unit test fails on a new one.
 
-Contract C20 is a ratchet — a module may leave its list, never join it.
-
 Started in `e695a5d`: the DAO gained an `options=` passthrough for `PGOPTIONS`,
 which was the last thing call sites needed that it could not do.
 
@@ -48,10 +43,7 @@ Batch order, lowest blast radius first, each batch gated by
 A wrong rewrite here changes what a query returns, and the damage surfaces as a
 number, not as an error. The earlier batches were moved by a mechanical rewrite and
 proved by a syntax-tree comparison (IWA-62); both tools are retired, and git
-history keeps them. A module still on a ledger is converted by hand: keep its argument
-lists verbatim, delete its lines from both ledgers, run the gates above, and,
-where the module is read-only, compare its output before and after against the
-development database.
+history keeps them.
 
 ### 2. Rewrite the remaining documents in English
 
