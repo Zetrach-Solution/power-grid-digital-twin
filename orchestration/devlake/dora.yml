@@ -1,5 +1,5 @@
 # What DevLake is told to collect and how it reads it (issue #581). Entered once in the config UI (or posted to its REST API) as the
-# project `pgdt`; this file is the record of that entry, and tests/unit/test_devlake_compose.py checks it against the workflows' names.
+# project `pgdt`; this file is the record of that entry, and tests/unit/test_devlake_alerts.py checks it against the workflows' names.
 #
 # Before the first start (platform account, on the ESI host):
 #   1. write the env file named in docker-compose.yml, outside the repository, with generated secrets;
@@ -23,14 +23,22 @@ blueprint:
   mysql_binlog_days: 7         # retention on the database side: --binlog-expire-logs-seconds in docker-compose.yml
 
 dora:
+  # The GitHub connection's scope config (DevLake's GitHub plugin, "Scope Config", DORA section). The DORA dashboard reads DevLake's domain tables only.
   deployments:
-    # A deployment is a run of one of these workflows (by its `name:` in .github/workflows/), on main, that finished.
-    workflow_names: [promote]  # the S6 deployment workflow is added here when it exists
-    environment: PRODUCTION
-    deployment_pattern: "(?i)^promote$"
-    production_pattern: ".*"
+    # A production deployment is a GitHub Deployment in the environment `production` (issue #877): the records the workflow `promote` writes through
+    # conf/deploy/promote.py, task `promote` or `rollback`, each with its statuses; its result is the newest status. GitHub Deployments are DevLake's
+    # deployment source, collected by the plugin's GraphQL collector.
+    source: github_deployments
+    records_workflow: promote
+    env_name_pattern: "^production$"   # scope config envNamePattern: only `production`, never `staging`
+    # Scope config deploymentPattern: no workflow run is also a deployment, so a promotion is not counted twice (DevLake would count the run of
+    # `promote` beside its Deployment). A workflow name is never empty.
+    deployment_pattern: "^$"
+    # Not expressible in the scope config: the Deployment's task. Actions' own deployment of a job's environment (task `deploy`, in `production`)
+    # matches envNamePattern as well and is counted with the records.
   incidents:
     # An incident is a GitHub issue with this label; it is resolved when the issue is closed (recovery time = closed - created).
+    # A failed promotion or a rollback is not an incident to DevLake: its change failure rate counts deployments linked to an incident issue.
     issue_label: incident/main-red
     issue_type: INCIDENT
 

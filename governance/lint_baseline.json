@@ -4,7 +4,6 @@
  "entry_points": [
   "conf/deploy/api_closure.py",
   "conf/deploy/build_bundle.py",
-  "conf/deploy/dora.py",
   "conf/deploy/image_digests.py",
   "conf/deploy/promote.py",
   "conf/deploy/staging_deploy.py",
