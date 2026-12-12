@@ -16,7 +16,8 @@
 # promote reads the digests from the image record of the commit (conf/deploy/image_digests.py), in the host folder PGDT_IMAGE_RECORDS names, and refuses a commit
 # with no record; so the record job runs on the runner that writes those records.
 # The environment `production` is where its reviewer is set (repository settings, the project lead's click). Actions also records its own deployment of
-# the job's environment (task `deploy`, ref main); promote.py and dora.py read only the records with task `promote` or `rollback`.
+# the job's environment (task `deploy`, ref main); promote.py reads only the records with task `promote` or `rollback`. DevLake's DORA
+# metrics count runs of this workflow by the record job's name (orchestration/devlake/dora.yml): renaming that job changes what DevLake counts.
 name: promote
 
 on:
