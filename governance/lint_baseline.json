@@ -133,7 +133,6 @@
   "orchestration/availability_ping.py",
   "orchestration/coverage_summary.py",
   "orchestration/freshness.py",
-  "orchestration/healthchecks_sync.py",
   "orchestration/liveness_ping.py",
   "orchestration/post_to_linear.py",
   "orchestration/scoring_service.py",

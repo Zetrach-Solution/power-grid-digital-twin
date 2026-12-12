@@ -538,7 +538,7 @@ deployment:
         drawn once it serves the members
 
 # Scheduled host jobs, by class (the deployment view draws the classes, not every task). checks: the Healthchecks checks of
-# orchestration/healthchecks_sync.py (CHECKS) that each class pings; the test fails on a check no class names, or the reverse.
+# infra/terraform/healthchecks (local.checks) that each class pings; the test fails on a check no class names, or the reverse.
 # scheduler: Task Scheduler (the default; the deployment view lists the class in its box) or Airflow (a DAG in Ubuntu; listed under
 # the Airflow instance), so a class is drawn where it runs.
 host_jobs:
@@ -723,7 +723,7 @@ concerns:
       replaces: none
       row: "none yet"
     canonical:
-      - orchestration/healthchecks_sync.py
+      - {path: infra/terraform/healthchecks/main.tf, decision: "0059"}
       - orchestration/liveness_ping.py
       - {path: conf/observability/alertmanager.yml, decision: "0076"}
     owns: "the Healthchecks checks as code and the one ping function each job and probe calls; a missing ping or a /fail ping is the alarm. A check Healthchecks holds down and whose rule carries the label incident becomes a GitHub issue through Alertmanager's route (decision 0076); every other alert goes where Healthchecks sends it. The host check t0 also judges the disks' capacity (80% warns, 90% fails)"
@@ -1247,7 +1247,7 @@ names:
        note: "stage 2: the three fetchers send USER_AGENT of dt/ingest/polite_http.py, which names the project and its repository"}
     - {name: "lab_database in VENDOR_REFUSE (dt/publish/grid_platform.py)", kind: deny-list, target: "keep, and add the new names",
        stage: 2, note: "a deny-list, not a name: the old names stay in it, beside pgdt-db and pgdt_db; the names a host gives the warehouse join it at run time (vendor_refuse)"}
-    - {name: "the warehouse container's name in the Healthchecks description of watchdog-databases (orchestration/healthchecks_sync.py)", kind: text,
+    - {name: "the warehouse container's name in the Healthchecks description of watchdog-databases (infra/terraform/healthchecks)", kind: text,
        target: "the warehouse database", stage: 2, ratchet: false, note: "the description is synced to Healthchecks: it now names pgdt-db"}
     - {name: '"Lab list", "The laboratory", "Signed-in members and the lab"', kind: member-facing copy, target: open, stage: 1,
        decide: "a glossary term first, then its own copy pull request (served text; the pinned copy counts move)"}

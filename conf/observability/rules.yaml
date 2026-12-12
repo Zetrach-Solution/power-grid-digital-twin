@@ -1,7 +1,7 @@
 # The rules of the one metrics store (decision 0058 point 1): evaluated by Prometheus (conf/observability/prometheus.yml). An alert of the
 # first two groups is read from its ALERTS series; slice 4 of E28 makes orchestration/availability_ping.py the bridge, pinging the
 # Healthchecks check each alert's label `check` names (decision 0058 point 3). Those two checks are slice 4's to add to
-# orchestration/healthchecks_sync.py CHECKS; until then such an alert is seen only in the store. An alert of the group pgdt-incidents has
+# infra/terraform/healthchecks local.checks; until then such an alert is seen only in the store. An alert of the group pgdt-incidents has
 # the label `incident` and no `check`: Alertmanager routes it into a GitHub issue (decision 0076, conf/observability/alertmanager.yml).
 # Checked by tests/unit/test_observability_config.py, and by `promtool check rules` where promtool is installed.
 groups:

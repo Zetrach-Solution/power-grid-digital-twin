@@ -28,7 +28,7 @@ between two runs of that producer, derived from where the run is scheduled: the 
 (a script, or a callable named as pgdt_pins.task takes it) with --results-jsonl, or the Airflow DAG under orchestration/dags whose code runs it so (its `schedule`, read from the file as text, never by importing it). Nothing
 here types an interval. A check whose producer no declaration runs has an unknown interval (null): the page can show when it last ran, never that it is stale. A check with
 an interval and no row is unknown; one whose newest row is older than its interval is stale. The table holds no interval column.
-The period of each Healthchecks check of orchestration/healthchecks_sync.py is read from the same declarations (`ping_schedule()`), by the check the task, timer or DAG pings.
+The period of each Healthchecks check of infra/terraform/healthchecks is read from the same declarations (`ping_schedule()`), by the check the task, timer or DAG pings.
 """
 
 import ast
@@ -625,7 +625,7 @@ def schedule_of(
 def ping_schedule(
     check: str, declared: Mapping[str, Any], dags: Mapping[str, Mapping[str, Any]] | None = None
 ) -> tuple[str | None, str | None]:
-    """(expected interval, the task, timer or DAG that sets it) for one Healthchecks check of orchestration/healthchecks_sync.py (its file key): the shortest interval
+    """(expected interval, the task, timer or DAG that sets it) for one Healthchecks check of infra/terraform/healthchecks (its file key): the shortest interval
     among the enabled tasks, the WSL timers and the user-space host's timers (the ESI account pgdt-svc's among them) of the declared file whose
     `healthchecks` lists the check, and the DAGs whose code runs liveness_ping.py with it;
     (None, None) when none does. The checks' periods come from here, as the producers' intervals do, so neither is typed twice."""

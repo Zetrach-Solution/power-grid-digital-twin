@@ -1,7 +1,7 @@
 """The host's scheduled tasks as code: conf/deploy/host_tasks.yaml and governance/host_tasks.py (architecture review of 2026-11-26, D4).
 
 The first tests hold the declared file as it is: its shape, its placeholders (host settings, never a path of this host), and that every check of
-orchestration/healthchecks_sync.py CHECKS is pinged by a declared task or timer or listed as pending. The rest feed `compare` sample XML in the
+infra/terraform/healthchecks/main.tf is pinged by a declared task or timer or listed as pending. The rest feed `compare` sample XML in the
 shape `schtasks /query /xml ONE` and `Export-ScheduledTask` print (copied from the exports of 2026-11-24, with every path and the account
 identifier replaced by a placeholder) and plant one difference at a time. Nothing registers, changes or runs a task: XML is read and text printed.
 The last parts move a jobs checkout of a small repository made in a temporary folder, with real git and a stand-in for the venv step, and an
@@ -16,6 +16,7 @@ import subprocess
 import sys
 import types
 
+import healthchecks_tf
 import pytest
 import yaml
 
@@ -337,14 +338,14 @@ def test_each_backup_and_the_off_site_copy_of_pgdt_prd_pings_its_own_check_from_
     .service pings that key in the `-svc` form: start before the run (ExecStartPre, `-` so a failed ping never stops it), then success or
     fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). One check per job, so a success of one never clears another's failure;
     the grace of the 3-hour units is past their limit, so a killed run alarms as a failed one."""
-    hs = _load_checks_module()
+    checks = healthchecks_tf.checks()
     d = ht.load(DECLARED)
     feeds = {name for name, e in d["prd_host_timers"].items()
              if re.search(r"db/(archive_\w+|pub/archive_pub)\.py", e["command"].split(",")[0])}
     assert feeds == set(PRD_PINGED)
     for name, key in PRD_PINGED.items():
         entry = d["prd_host_timers"][name]
-        assert entry["healthchecks"] == [key] and key in hs.CHECKS, name
+        assert entry["healthchecks"] == [key] and key in checks, name
         service = next(text for unit, text in entry["units"].items() if unit.endswith(".service"))
         py = "%h/pgdt/repo/.venv/bin/python orchestration/liveness_ping.py"
         assert f"ExecStartPre=-{py} {key} start" in service.splitlines(), name
@@ -352,15 +353,8 @@ def test_each_backup_and_the_off_site_copy_of_pgdt_prd_pings_its_own_check_from_
                 in service.splitlines()), name
         assert "--healthcheck" not in service, "the unit pings; a --healthcheck would be a second sender"
         if "TimeoutStartSec=3h" in service:
-            assert hs.grace(86400, key) > 3 * 3600, name
+            assert checks[key][2] > 3 * 3600, name
     assert len(set(PRD_PINGED.values())) == len(PRD_PINGED)
-
-
-def _load_checks_module():
-    spec = importlib.util.spec_from_file_location("pgdt_healthchecks_sync_for_units", ROOT / "orchestration" / "healthchecks_sync.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def test_the_seal_tasks_scripts_are_this_repositorys_copies_and_hold_no_path_and_no_account():

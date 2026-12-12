@@ -1,6 +1,6 @@
 # The scheduled tasks of the Windows host, as they are registered (architecture review of 2026-11-26, section D item 4), the WSL systemd timers beside them, and the user timers and services of the user-space host (user_host_timers and user_host_services, then those of its data platform account pgdt-svc, svc_host_timers and svc_host_services, and of its production account pgdt-prd, prd_host_timers and prd_host_services, at the end).
 # Checked by tests/unit/test_host_tasks.py (governance/host_tasks.py): the shape, the placeholders, and that every Healthchecks check of
-# orchestration/healthchecks_sync.py CHECKS is pinged by a task or a timer here or listed under pending_checks. CI cannot read the host, so the Lead
+# infra/terraform/healthchecks local.checks is pinged by a task or a timer here or listed under pending_checks. CI cannot read the host, so the Lead
 # compares the live tasks with this file by the read-only command in RUNBOOK, "Host tasks", and applies a change with what `render` prints.
 # A task registered, removed or changed on the host changes this file in the same pull request; a change made here first is applied by the Lead.
 #
@@ -26,7 +26,7 @@
 #   run_level    LeastPrivilege or HighestAvailable
 #   time_limit   the execution time limit, ISO 8601; PT0S is none, PT72H is Task Scheduler's default
 #   actions      each one's command, arguments and working directory, in order
-#   healthchecks the file keys of orchestration/healthchecks_sync.py CHECKS that a run of this task pings; each check's period is this task's trigger
+#   healthchecks the file keys of infra/terraform/healthchecks local.checks that a run of this task pings; each check's period is this task's trigger
 #   installed_files  each file the task runs that is installed outside every checkout: `installed` (its path, through a placeholder) and
 #                `repository` (its copy here, the source of truth). compare reports an installed file whose bytes differ from that copy.
 #
@@ -34,8 +34,9 @@
 # interval of that producer's checks, which GET /v1/checks serves as `expectedEvery` (check_result.expected()): a `daily` trigger is a day, `every <duration>` that
 # duration, and a trigger that fires once (at logon, at startup) none. So does an Airflow DAG under orchestration/dags, by its schedule: the freshness and restore
 # producers run today in the DAG pgdt_check_results and the hand-back's row in pgdt_pipeline, not here. The API image carries this file and the DAG files to read
-# them; no interval is typed anywhere else. A Healthchecks check's period is read the same way, from the task or WSL timer whose `healthchecks` lists it or
-# the DAG that runs liveness_ping.py with it (check_result.ping_schedule(), read by orchestration/healthchecks_sync.py).
+# them. A Healthchecks check's period is read the same way, from the task or WSL timer whose `healthchecks` lists it or the DAG that runs
+# liveness_ping.py with it (check_result.ping_schedule()); the check's timeout in infra/terraform/healthchecks must equal it, which
+# tests/unit/test_healthchecks_tofu.py holds, so a trigger moved here moves that timeout in the same pull request.
 
 accounts:
   operator: the Windows account that is logged on to run Docker Desktop, the agents and these tasks (the one whose shell runs what render prints)
@@ -178,7 +179,7 @@ tasks:
       - command: '${USERPROFILE}\actions-runner-unit2\run.cmd'
         working_directory: '${USERPROFILE}\actions-runner-unit2'
 
-# Checks of orchestration/healthchecks_sync.py CHECKS that no task or timer here pings, and why (check: reason): one whose pinger is not in place yet,
+# Checks of infra/terraform/healthchecks local.checks that no task or timer here pings, and why (check: reason): one whose pinger is not in place yet,
 # or one an Airflow DAG pings (data jobs are Airflow DAGs, not host tasks: decision 0049), named by its DAG file and task.
 pending_checks:
   verify: pinged by the Airflow DAG pgdt_verify, its last task ping_alive (orchestration/dags/pgdt_verify.py), not by a host task or timer
@@ -202,7 +203,7 @@ wsl_timers:
     command: db/pub/archive_pub.py, the WSL clone's copy, with the Healthchecks start and end pings in the unit (ExecStartPre, ExecStopPost)
     healthchecks: []
     enabled: true
-    # Its check pub-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while this
+    # Its check pub-backup-wsl is outside infra/terraform/healthchecks local.checks (so `healthchecks` is empty) but still pinged while this
     # timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd the
     # serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' pub-backup-prd (RUNBOOK, "The
     # outside dead-man switch (Healthchecks.io)", The free plan's limit).
@@ -240,7 +241,7 @@ wsl_timers:
     enabled: false
     # Disabled at to-do E13's cut-over: Airflow's metadata database of record is pgdt_airflow_db of the ESI account pgdt-svc, backed up by
     # svc_host_timers' Airflow database backup, whose check is airflow-db-backup-svc. The check airflow-db-backup-wsl is retired from
-    # orchestration/healthchecks_sync.py CHECKS (the free plan's limit); the unit is left as it is, and its --healthcheck names a check
+    # infra/terraform/healthchecks local.checks (the free plan's limit); the unit is left as it is, and its --healthcheck names a check
     # liveness_ping no longer knows, so a run would log `failed` for the ping and keep its own exit code. The WSL account's DT_BACKUP_DIR is a folder of its own, never the Windows account's; it
     # shares it with the warehouse backup (below). Inside the container each run's dump is named by its own start second.
     units:
@@ -273,7 +274,7 @@ wsl_timers:
     command: db/archive_keycloak.py lan, the WSL clone's copy, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check keycloak-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # Its check keycloak-backup-wsl is outside infra/terraform/healthchecks local.checks (so `healthchecks` is empty) but still pinged while
     # this timer backs up the serving site (liveness_ping.WSL_UNTIL_EXIT): a live backup's failure must still alarm. When #468 makes pgdt-prd
     # the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' keycloak-backup-prd (RUNBOOK,
     # "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
@@ -311,7 +312,7 @@ wsl_timers:
     healthchecks: []
     enabled: true
     # The frozen Windows warehouse's backup (to-do E13: the warehouse of record is backed up on ESI by svc_host_timers' warehouse backup).
-    # Its check warehouse-backup-wsl is retired from orchestration/healthchecks_sync.py CHECKS: its subject is frozen and read-only since T0
+    # Its check warehouse-backup-wsl is retired from infra/terraform/healthchecks local.checks: its subject is frozen and read-only since T0
     # (2026-12-04) and archived, and the record's backup has its own check, warehouse-backup-svc. The unit is left as it is: its
     # --healthcheck names a check liveness_ping no longer knows, so each run logs `ping warehouse-backup-wsl: failed` in archive_warehouse.log
     # without a call, and the backup's exit code is its own.
@@ -355,7 +356,7 @@ wsl_timers:
     command: db/archive_warehouse.py offsite (db/archive_offsite.py), the WSL clone's copy, with rclone to the remote the account's PGDT_OFFSITE_REMOTE names, pinging the check itself (--healthcheck)
     healthchecks: []
     enabled: true
-    # Its check offsite-backup-wsl is outside orchestration/healthchecks_sync.py CHECKS (so `healthchecks` is empty) but still pinged while
+    # Its check offsite-backup-wsl is outside infra/terraform/healthchecks local.checks (so `healthchecks` is empty) but still pinged while
     # this timer copies the serving site's backups (liveness_ping.WSL_UNTIL_EXIT): a live copy's failure must still alarm. When #468 makes
     # pgdt-prd the serving site, or at #744 (decision 0070), whichever comes first, its slot goes to prd_host_timers' offsite-backup-prd
     # (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit).
@@ -639,7 +640,7 @@ user_host_services:
 # same change; the WSL warehouse backup stays, for the frozen Windows copy. The four pgdt-warehouse-pitr timers (pgBackRest, decision
 # 0062) and the monthly restore drill are written disabled: the Lead enables the timers after the first full backup, and the drill after
 # one run by hand. Each backup unit, the pgBackRest check unit and the drill unit pings its Healthchecks check (the `-svc` checks of
-# orchestration/healthchecks_sync.py) from its unit: start before the run (ExecStartPre, `-` so a failed ping never stops it),
+# infra/terraform/healthchecks) from its unit: start before the run (ExecStartPre, `-` so a failed ping never stops it),
 # then success or fail by $SERVICE_RESULT (ExecStopPost, which always exits 0). Each job class has its own check, so a success of one job
 # never clears another job's failure: the three backups, the pgBackRest repository (warehouse-pitr-check-svc) and the drill
 # (restore-drill-svc). The full, diff and incr backups ping nothing: their outcome is monitored, not each run. The hourly check unit's
@@ -1234,7 +1235,7 @@ svc_host_services:
 # env file sets PGDT_OFFSITE_KINDS=pub,keycloak and a PGDT_OFFSITE_FOLDER of its own, so each kind keeps one writer in each folder. Each
 # backup, the off-site copy and the check results unit pings its own Healthchecks check from the unit (ExecStartPre, then ExecStopPost by
 # $SERVICE_RESULT), its URL file read from the folder the host setting PGDT_HEALTHCHECKS_DIR names. The availability ping is written disabled until the
-# checks of its own exist (orchestration/healthchecks_sync.py); until then the Windows task PGDT_LivenessPing probes the members' origin.
+# checks of its own exist (infra/terraform/healthchecks); until then the Windows task PGDT_LivenessPing probes the members' origin.
 # The monthly restore drill is written disabled until the Lead has run it once by hand.
 prd_host_timers:
   Keycloak backup:

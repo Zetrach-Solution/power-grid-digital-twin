@@ -70,7 +70,7 @@ and KEEP_MONTHS 12) over this stack's archives <stack>-<stamp>.7z, by the time e
 the newest 12 months; every other one is removed. A backup taken by hand counts as one of them, so a pre-change copy that must outlive
 the week is copied elsewhere. A failing night never removes an older archive, because the retention runs only after the new one is in place.
 
-The dead-man ping. With --healthcheck <name> (a file key of orchestration/healthchecks_sync.py CHECKS; no scheduled unit gives a live one: pgdt-prd's unit pings its own)
+The dead-man ping. With --healthcheck <name> (a file key of infra/terraform/healthchecks local.checks; no scheduled unit gives a live one: pgdt-prd's unit pings its own)
 the run pings that check through archive_warehouse.pinger, which calls orchestration/liveness_ping.py's ping, the one ping function:
 `start` before anything else, then a success ping after the `ok:` line or a `fail` ping after the FAILED line. The fail ping's body
 is the exit code and the step, never the failure text. The ping's result is logged and never changes the exit code. --check sends
@@ -448,7 +448,7 @@ def main(argv=None):
     ap.add_argument("--check", action="store_true", help="preflight only, and the newest archive opened with the key; writes nothing")
     ap.add_argument("--env-file", help=f"the .env that holds {KEY_NAME} (default: the host setting {ENV_FILE_SETTING})")
     ap.add_argument("--log", help="also append each line to this file")
-    ap.add_argument("--healthcheck", help="the Healthchecks check this run pings: start, then success or fail (a file key of healthchecks_sync.py CHECKS)")
+    ap.add_argument("--healthcheck", help="the Healthchecks check this run pings: start, then success or fail (a file key of infra/terraform/healthchecks local.checks)")
     args = ap.parse_args(argv)
     log = Log(args.log)
     for stream in (sys.stdout, sys.stderr):                          # a cp932 console must not turn a path into a crash

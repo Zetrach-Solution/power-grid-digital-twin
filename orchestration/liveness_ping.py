@@ -10,7 +10,7 @@ mark the check alive. It is never in the repository, never printed, never put in
 (and, for `t0`, the disks' line below).
 An account with no state folder (the ESI account pgdt-svc: PGDT_STATE_DIR unset) keeps its URLs in the folder the host setting PGDT_HEALTHCHECKS_DIR
 names (~/.config/pgdt/healthchecks there), one `<name>.url` per check, mode 0600: the Lead copies them in from the state folder, where
-`healthchecks_sync.py --apply` writes them (RUNBOOK, "The record upgrade, as `pgdt-svc`").
+they are written from OpenTofu's output (RUNBOOK, "The record upgrade, as `pgdt-svc`").
 The exit code is 0 when the ping went out and 1 when it did not (`failed` or `no url file`), so a task's result means what it says; the one exception
 is a URL file missing from that account folder, which prints `no url file` with a warning and exits 0, since the copy is a hand step that must never
 fail a backup. A job that must not be broken by a missing ping runs this as its last, separate step. The ESI account's backup, pgBackRest check
@@ -27,7 +27,7 @@ first, and the two `watchdog-*` checks by `governance/watchdog.py`, which runs i
 `ping` itself: start, then success or fail by its exit code, and so do `db/archive_keycloak.py --healthcheck <name>` and
 `db/archive_warehouse.py offsite --healthcheck <name>`. The live WSL timers of the publication backup, the Keycloak backup and the off-site
 copy keep pinging their checks while they back up the serving site (WSL_UNTIL_EXIT, until #468 or #744): those checks stay on the account by hand, outside
-healthchecks_sync.py's CHECKS, so a failed backup still alarms. The disabled or frozen WSL timers still pass `--healthcheck` with a check
+infra/terraform/healthchecks local.checks, so a failed backup still alarms. The disabled or frozen WSL timers still pass `--healthcheck` with a check
 of RETIRED (warehouse-backup-wsl, airflow-db-backup-wsl): neither is in NAMES, so `ping` answers `failed` without a call, the job logs that
 line and its exit code is its own.
 
@@ -56,13 +56,13 @@ NAMES = ("t0", "verify", "pub-backup-prd", "seal-backups",
          "check-results", "offsite-backup-prd",
          "warehouse-backup-svc", "airflow-db-backup-svc", "offsite-backup-svc",
          "warehouse-pitr-check-svc", "restore-drill-svc", "check-results-prd")
-# Checks of live WSL timers that back up the serving site (wsl_timers), outside orchestration/healthchecks_sync.py CHECKS: the free plan's
+# Checks of live WSL timers that back up the serving site (wsl_timers), outside infra/terraform/healthchecks local.checks: the free plan's
 # 20 slots are CHECKS', so these stay on the account by hand and are still pinged, and the -prd checks waiting for their slots are answered
 # 403 by the sync. When #468 makes pgdt-prd the serving site, or at #744 (decision 0070), whichever comes first, the Lead deletes these and
 # their names move to RETIRED (RUNBOOK, "The outside dead-man switch (Healthchecks.io)", The free plan's limit, step 2).
 WSL_UNTIL_EXIT = ("pub-backup-wsl", "keycloak-backup-wsl", "offsite-backup-wsl")
 NAMES += WSL_UNTIL_EXIT
-# Checks retired from orchestration/healthchecks_sync.py CHECKS whose keys a disabled or frozen WSL unit still passes: never in NAMES, so
+# Checks retired from infra/terraform/healthchecks local.checks whose keys a disabled or frozen WSL unit still passes: never in NAMES, so
 # `ping` answers `failed` without a call and the job keeps its own exit code.
 RETIRED = ("warehouse-backup-wsl", "airflow-db-backup-wsl")
 SIGNALS = ("start", "fail")
