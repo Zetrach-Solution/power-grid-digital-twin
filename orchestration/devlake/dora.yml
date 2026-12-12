@@ -1,5 +1,5 @@
 # What DevLake is told to collect and how it reads it (issue #581). Entered once in the config UI (or posted to its REST API) as the
-# project `pgdt`; this file is the record of that entry, and tests/unit/test_devlake_compose.py checks it against the workflows' names.
+# project `pgdt`; this file is the record of that entry, and tests/unit/test_devlake_alerts.py checks it against the workflows' names.
 #
 # Before the first start (platform account, on the ESI host):
 #   1. write the env file named in docker-compose.yml, outside the repository, with generated secrets;
@@ -23,14 +23,31 @@ blueprint:
   mysql_binlog_days: 7         # retention on the database side: --binlog-expire-logs-seconds in docker-compose.yml
 
 dora:
+  # The GitHub connection's scope config (DevLake's GitHub plugin, "Scope Config", DORA section). The DORA dashboard reads DevLake's domain tables only.
   deployments:
-    # A deployment is a run of one of these workflows (by its `name:` in .github/workflows/), on main, that finished.
-    workflow_names: [promote]  # the S6 deployment workflow is added here when it exists
-    environment: PRODUCTION
-    deployment_pattern: "(?i)^promote$"
-    production_pattern: ".*"
+    # A production deployment is a run of the workflow `promote` that records a promotion or a rollback: one per promotion (issue #877). In DevLake
+    # v1.0.2 the GitHub plugin marks a workflow run or job as a deployment when its name matches deploymentPattern, and the DORA plugin makes one
+    # deployment of each run that is one or has such a job; that deployment's result is the run's. So a run counts once, and it is SUCCESS only when
+    # the record job and, for data-platform, the job deploy-svc succeeded (deploy-svc is skipped for grid, which leaves the run green).
+    source: github_actions_runs
+    workflow: promote
+    record_job: record
+    # Scope config deploymentPattern, matched against every run's and job's name. The record job is named "${{ inputs.action }} (production record)":
+    # `promote` and `rollback` match; `finish` (a later status of the same promotion) and the read-only `status` job do not. The run's own name,
+    # `promote`, must not match, or every run of the workflow would count, `status` and `finish` included.
+    deployment_pattern: '^(promote|rollback) \(production record\)$'
+    # Scope config productionPattern, matched against the run's name and head branch: the run of `promote` is in PRODUCTION. Left empty, it would
+    # make every run PRODUCTION; that changes nothing here, but the record says which.
+    production_pattern: "^promote$"
+    # Scope config envNamePattern: no GitHub Deployment is a production deployment. Each promotion leaves two or three in `production` (promote.py's
+    # record, task `promote` or `rollback`, and Actions' own record, task `deploy`, for each job with `environment: production`), and DevLake reads
+    # no task. A pattern that matches no environment name (a name is never empty) leaves each with its own name, `production` in lower case, which
+    # the dashboard's `environment = 'PRODUCTION'` does not match, because the MySQL of docker-compose.yml compares in utf8mb4_bin. The config UI
+    # fills in "(?i)prod(.*)" when the field is empty, which would count them all again: this value replaces it.
+    env_name_pattern: "^$"
   incidents:
     # An incident is a GitHub issue with this label; it is resolved when the issue is closed (recovery time = closed - created).
+    # A failed promotion or a rollback is not an incident to DevLake: its change failure rate counts deployments linked to an incident issue.
     issue_label: incident/main-red
     issue_type: INCIDENT
 

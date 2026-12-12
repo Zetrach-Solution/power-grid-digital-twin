@@ -41,12 +41,43 @@ def test_images_are_pinned_never_latest():
         assert "@sha256:" in image or not image.endswith(":latest") and ":" in image, f"{name}: {image}"
 
 
-def test_dora_reads_promote_runs_and_the_incident_label_and_the_workflows_exist():
-    assert DORA["dora"]["deployments"]["workflow_names"] == ["promote"]
+def _workflows():
+    docs = [yaml.safe_load(p.read_text(encoding="utf-8")) for p in sorted((ROOT / ".github" / "workflows").glob("*.yml"))]
+    return {d.get("name"): d for d in docs}
+
+
+def test_dora_counts_one_deployment_per_promote_or_rollback_run_and_no_github_deployment():
+    dep = DORA["dora"]["deployments"]
+    assert dep["source"] == "github_actions_runs"
+    workflows = _workflows()
+    promote = workflows[dep["workflow"]]
+    pattern = re.compile(dep["deployment_pattern"])
+    # The record job's name carries the dispatched action: only a promotion and a rollback are deployments.
+    template = promote["jobs"][dep["record_job"]]["name"]
+    assert "${{ inputs.action }}" in template
+    actions = promote[True]["workflow_dispatch"]["inputs"]["action"]["options"]
+    assert {a for a in actions if pattern.search(template.replace("${{ inputs.action }}", a))} == {"promote", "rollback"}
+    # No run and no other job matches, so a promotion counts once and no other workflow counts at all.
+    others = list(workflows)
+    for doc in workflows.values():
+        for job_id, job in doc.get("jobs", {}).items():
+            if job is not promote["jobs"][dep["record_job"]]:
+                others += [job_id, str(job.get("name", job_id))]
+    assert not [n for n in others if pattern.search(str(n))]
+    production = re.compile(dep["production_pattern"])
+    assert production.search(dep["workflow"]) and not production.search("main")
+    # No GitHub Deployment is PRODUCTION: envNamePattern matches no environment name, and the raw lower-case `production` only differs from the
+    # dashboard's 'PRODUCTION' because MySQL compares in utf8mb4_bin.
+    env = re.compile(dep["env_name_pattern"])
+    assert not any(env.search(n) for n in ("production", "staging", "PRODUCTION"))
+    assert "--collation-server=utf8mb4_bin" in COMPOSE["services"]["mysql"]["command"]
+
+
+def test_dora_reads_the_incident_label_and_the_workflows_exist():
     assert DORA["dora"]["incidents"]["issue_label"] == "incident/main-red"
     assert DORA["connection"]["token_scope"] == "read-only"
-    names = {yaml.safe_load(p.read_text(encoding="utf-8")).get("name") for p in (ROOT / ".github" / "workflows").glob("*.yml")}
-    assert "promote" in names and DORA["alerts"]["reviewer_workflow"] in names
+    names = set(_workflows())
+    assert DORA["dora"]["deployments"]["workflow"] in names and DORA["alerts"]["reviewer_workflow"] in names
     assert set(DORA["alerts"]["required_workflows_on_main"]) <= names
 
 
