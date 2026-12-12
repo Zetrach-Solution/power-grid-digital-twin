@@ -20,7 +20,7 @@ check of its own, `docker-engine` (orchestration/availability_ping.py, every 5
 minutes) and `warehouse-backup-svc` (pinged by the backup unit of the ESI account pgdt-svc).
 
 Each check has its own Healthchecks check, `watchdog-<check>` in the table of
-orchestration/healthchecks_sync.py, and every run pings both through
+infra/terraform/healthchecks, and every run pings both through
 orchestration/liveness_ping.py: a success ping when the check finds nothing, a
 `/fail` ping when it finds something, with the reason as the ping's body.
 Healthchecks alerts at once on a `/fail`, again when the check recovers, and when
@@ -35,7 +35,7 @@ Every run appends one line to watchdog.log in its state directory, the host sett
 DT_WATCHDOG_DIR (dt/paths.py); unset, a run stops before it checks anything, saying
 so. The task runs it through pythonw.exe, which has no console: what it prints is
 seen only when a person runs it, and no program it starts opens a window. A run exits 1 when a check failed or a ping did not go out (`no url file` until
-healthchecks_sync.py --apply has written the ping URL files).
+the Lead has written the ping URL files from OpenTofu's output).
 
 It never restarts anything. Recovery is governance/safe_start_docker.ps1, run by a
 person, and never "Reset to factory defaults".

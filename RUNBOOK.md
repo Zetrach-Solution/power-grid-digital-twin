@@ -833,8 +833,7 @@ The task is declared in `conf/deploy/host_tasks.yaml` as `PGDT_DatabaseWatchdog`
 (every 10 minutes, the operator account, S4U, so it runs with no session and
 stores no password; it must be the account Docker Desktop runs under, or it
 cannot reach the engine's pipe). Setting it up, once: create the two checks and
-their ping URL files with `orchestration/healthchecks_sync.py --apply` (as in the
-next section), set `DT_WATCHDOG_DIR` (without it every run stops before checking
+their ping URL files ("Applying the checks", in the next section), set `DT_WATCHDOG_DIR` (without it every run stops before checking
 anything), then register the task with what
 `governance/host_tasks.py render PGDT_DatabaseWatchdog` prints ("Host tasks"),
 in an elevated shell, and run `compare`. The task's account needs
@@ -848,12 +847,14 @@ is registered.
 Healthchecks.io (free tier) runs outside this host. Each check expects a ping
 within its period and emails the project lead when none comes within the period
 plus its grace time, or at once when a ping says `/fail`. Silence is the alarm, so
-a host that is down cannot hide it. The checks are monitors as code: the table
-`CHECKS` in `orchestration/healthchecks_sync.py` names each one; its period is the
-interval of the task, WSL timer or DAG that pings it, read from `conf/deploy/host_tasks.yaml`
-and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()`, and
-`--apply` creates or updates them (the hand-made
-`pgdt-host-liveness` is only updated, never created).
+a host that is down cannot hide it. The checks are monitors as code, OpenTofu
+resources of the Healthchecks.io provider in `infra/terraform/healthchecks`: the map
+`local.checks` in its `main.tf` names each one by its file key. A check's period is the
+interval of the task, WSL timer or DAG that pings it, as `conf/deploy/host_tasks.yaml`
+and the DAG files declare it and `GET /v1/checks` reads it;
+`tests/unit/test_healthchecks_tofu.py` fails when a check's `timeout` differs, so a moved
+trigger and its timeout change in one pull request. The grace is two periods and at
+most an hour, unless the job may run longer (the table's second column).
 
 | Check | Pinged by | Period, grace | A ping means |
 |---|---|---|---|
@@ -872,19 +873,51 @@ and the DAG files as `GET /v1/checks` reads its intervals, its grace is `grace()
 | `pgdt-check-results-prd` | the unit of the systemd user timer `pgdt-prd-check-results` (04:30) of the production account `pgdt-prd`: start, then success or `fail` by `$SERVICE_RESULT`, as the `-svc` units | 1 day, 1 h | the restore check of `pgdt_pub_prd` passed, and its rows and every file of the landing folder are in its `metadata.check_result` ("Production on ESI", "Check results"); the URL file is in `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR` |
 | `pgdt-watchdog-databases`, `-exposure` | `governance/watchdog.py`, from `PGDT_DatabaseWatchdog` (declared in `host_tasks.yaml`, registered since 2026-11-27; "The database watchdog") | 600 s, 1,200 s | that check of the watchdog found nothing; a `/fail` ping carries what it found |
 
-Adding a row to the table does not add the ping line to the job; until the job
+Adding a check to `local.checks` does not add the ping line to the job; until the job
 has it, its check stays silent and alerts.
 
-The production account `pgdt-prd` has no state folder either. After each `--apply`
+**Applying the checks** (the project lead; CI never applies). The state lives in its
+own schema, `terraform_healthchecks`, of the state database the GitHub configuration
+uses (decision 0059), and holds the ping URLs. In a shell on the Lead's host, from the
+main checkout, with the connection string and the Healthchecks project's read-write
+API key from the Lead's secret store (neither is ever written to a file):
+
+```bash
+export PG_CONN_STR=...                    # the state database, as for infra/terraform/github
+export TF_VAR_healthchecks_api_key=...    # the Healthchecks project's read-write API key
+tofu -chdir=infra/terraform/healthchecks init        # the first time, commit the .terraform.lock.hcl it writes
+tofu -chdir=infra/terraform/healthchecks validate
+tofu -chdir=infra/terraform/healthchecks plan        # read it: no check may be destroyed (prevent_destroy refuses it)
+tofu -chdir=infra/terraform/healthchecks apply
+# the URL files: one healthchecks_<key>.url per check, mode 0600, in the state folder; nothing is printed
+( umask 077; tofu -chdir=infra/terraform/healthchecks output -json ping_urls \
+  | jq -r 'to_entries[] | "\(.key) \(.value)"' \
+  | while read -r key url; do printf '%s\n' "$url" > "$PGDT_STATE_DIR/secrets/healthchecks_$key.url"; done )
+```
+
+**The first apply adopts the checks the account holds.** Their UUIDs are not in the
+repository (a ping URL holds its check's UUID), so `imports.tf` imports each check
+named in `var.existing_check_ids`. Before the first `plan`, the Lead reads each
+check's UUID from the Healthchecks dashboard (the check's details page, or the API's
+`GET /api/v3/checks/`) and gives them for that shell only, by file key, for example
+`export TF_VAR_existing_check_ids='{"t0":"<uuid>","verify":"<uuid>"}'` with every check
+that exists. The plan must then say `will be imported` for each of them and
+`will be created` only for a check the account does not hold yet (the `-prd` checks
+the free plan's limit holds back, below). After the first apply the state holds them:
+unset the variable, and a second `plan` shows no change. A check's ping URL in the
+output may have another form than a URL file written earlier (the UUID form rather
+than the slug form); both ping the same check, so rewriting the files is safe.
+
+The production account `pgdt-prd` has no state folder either. After each apply
 that creates one of its checks, the Lead copies its URL file (`keycloak-backup-prd`,
 `pub-backup-prd`, `offsite-backup-prd`, `check-results-prd`), as `<key>.url` with
 mode 0600, into the folder its `PGDT_HEALTHCHECKS_DIR` names, as for `pgdt-svc`
 ("The record upgrade, as `pgdt-svc`"). Until a file is there, its unit logs
 `no url file` and runs on.
 
-**The free plan's limit.** The account is on Healthchecks' free plan, 20 checks
-(`ACCOUNT_CHECK_LIMIT`), and the project spends nothing extra. Since
-`pgdt-check-results-prd`, `CHECKS` uses all 20 (a unit test holds it there): a
+**The free plan's limit.** The account is on Healthchecks' free plan, 20 checks,
+and the project spends nothing extra. Since
+`pgdt-check-results-prd`, `local.checks` uses all 20 (a unit test holds it there): a
 new check means retiring one first. The pgBackRest backups
 are monitored by their outcome, not each run: `pgdt-warehouse-pitr-check-svc`
 alone covers the full, diff and incr backups. **Retired checks**:
@@ -894,7 +927,7 @@ read-only since T0, 2026-12-04, and archived; the record's backup is
 disabled; `pgdt-airflow-db-backup-svc` watches the job). A run's ping with a
 retired name (`liveness_ping.RETIRED`) is logged as `failed` and sends nothing.
 **Checks kept while the WSL backups guard the serving site**: `pgdt-pub-backup-wsl`,
-`pgdt-keycloak-backup-wsl` and `pgdt-offsite-backup-wsl` are outside `CHECKS` but
+`pgdt-keycloak-backup-wsl` and `pgdt-offsite-backup-wsl` are outside `local.checks` but
 still pinged (`liveness_ping.WSL_UNTIL_EXIT`): their WSL timers are enabled and back
 up the members' site's `pgdt_pub` and `lan` Keycloak, and deleting a check a live
 backup of the serving site pings would hide that backup's failure. Their three slots
@@ -902,28 +935,32 @@ go to `pgdt-prd`'s checks (#809) when #468 makes `pgdt-prd` the serving site, or
 #744 (decision 0070), whichever comes first: from then the WSL backups protect a
 standby, and their checks give way, so the serving site is watched at every point.
 
-**The count.** `CHECKS` declares 20: 16 that exist and the four `-prd` checks
+**The count.** `local.checks` declares 20: 16 that exist and the four `-prd` checks
 (`pgdt-pub-backup-prd`, `pgdt-keycloak-backup-prd`, `pgdt-offsite-backup-prd`,
 `pgdt-check-results-prd`). The account holds those 16 and the three `-wsl` checks,
 19, so one slot is free and three are missing: deleting the three `-wsl` checks is
-all it takes, and no fourth check has to go. The plan (`healthchecks_sync.py` with no
-`--apply`) says what the account holds in its last line, `would create N and the
-account already holds M`.
+all it takes, and no fourth check has to go. The account's checks list on the
+Healthchecks dashboard shows what it holds.
 
-`healthchecks_sync.py` creates and updates checks but never deletes one, so the
-Lead frees the slots by hand in Healthchecks, **before** the sync:
+Nothing in `infra/terraform/healthchecks` deletes a check (the `-wsl` checks are not
+in its state, and `prevent_destroy` guards the rest), so the Lead frees the slots by
+hand in Healthchecks, **before** the apply:
 
-1. After this change merges, run the plan. `pgdt-warehouse-backup-wsl`,
-   `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure` may already be
-   deleted: `already holds 19` with all 16 others `unchanged` says they are gone.
-   Delete any that remain, then run `healthchecks_sync.py --apply`. It creates the
-   first `-prd` check in `CHECKS` order (`pgdt-pub-backup-prd`) in the free slot, and
-   the other three end `failed (HTTP 403 ...)`, a line that names this paragraph.
+1. `pgdt-warehouse-backup-wsl`, `pgdt-airflow-db-backup-wsl` and the paused
+   `pgdt-frozen-exposure` may already be deleted; delete any that remain. Then the
+   first apply ("Applying the checks") with the UUIDs of the 16 checks that exist,
+   leaving out the three `-prd` checks that do not fit yet, so it creates only
+   `pgdt-pub-backup-prd` in the free slot:
+   `-exclude='healthchecksio_check.this["keycloak-backup-prd"]'`,
+   `-exclude='healthchecksio_check.this["offsite-backup-prd"]'` and
+   `-exclude='healthchecksio_check.this["check-results-prd"]'` on both `plan` and
+   `apply` (OpenTofu 1.9 or later). Without them, the creates past the limit are
+   refused (HTTP 403) and the apply ends in an error for those checks.
    Copy the created check's URL file into `pgdt-prd`'s `PGDT_HEALTHCHECKS_DIR`; the
    units of the other three log `no url file` and run on unwatched.
 2. When #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first:
    delete `pgdt-pub-backup-wsl`, `pgdt-keycloak-backup-wsl` and
-   `pgdt-offsite-backup-wsl`, run `healthchecks_sync.py --apply` again (the account
+   `pgdt-offsite-backup-wsl`, run `plan` and `apply` again with no `-exclude` (the account
    then holds 20 of 20), and copy the three new URL files into `pgdt-prd`'s
    `PGDT_HEALTHCHECKS_DIR`. The same change moves the three names of
    `WSL_UNTIL_EXIT` to `RETIRED` in `liveness_ping.py`, so the WSL timers, if they
@@ -934,7 +971,7 @@ host: `pgdt-seal-backups` (`PGDT_SealBackups`, a Windows task that seals the fro
 Windows warehouse's archives on `D:`; nothing on ESI takes its place), the two
 `pgdt-watchdog-*` checks (`PGDT_DatabaseWatchdog`, a Windows task watching the frozen
 warehouse on 5432 and the Windows host's exposure) and `pgdt-host-liveness` (the WSL
-timer). #468 frees none: every check in `CHECKS` is pinged by a job that still runs
+timer). #468 frees none: every check in `local.checks` is pinged by a job that still runs
 after it (`PGDT_LivenessPing` keeps probing the members' origin; `pgdt-prd`'s own
 availability ping is written disabled until it has checks, `prd_host_timers`).
 
@@ -958,8 +995,8 @@ checked against the PEM file `PGDT_MEMBERS_CA` names when that is set, and not
 checked otherwise, for this probe only. The four ping URLs are
 `healthchecks_members-site.url`, `healthchecks_members-api.url`,
 `healthchecks_docker-engine.url` and `healthchecks_pub-database.url` in
-`$PGDT_STATE_DIR\secrets`. `healthchecks_sync.py --apply` writes them; nobody types
-them, and no program prints them. A check without its file reports `no url file`
+`$PGDT_STATE_DIR\secrets`. The Lead writes them from OpenTofu's output ("Applying
+the checks"); nobody types them, and no program prints them. A check without its file reports `no url file`
 and sends nothing. The publication container is `DT_PUB_CONTAINER` (default
 `pgdt_pub`), as for `db/pub/apply_pub.py`.
 
@@ -969,9 +1006,7 @@ task runs under, from the main checkout):
 ```powershell
 # 1. the origin, for this shell and for the task
 $env:PGDT_MEMBERS_ORIGIN = "https://$(.venv\Scripts\python.exe -I dt\paths.py PGDT_MEMBERS_SITE_ADDRESS):8443"; setx PGDT_MEMBERS_ORIGIN $env:PGDT_MEMBERS_ORIGIN
-# 2. the checks and their URL files: the plan first (it exits 1 while work is pending), then apply
-.venv\Scripts\python.exe orchestration\healthchecks_sync.py
-.venv\Scripts\python.exe orchestration\healthchecks_sync.py --apply
+# 2. the checks and their URL files: the Lead's "Applying the checks", above
 # 3. the task as declared, its action from the jobs checkout ("The jobs checkout"): run what this prints
 .venv\Scripts\python.exe -I governance\host_tasks.py render PGDT_LivenessPing
 # 4. one run by hand, then one through the task
@@ -979,9 +1014,7 @@ $env:PGDT_MEMBERS_ORIGIN = "https://$(.venv\Scripts\python.exe -I dt\paths.py PG
 Start-ScheduledTask -TaskName PGDT_LivenessPing
 ```
 
-Step 2's apply prints `created` for each availability check that does not exist
-yet (`pgdt-members-site`, `pgdt-members-api`, `pgdt-docker-engine`,
-`pgdt-pub-database`) and `unchanged` for the others. Step 4 prints one line per
+Step 4 prints one line per
 check, such as `members-api: up (HTTP 200), ping ok` and
 `pub-database: up (exit 0), ping ok`; after the task's run each check shows a ping
 at that minute in the dashboard. A run takes at most about 100 s (10 s for each
@@ -1299,7 +1332,7 @@ shows as `live only` until it is unregistered on its host (`config.cmd remove`) 
 The Windows host's scheduled tasks are declared in `conf/deploy/host_tasks.yaml`: trigger, account and logon type, run level, time limit,
 each action, and the Healthchecks check a run pings; beside them, the WSL systemd user timers (`wsl_timers`), each with the whole text of
 its units. `tests/unit/test_host_tasks.py` holds the file's shape and placeholders (host settings, never a path), that every check of
-`orchestration/healthchecks_sync.py` is pinged by a declared task or timer or listed as pending, and that every `Environment=NAME=` of a
+`infra/terraform/healthchecks` is pinged by a declared task or timer or listed as pending, and that every `Environment=NAME=` of a
 unit is a name the script it runs (or `dt/paths.py`) reads. CI cannot read the host, so the Lead compares it after any change to a task
 or a unit. Read-only, no elevation, from the main checkout, with `PGDT_JOBS_CHECKOUT`, `PGDT_OPS_CHECKOUT`,
 `PGDT_LAB_DATABASE_DIR` and `PGDT_WSL_HOME` in the host env file (Host settings, above), and the settings the units name in the Ubuntu
@@ -1321,7 +1354,7 @@ account's host env file under `PGDT_WSL_HOME`, never from the Windows one. To in
 installed unit as `<unit>.before_<stamp>`, writes the declared text and reloads systemd, and enables, starts or stops nothing.
 `render --system-units` prints the same units as system units of the service account `pgdt`, for `sudo bash` ("The service account pgdt", below); `compare` reads the user form only.
 A new timer is then enabled by hand (`systemctl --user enable --now <timer>`) and its check created by
-`orchestration/healthchecks_sync.py --apply`. The four backups were cut over to their timers on 2026-12-01 (lane G): the publication,
+`tofu apply` in `infra/terraform/healthchecks` ("The outside dead-man switch"). The four backups were cut over to their timers on 2026-12-01 (lane G): the publication,
 Airflow database and Keycloak backups' Windows tasks are unregistered, and the database stack's own backup task is declared and kept disabled.
 A task that runs a file installed outside every checkout names it under `installed_files` with its copy in this repository, the source
 of truth (`PGDT_SealBackups`'s two guardrail scripts, "The sealed copy"); `compare` then prints one line per file (`file <repository
@@ -2287,7 +2320,7 @@ setfacl -d -m u:pgdt-prd:r-- ~/pgdt/landing/check_results
 # then PGDT_CHECK_LANDING_DIR=<that absolute path> in ~/.config/pgdt/host.env
 # 2. as pgdt-prd: the same PGDT_CHECK_LANDING_DIR and a PGDT_HEALTHCHECKS_DIR (mode 0700) in its host env file
 ls "$(. ~/pgdt/repo/conf/deploy/host_env.sh; pgdt_setting PGDT_CHECK_LANDING_DIR)"
-# 3. the Lead: healthchecks_sync.py --apply, then copy check-results-prd.url into pgdt-prd's PGDT_HEALTHCHECKS_DIR
+# 3. the Lead: tofu apply and the URL files ("The outside dead-man switch", "Applying the checks"), then copy check-results-prd.url into pgdt-prd's PGDT_HEALTHCHECKS_DIR
 # 4. as pgdt-prd: one run by hand, then the installer, which enables the timer
 systemctl --user start pgdt-prd-check-results.service; journalctl --user -u pgdt-prd-check-results.service -n 30
 ~/pgdt/repo/orchestration/host/install_user_env.sh --role prd
@@ -2768,16 +2801,16 @@ The timers are `Persistent=true`. Healthchecks monitors the outcome, not each ru
 days, or WAL archiving fails, so a failed or missing backup of any type turns `pgdt-warehouse-pitr-check-svc` red at the first hourly
 run past that threshold. Each pinging unit pings `start` before the run, then success or `/fail` by its result (`ExecStartPre`,
 `ExecStopPost`), so a failed run alerts at once and a run that never starts goes silent past its period. A check's period is the
-longest gap between two runs of its timer; its grace, in `grace()`, covers the unit's longest run with margin (2 h for the hourly
+longest gap between two runs of its timer; its grace, in `infra/terraform/healthchecks/main.tf`, covers the unit's longest run with margin (2 h for the hourly
 check, 10 h for the drill). The three nightly backups of `pgdt-svc` ping `pgdt-warehouse-backup-svc`, `pgdt-airflow-db-backup-svc`
 and `pgdt-offsite-backup-svc` the same way, each its own check, so a success of one job never clears another's failure ("The outside
 dead-man switch").
 
-The account has no state folder, so its ping URLs reach it by one hand step, the only one. `orchestration/healthchecks_sync.py --apply`,
-run by the Lead on the Lead's host, creates the checks and writes each URL as `healthchecks_<key>.url` in that host's state folder.
-`CHECKS` declares 20 checks, the free plan's 20 (`ACCOUNT_CHECK_LIMIT`); the plan and `--apply` say so before any call if
-the account would pass the limit, and a create refused at the limit names its check. `healthchecks_sync.py` never deletes a check, so
-before the first `--apply` the Lead deletes, by hand in Healthchecks, the retired `pgdt-warehouse-backup-wsl` and
+The account has no state folder, so its ping URLs reach it by one hand step, the only one. `tofu apply` in
+`infra/terraform/healthchecks`, run by the Lead, creates the checks, and the Lead writes each URL from its output as
+`healthchecks_<key>.url` in the Lead's state folder ("The outside dead-man switch", "Applying the checks"). The checks are 20, the
+free plan's 20; a create refused at the limit fails that check's apply. Nothing there deletes a check (`prevent_destroy`), so before
+the first apply the Lead deletes, by hand in Healthchecks, the retired `pgdt-warehouse-backup-wsl` and
 `pgdt-airflow-db-backup-wsl` and the paused `pgdt-frozen-exposure` ("The outside dead-man switch", The free plan's limit).
 The Lead then copies each of the five `-svc` files into `pgdt-svc`'s folder `~/.config/pgdt/healthchecks`, as `<key>.url`, mode 0600, and
 sets the host setting `PGDT_HEALTHCHECKS_DIR` to that folder in the account's host env file:
@@ -3050,8 +3083,8 @@ warehouse"), and the warehouse of record is `pgdt-db` of `pgdt-svc`, on 127.0.0.
 - **Healthchecks.** The ESI backup units ping `warehouse-backup-svc`, `airflow-db-backup-svc` and `offsite-backup-svc`, the
   pgBackRest check unit `warehouse-pitr-check-svc` (which carries the outcome of the full, diff and incr backups) and the drill
   `restore-drill-svc`, from URL files the Lead copies into the account ("The record upgrade, as `pgdt-svc`").
-  `airflow-db-backup-wsl` and `warehouse-backup-wsl` are retired from `CHECKS` (the free plan's limit; "The outside dead-man
-  switch") and deleted by hand. `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl` are outside `CHECKS` but still
+  `airflow-db-backup-wsl` and `warehouse-backup-wsl` are retired from `local.checks` (the free plan's limit; "The outside dead-man
+  switch") and deleted by hand. `pub-backup-wsl`, `keycloak-backup-wsl` and `offsite-backup-wsl` are outside `local.checks` but still
   pinged by their live WSL timers; when #468 makes `pgdt-prd` the serving site, or at #744, whichever comes first, their slots go
   to `pgdt-prd`'s `pub-backup-prd`, `keycloak-backup-prd` and `offsite-backup-prd` (#809).
 - **Open**: the warehouse of record's archives are not sealed, and the pgBackRest timers and the restore drill are written disabled until the Lead has applied "Point-in-time recovery of the warehouse (pgBackRest)".
@@ -3072,13 +3105,13 @@ off-site copy's 3-hour limit):
    backups.
 6. ESI, as `pgdt-svc`: one run of each now, in order, `systemctl --user start pgdt-warehouse-backup.service`, then
    `pgdt-airflow-db-backup.service`, then `pgdt-offsite-backup.service`; each log in `~/pgdt/logs` ends `ok:`.
-7. Healthchecks: delete `airflow-db-backup-wsl` (retired from `CHECKS`).
+7. Healthchecks: delete `airflow-db-backup-wsl` (retired from `local.checks`).
 8. ESI Airflow: trigger `pgdt_dbt` once by hand; its guard lets the record through (no `refusing to run` line). Then unpause the
    DAGs that write the warehouse, on ESI only. The WSL Airflow's writing DAGs stay paused: their dbt runs refuse 5432 and
    `dbt_runner` cannot log in to the frozen copy.
 
 **Undo**, while nothing has written the record since T0: steps 5 and 4 reversed (`systemctl --user disable --now` the three ESI
-timers, then enable the WSL Airflow database timer), `PGDT_OFFSITE_KINDS` emptied on WSL, `airflow-db-backup-wsl` back in `CHECKS` and created by `--apply`, and this
+timers, then enable the WSL Airflow database timer), `PGDT_OFFSITE_KINDS` emptied on WSL, `airflow-db-backup-wsl` back in `local.checks` and created by `tofu apply`, and this
 pull request reverted, pins included. After writes on the record, the undo is a one-way door ("Warehouse of record on ESI",
 Clearing the slot).
 

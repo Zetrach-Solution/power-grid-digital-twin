@@ -22,7 +22,7 @@ program stops running. It runs every 5 minutes as the action of the scheduled ta
                  ADMIN; DATABASE). pg_isready opens no session and needs no password, so the probe holds no credential; it reads nothing and writes nothing.
 
 A timeout counts as down. The ping URLs are the files `healthchecks_<check>.url` in `$PGDT_STATE_DIR/secrets` (members-site, members-api, docker-engine,
-pub-database), written by `orchestration/healthchecks_sync.py --apply` and read through `liveness_ping.py`; they are never printed. A check whose URL file is
+pub-database), written from the output of `infra/terraform/healthchecks` and read through `liveness_ping.py`; they are never printed. A check whose URL file is
 missing is reported `no url file` and nothing is sent for it. A reason holds a status code, an exit code, an exception's class or the word timeout: never a URL,
 a header or a command's output.
 

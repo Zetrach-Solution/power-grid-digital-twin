@@ -78,7 +78,7 @@ instead. The key must be printable ASCII: 7-Zip decodes a key it reads by the co
 otherwise, so any other character would make an archive that the same key typed at a restore does not open. It is never printed,
 and it is cut out of any 7-Zip error text.
 
-The dead-man ping. With --healthcheck <name> (a file key of orchestration/healthchecks_sync.py CHECKS; the systemd user timers
+The dead-man ping. With --healthcheck <name> (a file key of infra/terraform/healthchecks local.checks; the systemd user timers
 pgdt-airflow-db-backup-wsl and pgdt-warehouse-backup-wsl still give airflow-db-backup-wsl and warehouse-backup-wsl, two retired checks
 that liveness_ping answers `failed` without a call) the run pings that check through
 orchestration/liveness_ping.py's ping, the one ping function: `start` before
@@ -519,7 +519,7 @@ def judge(folder, pattern, now=None):
 
 
 def pinger(check, log):
-    """The run's dead-man ping: ping(signal, body) sends it to the Healthchecks check `check` (a file key of healthchecks_sync.py CHECKS)
+    """The run's dead-man ping: ping(signal, body) sends it to the Healthchecks check `check` (a file key of infra/terraform/healthchecks local.checks)
     through liveness_ping.ping and logs `ping <check>[ <signal>]: <result>`; with no check it does nothing. It never raises and never
     changes an exit code. db/archive_keycloak.py pings through it too."""
     def ping(signal="", body=""):
@@ -551,7 +551,7 @@ def main(argv=None):
     ap.add_argument("--user", help="the role pg_dump and pg_dumpall run as inside the container (default: POSTGRES_USER of the .env)")
     ap.add_argument("--min-bytes", type=int, help="the size floor of the dump and the archive (default: backup.min_bytes in conf/deploy)")
     ap.add_argument("--log", help="also append each line to this file")
-    ap.add_argument("--healthcheck", help="the Healthchecks check this run pings: start, then success or fail (a file key of healthchecks_sync.py CHECKS)")
+    ap.add_argument("--healthcheck", help="the Healthchecks check this run pings: start, then success or fail (a file key of infra/terraform/healthchecks local.checks)")
     args = ap.parse_args(argv)
     log = Log(args.log)
     for stream in (sys.stdout, sys.stderr):                          # a cp932 console must not turn a path into a crash

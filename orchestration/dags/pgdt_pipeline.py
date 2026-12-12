@@ -102,8 +102,8 @@ manual run on 2026-12-01 took about 65 minutes. A manual run starts when nothing
 after this DAG's scheduled run; max_active_runs 1 makes a scheduled run wait for a manual one in progress.
 
 **No Healthchecks ping.** A red or missed run is seen in the Airflow UI, and a missed or stopped hand-back as a stale `pipeline.hand_back` on
-GET /v1/checks; nothing outside the host watches it. The table fills the account's check limit (orchestration/healthchecks_sync.py,
-ACCOUNT_CHECK_LIMIT), so no check of this DAG's own can be created, and sharing pgdt-verify's would let one DAG's ping hide the other's silence.
+GET /v1/checks; nothing outside the host watches it. The checks fill the account's check limit (infra/terraform/healthchecks,
+the free plan's 20), so no check of this DAG's own can be created, and sharing pgdt-verify's would let one DAG's ping hide the other's silence.
 Once a check is free, the ping is `orchestration/liveness_ping.py <name>` after check_contracts, as in pgdt_verify.
 
 **How it runs.** In Ubuntu, in the Linux clone and its Linux project environment, never through WSL interop (decision 0009). A task is judged by

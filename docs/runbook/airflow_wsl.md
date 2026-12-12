@@ -213,8 +213,8 @@ triggered. It is read-only, in five tasks:
    `pgdt-verify` (RUNBOOK, "The outside dead-man switch"). It runs only when the four before it
    passed, so a red night or a night that did not run sends nothing, and the silence alerts. Its
    URL file is `secrets/healthchecks_verify.url` in the state folder that `PGDT_DAG_STATE_DIR` names in
-   `~/.config/pgdt/host.env` (every task gets it as `PGDT_STATE_DIR`); `healthchecks_sync.py --apply`
-   on Windows writes that file, and the task prints only `ping verify: ok`, `failed` or `no url file`.
+   `~/.config/pgdt/host.env` (every task gets it as `PGDT_STATE_DIR`); the Lead writes that file
+   from OpenTofu's output (RUNBOOK, "The outside dead-man switch"), and the task prints only `ping verify: ok`, `failed` or `no url file`.
 
 A red `sync_clone` skips everything after it, on purpose: the checks would otherwise
 describe code that is not `main`. The digest of the queue, the sessions and their

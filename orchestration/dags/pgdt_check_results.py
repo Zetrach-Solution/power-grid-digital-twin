@@ -6,7 +6,7 @@ Three tasks; a red sync_clone skips the rest, and ping_alive runs only when ever
 2. **freshness**: `dt/publish/freshness_rows.py --results-jsonl`, one row per utility of what is loaded beside what each utility has published. It reads the
    development database (`pgdt-db`, the view `public_data.input_coverage`) as the default read-only role through dt/db. It exits 0 whatever the rows say:
    a `warn` or `fail` row is a result, not a failed run.
-3. **ping_alive**: `orchestration/liveness_ping.py check-results`, the Healthchecks check `pgdt-check-results` of orchestration/healthchecks_sync.py: the
+3. **ping_alive**: `orchestration/liveness_ping.py check-results`, the Healthchecks check `pgdt-check-results` of infra/terraform/healthchecks: the
    producer ran and its rows are in the landing folder. A red or missed night sends nothing, and the silence is the alarm.
 
 **Where the rows go.** No task of this account writes the publication database: the account that owns a database is its only writer. The producer writes

@@ -44,7 +44,7 @@ in the account's secrets folder; under POSIX it must belong to the account that 
 stops before rclone is called. rclone rewrites the file when it refreshes the token, so the account must be able to write it and its folder.
 The configuration is never printed: rclone's error text is cut to its last line, with every value of the configuration file but the
 plain ones (PLAIN_KEYS), whatever follows the word token and every run of 32 or more token characters taken out (`redact`; a heuristic by
-value and by shape, as orchestration/healthchecks_sync.py's is).
+value and by shape).
 
 Each kind is done on its own: a refusal or a failure of one (its folder, no archive, a plain archive, its hash, no room, the upload, the
 verification, the pruning) does not stop the others, and the run exits 1 naming each. A missing or malformed setting stops the run before
@@ -396,7 +396,7 @@ def main(argv=None, environ=None):
     ap.add_argument("--dry-run", action="store_true", help="read the settings, the archives and the remote; copy, delete and ping nothing")
     ap.add_argument("--log", help="also append each line to this file")
     ap.add_argument("--healthcheck",
-                    help="the Healthchecks check this run pings: start, then success or fail (a file key of healthchecks_sync.py CHECKS)")
+                    help="the Healthchecks check this run pings: start, then success or fail (a file key of infra/terraform/healthchecks local.checks)")
     args = ap.parse_args(argv)
     environ = os.environ if environ is None else environ
     log = Log(args.log)
